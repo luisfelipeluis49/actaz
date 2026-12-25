@@ -34,6 +34,8 @@ mod notifications;
 mod oab_registrations;
 #[path = "../outbound_webhooks.rs"]
 mod outbound_webhooks;
+#[path = "../password_recovery/mod.rs"]
+mod password_recovery;
 #[path = "../portuguese_messages.rs"]
 mod portuguese_messages;
 #[path = "../production_start/mod.rs"]

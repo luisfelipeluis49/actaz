@@ -171,7 +171,7 @@ When a release has other server files, the deploy says so: run its `install.sh` 
 [`actaz.env.template`](../deploy/server/actaz.env.template) lists every variable, with what it does. `check-env.sh` runs before each start of the web server, the worker and the scheduler, and at every deploy. ActaZ does not start with a missing or unsafe value. The message names the variable and never shows its value. `sudo actaz check-env` also finds misspelled names. After a change: `sudo actaz restart`.
 
 - `APP_ENV=production`, `APP_DEBUG=false`, a random `APP_KEY`, `APP_URL` with `https`.
-- `CACHE_STORE=database`: the default, `memory`, gives each process its own locks and limits. Redis and SQS are not needed.
+- `CACHE_STORE=database`: the default, `memory`, gives each process its own locks and limits, and loses the links of "Esqueci minha senha" at a restart. Redis and SQS are not needed.
 - `INERTIA_SSR=true`: `actaz-ssr` renders the public websites for search engines. If it stops, the pages still work in the browser.
 - **ActaZ marketing host (#210):** set `ACTAZ_MARKETING_HOST` (`actaz.com.br`) and, if it differs from `https://<ACTAZ_MARKETING_HOST>`, `ACTAZ_MARKETING_ORIGIN` without a trailing slash. Search engines may index it unless `ACTAZ_MARKETING_ALLOW_INDEXING=false`. The app itself answers `www.actaz.com.br` with a redirect; `add-host actaz.com.br --www` does the same.
 - **Google Search Console:** use a Domain property with a DNS TXT record, then submit `https://actaz.com.br/sitemap.xml`. Only for a verification by HTML tag, set `ACTAZ_GOOGLE_SITE_VERIFICATION`.

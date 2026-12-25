@@ -3,6 +3,7 @@ use laravel::prelude::*;
 
 use serde_json::{Value, json};
 
+use super::active_membership::RESET_PAGE;
 use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
 use crate::models::{Firm, FirmPolicy, FirmUser, InAppNotification, Profile, User};
 use crate::services::security_hardening::note_remember_token;
@@ -29,7 +30,8 @@ async fn signed_in_member(request: &Request) -> laravel::Result<(Option<User>, O
     if let (Some(user), Ok(session)) = (&loaded, request.session()) {
         note_remember_token(session, user);
     }
-    let raw_user = loaded.filter(|u| u.deleted_at.is_none());
+    // A password link may be opened at a browser of somebody else; its page names nobody.
+    let raw_user = loaded.filter(|u| u.deleted_at.is_none() && request.path() != RESET_PAGE);
     let membership = match &raw_user {
         Some(user) => FirmUser::active_for_user(user.id).await?,
         None => None,

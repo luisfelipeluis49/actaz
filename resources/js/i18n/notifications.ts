@@ -52,6 +52,8 @@ export const outboxCategoryLabels: Record<string, string> = {
     portal_login: 'Acesso ao portal',
     portal_document_request: 'Solicitação de documento',
     scheduled_report: 'Relatório agendado',
+    password_reset: 'Redefinição de senha',
+    password_changed: 'Aviso de senha alterada',
 };
 
 export const outboxStatusLabels: Record<string, { label: string; tone: BadgeTone }> = {

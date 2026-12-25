@@ -51,6 +51,12 @@ pub fn warn(config: &Config, args: &[String]) {
     if mail_goes_to_the_log(config) {
         tracing::warn!("MAIL_MAILER delivers nothing and writes e-mails, with their secret links, to the log");
     }
+    if let Some(driver) = cache_of_one_process(config) {
+        tracing::warn!(
+            "CACHE_STORE={driver} is not shared between processes or restarts, so request limits and the links to reset \
+             a password do not work reliably; use redis or database"
+        );
+    }
     let local = ephemeral_durable_disks(config.section());
     if !local.is_empty() {
         tracing::warn!(
@@ -67,6 +73,12 @@ pub fn warn(config: &Config, args: &[String]) {
     if serves_http(args) {
         warn_about_the_way_in(config);
     }
+}
+
+/// The driver of a cache that forgets at a restart, or at once.
+fn cache_of_one_process(config: &Config) -> Option<&str> {
+    let driver = config.cache.stores.get(&config.cache.default)?.driver();
+    matches!(driver, "memory" | "discard").then_some(driver)
 }
 
 /// How visitors reach the web server.

@@ -75,6 +75,7 @@ pub mod mail_outbox;
 pub mod mcp;
 pub mod nfse;
 pub mod notifications;
+pub mod password_recovery;
 pub mod patient_query;
 pub mod payments;
 pub mod pdf;

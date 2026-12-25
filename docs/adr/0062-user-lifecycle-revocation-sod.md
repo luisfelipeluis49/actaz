@@ -138,3 +138,61 @@ login that was waiting during the deploy has no note and starts again.
 
 **3. `robots.txt`, `sitemap.xml`, `/site-assets/logo` and `/site-assets/favicon`** are outside the `web` group (`routes::site_files`): no session row and
 no cookie. They find the firm by the host, as before. Their 404 is now the plain page of the framework instead of the Inertia error page.
+
+## Amendment (2026-12-25, #519): a forgotten password, signing out everywhere, the page of a suspended person
+
+**1. "Esqueci minha senha".** Before, nobody could recover a password, and a firm with one administrator was locked out.
+
+- **The token** comes from the password broker of laravel-rust 0.5 (`Passwords`): 32 random bytes, kept in the cache only as an HMAC, good
+  for one use and 60 minutes, one per person. Of two requests with one link, one wins. `services::password_recovery` adds the rest.
+- **The answer** is the same for every address. The search for an account runs in the background after the answer, so the time does not tell
+  either. A refused link takes at least 250 ms, with or without an account. The rules of the firm are checked only after the token.
+- **Limits.** Per typed address one link in 90 seconds and five in an hour; over the limit the page says the same and sends nothing. Per client
+  five requests a minute, then 429. The broker itself keeps an older link for 60 seconds; because our pause is longer, each request that is
+  accepted ends the older link.
+- **The link** leads to the domain of the firm (`firm_origin`, as invitations do), never to the host of the request. It is the firm of the open
+  page if the person is active there, else their first active firm. Token and address stand behind the `#`: a browser does not send that part, so
+  it is not in the log of the server or of a proxy, nor in a `Referer`. The page takes it out of the address bar at once and sends it in the form.
+  Opening the link, as mail scanners do, uses nothing up.
+- **Who gets a link:** a person with at least one active membership.
+
+  | Membership | Link | Why |
+  | --- | --- | --- |
+  | active in any firm | yes | also with an open invitation, or a suspension, in another firm |
+  | only suspended | no | a suspension ends the access at once; a new password would open nothing |
+  | only invited | no | the invitation is the way in; an administrator can send it again |
+  | removed | no | the account no longer has the e-mail |
+
+  The membership is asked again when the link is used, so a suspension in between makes the link worthless.
+- **A reset ends** every session, remember cookie and login that waits for its code, and clears the failed-login counters of the account from every
+  IP address (`login_attempts.account_hash`). It does **not** turn the second factor off, and it does not clear the counter of wrong codes. Nobody is signed in by
+  a reset. The person gets the notice "Sua senha foi alterada", without a link. The activity log gets `auth.password_reset`.
+- **An open link ends** with a change of the password, with "Sair de todos os dispositivos", and with everything else that ends all sessions
+  of a person: the suspension or removal from their last firm and a reset. The broker has no call for this, so `end_reset_link` deletes its cache
+  entry `password_reset:web:{user id}`; a test pins that name, because laravel-rust does not promise it. ActaZ has no change of e-mail; the broker
+  binds a token to the address, so that would end a link too.
+
+  *Why not bind the link to a digest of the password hash and the e-mail:* "Sair de todos os dispositivos" changes neither, so the link would
+  live on. And deleting the entry also stops a reset that has already checked its link: the broker lets only the request go on that deletes it.
+- **The page of the link needs no session.** `/redefinir-senha` opens and accepts the form when the session of the browser has expired, or when an
+  administrator must still set up the second factor. An expired session does end there. After a reset, this browser forgets whoever was signed
+  in, with their remember cookie; their other devices stay signed in.
+
+*Not chosen:* a table of our own for the tokens. It would let the password and the token change in one transaction, at the price of our own code for the most
+sensitive part. With the broker, a failure between the two leaves the old password in place and the person asks for a new link.
+
+**2. "Sair de todos os dispositivos"** on the security page ends every session and remember cookie, this device included, like the button of the
+client portal. API tokens are not sessions and stay.
+
+**3. A person without access reads why.** It depends on whether a session is left.
+
+- **Their only firm suspends them:** all sessions end at once, as before, so the next click leads to `/login`. That page cannot say more, because
+  the server no longer knows who asks. After the right password, and the second factor if it is on, the login says that the access is suspended
+  or ended, or that the invitation is still open, and to ask an administrator. With a wrong password the answer is the one for every address.
+- **They have a second active firm:** their sessions stay. A session that works in the firm that ended the access gets a page, with status 403,
+  that says "Acesso suspenso" or "Acesso encerrado" in place of the bare "403 Forbidden". JSON requests still get a plain 403.
+- **Their only firm removes them:** the account loses its name and e-mail at once, so their login gets the answer of an unknown address. To
+  tell them more, ActaZ would have to keep the address of a person whose data it has just erased. The firm tells them.
+
+No message names the firm, the person or the reason. The membership is asked again after the code of the second factor, so an access that ends
+while a login waits is not opened.

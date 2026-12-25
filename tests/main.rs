@@ -88,6 +88,7 @@ mod notifications;
 mod oab_registrations;
 mod outbound_webhooks;
 mod own_website;
+mod password_recovery;
 mod pii_redaction;
 mod pii_redaction_runtime;
 mod pii_redaction_services;

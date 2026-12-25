@@ -14,6 +14,7 @@ pub mod municipalities;
 pub mod oab;
 pub mod practice_areas;
 pub mod search;
+pub mod timing;
 pub mod tribunals;
 pub mod upload_limits;
 pub mod validation;

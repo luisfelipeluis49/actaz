@@ -1,6 +1,10 @@
 export const securityText = {
     twoFactorTitle: 'Autenticação em duas etapas (2FA)',
     twoFactorChallengeTitle: 'Verificação em duas etapas',
+    signOutEverywhereTitle: 'Dispositivos conectados',
+    signOutEverywhereHint:
+        'Encerra todas as suas sessões, inclusive esta, e desfaz o "Manter conectado". Use se perdeu um aparelho ou deixou a conta aberta em outro computador.',
+    signOutEverywhere: 'Sair de todos os dispositivos',
     securityPolicyTitle: 'Política de segurança',
     securityPostureTitle: 'Postura de segurança',
     incidentsTitle: 'Incidentes de segurança',

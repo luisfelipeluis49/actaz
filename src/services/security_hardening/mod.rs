@@ -7,17 +7,20 @@ mod key_rotation;
 mod login_lockout;
 mod pending_login;
 mod remembered;
+mod reset_links;
 mod totp;
 
 pub use key_rotation::rotate_encrypted_fields;
 pub use login_lockout::{
     GLOBAL_SLOWDOWN_SECONDS, GLOBAL_SLOWDOWN_THRESHOLD, TwoFactorVerifyOutcome, check_login_locked,
-    clear_login_attempts, email_hash, record_failed_login, verify_two_factor,
+    clear_login_attempts, clear_login_attempts_of_account, email_hash, record_failed_login, sweep_login_attempts,
+    verify_two_factor,
 };
 pub use pending_login::{PENDING_PASSWORD, note_password, password_changed_since};
 pub use remembered::{
     REMEMBERED_BY, a_firm_limits_sessions, is_signed_in, note_remember_token, outlived_its_remember_token,
 };
+pub use reset_links::end_reset_link;
 pub use totp::{
     compute_totp_code, generate_recovery_codes, generate_totp_secret, hash_recovery_code, totp_uri, verify_totp_code,
 };
@@ -35,6 +38,20 @@ pub async fn revoke_other_sessions(user_id: i64, current_session_id: &str) -> la
         .update()
         .await?;
     db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {current_session_id}")
+        .delete()
+        .await?;
+    Ok(())
+}
+
+/// Signs the user out everywhere, also on the device in use and where a remember cookie is kept. A link to set a new
+/// password ends as well: it would let somebody back in.
+pub async fn end_all_sessions(user_id: i64) -> laravel::Result<()> {
+    end_reset_link(user_id).await?;
+    let now = laravel::now();
+    db::query!("UPDATE users SET remember_token = NULL, updated_at = {now} WHERE id = {user_id}")
+        .update()
+        .await?;
+    db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
         .delete()
         .await?;
     Ok(())

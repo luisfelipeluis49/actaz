@@ -1,4 +1,4 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Form, Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { StandaloneShell } from '../../components/erp/StandaloneShell';
@@ -165,6 +165,22 @@ function ChangePasswordSection() {
     );
 }
 
+function SignOutEverywhereSection() {
+    return (
+        <Card as="section" className="p-6">
+            <CardTitle as="h2">{securityText.signOutEverywhereTitle}</CardTitle>
+            <p className="mt-2 text-sm text-foreground-muted">{securityText.signOutEverywhereHint}</p>
+            <Form action="/seguranca/sair-de-todos" method="post" className="mt-4">
+                {({ processing }) => (
+                    <Button type="submit" variant="secondary" disabled={processing}>
+                        {securityText.signOutEverywhere}
+                    </Button>
+                )}
+            </Form>
+        </Card>
+    );
+}
+
 export default function TwoFactorSettings(props: Props) {
     return (
         <StandaloneShell>
@@ -181,6 +197,7 @@ export default function TwoFactorSettings(props: Props) {
                 </div>
                 <TwoFactorSection {...props} />
                 <ChangePasswordSection />
+                <SignOutEverywhereSection />
             </main>
         </StandaloneShell>
     );
