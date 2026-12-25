@@ -10,7 +10,7 @@ mod remembered;
 mod reset_links;
 mod totp;
 
-pub use key_rotation::rotate_encrypted_fields;
+pub use key_rotation::{record_rotation, rotate_encrypted_fields};
 pub use login_lockout::{
     GLOBAL_SLOWDOWN_SECONDS, GLOBAL_SLOWDOWN_THRESHOLD, TwoFactorVerifyOutcome, check_login_locked,
     clear_login_attempts, clear_login_attempts_of_account, email_hash, record_failed_login, sweep_login_attempts,

@@ -386,9 +386,21 @@ It refuses the `actaz` database as a target, refuses a target that exists, and d
 
 1. `sudo actaz backup`.
 2. In `actaz.env`, move the old key to `APP_PREVIOUS_KEYS` and set the new `APP_KEY`.
-3. `sudo systemctl stop actaz.target`, `sudo actaz run sealed:rotate-keys`, `sudo actaz restart`. The command encrypts everything again and recomputes every blind index, among them `contact_match_keys` and the WhatsApp `phone_hash`. Visitors must not come in before it is done.
-   Exit code 0 means that every value is under the new key. Exit code 1 after a list of tables means that everything else is under the new key, and that the listed values open with neither `APP_KEY` nor `APP_PREVIOUS_KEYS`. They stay as they are. The list has the table, the number of values and the IDs of the records, never the content (the first 200 IDs of a table). If an even older key wrote them, add it to `APP_PREVIOUS_KEYS`; if no key is left, type the value again on its page. Then run the command once more: it can run any number of times.
-4. Keep the old key in `APP_PREVIOUS_KEYS` and in the password manager until the command has ended with exit code 0 and every backup that needs it has expired: 6 months.
+3. `sudo systemctl stop actaz.target`, `sudo actaz run vault:migrate-filing-proofs`, `sudo actaz run sealed:rotate-keys`, `sudo actaz restart`. The first command moves files of filing proofs from before the Vault into it; outside the Vault only the key they were written with opens them, and the rotation does not reach them. The command encrypts everything again and recomputes every blind index, among them `contact_match_keys` and the WhatsApp `phone_hash`. Visitors must not come in before it is done.
+   Exit code 0 means that every value is under the new key, or that its loss was accepted (step 4). With exit code 1 the command prints a list with the table, the number of values and the IDs of the records, never the content (the first 200 IDs of a table). It also prints the list when a stage breaks off with an error; then the stages after it did not run, so repair the cause and run the command again. The command can run any number of times. Until exit code 0, the security posture page of every firm shows the rotation as incomplete, with the number of values of the whole installation. The list says what is wrong:
+
+   | The list says | What it means | What to do |
+   | --- | --- | --- |
+   | `ilegíveis` | Neither `APP_KEY` nor `APP_PREVIOUS_KEYS` opens the value. It stays as it is. | If an even older key wrote it, add that key to `APP_PREVIOUS_KEYS`. If no key is left, see step 4. |
+   | `sem formato conhecido` | A case text is under the new key, but it is damaged, so its search index is still the old one. | Open the case, repair its text and save it. |
+   | `índice que outro registro já tem` | A WhatsApp thread is under the new key, but the same person already has a newer thread. The old one stays readable; new messages go to the newer one. | Nothing to repair. Accept it (step 4). |
+   | `filing_proof_files`: `arquivos ainda fora do Cofre` | The file of a filing proof is not in the Vault. | Run `vault:migrate-filing-proofs`. It names each proof it cannot move, moves the others and then ends with exit code 1. |
+
+4. A value that is lost for good:
+   - **Can be typed again on its page:** what people fill in and can edit, such as the subject and description of a contact, a CPF or CNPJ, the text of a case, the notes of a tax proceeding, tokens and passwords of connections. Saving the page writes the value under the new key, and it leaves the list.
+   - **Cannot be typed again:** rows that only grow, such as consents, interactions, openings in the Domicílio, reasons of changed deadlines and the events of LGPD requests and security incidents; and files, because the key of each file is itself a stored value (Vault documents and their versions, receipts, filing proofs). Look for the original first: the client, the court, or a backup together with the key of its time.
+   - **Accept the loss:** `sudo actaz run sealed:rotate-keys --accept-lost <table>:<id>`, once for each record, with table and ID as the list has them. The option can be repeated in one command. It accepts only what this run has just listed, writes `keys.loss_accepted` with table, ID, kind and number of values into the activity log, and changes nothing in the record. From then on the record does not count for the exit code. When the same record loses one more value, it is on the list again. There is no way back except a key that opens the value: the rotation then finds and encrypts it as any other.
+5. Keep the old key in `APP_PREVIOUS_KEYS` and in the password manager until the command has ended with exit code 0 and every backup that needs it has expired: 6 months.
 
 ## Older databases
 

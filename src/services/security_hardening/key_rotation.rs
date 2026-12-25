@@ -3,14 +3,12 @@ use laravel::db;
 use crate::support::key_rotation::{rotate_column, rotate_pairs_in_batches};
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
-    let rotated = db::transaction(async |tx| {
+    db::transaction(async |tx| {
         let mut rotated = rotate_access_secrets(tx).await?;
         rotated += rotate_governance_texts(tx).await?;
         Ok(rotated)
     })
-    .await?;
-    record_rotation().await?;
-    Ok(rotated)
+    .await
 }
 
 /// Break-glass requests and second factors.
@@ -71,12 +69,15 @@ async fn rotate_governance_texts(tx: &mut db::Transaction<'_>) -> laravel::Resul
     Ok(rotated)
 }
 
-async fn record_rotation() -> laravel::Result<()> {
+/// Notes on every firm that the whole rotation ran, and how many values of the installation it could not finish. With
+/// any of them the page of the security posture shows the rotation as incomplete.
+pub async fn record_rotation(skipped: i64) -> laravel::Result<()> {
     let now = laravel::now().timestamp();
     db::query!(
-        "INSERT INTO firm_security_policies (firm_id, last_key_rotation_at, created_at, updated_at)
-         SELECT id, {now}, {now}, {now} FROM firms
-         ON CONFLICT (firm_id) DO UPDATE SET last_key_rotation_at = {now}, updated_at = {now}"
+        "INSERT INTO firm_security_policies (firm_id, last_key_rotation_at, last_key_rotation_skipped, created_at, updated_at)
+         SELECT id, {now}, {skipped}, {now}, {now} FROM firms
+         ON CONFLICT (firm_id) DO UPDATE
+         SET last_key_rotation_at = {now}, last_key_rotation_skipped = {skipped}, updated_at = {now}"
     )
     .statement()
     .await?;

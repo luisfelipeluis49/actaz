@@ -2,6 +2,7 @@ use app::jobs::DeliverMailOutbox;
 use app::mail::OutboxPlainMail;
 use app::models::{Contact, Firm};
 use app::services::channel_capture::{CaptureSender, MatchedBy, matching};
+use app::services::client_documents::{self, ClientDocument, Writer};
 use app::services::contact_match_keys;
 use app::services::portal;
 use app::support::blind_index::{ContactMatchKind, contact_match_index};
@@ -176,4 +177,43 @@ async fn sealed_rotate_keys_recomputes_match_keys_for_all_three_lookups(app: App
     let thread = deliver_whatsapp_and_load_thread(firm.id, "pn-rot", "wamid.rot", "5511911112222").await?;
     assert_eq!(thread.contact_id, Some(contact.id));
     Ok(())
+}
+
+/// The change of the key keeps what it cannot compute again. An edit writes the keys of what the person saved.
+#[laravel::test(app = app_with_previous_key)]
+async fn the_key_of_a_lost_document_stays_in_the_rotation_and_goes_with_an_edit(
+    app: Application,
+) -> laravel::Result<()> {
+    let firm = create!(Firm::factory() {}).await?;
+    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+    let lost = Encrypter::new("test-only-key-that-nobody-has-!!", Cipher::Aes256Cbc)?.encrypt_string("52998224725")?;
+    let old_index = "f".repeat(64);
+    db::query!("UPDATE contacts SET tax_document_encrypted = {lost} WHERE id = {contact.id}")
+        .update()
+        .await?;
+    db::query!(
+        "INSERT INTO contact_match_keys (firm_id, contact_id, kind, key_index)
+         VALUES ({firm.id}, {contact.id}, 'document', {old_index})"
+    )
+    .insert()
+    .await?;
+
+    app.command("sealed:rotate-keys").await.assert_exit_code(1);
+    assert_eq!(document_keys(contact.id).await?, [old_index]);
+
+    let document = ClientDocument::parse("123.456.789-09").expect("a valid CPF");
+    let writer = Writer {
+        member_id: None,
+        user_id: None,
+    };
+    client_documents::save(firm.id, contact.id, &document, writer).await?;
+    let saved = contact_match_index(firm.id, ContactMatchKind::Document, document.number())?;
+    assert_eq!(document_keys(contact.id).await?, [saved]);
+    Ok(())
+}
+
+async fn document_keys(contact_id: i64) -> laravel::Result<Vec<String>> {
+    db::query!("SELECT key_index FROM contact_match_keys WHERE contact_id = {contact_id} AND kind = 'document'")
+        .select_as::<String>()
+        .await
 }

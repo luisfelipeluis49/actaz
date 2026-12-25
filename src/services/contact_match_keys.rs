@@ -72,22 +72,34 @@ fn build_keys(
     Ok(keys)
 }
 
+/// What happens to the document keys of a contact with a document that no key opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LostDocument {
+    /// The change of `APP_KEY`: the key of the number cannot be computed again, so the old one stays (#519).
+    KeepsItsKeys,
+    /// Everything else, above all an edit: the keys are those of what is stored and can be read.
+    LosesItsKeys,
+}
+
 /// Recomputes all `contact_match_keys` rows for one contact inside `tx`.
 /// Locks the contact row first (`FOR NO KEY UPDATE`) so concurrent updates or anonymisation
 /// serialize with index replacement; leaves zero rows when missing or anonymized.
 pub async fn recompute_for_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    recompute(tx, firm_id, contact_id, LostDocument::LosesItsKeys).await
+}
+
+async fn recompute(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64, lost: LostDocument) -> laravel::Result<()> {
     let contact = load_contact_identifiers(tx, firm_id, contact_id).await?;
     let Some(contact) = contact.filter(|contact| contact.anonymized_at.is_none()) else {
         return clear_for_contact(tx, firm_id, contact_id).await;
     };
     let finance_doc = load_finance_doc(tx, firm_id, contact_id).await?;
     let documents = [contact.tax_document_encrypted.as_deref(), finance_doc.as_deref()];
-    if documents
+    let one_is_lost = documents
         .into_iter()
         .flatten()
-        .any(|document| readable(document).is_none())
-    {
-        // Without the number its key cannot be computed again, so the keys of documents stay (#519).
+        .any(|document| readable(document).is_none());
+    if one_is_lost && lost == LostDocument::KeepsItsKeys {
         clear_except_documents(tx, firm_id, contact_id).await?;
     } else {
         clear_for_contact(tx, firm_id, contact_id).await?;
@@ -222,10 +234,14 @@ pub async fn lookup_db(firm_id: i64, kind: ContactMatchKind, normalized: &str) -
 
 /// Idempotently recomputes `contact_match_keys` for every contact in one firm, in batches.
 pub async fn backfill_firm(firm_id: i64) -> laravel::Result<u64> {
+    recompute_firm(firm_id, LostDocument::LosesItsKeys).await
+}
+
+async fn recompute_firm(firm_id: i64, lost: LostDocument) -> laravel::Result<u64> {
     let mut after_id = 0_i64;
     let mut processed = 0_u64;
     loop {
-        let batch = db::transaction(async |tx| backfill_firm_batch(tx, firm_id, after_id).await).await?;
+        let batch = db::transaction(async |tx| recompute_batch(tx, firm_id, after_id, lost).await).await?;
         if batch.is_empty() {
             return Ok(processed);
         }
@@ -234,7 +250,12 @@ pub async fn backfill_firm(firm_id: i64) -> laravel::Result<u64> {
     }
 }
 
-async fn backfill_firm_batch(tx: &mut Transaction<'_>, firm_id: i64, after_id: i64) -> laravel::Result<Vec<i64>> {
+async fn recompute_batch(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    after_id: i64,
+    lost: LostDocument,
+) -> laravel::Result<Vec<i64>> {
     let rows = tx
         .query(
             "SELECT id FROM contacts
@@ -249,25 +270,29 @@ async fn backfill_firm_batch(tx: &mut Transaction<'_>, firm_id: i64, after_id: i
         .await?;
     let ids: Vec<i64> = rows.into_iter().map(|(id,)| id).collect();
     for contact_id in &ids {
-        recompute_for_contact(tx, firm_id, *contact_id).await?;
+        recompute(tx, firm_id, *contact_id, lost).await?;
     }
     Ok(ids)
 }
 
 /// Backfills `contact_match_keys` for every firm. Returns `(firms_count, contacts_count)`.
 pub async fn backfill_all_firms() -> laravel::Result<(u64, u64)> {
+    recompute_all_firms(LostDocument::LosesItsKeys).await
+}
+
+async fn recompute_all_firms(lost: LostDocument) -> laravel::Result<(u64, u64)> {
     let firms = db::query!("SELECT id FROM firms ORDER BY id")
         .select_as::<(i64,)>()
         .await?;
     let mut contacts = 0_u64;
     for (firm_id,) in &firms {
-        contacts += backfill_firm(*firm_id).await?;
+        contacts += recompute_firm(*firm_id, lost).await?;
     }
     Ok((firms.len() as u64, contacts))
 }
 
 /// Recomputes `contact_match_keys` for every contact across all firms under the current `APP_KEY`.
 pub async fn rotate_all() -> laravel::Result<u64> {
-    let (_, contacts) = backfill_all_firms().await?;
+    let (_, contacts) = recompute_all_firms(LostDocument::KeepsItsKeys).await?;
     Ok(contacts)
 }

@@ -24,6 +24,8 @@ mod error_pages;
 mod ged_lifecycle;
 #[path = "../global_search/mod.rs"]
 mod global_search;
+#[path = "../key_rotation/mod.rs"]
+mod key_rotation;
 #[path = "../lgpd_requests/mod.rs"]
 mod lgpd_requests;
 #[path = "../member_handover/mod.rs"]

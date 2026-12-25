@@ -2,7 +2,7 @@ use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 
 use crate::services::whatsapp::webhook::{NormalizedWebhookMessage, normalize_whatsapp_phone, phone_hash_for_firm};
-use crate::support::key_rotation::{open, rewrap, rotate_column_in_batches};
+use crate::support::key_rotation::{Fault, open, rewrap, rotate_column_in_batches, skip_for};
 
 const BATCH_SIZE: i64 = 100;
 const ERASED_HASH_PREFIX: &str = "erased:";
@@ -43,25 +43,22 @@ pub async fn recompute_phone_hashes() -> laravel::Result<(u64, u64)> {
     Ok((threads, events))
 }
 
-async fn ensure_no_thread_hash_collision(
+/// Another thread of the firm that already has this hash. It exists when somebody wrote again while the older thread
+/// still had the hash of the old key.
+async fn thread_with_hash(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     thread_id: i64,
     new_hash: &str,
-) -> laravel::Result<()> {
-    let conflict = tx
+) -> laravel::Result<Option<i64>> {
+    let other = tx
         .query("SELECT id FROM whatsapp_threads WHERE firm_id = $1 AND phone_hash = $2 AND id <> $3 LIMIT 1")
         .bind(firm_id)
         .bind(new_hash)
         .bind(thread_id)
         .select_one_as::<(i64,)>()
         .await?;
-    if let Some((existing_id,)) = conflict {
-        return Err(laravel::Error::msg(format!(
-            "whatsapp_threads phone_hash collision in firm {firm_id}: thread {thread_id} conflicts with thread {existing_id}"
-        )));
-    }
-    Ok(())
+    Ok(other.map(|(id,)| id))
 }
 
 async fn recompute_thread_hashes() -> laravel::Result<u64> {
@@ -92,7 +89,12 @@ async fn recompute_thread_hash_batch(tx: &mut Transaction<'_>, after_id: i64) ->
         if row.phone_hash == new_hash {
             continue;
         }
-        ensure_no_thread_hash_collision(tx, row.firm_id, row.id, &new_hash).await?;
+        if let Some(other) = thread_with_hash(tx, row.firm_id, row.id, &new_hash).await? {
+            return Err(laravel::Error::msg(format!(
+                "whatsapp_threads phone_hash collision in firm {}: thread {} conflicts with thread {other}",
+                row.firm_id, row.id
+            )));
+        }
         tx.query("UPDATE whatsapp_threads SET phone_hash = $1 WHERE firm_id = $2 AND id = $3")
             .bind(new_hash)
             .bind(row.firm_id)
@@ -346,16 +348,20 @@ async fn rotate_thread_batch(tx: &mut Transaction<'_>, after_id: i64) -> laravel
     Ok((last_id, rotated))
 }
 
-/// Each field is written on its own, so an unreadable phone keeps its hash and does not hold back the other two.
+/// Each field is written on its own, so an unreadable phone keeps its hash and does not hold back the other two. A hash
+/// that another thread has already stays out too: the hash is unique, and the rest of the rotation goes on.
 async fn rotate_thread(tx: &mut Transaction<'_>, t: &ThreadRotateRow) -> laravel::Result<bool> {
     let phone = open("whatsapp_threads", t.id, Some(&t.phone_encrypted))?;
-    let new_hash = match &phone {
+    let mut new_hash = match &phone {
         Some(phone) => desired_thread_phone_hash(t.firm_id, t.id, &t.phone_hash, &phone.text)?,
         None => None,
     }
     .filter(|hash| *hash != t.phone_hash);
-    if let Some(new_hash) = &new_hash {
-        ensure_no_thread_hash_collision(tx, t.firm_id, t.id, new_hash).await?;
+    if let Some(hash) = &new_hash
+        && thread_with_hash(tx, t.firm_id, t.id, hash).await?.is_some()
+    {
+        skip_for(Fault::Duplicate, "whatsapp_threads", t.id)?;
+        new_hash = None;
     }
     let phone = phone
         .filter(|phone| phone.stale)

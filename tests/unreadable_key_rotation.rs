@@ -298,7 +298,8 @@ async fn the_publications_and_filing_proofs_of_sealed_cases_rotate(app: Applicat
     .await?
     .expect("proof");
 
-    app.command("sealed:rotate-keys").await.assert_exit_code(0);
+    // The file of the proof is not in the Vault yet, so the run is not complete (`key_rotation::losses`).
+    app.command("sealed:rotate-keys").await.assert_exit_code(1);
 
     let sealed = Publication::find_or_fail(publication.id)
         .await?

@@ -73,6 +73,7 @@ mod ged_lifecycle;
 mod global_search;
 mod hearings;
 mod jurimetrics;
+mod key_rotation;
 mod legal_authorities;
 mod legal_cases;
 mod legal_workflows;

@@ -1,54 +1,45 @@
 mod cases;
-
-use std::collections::BTreeMap;
+mod losses;
+mod report;
 
 use laravel::console::{Console, command};
 use laravel::crypt;
 use laravel::db::{self, Transaction};
 
+use crate::services::security_hardening::record_rotation;
 use crate::support::key_rotation::{
-    SkippedValues, open, rewrap, rotate_column_in_batches, rotate_pairs_in_batches, skipping_unreadable,
+    open, rewrap, rotate_column_in_batches, rotate_pairs_in_batches, skipping_unreadable,
 };
 
-/// How many IDs of one table the command prints. A second run shows the next ones once these are repaired.
-const MAX_PRINTED_IDS: usize = 200;
-
 /// After an APP_KEY rotation (ADR 0014): re-encrypt records still under a key in APP_PREVIOUS_KEYS
-/// and recompute CNJ blind indexes with the new key. A value that no key opens stays as it is, and the command then
-/// ends with exit code 1.
+/// and recompute CNJ blind indexes with the new key. What it cannot finish it lists, also when a later stage fails, and
+/// then it ends with exit code 1. `--accept-lost <table>:<id>` takes a value that is lost for good off that list.
 #[command("sealed:rotate-keys")]
-pub async fn rotate_keys(console: &mut Console) -> laravel::Result<u8> {
-    let (message, skipped) = skipping_unreadable(rotate_everything()).await?;
-    if skipped.is_empty() {
+pub async fn rotate_keys(#[arg(long)] accept_lost: Vec<String>, console: &mut Console) -> laravel::Result<u8> {
+    let (result, mut skipped) = skipping_unreadable(rotate_everything()).await;
+    let message = match result {
+        Ok(message) => message,
+        Err(error) => {
+            report::print(console, &skipped);
+            return Err(error);
+        }
+    };
+    let all_known = losses::accept(console, &skipped, &accept_lost).await?;
+    let accepted = losses::take_off_accepted(&mut skipped).await?;
+    record_rotation(i64::try_from(report::total(&skipped))?).await?;
+    let complete = skipped.is_empty() && all_known;
+    if complete {
         console.success(message);
-        return Ok(0);
+    } else {
+        console.info(message);
     }
-    console.info(message);
-    report_skipped(console, &skipped);
-    Ok(1)
-}
-
-/// Tables, counts and IDs. Never a stored value.
-fn report_skipped(console: &mut Console, skipped: &BTreeMap<&'static str, SkippedValues>) {
-    for (table, values) in skipped {
-        let ids: Vec<&str> = values.ids().take(MAX_PRINTED_IDS).collect();
-        let more = values.ids().len() - ids.len();
-        let rest = if more > 0 {
-            format!(" e mais {more}")
-        } else {
-            String::new()
-        };
+    if accepted > 0 {
         console.line(format!(
-            "{table}: {} ilegíveis, registros {}{rest}",
-            values.values,
-            ids.join(", ")
+            "{accepted} valores perdidos já foram aceitos e não contam mais."
         ));
     }
-    let total: u64 = skipped.values().map(|values| values.values).sum();
-    console.error(format!(
-        "{total} valores não puderam ser lidos com APP_KEY nem com APP_PREVIOUS_KEYS e ficaram como estavam. \
-         Mantenha a chave antiga em APP_PREVIOUS_KEYS, corrija os registros listados e rode o comando de novo."
-    ));
+    report::print(console, &skipped);
+    Ok(u8::from(!complete))
 }
 
 async fn rotate_everything() -> laravel::Result<String> {

@@ -21,6 +21,9 @@ pub struct FirmSecurityPolicy {
     pub require_password_complexity: bool,
     pub anpd_notification_deadline_text: String,
     pub last_key_rotation_at: Option<Timestamp>,
+    /// Values of the whole installation that the last rotation could not finish.
+    #[default]
+    pub last_key_rotation_skipped: i64,
     pub backups_note: Option<String>,
     #[default]
     pub require_document_review: bool,

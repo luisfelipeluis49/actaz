@@ -60,6 +60,13 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
   record IDs, without content. A second run is safe. For this, the rotation reads columns as plain strings and opens
   them through `support::key_rotation`: reading an `Encrypted<T>` that cannot be opened fails for the whole query. New
   encrypted columns go through the same helpers.
+- The same list has what else the command could not finish (#519): a case text that opens but has no known form (it is
+  encrypted again, its index stays), a WhatsApp thread whose new hash another thread already has, and files of filing
+  proofs that are still outside the Vault. The list is printed also when a later stage fails.
+- `--accept-lost <table>:<id>` is for a value that is lost for good. It is written to the activity log
+  (`keys.loss_accepted`), and that record no longer counts for the exit code. `firm_security_policies` keeps how many
+  values the last complete run left out (`last_key_rotation_skipped`); with any, the page of the security posture shows
+  the rotation as incomplete. What to do in each case: [deploy.md](../deploy.md#change-of-app_key).
 - Between the deploy and the command, CNJ lookups of sealed cases miss (the old index no longer matches); decryption
   keeps working through `APP_PREVIOUS_KEYS`.
 - The same command rewraps CRM triage fields, encrypted consent evidence (IP and user-agent), and interaction
