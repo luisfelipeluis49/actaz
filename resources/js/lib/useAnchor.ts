@@ -27,7 +27,9 @@ function reveal() {
     if (!element) return;
     const closed = element.closest('details') ?? element.querySelector('details');
     if (closed) closed.open = true;
-    element.scrollIntoView({ block: 'center' });
+    // The centre of a part that is higher than the window would hide its title and its first questions.
+    const high = element.getBoundingClientRect().height > window.innerHeight;
+    element.scrollIntoView({ block: high ? 'start' : 'center' });
     focusWhenShown(element);
 }
 

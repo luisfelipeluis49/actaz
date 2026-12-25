@@ -563,6 +563,30 @@ await test('the page scrolls to the field again after Inertia went to the top, a
     window.location.hash = '';
 });
 
+await test('a part that is higher than the window is shown from its top', async () => {
+    const elements = window.HTMLElement.prototype;
+    const before = Object.getOwnPropertyDescriptors(elements);
+    const seen = [];
+    elements.scrollIntoView = function (options) {
+        seen.push([this.id, options.block]);
+    };
+    elements.getBoundingClientRect = function () {
+        return { height: this.id === 'nfse' ? window.innerHeight + 1 : 40 };
+    };
+    for (const hash of ['#nfse-simples', '#perfil/rbt12_override_brl']) {
+        window.location.hash = hash;
+        const view = await mount(React.createElement(ImpostosConfig, taxSettingsProps({ can_manage_profile: true })));
+        await view.unmount();
+    }
+    for (const name of ['scrollIntoView', 'getBoundingClientRect']) {
+        if (before[name]) Object.defineProperty(elements, name, before[name]);
+        else delete elements[name];
+    }
+    window.location.hash = '';
+    assert.deepEqual(new Map(seen).get('nfse'), 'start');
+    assert.deepEqual(new Map(seen).get('rbt12_override_brl'), 'center');
+});
+
 await test('the settings open the part that the address names, and say who changes the rest', async () => {
     const open = async (hash, props) => {
         await (await render(ImpostosConfig, taxSettingsProps(props))).unmount();
