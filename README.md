@@ -58,7 +58,7 @@ All integration tests live in one binary: a new `tests/<name>.rs` must be declar
 - [docs/domain/](./docs/domain/) — Module map, legal glossary, and Brazilian statutory references
 - [docs/design/website.md](./docs/design/website.md) — Institutional website design status and Figma reference
 - [docs/dev-builds.md](./docs/dev-builds.md) — Cranelift dev builds, kache, test layout and build numbers
-- [docs/deploy.md](./docs/deploy.md) — Laravel Cloud deployment guide
+- [docs/deploy.md](./docs/deploy.md) — Deployment on one Linux server
 - [docs/owner-decisions.md](./docs/owner-decisions.md) — Dated log of owner product decisions
 - [docs/roadmap.md](./docs/roadmap.md) — Milestones M0–M11 (live source: issue #77)
 

@@ -7,6 +7,7 @@
 use serde::Serialize;
 
 use super::fee_split::FeeSplit;
+use super::fixed_iss::FixedIssForm;
 use super::national_fields::GovernmentPurchase;
 use super::settings::FirmNfseSettings;
 use super::tax_start::TaxStart;
@@ -35,8 +36,6 @@ pub struct EmissionCheck<'a> {
     pub issue_date: &'a str,
     /// First day of the new rules.
     pub start: TaxStart,
-    /// The invoice or the client says that a public-law body pays.
-    pub public_body_payer: bool,
     pub service_description: &'a str,
     pub service_gross_cents: i64,
     pub withheld: WithheldTaxes,
@@ -44,6 +43,10 @@ pub struct EmissionCheck<'a> {
     pub fixed_iss: bool,
     /// Chosen when a person confirms the note; `None` in the preview.
     pub purchase: Option<&'a GovernmentPurchase>,
+    /// Day of the service as a person typed it (`NoteAnswers`).
+    pub service_date: Option<&'a str>,
+    /// Chosen by a person for this note (`NoteAnswers`).
+    pub fixed_iss_form: Option<FixedIssForm>,
     /// `true` when the stored signed request of a `nao_localizada` attempt is sent again unchanged,
     /// so rules about today's date do not apply to it.
     pub resends_stored_request: bool,
@@ -93,6 +96,15 @@ impl SplitAuthor {
             Self::Authority => split.fee_cents,
         }
     }
+}
+
+/// What an authorized note says in cents, where the authority calculates it and can arrive at another value than ActaZ.
+/// `None` for a value that needs no comparison or cannot be read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ComparedAmounts {
+    /// Service value, CBS and IBS.
+    pub total: Option<i64>,
+    pub iss: Option<i64>,
 }
 
 /// Why a note that the authority returned is not simply taken as ours.

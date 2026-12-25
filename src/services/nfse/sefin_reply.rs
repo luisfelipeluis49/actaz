@@ -10,10 +10,13 @@ use super::note_verify::{extract_iso_date_prefix, extract_issue_moment_from_xml}
 use super::provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseTransportError, QueryCancellationOutcome, QueryDpsOutcome,
 };
+use super::tax_id_mask::hide_tax_ids;
 use super::wire::read_bounded_body;
 use super::xml::{clean_access_key, gzip_base64_decode, is_access_key};
 
 const ACCESS_KEY_CHARS: usize = 50;
+const MAX_ERROR_CHARS: usize = 1000;
+const REFUSED: &str = "Rejeição retornada pela autoridade fiscal.";
 
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
@@ -297,14 +300,11 @@ fn first_error(errors: &[SefinErrorItem], status: u16) -> (String, String) {
         let code = first.codigo.clone().unwrap_or_else(|| format!("HTTP{status}"));
         let message = first
             .descricao
-            .clone()
-            .unwrap_or_else(|| "Rejeição retornada pela autoridade fiscal.".to_owned());
-        return (code, message);
+            .as_deref()
+            .map(|text| hide_tax_ids(text, MAX_ERROR_CHARS));
+        return (code, message.unwrap_or_else(|| REFUSED.to_owned()));
     }
-    (
-        format!("HTTP{status}"),
-        "Rejeição retornada pela autoridade fiscal.".to_owned(),
-    )
+    (format!("HTTP{status}"), REFUSED.to_owned())
 }
 
 fn build_authorized_note(access_key: String, xml: String) -> AuthorizedNote {

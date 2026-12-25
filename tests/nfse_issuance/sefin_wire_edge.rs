@@ -47,7 +47,7 @@ fn cancel_query_req<'a>(cert: &'a LoadedA1Certificate) -> QueryCancellationReque
 
 #[tokio::test]
 async fn sefin_wire_enforces_2mib_limit_and_401_409_500_unreadable_200_ambiguous() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireCap#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -103,7 +103,7 @@ async fn assert_ambiguous_emits_and_missing_date_authorized(
 
 #[tokio::test]
 async fn sefin_wire_cancel_post_rejects_non_cancel_or_wrong_key_2xx_as_ambiguous() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireF6#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -165,7 +165,7 @@ async fn assert_cancel_post_ambiguous(provider: &SefinNacionalProvider, cert: &L
 
 #[tokio::test]
 async fn sefin_wire_handles_null_erros_and_strict_cancel_event_xml_parsing() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireEv#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),

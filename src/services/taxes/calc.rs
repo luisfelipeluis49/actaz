@@ -7,14 +7,22 @@
 
 use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Weekday};
+use serde::{Deserialize, Serialize};
+
+use super::cents_str;
 
 /// Bumped whenever a rate table or rounding rule here changes (ADR 0072).
-pub const RULE_VERSION: &str = "2026-12-23.1";
+pub const RULE_VERSION: &str = "2026-12-25.1";
 
 /// Annual revenue up to which the DAS also collects ISS and IBS (LC 123/2006 art. 13-A), in cents.
 pub const SIMPLES_SUBLIMIT_CENTS: i64 = 360_000_000;
-/// Revenue of a quarter above which the presumption rises by 10% (LC 224/2025), in cents.
+/// The share of a quarter in the R$ 5.000.000,00 a year above which the presumption of profit rises (LC 224/2025,
+/// art. 4º §5º; IN RFB 2.305/2025, art. 15 §2º), in cents.
 pub const PRESUMPTION_LIMIT_CENTS: i64 = 125_000_000;
+/// From this day the increase is 20% for IRPJ, and 10% before (LC 239/2026, art. 15, II).
+const IRPJ_INCREASE_20_FROM: Date = Date::constant(2027, 1, 1);
+/// From this day the increase is 20% for CSLL, which waits 90 days, and 10% before (LC 239/2026, art. 15, I).
+const CSLL_INCREASE_20_FROM: Date = Date::constant(2027, 3, 1);
 /// Annual revenue ceiling of the Simples Nacional (LC 123/2006 art. 3 II), in cents.
 pub const SIMPLES_LIMIT_CENTS: i64 = 480_000_000;
 
@@ -38,8 +46,8 @@ const fn b(up_to_cents: i64, nominal_ppm: i64, deduction_cents: i64) -> Bracket 
 /// First year whose annex tables are not here.
 pub const SIMPLES_TABLES_END: i16 = 2029;
 
-// Tables of 2027 and 2028: Resolução CGSN 196/2026, Anexos III, IV and V (LC 214/2025, Anexos XX to XXII). Only the
-// nominal rate of the last bracket differs from 2026.
+// Tables of 2027 and 2028: Resolução CGSN 196/2026, Anexos III and IV, and Resolução CGSN 199/2026, art. 3º, Anexo V
+// (LC 214/2025, Anexos XX to XXII). Only the nominal rate of the last bracket differs from 2026.
 pub const ANNEX_III: [Bracket; 6] = [
     b(18_000_000, 60_000, 0),
     b(36_000_000, 112_000, 936_000),
@@ -143,27 +151,104 @@ pub struct PresumidoRates {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PresumidoResult {
-    /// Revenue × presumption (32 % for legal services), the base of IRPJ and CSLL.
-    pub base_cents: i64,
+    /// Revenue × presumption (32 % for legal services), raised for the part above the limit.
+    pub irpj_base_cents: i64,
+    /// Like the base of IRPJ, but with the increase of the CSLL, which may differ.
+    pub csll_base_cents: i64,
     pub irpj_cents: i64,
     pub irpj_additional_cents: i64,
     pub csll_cents: i64,
 }
 
+/// The part of a month's revenue that is above the limit, and by how much each presumption rises on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PresumptionIncrease {
+    #[serde(with = "cents_str")]
+    pub excess_cents: i64,
+    pub irpj_percent: i64,
+    pub csll_percent: i64,
+}
+
+impl PresumptionIncrease {
+    /// The increase of the month that holds `day`, on `excess_cents` of its revenue.
+    pub fn on(day: Date, excess_cents: i64) -> Self {
+        Self {
+            excess_cents,
+            irpj_percent: if day < IRPJ_INCREASE_20_FROM { 10 } else { 20 },
+            csll_percent: if day < CSLL_INCREASE_20_FROM { 10 } else { 20 },
+        }
+    }
+}
+
+/// One earlier quarter of the year.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quarter {
+    pub revenue_cents: i64,
+    /// ActaZ has revenue from before the quarter started, so what the quarter did not use of the limit is real.
+    pub known: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuarterLimit {
+    /// Limit of the current quarter: its share and what the earlier quarters left unused.
+    pub limit_cents: i64,
+    /// Revenue of the earlier quarters that was above their limits.
+    pub earlier_excess_cents: i64,
+}
+
+/// The limit of the quarter after the `earlier` ones of the same year. The unused part of a limit goes to the next
+/// quarter (IN RFB 2.305/2025, art. 15 §§ 2º-4º). This also gives the limit of §5º III in the last quarter.
+pub fn quarter_limit(earlier: &[Quarter]) -> QuarterLimit {
+    let first = QuarterLimit {
+        limit_cents: PRESUMPTION_LIMIT_CENTS,
+        earlier_excess_cents: 0,
+    };
+    earlier.iter().fold(first, |standing, quarter| {
+        let revenue = quarter.revenue_cents.max(0);
+        let unused = if quarter.known {
+            (standing.limit_cents - revenue).max(0)
+        } else {
+            0
+        };
+        QuarterLimit {
+            limit_cents: PRESUMPTION_LIMIT_CENTS + unused,
+            earlier_excess_cents: standing.earlier_excess_cents + (revenue - standing.limit_cents).max(0),
+        }
+    })
+}
+
+/// How much of the month's revenue is above the limit: the months of a quarter fill the limit in their order.
+/// `before_cents` and `through_cents` are the revenue of the quarter before the month and with it.
+pub fn month_excess(limit_cents: i64, before_cents: i64, through_cents: i64, month_cents: i64) -> i64 {
+    let above = |revenue: i64| (revenue - limit_cents).max(0);
+    (above(through_cents) - above(before_cents)).clamp(0, month_cents.max(0))
+}
+
+/// `(revenue + excess × percent) × presumption`, rounded once.
+fn presumed_base(revenue_cents: i64, excess_cents: i64, percent: i64, presumption_bps: i32) -> i64 {
+    let raised = i128::from(revenue_cents) * 100 + i128::from(excess_cents) * i128::from(percent);
+    round_div(raised * i128::from(presumption_bps), 1_000_000)
+}
+
 /// IRPJ and CSLL of the Lucro Presumido on the month's revenue. TODO(legal): IRPJ and CSLL are assessed per quarter (Lei 9.430/1996 art. 1º);
 /// the monthly estimate applies the additional over `R$ 20.000` per month, which equals the quarterly `R$ 60.000` only
 /// when revenue is even across the quarter.
-pub fn presumido(revenue_cents: i64, rates: &PresumidoRates) -> PresumidoResult {
+// TODO(legal): no official act says how to split the CSLL of the first quarter of 2027, when the increase changes from
+// 10% to 20% on 1 March (LC 239/2026, art. 15, I). Each month takes the increase of its own days.
+pub fn presumido(revenue_cents: i64, increase: PresumptionIncrease, rates: &PresumidoRates) -> PresumidoResult {
     let revenue = revenue_cents.max(0);
-    let base = bps_of(revenue, rates.presumption_bps);
+    let excess = increase.excess_cents.clamp(0, revenue);
+    let irpj_base = presumed_base(revenue, excess, increase.irpj_percent, rates.presumption_bps);
+    let csll_base = presumed_base(revenue, excess, increase.csll_percent, rates.presumption_bps);
     PresumidoResult {
-        base_cents: base,
-        irpj_cents: bps_of(base, rates.irpj_bps),
+        irpj_base_cents: irpj_base,
+        csll_base_cents: csll_base,
+        irpj_cents: bps_of(irpj_base, rates.irpj_bps),
         irpj_additional_cents: bps_of(
-            (base - rates.irpj_additional_threshold_cents).max(0),
+            (irpj_base - rates.irpj_additional_threshold_cents).max(0),
             rates.irpj_additional_bps,
         ),
-        csll_cents: bps_of(base, rates.csll_bps),
+        csll_cents: bps_of(csll_base, rates.csll_bps),
     }
 }
 

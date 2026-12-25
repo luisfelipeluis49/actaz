@@ -56,7 +56,7 @@ pub(super) struct MockCity {
 impl MockCity {
     /// Answers one reply per request, in order, and stops listening after the last one.
     pub(super) async fn start(pfx: &GeneratedPfx, replies: Vec<Reply>) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let acceptor = build_tls_acceptor(&pfx.ca_der, &pfx.ca_key_pem);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
@@ -242,6 +242,8 @@ pub(super) struct Note {
     pub amount: &'static str,
     /// `ValorFinalCobrado`; empty leaves it out.
     pub final_amount: &'static str,
+    /// `ValorISS`, which the city calculates.
+    pub iss: &'static str,
 }
 
 impl Default for Note {
@@ -256,6 +258,7 @@ impl Default for Note {
             taker: TAKER_CNPJ,
             amount: "1000",
             final_amount: "",
+            iss: "50",
         }
     }
 }
@@ -271,6 +274,7 @@ impl Note {
             taker,
             amount,
             final_amount,
+            iss,
             ..
         } = self;
         let optional = |tag: &str, value: &str| {
@@ -279,7 +283,7 @@ impl Note {
         };
         let (taker, charged) = (optional("CNPJ", taker), optional("ValorFinalCobrado", final_amount));
         format!(
-            "<NFe xmlns=\"\"><Assinatura>AAAA</Assinatura><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>{number}</NumeroNFe><CodigoVerificacao>ABCD1234</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>{issued_at}</DataEmissaoNFe>{}<TipoRPS>RPS</TipoRPS><DataEmissaoRPS>{rps_date}</DataEmissaoRPS><CPFCNPJPrestador><CNPJ>{issuer}</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>Sociedade Inventada</RazaoSocialPrestador><StatusNFe>{status}</StatusNFe><TributacaoNFe>T</TributacaoNFe><OpcaoSimples>0</OpcaoSimples><ValorServicos>{amount}</ValorServicos><CodigoServico>3220</CodigoServico><ValorCSLL>10</ValorCSLL><AliquotaServicos>0.05</AliquotaServicos><ValorISS>50</ValorISS><ISSRetido>true</ISSRetido><CPFCNPJTomador>{taker}<NIF /></CPFCNPJTomador><RazaoSocialTomador>Empresa Tomadora Ltda</RazaoSocialTomador><Discriminacao>Servicos advocaticios|fatura inventada</Discriminacao>{charged}<RetornoComplementarIBSCBS><ValorIBS>0.62</ValorIBS><ValorCBS>64.42</ValorCBS></RetornoComplementarIBSCBS></NFe>",
+            "<NFe xmlns=\"\"><Assinatura>AAAA</Assinatura><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>{number}</NumeroNFe><CodigoVerificacao>ABCD1234</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>{issued_at}</DataEmissaoNFe>{}<TipoRPS>RPS</TipoRPS><DataEmissaoRPS>{rps_date}</DataEmissaoRPS><CPFCNPJPrestador><CNPJ>{issuer}</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>Sociedade Inventada</RazaoSocialPrestador><StatusNFe>{status}</StatusNFe><TributacaoNFe>T</TributacaoNFe><OpcaoSimples>0</OpcaoSimples><ValorServicos>{amount}</ValorServicos><CodigoServico>3220</CodigoServico><ValorCSLL>10</ValorCSLL><AliquotaServicos>0.05</AliquotaServicos><ValorISS>{iss}</ValorISS><ISSRetido>true</ISSRetido><CPFCNPJTomador>{taker}<NIF /></CPFCNPJTomador><RazaoSocialTomador>Empresa Tomadora Ltda</RazaoSocialTomador><Discriminacao>Servicos advocaticios|fatura inventada</Discriminacao>{charged}<RetornoComplementarIBSCBS><ValorIBS>0.62</ValorIBS><ValorCBS>64.42</ValorCBS></RetornoComplementarIBSCBS></NFe>",
             rps_key(self.rps_number)
         )
     }
@@ -327,6 +331,7 @@ pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayl
         environment,
         issued_at_iso: format!("{RPS_DATE}T14:30:00-03:00"),
         competence_date: COMPETENCE.to_owned(),
+        service_date: Some(RPS_DATE.to_owned()),
         document_series: "00001".to_owned(),
         document_number: 1,
         municipality_ibge: IBGE_SAO_PAULO.to_owned(),
@@ -343,7 +348,6 @@ pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayl
             cst: "200".to_owned(),
             c_class_trib: "200052".to_owned(),
         }),
-        public_body_payer: false,
         service_description: "Honorários advocatícios\nFatura 2027-0001 – março".to_owned(),
         service_gross_cents: 100_000,
         iss_retained: true,
@@ -353,6 +357,7 @@ pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayl
         csrf_cents: 0,
         municipal_tax: MunicipalTaxSettings {
             rps_taxation: Some("T".to_owned()),
+            fixed_iss_form: None,
         },
         national: NationalFields {
             split: Some(split_of(Some(500), None)),
