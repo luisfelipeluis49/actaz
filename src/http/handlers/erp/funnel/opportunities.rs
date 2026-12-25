@@ -8,7 +8,7 @@ use super::super::intake_checklists;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::contact::{can_perform_legal_triage, find_contact};
 use crate::models::funnel_stage::FunnelStage;
-use crate::models::opportunity::{LOSS_REASONS, OpportunityPolicy, PRACTICE_AREAS};
+use crate::models::opportunity::{LOSS_REASONS, Opportunity, OpportunityPolicy, PRACTICE_AREAS};
 use crate::models::{User, record_activity};
 use crate::services::crm_funnel::{self, field_error, find_opportunity, find_stage, lock_funnel};
 use crate::services::funnel_board::BOARD;
@@ -51,6 +51,10 @@ async fn move_card_tx(
     lock_funnel(tx, firm_id).await?;
     let opportunity = find_opportunity(firm_id, id).await?;
     lock_contact(firm_id, opportunity.contact_id).await?;
+    if opportunity.status != "open" {
+        // Reopening asks whether the person can still take it, and a membership is locked before its opportunities.
+        crm_funnel::hold_eligible_member(firm_id, opportunity.responsible_member_id).await?;
+    }
     let opportunity = crm_funnel::lock_opportunity(firm_id, id).await?;
     let assisted = OpportunityPolicy::assist(user, &opportunity).await;
     if !assisted {
@@ -144,30 +148,25 @@ struct OpportunityInput {
 }
 
 impl OpportunityInput {
-    async fn validate_fields(&self, tx: &mut db::Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+    /// `stored` is the opportunity being edited.
+    async fn validate_fields(&self, firm_id: i64, stored: Option<&Opportunity>) -> laravel::Result<()> {
         if !PRACTICE_AREAS.contains(&self.practice_area.as_str()) {
             return Err(field_error("practice_area", "Selecione uma área de atuação válida."));
         }
-        if let Some(id) = self.responsible_member_id {
-            let member = tx
-                .query(
-                    "SELECT profiles.name FROM firm_user AS member
-                JOIN profiles ON profiles.id = member.profile_id
-                WHERE member.firm_id = $1 AND member.id = $2 AND member.active
-                FOR SHARE OF member",
-                )
-                .bind(firm_id)
-                .bind(id)
-                .scalar::<String>()
-                .await?;
-            if !matches!(member.as_deref(), Some("Administrator" | "AutonomousLawyer")) {
-                return Err(field_error(
-                    "responsible_member_id",
-                    "Selecione um advogado ativo do escritório.",
-                ));
-            }
+        // A won or lost opportunity may keep the person it had, also one who has left (#519).
+        let kept = stored.is_some_and(|stored| {
+            stored.status != "open" && stored.responsible_member_id == self.responsible_member_id
+        });
+        if self.responsible_member_id.is_none() || kept {
+            return Ok(());
         }
-        Ok(())
+        match crm_funnel::hold_eligible_member(firm_id, self.responsible_member_id).await? {
+            Some(_) => Ok(()),
+            None => Err(field_error(
+                "responsible_member_id",
+                "Selecione um advogado ativo do escritório.",
+            )),
+        }
     }
 }
 
@@ -191,7 +190,7 @@ pub(super) async fn store(
     let input: OpportunityInput = request.validate().await?;
     db::transaction(async |tx| {
         lock_funnel(tx, firm_id).await?;
-        input.validate_fields(tx, firm_id).await?;
+        input.validate_fields(firm_id, None).await?;
         let stage_id = crm_funnel::first_open_stage(firm_id).await?.id;
         let title = input.title.trim();
         let opportunity_id = query!("INSERT INTO opportunities (firm_id, contact_id, stage_id, title, practice_area, responsible_member_id)
@@ -239,8 +238,10 @@ async fn update_tx(
     input: OpportunityInput,
 ) -> laravel::Result<()> {
     lock_funnel(tx, firm_id).await?;
+    // The funnel lock keeps the stage and the person of a closed opportunity as they are.
+    let stored = find_opportunity(firm_id, id).await?;
     // A membership demotion locks the member before clearing assigned opportunities.
-    input.validate_fields(tx, firm_id).await?;
+    input.validate_fields(firm_id, Some(&stored)).await?;
     let previous_member = tx
         .query("SELECT responsible_member_id FROM opportunities WHERE firm_id = $1 AND id = $2 FOR UPDATE")
         .bind(firm_id)
@@ -291,18 +292,7 @@ async fn log_update(
     )
     .await?;
     if previous_member != responsible_member_id {
-        record_activity(
-            Some(firm_id),
-            Some(user_id),
-            "opportunity.reassigned",
-            Some("Opportunity"),
-            Some(id),
-            json!({
-                "from_responsible_member_id": previous_member,
-                "to_responsible_member_id": responsible_member_id,
-            }),
-        )
-        .await?;
+        crm_funnel::log_reassigned(firm_id, user_id, id, previous_member, responsible_member_id).await?;
     }
     Ok(())
 }

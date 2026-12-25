@@ -1,10 +1,10 @@
 //! Key rotation (`sealed:rotate-keys`), member removal, and invoice cancellation guards for NFS-e (#439, ADR 0086).
 
-use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 
-use crate::services::certificates::{unwrap_dek_for_domain, wrap_dek_for_domain};
+use crate::services::certificates::{try_unwrap_dek_for_domain, wrap_dek_for_domain};
 use crate::services::invoicing::field_error;
+use crate::support::key_rotation::{self, rewrap};
 
 use super::custody::{FIRM_CERT_KEK_DOMAIN, PURPOSE_WRAPPED_DEK, firm_cert_aad};
 use super::issuance_found_place::bare_number;
@@ -23,11 +23,11 @@ struct FirmCertRotationRow {
 struct NfseDocRotationRow {
     id: i64,
     firm_id: i64,
-    taker_document_encrypted: Option<Encrypted<String>>,
-    dps_xml_encrypted: Option<Encrypted<String>>,
-    authorized_xml_encrypted: Option<Encrypted<String>>,
-    cancellation_xml_encrypted: Option<Encrypted<String>>,
-    cancellation_reason_encrypted: Option<Encrypted<String>>,
+    taker_document_encrypted: Option<String>,
+    dps_xml_encrypted: Option<String>,
+    authorized_xml_encrypted: Option<String>,
+    cancellation_xml_encrypted: Option<String>,
+    cancellation_reason_encrypted: Option<String>,
 }
 
 /// Rotates `firm_certificates.wrapped_dek` and all encrypted XML/reason columns on `nfse_documents`.
@@ -72,7 +72,10 @@ async fn rotate_cert_row(tx: &mut Transaction<'_>, row: FirmCertRotationRow) -> 
         return Ok(false);
     };
     let bind = firm_cert_aad(row.firm_id, row.id, PURPOSE_WRAPPED_DEK);
-    let (dek, used_previous) = unwrap_dek_for_domain(FIRM_CERT_KEK_DOMAIN, &bind, wrapped)?;
+    let Some((dek, used_previous)) = try_unwrap_dek_for_domain(FIRM_CERT_KEK_DOMAIN, &bind, wrapped)? else {
+        key_rotation::skip("firm_certificates", row.id)?;
+        return Ok(false);
+    };
     if !used_previous {
         return Ok(false);
     }
@@ -112,11 +115,11 @@ async fn rotate_nfse_documents_tx(tx: &mut Transaction<'_>) -> laravel::Result<u
 }
 
 async fn rotate_doc_row(tx: &mut Transaction<'_>, row: NfseDocRotationRow) -> laravel::Result<bool> {
-    let taker_doc = rewrap_if_stale(row.taker_document_encrypted)?;
-    let dps = rewrap_if_stale(row.dps_xml_encrypted)?;
-    let auth = rewrap_if_stale(row.authorized_xml_encrypted)?;
-    let cancel_xml = rewrap_if_stale(row.cancellation_xml_encrypted)?;
-    let cancel_reason = rewrap_if_stale(row.cancellation_reason_encrypted)?;
+    let taker_doc = rewrap("nfse_documents", row.id, row.taker_document_encrypted.as_deref())?;
+    let dps = rewrap("nfse_documents", row.id, row.dps_xml_encrypted.as_deref())?;
+    let auth = rewrap("nfse_documents", row.id, row.authorized_xml_encrypted.as_deref())?;
+    let cancel_xml = rewrap("nfse_documents", row.id, row.cancellation_xml_encrypted.as_deref())?;
+    let cancel_reason = rewrap("nfse_documents", row.id, row.cancellation_reason_encrypted.as_deref())?;
     if taker_doc.is_none() && dps.is_none() && auth.is_none() && cancel_xml.is_none() && cancel_reason.is_none() {
         return Ok(false);
     }
@@ -140,13 +143,6 @@ async fn rotate_doc_row(tx: &mut Transaction<'_>, row: NfseDocRotationRow) -> la
     .update()
     .await?;
     Ok(true)
-}
-
-fn rewrap_if_stale(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
-    value
-        .filter(Encrypted::uses_previous_key)
-        .map(|v| crypt::encrypt_string(v.as_str()))
-        .transpose()
 }
 
 /// Called inside `actaz.erasure = 'on'` by `services::member_removal` when a firm member is removed.

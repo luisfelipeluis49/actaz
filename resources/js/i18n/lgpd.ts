@@ -47,6 +47,8 @@ export const lgpdText = {
         export_downloaded: 'Cópia dos dados baixada',
         deletion_executed: 'Decisão de eliminação aplicada',
         response_sent: 'Resposta registrada',
+        interim_response_sent: 'Resposta provisória registrada',
+        decided_alone: 'Decisão sem uma segunda pessoa',
         correction_recorded: 'Correção dos dados aplicada',
         consent_revoked: 'Consentimentos revogados',
     } as Record<string, string>,
@@ -54,6 +56,29 @@ export const lgpdText = {
         confidential: 'Registros confidenciais que ficam fora da cópia:',
         noConfidential: 'Nenhum registro confidencial fica fora da cópia.',
         sealed: 'Registros sob segredo de justiça, se houver, também ficam fora e não são contados aqui.',
+    },
+    decisionMissing: {
+        title: 'Falta a decisão sobre a eliminação',
+        decide: 'A solicitação continua aberta até a decisão acima ser executada. Se você escrever a resposta aqui, ela é salva junto com a decisão e só depois pode ser enviada.',
+        other: 'A solicitação continua aberta. Outro membro com a permissão lgpd.gerir precisa registrar a decisão antes de a resposta final ser enviada.',
+    },
+    alone: {
+        title: 'Você decide sem uma segunda pessoa',
+        text: 'Você registrou este pedido, e ninguém mais no escritório tem a permissão lgpd.gerir. Explique por que decide sem outra pessoa: o motivo fica no histórico do pedido.',
+        label: 'Motivo para decidir sem uma segunda pessoa',
+    },
+    interim: {
+        title: 'Resposta provisória',
+        portal: 'Avise o titular agora, sem esperar a decisão. O texto aparece no Portal do Cliente, e o pedido continua aberto até a decisão e a resposta final.',
+        manual: 'Avise o titular agora, sem esperar a decisão. O texto fica registrado para envio manual, e o pedido continua aberto até a decisão e a resposta final.',
+        label: 'Texto da resposta provisória',
+        send: 'Registrar e enviar resposta provisória',
+        sent: 'Última resposta provisória, registrada em',
+    },
+    answerMissing: {
+        badge: 'Falta responder',
+        title: 'O titular ainda não recebeu a resposta',
+        text: 'A decisão foi registrada, mas o pedido só termina com a resposta final abaixo. O prazo legal continua a contar.',
     },
     exportStatuses: {
         pending: 'Na fila de geração',
@@ -72,6 +97,7 @@ export const lgpdText = {
         requestsTitle: 'Minhas solicitações',
         empty: 'Nenhuma solicitação registrada até o momento.',
         downloadExport: 'Baixar pacote de dados (ZIP)',
+        interim: 'Resposta provisória: o pedido ainda está em análise.',
     },
 };
 

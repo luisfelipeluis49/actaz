@@ -62,6 +62,14 @@ export function AssistantForm(props: AssistantProps) {
     );
 }
 
+/** Who may be chosen. A won or lost opportunity keeps its person, also one who has left, so that one stays on the list. */
+function peopleFor(members: Member[], opportunity?: ContactOpportunity) {
+    const options = members.map(({ id, name }) => ({ value: String(id), label: name }));
+    const { responsible_member_id: stored, responsible_name: name } = opportunity ?? {};
+    if (!stored || !name || members.some(({ id }) => id === stored)) return options;
+    return [...options, { value: String(stored), label: name }];
+}
+
 type FieldsProps = { opportunity?: ContactOpportunity; members: Member[]; errors: Record<string, string> };
 
 function OpportunityFields({ opportunity, members, errors }: FieldsProps) {
@@ -83,7 +91,7 @@ function OpportunityFields({ opportunity, members, errors }: FieldsProps) {
                         name="responsible_member_id"
                         defaultValue={opportunity?.responsible_member_id ?? ''}
                         placeholder={text.unassigned}
-                        options={members.map(({ id, name }) => ({ value: String(id), label: name }))}
+                        options={peopleFor(members, opportunity)}
                     />
                 </FormField>
             </div>

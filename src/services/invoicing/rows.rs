@@ -75,10 +75,3 @@ pub(super) struct StoredInvoiceItem {
     pub(super) quantity_minutes: Option<i32>,
     pub(super) amount_cents: i64,
 }
-
-#[derive(db::FromRow)]
-pub(super) struct StoredInvoiceText {
-    pub(super) id: i64,
-    pub(super) firm_id: i64,
-    pub(super) free_text_encrypted: Option<Encrypted<String>>,
-}

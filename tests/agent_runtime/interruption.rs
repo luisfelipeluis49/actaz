@@ -8,7 +8,7 @@ use app::services::agent_runtime::{RuntimeBudgets, execute_run_with_budgets};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider,
 };
-use app::services::lgpd_requests::deletion::execute_deletion_decision;
+use app::services::lgpd_requests::deletion::{DecisionTexts, execute_deletion_decision};
 use app::services::{contact_merge, crm_retention, user_lifecycle};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -57,8 +57,12 @@ impl Meanwhile {
             }
             Self::ClientIsAnonymized { request_id, revision } => {
                 let reason = "Processo judicial ativo (LGPD art. 7º, VI).";
-                let decision =
-                    execute_deletion_decision(firm_id, request_id, user_id, revision, "atendida", reason, None);
+                let texts = DecisionTexts {
+                    reason,
+                    response_text: None,
+                    alone_reason: None,
+                };
+                let decision = execute_deletion_decision(firm_id, request_id, user_id, revision, "atendida", texts);
                 assert_eq!(Box::pin(decision).await?.status, "negada_parcial", "the client is kept");
             }
             Self::ContactIsMergedInto(target_id) => {

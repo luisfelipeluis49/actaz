@@ -1,39 +1,26 @@
 //! Key rotation for the encrypted columns of the filing packages, their attachments and attempts, and of the
 //! members' CPFs.
 
-use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
+
+use crate::support::key_rotation::{rewrap, rotate_column_in_batches};
 
 #[derive(db::FromRow)]
 struct PackageEncryptedRow {
     id: i64,
     firm_id: i64,
-    sealed_metadata_encrypted: Option<Encrypted<String>>,
-    protocol_number_encrypted: Option<Encrypted<String>>,
-    secondary_protocol_encrypted: Option<Encrypted<String>>,
-    court_check_reason_encrypted: Option<Encrypted<String>>,
+    sealed_metadata_encrypted: Option<String>,
+    protocol_number_encrypted: Option<String>,
+    secondary_protocol_encrypted: Option<String>,
+    court_check_reason_encrypted: Option<String>,
 }
 
 #[derive(db::FromRow)]
 struct AttemptEncryptedRow {
     id: i64,
     firm_id: i64,
-    protocol_number_encrypted: Option<Encrypted<String>>,
-    secondary_protocol_encrypted: Option<Encrypted<String>>,
-}
-
-#[derive(db::FromRow)]
-struct MemberCpfRow {
-    id: i64,
-    firm_id: i64,
-    cpf: Option<Encrypted<String>>,
-}
-
-#[derive(db::FromRow)]
-struct AttachmentEncryptedRow {
-    id: i64,
-    firm_id: i64,
-    sealed_label_encrypted: Option<Encrypted<String>>,
+    protocol_number_encrypted: Option<String>,
+    secondary_protocol_encrypted: Option<String>,
 }
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
@@ -82,10 +69,10 @@ async fn rotate_packages(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
 }
 
 async fn rotate_package_row(tx: &mut Transaction<'_>, row: PackageEncryptedRow) -> laravel::Result<bool> {
-    let meta = rewrap(row.sealed_metadata_encrypted)?;
-    let protocol = rewrap(row.protocol_number_encrypted)?;
-    let secondary = rewrap(row.secondary_protocol_encrypted)?;
-    let reason = rewrap(row.court_check_reason_encrypted)?;
+    let meta = rewrap("filing_packages", row.id, row.sealed_metadata_encrypted.as_deref())?;
+    let protocol = rewrap("filing_packages", row.id, row.protocol_number_encrypted.as_deref())?;
+    let secondary = rewrap("filing_packages", row.id, row.secondary_protocol_encrypted.as_deref())?;
+    let reason = rewrap("filing_packages", row.id, row.court_check_reason_encrypted.as_deref())?;
     if meta.is_none() && protocol.is_none() && secondary.is_none() && reason.is_none() {
         return Ok(false);
     }
@@ -109,38 +96,17 @@ async fn rotate_package_row(tx: &mut Transaction<'_>, row: PackageEncryptedRow) 
 }
 
 async fn rotate_attachments(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
-    let mut after_id = 0_i64;
-    let mut rotated = 0_u64;
-    loop {
-        let rows = tx
-            .query(
-                "SELECT id, firm_id, sealed_label_encrypted
-                 FROM filing_package_attachments
-                 WHERE id > $1 AND sealed_label_encrypted IS NOT NULL
-                 ORDER BY id LIMIT 100 FOR UPDATE",
-            )
-            .bind(after_id)
-            .select_as::<AttachmentEncryptedRow>()
-            .await?;
-        if rows.is_empty() {
-            return Ok(rotated);
-        }
-        for row in rows {
-            after_id = row.id;
-            if let Some(label) = rewrap(row.sealed_label_encrypted)? {
-                tx.query(
-                    "UPDATE filing_package_attachments SET sealed_label_encrypted = $1
-                     WHERE firm_id = $2 AND id = $3",
-                )
-                .bind(label)
-                .bind(row.firm_id)
-                .bind(row.id)
-                .update()
-                .await?;
-                rotated += 1;
-            }
-        }
-    }
+    rotate_column_in_batches(
+        tx,
+        "filing_package_attachments",
+        "SELECT id, firm_id, sealed_label_encrypted
+         FROM filing_package_attachments
+         WHERE id > $1 AND sealed_label_encrypted IS NOT NULL
+         ORDER BY id LIMIT 100 FOR UPDATE",
+        "UPDATE filing_package_attachments SET sealed_label_encrypted = $1
+         WHERE firm_id = $2 AND id = $3",
+    )
+    .await
 }
 
 async fn rotate_attempts(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
@@ -171,8 +137,8 @@ async fn rotate_attempts(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
 }
 
 async fn rotate_attempt_row(tx: &mut Transaction<'_>, row: AttemptEncryptedRow) -> laravel::Result<bool> {
-    let protocol = rewrap(row.protocol_number_encrypted)?;
-    let secondary = rewrap(row.secondary_protocol_encrypted)?;
+    let protocol = rewrap("filing_attempts", row.id, row.protocol_number_encrypted.as_deref())?;
+    let secondary = rewrap("filing_attempts", row.id, row.secondary_protocol_encrypted.as_deref())?;
     if protocol.is_none() && secondary.is_none() {
         return Ok(false);
     }
@@ -192,35 +158,11 @@ async fn rotate_attempt_row(tx: &mut Transaction<'_>, row: AttemptEncryptedRow) 
 }
 
 async fn rotate_member_cpfs(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
-    let mut after_id = 0_i64;
-    let mut rotated = 0_u64;
-    loop {
-        let rows = tx
-            .query("SELECT id, firm_id, cpf FROM filing_member_cpfs WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE")
-            .bind(after_id)
-            .select_as::<MemberCpfRow>()
-            .await?;
-        if rows.is_empty() {
-            return Ok(rotated);
-        }
-        for row in rows {
-            after_id = row.id;
-            if let Some(cpf) = rewrap(row.cpf)? {
-                tx.query("UPDATE filing_member_cpfs SET cpf = $1 WHERE firm_id = $2 AND id = $3")
-                    .bind(cpf)
-                    .bind(row.firm_id)
-                    .bind(row.id)
-                    .update()
-                    .await?;
-                rotated += 1;
-            }
-        }
-    }
-}
-
-fn rewrap(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
-    value
-        .filter(Encrypted::uses_previous_key)
-        .map(|v| crypt::encrypt_string(v.as_str()))
-        .transpose()
+    rotate_column_in_batches(
+        tx,
+        "filing_member_cpfs",
+        "SELECT id, firm_id, cpf FROM filing_member_cpfs WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+        "UPDATE filing_member_cpfs SET cpf = $1 WHERE firm_id = $2 AND id = $3",
+    )
+    .await
 }

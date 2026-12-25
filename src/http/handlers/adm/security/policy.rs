@@ -271,16 +271,23 @@ fn admin_checks(policy: &FirmSecurityPolicy, admins_with_2fa: i64, admins_total:
     ]
 }
 
+fn key_rotation_detail(policy: &FirmSecurityPolicy) -> String {
+    match (policy.last_key_rotation_at, policy.last_key_rotation_skipped) {
+        (None, _) => "Nenhuma rotação registrada neste ambiente.".to_string(),
+        (Some(at), 0) => format!("Última rotação registrada em {at}."),
+        (Some(at), skipped) => format!(
+            "A rotação de {at} ficou incompleta: {skipped} valor(es) de toda a instalação ficaram de fora. Fale com o suporte."
+        ),
+    }
+}
+
 fn policy_checks(policy: &FirmSecurityPolicy) -> Vec<PostureCheck> {
     vec![
         PostureCheck {
             key: "key_rotation",
             label: "Rotação de chaves criptográficas",
-            ok: policy.last_key_rotation_at.is_some(),
-            detail: policy
-                .last_key_rotation_at
-                .map(|ts| format!("Última rotação registrada em {}.", ts))
-                .unwrap_or_else(|| "Nenhuma rotação registrada neste ambiente.".to_string()),
+            ok: policy.last_key_rotation_at.is_some() && policy.last_key_rotation_skipped == 0,
+            detail: key_rotation_detail(policy),
         },
         PostureCheck {
             key: "backups",

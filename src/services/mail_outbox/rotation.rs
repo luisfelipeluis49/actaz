@@ -1,13 +1,14 @@
-use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
+
+use crate::support::key_rotation::rewrap;
 
 #[derive(db::FromRow)]
 struct OutboxEncryptedRow {
     id: i64,
     firm_id: i64,
-    recipient_email_encrypted: Encrypted<String>,
-    subject_encrypted: Encrypted<String>,
-    body_encrypted: Encrypted<String>,
+    recipient_email_encrypted: String,
+    subject_encrypted: String,
+    body_encrypted: String,
 }
 
 /// Re-encrypts `mail_outbox` ciphertexts still under a key in `APP_PREVIOUS_KEYS`.
@@ -44,18 +45,17 @@ async fn rotate_batches(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
 }
 
 async fn rotate_row(tx: &mut Transaction<'_>, row: OutboxEncryptedRow) -> laravel::Result<bool> {
-    let stale = row.recipient_email_encrypted.uses_previous_key()
-        || row.subject_encrypted.uses_previous_key()
-        || row.body_encrypted.uses_previous_key();
-    if !stale {
+    let email = rewrap("mail_outbox", row.id, Some(&row.recipient_email_encrypted))?;
+    let subject = rewrap("mail_outbox", row.id, Some(&row.subject_encrypted))?;
+    let body = rewrap("mail_outbox", row.id, Some(&row.body_encrypted))?;
+    if email.is_none() && subject.is_none() && body.is_none() {
         return Ok(false);
     }
-    let email = crypt::encrypt_string(row.recipient_email_encrypted.as_str())?;
-    let subject = crypt::encrypt_string(row.subject_encrypted.as_str())?;
-    let body = crypt::encrypt_string(row.body_encrypted.as_str())?;
     tx.query(
         "UPDATE mail_outbox
-         SET recipient_email_encrypted = $1, subject_encrypted = $2, body_encrypted = $3
+         SET recipient_email_encrypted = COALESCE($1, recipient_email_encrypted),
+             subject_encrypted = COALESCE($2, subject_encrypted),
+             body_encrypted = COALESCE($3, body_encrypted)
          WHERE firm_id = $4 AND id = $5",
     )
     .bind(email)

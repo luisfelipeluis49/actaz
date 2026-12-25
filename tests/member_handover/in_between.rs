@@ -164,8 +164,8 @@ async fn finished_and_reassigned_work_stays_as_a_colleague_left_it(app: Applicat
     let (leaver, lawyer, admin) = (Some(w.leaver.id), Some(w.lawyer.id), Some(w.admin.id));
     assert_eq!(of(untouched), [lawyer; 8], "open work goes over");
     assert_eq!(of(given), [admin; 8], "the colleague gave it to somebody else");
-    // An appointment has no end that somebody marks. A trigger of the CRM takes a person who left off every opportunity.
-    let stays = [leaver, leaver, leaver, leaver, lawyer, leaver, None, leaver];
+    // An appointment has no end that somebody marks.
+    let stays = [leaver, leaver, leaver, leaver, lawyer, leaver, leaver, leaver];
     assert_eq!(of(finished), stays, "finished work, in the order of {TABLES:?}");
     Ok(())
 }

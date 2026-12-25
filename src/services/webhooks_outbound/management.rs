@@ -1,4 +1,4 @@
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db;
 use laravel::model::create;
 use laravel::str;
@@ -7,6 +7,7 @@ use laravel::validation::InvalidInput;
 use serde_json::json;
 
 use crate::models::{OutboundWebhook, record_activity};
+use crate::support::key_rotation::rewrap;
 
 use super::is_valid_event;
 use super::signing::ROTATION_GRACE_HOURS;
@@ -168,8 +169,8 @@ async fn apply_secret_rotation(firm_id: i64, webhook_id: i64, new_encrypted: &st
 struct WebhookSecretRow {
     id: i64,
     firm_id: i64,
-    signing_secret_encrypted: Encrypted<String>,
-    previous_secret_encrypted: Option<Encrypted<String>>,
+    signing_secret_encrypted: String,
+    previous_secret_encrypted: Option<String>,
 }
 
 /// Re-encrypts `outbound_webhooks.signing_secret_encrypted` and `previous_secret_encrypted`
@@ -203,16 +204,8 @@ async fn rotate_encrypted_batches(tx: &mut db::Transaction<'_>) -> laravel::Resu
 }
 
 async fn rewrap_webhook_secrets(tx: &mut db::Transaction<'_>, row: WebhookSecretRow) -> laravel::Result<bool> {
-    let primary = row
-        .signing_secret_encrypted
-        .uses_previous_key()
-        .then(|| crypt::encrypt_string(row.signing_secret_encrypted.as_str()))
-        .transpose()?;
-    let previous = row
-        .previous_secret_encrypted
-        .filter(Encrypted::uses_previous_key)
-        .map(|s| crypt::encrypt_string(s.as_str()))
-        .transpose()?;
+    let primary = rewrap("outbound_webhooks", row.id, Some(&row.signing_secret_encrypted))?;
+    let previous = rewrap("outbound_webhooks", row.id, row.previous_secret_encrypted.as_deref())?;
     if primary.is_none() && previous.is_none() {
         return Ok(false);
     }

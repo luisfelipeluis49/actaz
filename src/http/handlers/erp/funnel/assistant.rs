@@ -8,6 +8,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::opportunity::OpportunityPolicy;
 use crate::models::{User, record_activity};
 use crate::services::crm_funnel::{self, field_error, find_opportunity, lock_funnel};
+use crate::support::pseudonym::readable_name;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -113,7 +114,7 @@ pub(in super::super) async fn contact_opportunities(
     firm_id: i64,
     contact_id: i64,
 ) -> laravel::Result<Vec<ContactOpportunity>> {
-    query!(
+    let mut opportunities = query!(
         "SELECT opportunity.id, opportunity.title, opportunity.practice_area, opportunity.responsible_member_id, opportunity.assistant_membership_id,
                 responsible.name AS responsible_name, opportunity.status, opportunity.loss_reason,
                 stage.name AS stage_name
@@ -126,7 +127,11 @@ pub(in super::super) async fn contact_opportunities(
             ORDER BY opportunity.created_at DESC, opportunity.id DESC"
     )
     .select_as::<ContactOpportunity>()
-    .await
+    .await?;
+    for opportunity in &mut opportunities {
+        opportunity.responsible_name = opportunity.responsible_name.as_deref().map(readable_name);
+    }
+    Ok(opportunities)
 }
 
 #[derive(db::FromRow, Serialize)]

@@ -4,6 +4,7 @@ use laravel::db::{self, Transaction};
 use super::export::RESTRICTED_RECORDS_NOTICE;
 use super::{RequestAction, find_for_firm, record_event_in, revision_conflict};
 use crate::models::DataSubjectRequest;
+use crate::support::validation::field_error;
 
 pub async fn send_response(
     firm_id: i64,
@@ -51,6 +52,13 @@ fn ensure_respondable(req: &DataSubjectRequest, expected_revision: i64) -> larav
     }
     if req.revision != expected_revision {
         return Err(revision_conflict());
+    }
+    // The final answer says what was done, and before the decision nothing was. An interim one may go out (ADR 0063 §5).
+    if req.awaits_deletion_decision() {
+        return Err(field_error(
+            "response_text",
+            "Falta a decisão sobre a eliminação. Registre a decisão em \"Matriz de decisão de eliminação\" antes de enviar a resposta final, ou envie uma resposta provisória: com ela, o pedido continua aberto.",
+        ));
     }
     Ok(())
 }

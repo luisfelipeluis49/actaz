@@ -13,6 +13,7 @@ interface PortalRequestItem {
     status: string;
     response_text: string | null;
     response_sent_at: number | null;
+    interim_text: string | null;
     export_status: string | null;
     export_expires_at: number | null;
     can_download_export: boolean;
@@ -66,6 +67,12 @@ function RequestItem({ req }: { req: PortalRequestItem }) {
             <p className="text-xs text-foreground-muted tabular-nums">
                 Registrada em {formatDateBr(req.received_on)} · Prazo legal: {formatDateBr(req.due_on)}
             </p>
+            {req.interim_text && (
+                <div className="rounded-control bg-surface-subtle p-3 text-sm text-foreground">
+                    <p className="font-medium">{lgpdText.portal.interim}</p>
+                    <p className="mt-1 whitespace-pre-line">{req.interim_text}</p>
+                </div>
+            )}
             {req.response_text && (
                 <div className="rounded-control bg-surface-subtle p-3 text-sm text-foreground">{req.response_text}</div>
             )}

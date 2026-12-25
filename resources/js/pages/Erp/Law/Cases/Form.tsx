@@ -32,11 +32,46 @@ interface Props {
     team_candidates: { id: number; name: string }[];
 }
 
+/** Somebody saved the case after this page was opened. The typed text stays, and the current case is one click away. */
+function StaleNotice({ message, editHref }: { message: string; editHref: string }) {
+    return (
+        <Notice tone="danger" role="alert">
+            {message}{' '}
+            <a
+                href={editHref}
+                target="_blank"
+                rel="noreferrer"
+                className="ax-focus-ring rounded-control font-medium underline underline-offset-2"
+            >
+                Abrir a versão atual em outra aba
+            </a>
+        </Notice>
+    );
+}
+
+/** What the case was when this page was opened: a refused save brings fresh props, and they may not replace it. */
+function OpenedVersion({ legalCase }: { legalCase: CaseView }) {
+    const [updatedAt] = useState(legalCase.updated_at);
+    return <input type="hidden" name="updated_at" value={updatedAt} />;
+}
+
 function ErrorSummary() {
     return (
         <Notice tone="danger" role="alert">
             Revise os campos destacados antes de salvar.
         </Notice>
+    );
+}
+
+/** Why the last save was refused, and the version of the case that the next one goes with. */
+function FormNotice({ legalCase, errors }: { legalCase: CaseView | null; errors: Record<string, string> }) {
+    const stale = legalCase && errors.updated_at;
+    return (
+        <>
+            {legalCase && <OpenedVersion legalCase={legalCase} />}
+            {stale && <StaleNotice message={stale} editHref={`/erp/juridico/cases/${legalCase.id}/editar`} />}
+            {!stale && Object.keys(errors).length > 0 && <ErrorSummary />}
+        </>
     );
 }
 
@@ -68,7 +103,7 @@ function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, on
     const [sealed, setSealed] = useState(legal_case?.is_sealed ?? false);
     return (
         <>
-            {Object.keys(errors).length > 0 && <ErrorSummary />}
+            <FormNotice legalCase={legal_case} errors={errors} />
             <IdentificationSection
                 {...section}
                 caseType={caseType}

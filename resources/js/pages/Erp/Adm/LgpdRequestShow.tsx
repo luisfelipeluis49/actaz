@@ -4,8 +4,10 @@ import { useState } from 'react';
 import { PageFlash, SectionCard, textLink } from '../../../components/adm/AdmUi';
 import { DeletionSection } from '../../../components/adm/lgpd/DeletionSection';
 import {
+    AnswerAfterDecision,
     CorrectionSection,
     ExportSection,
+    InterimSection,
     ResponseSection,
     RevokeSection,
     useAnswer,
@@ -52,6 +54,7 @@ function RequestSummary({ request, contact }: { request: LgpdRequestDetail; cont
             <span className="mt-2 flex flex-wrap items-center gap-2">
                 {request.is_overdue && <Badge tone="danger">{lgpdText.overdueBadge}</Badge>}
                 <Badge>{lgpdText.statuses[request.status] ?? request.status}</Badge>
+                {request.awaits_answer && <Badge tone="warning">{lgpdText.answerMissing.badge}</Badge>}
             </span>
         </>
     );
@@ -93,15 +96,25 @@ type Actions = {
     leftOut: RestrictedCount[] | null;
 };
 
+const OPEN = ['recebida', 'em_analise'];
+
 /** The deletion decision and the answer share the choice, so the ready answer always says what will happen. */
 function DeletionActions({ request, preview }: Pick<Actions, 'request' | 'preview'>) {
     const [decision, setDecision] = useState(preview?.can_erase_completely ? 'atendida' : 'negada_parcial');
     const answer = useAnswer(request, decision);
+    const open = OPEN.includes(request.status);
     const choice = { decision, onDecision: setDecision, typedAnswer: answer.typed };
     return (
         <>
-            <DeletionSection request={request} preview={preview} choice={choice} />
-            <ResponseSection request={request} answer={answer} />
+            <DeletionSection request={request} preview={preview} choice={choice} decided={!open} />
+            {open ? (
+                <>
+                    <AnswerAfterDecision request={request} answer={answer} />
+                    <InterimSection request={request} />
+                </>
+            ) : (
+                <ResponseSection request={request} answer={answer} />
+            )}
         </>
     );
 }

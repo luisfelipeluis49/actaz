@@ -1,4 +1,4 @@
-use laravel::crypt::{Cipher, Encrypted, Encrypter};
+use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::Transaction;
 use laravel::http::UploadedFile;
 use laravel::{crypt, db, storage};
@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use super::helpers::{audit, field_error};
 use super::{RECEIPT_CIPHERTEXT_LIMIT, RECEIPT_MAX_BYTES, Receipt, StoredReceipt};
 use crate::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
+use crate::support::key_rotation::rewrap;
 
 pub async fn receipts(firm_id: i64, expense_id: i64) -> laravel::Result<Vec<Receipt>> {
     let rows = db::query!("SELECT id,original_name_encrypted AS original_name,sha256,size_bytes,mime_type,storage_key,data_key_encrypted FROM case_expense_receipts WHERE firm_id={firm_id} AND expense_id={expense_id} ORDER BY id")
@@ -227,13 +228,12 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {
     db::transaction(async |tx| {
         tx.query("SET LOCAL actaz.case_expense_key_rotation='on'").statement().await?;
         let expenses = tx.query("SELECT id,firm_id,description_encrypted,supplier_encrypted,cancellation_reason_encrypted FROM case_expenses ORDER BY firm_id,id FOR UPDATE")
-            .select_as::<(i64,i64,Encrypted<String>,Option<Encrypted<String>>,Option<Encrypted<String>>)>().await?;
+            .select_as::<(i64,i64,String,Option<String>,Option<String>)>().await?;
         let mut expense_count = 0;
         for (id,firm_id,description,supplier,cancellation_reason) in expenses {
-            let description = description.uses_previous_key().then(|| crypt::encrypt_string(description.as_str())).transpose()?;
-            let supplier = supplier.filter(|value| value.uses_previous_key()).map(|value| crypt::encrypt_string(value.as_str())).transpose()?;
-            let cancellation_reason = cancellation_reason.filter(|value| value.uses_previous_key())
-                .map(|value| crypt::encrypt_string(value.as_str())).transpose()?;
+            let description = rewrap("case_expenses", id, Some(&description))?;
+            let supplier = rewrap("case_expenses", id, supplier.as_deref())?;
+            let cancellation_reason = rewrap("case_expenses", id, cancellation_reason.as_deref())?;
             if description.is_some() || supplier.is_some() || cancellation_reason.is_some() {
                 tx.query("UPDATE case_expenses SET description_encrypted=COALESCE($1,description_encrypted),supplier_encrypted=COALESCE($2,supplier_encrypted),cancellation_reason_encrypted=COALESCE($3,cancellation_reason_encrypted) WHERE firm_id=$4 AND id=$5")
                     .bind(description).bind(supplier).bind(cancellation_reason).bind(firm_id).bind(id).update().await?;
@@ -241,11 +241,11 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64)> {
             }
         }
         let receipts = tx.query("SELECT id,firm_id,original_name_encrypted,data_key_encrypted FROM case_expense_receipts ORDER BY firm_id,id FOR UPDATE")
-            .select_as::<(i64,i64,Encrypted<String>,Encrypted<String>)>().await?;
+            .select_as::<(i64,i64,String,String)>().await?;
         let mut receipt_count = 0;
         for (id,firm_id,name,data_key) in receipts {
-            let name = name.uses_previous_key().then(|| crypt::encrypt_string(name.as_str())).transpose()?;
-            let data_key = data_key.uses_previous_key().then(|| crypt::encrypt_string(data_key.as_str())).transpose()?;
+            let name = rewrap("case_expense_receipts", id, Some(&name))?;
+            let data_key = rewrap("case_expense_receipts", id, Some(&data_key))?;
             if name.is_some() || data_key.is_some() {
                 tx.query("UPDATE case_expense_receipts SET original_name_encrypted=COALESCE($1,original_name_encrypted),data_key_encrypted=COALESCE($2,data_key_encrypted) WHERE firm_id=$3 AND id=$4")
                     .bind(name).bind(data_key).bind(firm_id).bind(id).update().await?;

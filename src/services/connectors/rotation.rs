@@ -1,22 +1,23 @@
 //! Key rotation for encrypted connector tokens and OAuth PKCE verifiers (#58, ADR 0053).
 
-use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, FromRow};
+
+use crate::support::key_rotation::rewrap;
 
 #[derive(FromRow)]
 struct ConnectionRow {
     id: i64,
     firm_id: i64,
-    account_label_encrypted: Option<Encrypted<String>>,
-    access_token_encrypted: Encrypted<String>,
-    refresh_token_encrypted: Encrypted<String>,
+    account_label_encrypted: Option<String>,
+    access_token_encrypted: String,
+    refresh_token_encrypted: String,
 }
 
 #[derive(FromRow)]
 struct StateRow {
     id: i64,
     firm_id: i64,
-    code_verifier_encrypted: Encrypted<String>,
+    code_verifier_encrypted: String,
 }
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
@@ -48,26 +49,17 @@ async fn rotate_connections() -> laravel::Result<u64> {
 
 /// Re-encrypts a connection's secrets under the current key; returns whether it was stale.
 async fn rotate_connection(row: &ConnectionRow) -> laravel::Result<bool> {
-    let stale = row.access_token_encrypted.uses_previous_key()
-        || row.refresh_token_encrypted.uses_previous_key()
-        || row
-            .account_label_encrypted
-            .as_ref()
-            .is_some_and(Encrypted::uses_previous_key);
-    if !stale {
+    let access = rewrap("connector_connections", row.id, Some(&row.access_token_encrypted))?;
+    let refresh = rewrap("connector_connections", row.id, Some(&row.refresh_token_encrypted))?;
+    let label = rewrap("connector_connections", row.id, row.account_label_encrypted.as_deref())?;
+    if access.is_none() && refresh.is_none() && label.is_none() {
         return Ok(false);
     }
-    let access = crypt::encrypt_string(row.access_token_encrypted.as_str())?;
-    let refresh = crypt::encrypt_string(row.refresh_token_encrypted.as_str())?;
-    let label = match row.account_label_encrypted.as_ref() {
-        Some(l) => Some(crypt::encrypt_string(l.as_str())?),
-        None => None,
-    };
     db::query!(
         "UPDATE connector_connections
-         SET access_token_encrypted = {access},
-             refresh_token_encrypted = {refresh},
-             account_label_encrypted = {label}
+         SET access_token_encrypted = COALESCE({access}, access_token_encrypted),
+             refresh_token_encrypted = COALESCE({refresh}, refresh_token_encrypted),
+             account_label_encrypted = COALESCE({label}, account_label_encrypted)
          WHERE id = {row.id} AND firm_id = {row.firm_id}"
     )
     .update()
@@ -99,10 +91,9 @@ async fn rotate_oauth_states() -> laravel::Result<u64> {
 }
 
 async fn rotate_oauth_state(row: &StateRow) -> laravel::Result<bool> {
-    if !row.code_verifier_encrypted.uses_previous_key() {
+    let Some(verifier) = rewrap("connector_oauth_states", row.id, Some(&row.code_verifier_encrypted))? else {
         return Ok(false);
-    }
-    let verifier = crypt::encrypt_string(row.code_verifier_encrypted.as_str())?;
+    };
     db::query!(
         "UPDATE connector_oauth_states
          SET code_verifier_encrypted = {verifier}
