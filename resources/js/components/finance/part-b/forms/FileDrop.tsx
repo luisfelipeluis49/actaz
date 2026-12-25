@@ -1,5 +1,6 @@
 import { type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { sizeProblem } from '../../../../lib/upload-limit';
 import { Swap } from '../../../motion';
 import { cn, useFieldAria } from '../../../ui';
 
@@ -7,7 +8,8 @@ export type FileDropProps = {
     name: string;
     /** Types or extensions, as in the browser's own attribute: ".ofx,.csv". A dropped file must be one too. */
     accept: string;
-    maxMegabytes: number;
+    /** The largest file the server takes, in bytes. */
+    maxBytes: number | undefined;
     file: File | null;
     onFile: (file: File | null) => void;
     /** "Arraste o extrato para cá ou escolha o arquivo". */
@@ -30,12 +32,12 @@ export function fileSize(bytes: number): string {
 }
 
 /** Why the file will not do. The browser filters what is chosen, not what is dropped. */
-function refusalOf(file: File, accept: string, maxMegabytes: number): string | null {
+function refusalOf(file: File, accept: string, maxBytes: number | undefined): string | null {
     const name = file.name.toLowerCase();
     const kinds = accept.toLowerCase().split(',');
     const accepted = kinds.some((kind) => (kind.startsWith('.') ? name.endsWith(kind) : file.type === kind));
     if (!accepted) return 'Este tipo de arquivo não é aceito.';
-    return file.size > maxMegabytes * KILOBYTE * KILOBYTE ? `O arquivo passa de ${maxMegabytes} MB.` : null;
+    return sizeProblem(file, maxBytes);
 }
 
 const ARROW_UP = 'M12 16V5m0 0L7.5 9.5M12 5l4.5 4.5M5 16.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5';
@@ -71,14 +73,14 @@ function useHeld() {
 }
 
 /** Takes the file, or says why not. Once it is sent or refused, the same file can be chosen again. */
-function useTaking({ accept, maxMegabytes, file, onFile }: FileDropProps) {
+function useTaking({ accept, maxBytes, file, onFile }: FileDropProps) {
     const field = useRef<HTMLInputElement>(null);
     const [refusal, setRefusal] = useState<string | null>(null);
     useEffect(() => {
         if (!file && field.current) field.current.value = '';
     }, [file]);
     const take = (chosen: File | null) => {
-        const problem = chosen && refusalOf(chosen, accept, maxMegabytes);
+        const problem = chosen && refusalOf(chosen, accept, maxBytes);
         setRefusal(problem);
         onFile(problem ? null : chosen);
     };

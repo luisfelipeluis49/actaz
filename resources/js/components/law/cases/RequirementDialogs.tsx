@@ -4,6 +4,7 @@ import { type FormEvent, useState } from 'react';
 import { Button, Dialog, FormField, Input, Segmented, Select, Textarea } from '@/components/ui';
 
 import { documentValidationPtBR as t } from '../../../i18n/documentValidation';
+import { useUploadCheck } from '../../../lib/useUploadCheck';
 import type {
     CaseContactOption,
     CaseVaultOption,
@@ -29,12 +30,14 @@ interface FileProps {
 /** Uploads a new file into the vault and links it to the requirement. */
 function UploadForm({ base, onDone }: FileProps) {
     const form = useForm({ title: '', file: null as File | null });
+    const check = useUploadCheck('document');
     const send = (event: FormEvent) => {
         event.preventDefault();
         form.post(`${base}/upload`, {
             forceFormData: true,
             preserveScroll: true,
             headers: { 'X-XSRF-TOKEN': xsrfToken() },
+            onHttpException: check.onHttpException,
             onSuccess: onDone,
         });
     };
@@ -44,7 +47,8 @@ function UploadForm({ base, onDone }: FileProps) {
                 label="Arquivo"
                 hint="PDF, JPG ou PNG, até 10 MB."
                 accept=".pdf,.jpg,.jpeg,.png"
-                error={form.errors.file}
+                error={check.problem ?? form.errors.file}
+                take={check.take}
                 onFile={(file) => form.setData('file', file)}
             />
             <FormField label="Título no cofre" hint="Em branco, vale o nome da exigência." error={form.errors.title}>

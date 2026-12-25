@@ -40,11 +40,31 @@ export const ptBR = {
         hint: 'Nenhum registro cadastrado ainda. Este módulo será habilitado nas próximas etapas do roadmap.',
     },
     errors: {
-        404: 'Página não encontrada',
-        419: 'Sessão expirada. Recarregue a página e tente novamente.',
-        429: 'Muitas tentativas. Aguarde um minuto e tente novamente.',
-        500: 'Erro interno do servidor',
-        503: 'Serviço temporariamente indisponível',
-        fallback: 'Não foi possível concluir a solicitação',
-    } as Record<number | 'fallback', string>,
+        403: {
+            title: 'Você não tem acesso a esta página',
+            detail: 'Se precisar dela, peça a um administrador do escritório para liberar a permissão.',
+        },
+        404: {
+            title: 'Página não encontrada',
+            detail: 'O endereço pode estar errado, o registro pode ter sido apagado ou você não tem acesso a ele.',
+        },
+        409: { title: 'Os dados mudaram', detail: 'Recarregue a página e tente de novo.' },
+        413: { title: 'Arquivo grande demais', detail: 'Volte e escolha um arquivo menor.' },
+        419: { title: 'Sessão expirada', detail: 'Recarregue a página e tente de novo.' },
+        422: { title: 'Não foi possível concluir', detail: 'Volte, confira os dados e tente de novo.' },
+        429: { title: 'Muitas tentativas', detail: 'Aguarde um minuto e tente de novo.' },
+        500: { title: 'Algo deu errado', detail: 'O erro foi registrado. Tente de novo em alguns minutos.' },
+        503: { title: 'Serviço indisponível', detail: 'Tente de novo em alguns minutos.' },
+        fallback: { title: 'Não foi possível concluir', detail: 'Volte e tente de novo.' },
+    } as Record<number | 'fallback', { title: string; detail: string }>,
+    errorActions: {
+        back: 'Voltar',
+        reload: 'Recarregar',
+        home: {
+            erp: { href: '/erp', label: 'Ir para o início' },
+            portal: { href: '/portal', label: 'Ir para o portal' },
+            login: { href: '/login', label: 'Ir para a entrada' },
+            site: { href: '/', label: 'Ir para a página inicial' },
+        },
+    },
 } as const;
