@@ -1,4 +1,5 @@
 mod cases;
+mod frequent;
 mod losses;
 mod report;
 
@@ -10,8 +11,6 @@ use crate::services::security_hardening::record_rotation;
 use crate::support::key_rotation::{
     open, rewrap, rotate_column_in_batches, rotate_pairs_in_batches, skipping_unreadable,
 };
-
-mod frequent;
 
 /// After an APP_KEY rotation (ADR 0014): re-encrypt records still under a key in APP_PREVIOUS_KEYS
 /// and recompute CNJ blind indexes with the new key. What it cannot finish it lists, also when a later stage fails, and
