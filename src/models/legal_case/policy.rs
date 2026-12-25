@@ -6,11 +6,11 @@ pub struct LegalCasePolicy;
 impl LegalCasePolicy {
     /// Listing a firm's cases needs `law.cases.view` (which implies an active membership).
     pub async fn view_any(user: &User, firm_id: i64) -> bool {
-        Self::has(user, firm_id, "law.cases.view").await
+        Self::has(user, firm_id, VIEW_CASES_PERMISSION).await
     }
 
     pub async fn view(user: &User, legal_case: &LegalCase) -> bool {
-        Self::has(user, legal_case.firm_id, "law.cases.view").await
+        Self::has(user, legal_case.firm_id, VIEW_CASES_PERMISSION).await
             && LegalCase::can_view(user.id, legal_case).await.unwrap_or(false)
     }
 
@@ -21,6 +21,25 @@ impl LegalCasePolicy {
     pub async fn update(user: &User, legal_case: &LegalCase) -> bool {
         Self::has(user, legal_case.firm_id, "law.cases.manage").await
             && LegalCase::can_view(user.id, legal_case).await.unwrap_or(false)
+    }
+
+    /// Choosing the level and the team of a case that is not sealed (#519, ADR 0064): editing the case, with an access
+    /// of one's own. A sealed case keeps [`Self::manage_sealed`].
+    pub async fn manage_access(user: &User, legal_case: &LegalCase) -> bool {
+        !legal_case.is_sealed
+            && Self::update(user, legal_case).await
+            && Self::has_standing_access(user, legal_case).await
+    }
+
+    /// Whether the user sees the case without an emergency access (break-glass), which ends after some hours. Whoever
+    /// has only that may not give access to anybody, so it cannot become permanent.
+    pub async fn has_standing_access(user: &User, legal_case: &LegalCase) -> bool {
+        legal_case.is_sealed
+            || legal_case.confidentiality_level != LEVEL_CONFIDENCIAL
+            || legal_case.responsible_user_id == Some(user.id)
+            || CaseMember::is_member(legal_case.id, user.id).await.unwrap_or(false)
+            || Self::has(user, legal_case.firm_id, CONFIDENTIAL_VIEW_ALL_PERMISSION).await
+            || Self::has(user, legal_case.firm_id, ALL_CASES_PERMISSION).await
     }
 
     /// Sealing, unsealing and editing the allow-list (`law.cases.sealed.manage`). Firm-level check; handlers
@@ -34,7 +53,7 @@ impl LegalCasePolicy {
     /// can lock themselves out, and a partner who only sees the case through the partner exception can't use it.
     pub async fn manage_strict_seal(user: &User, legal_case: &LegalCase) -> bool {
         legal_case.is_sealed
-            && Self::has(user, legal_case.firm_id, "law.cases.view").await
+            && Self::has(user, legal_case.firm_id, VIEW_CASES_PERMISSION).await
             && (Self::has(user, legal_case.firm_id, ALL_CASES_PERMISSION).await
                 || (CaseMember::is_member(legal_case.id, user.id).await.unwrap_or(false)
                     && (legal_case.responsible_user_id == Some(user.id)

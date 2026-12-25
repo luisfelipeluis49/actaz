@@ -2,6 +2,7 @@ import { router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { Badge, Button, FormField, Input } from '../../ui';
 import { type FirmCertificateSummary, formatCnpj } from './invoicing-types';
 
@@ -75,7 +76,9 @@ function useCertUploadForm() {
 
 type CertUpload = ReturnType<typeof useCertUploadForm>;
 
-function CertUploadFields({ form }: { form: CertUpload }) {
+type CertCheck = ReturnType<typeof useUploadCheck>;
+
+function CertUploadFields({ form, check }: { form: CertUpload; check: CertCheck }) {
     return (
         <>
             <FormField label={t.certLabel} error={form.errors.label}>
@@ -91,13 +94,13 @@ function CertUploadFields({ form }: { form: CertUpload }) {
                 />
             </FormField>
             <div className="sm:col-span-2">
-                <FormField label={t.certFile} error={form.errors.pfx}>
+                <FormField label={t.certFile} error={check.problem ?? form.errors.pfx}>
                     <Input
                         required
                         className="py-1.5"
                         type="file"
                         accept=".pfx,.p12,application/x-pkcs12"
-                        onChange={(e) => form.setData('pfx', e.target.files?.[0] ?? null)}
+                        onChange={(e) => form.setData('pfx', check.take(e.target))}
                     />
                 </FormField>
             </div>
@@ -107,18 +110,20 @@ function CertUploadFields({ form }: { form: CertUpload }) {
 
 function CertUploadForm() {
     const form = useCertUploadForm();
+    const check = useUploadCheck('certificate');
     function submit(event: FormEvent) {
         event.preventDefault();
         form.post('/erp/financeiro/faturamento/nfse/certificado', {
             forceFormData: true,
             preserveScroll: true,
             preserveState: 'errors',
+            onHttpException: check.onHttpException,
             onSuccess: () => form.reset('pin', 'pfx'),
         });
     }
     return (
         <form className="grid gap-3 sm:grid-cols-2" encType="multipart/form-data" onSubmit={submit}>
-            <CertUploadFields form={form} />
+            <CertUploadFields form={form} check={check} />
             <label className="flex items-center gap-3 text-sm text-foreground sm:col-span-2">
                 <input
                     className={checkbox}

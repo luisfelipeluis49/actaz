@@ -76,8 +76,9 @@ export const activityLabels: Record<string, string> = {
     'legal_case.status_changed': 'Situação alterada',
     'legal_case.sealed': 'Processo colocado em segredo de justiça',
     'legal_case.unsealed': 'Segredo de justiça retirado',
-    'legal_case.member_added': 'Acesso ao processo sigiloso concedido',
-    'legal_case.member_removed': 'Acesso ao processo sigiloso removido',
+    'legal_case.member_added': 'Pessoa incluída entre as que podem ver o processo',
+    'legal_case.member_removed': 'Pessoa retirada das que podem ver o processo',
+    'legal_case.responsible_changed': 'Responsável alterado',
     'legal_case.strict_seal_enabled': 'Sigilo estrito ativado',
     'legal_case.strict_seal_disabled': 'Sigilo estrito desativado',
     // #105
@@ -97,7 +98,14 @@ export const activityLabels: Record<string, string> = {
     // #204
     'process_monitor.sealed_opt_in_granted': 'Monitoramento externo autorizado',
     'process_monitor.sealed_opt_in_revoked': 'Autorização de monitoramento externo revogada',
+    // #519
+    'document_requirement.created': 'Documento solicitado ao cliente',
+    'document_requirement.validated': 'Documento do cliente validado',
+    'document_requirement.rejected': 'Documento do cliente recusado',
 };
+
+/** The history line of a code; one the screen does not know yet is never shown raw. */
+export const activityLabel = (code: string) => activityLabels[code] ?? 'Outro registro do sistema';
 
 /** Where a sealed case was seen: the constants of `models::sealed_case_view` and the names the handlers pass. */
 export const sealedViewLabels: Record<string, string> = {

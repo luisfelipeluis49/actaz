@@ -70,5 +70,8 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - **Basis:** legitimate interest of the firm (LGPD art. 7 IX with art. 10): security of the site, protection against bots and fraud, technical audit. Not consent, and not Marco Civil art. 15 ([#510](https://github.com/luisfelipeluis49/actaz/issues/510)).
 - **Period:** six months from the submission, then both values are erased and the consent evidence stays. A record of an incident or illegal act under investigation, or evidence for a contract, may stay longer on another basis; no new feature for that ([retention.md](domain/retention.md), [lia-site-forms.md](domain/lia-site-forms.md)).
 
+## 2026-12-25 — Closing a case fills in the closing date
+- A case that is closed or archived gets today's date when nobody typed another one ([#519](https://github.com/luisfelipeluis49/actaz/issues/519)). This replaces the decision of 2026-12-03 to leave the date empty: without a date the 5 years of retention never start. Cases that are already closed keep an empty date until a person gives it ([cases.md](domain/cases.md)).
+
 ## 2026-12-25 — One small server at Google Cloud
 - Production runs on **one small server at Google Cloud in São Paulo** (2 GB of memory), with everything on it, instead of Laravel Cloud, which has no region in Brazil. The managed setup (Cloud Run and Cloud SQL) was rejected because of its price. Decisions and limits: ADR [0094](adr/0094-one-server.md).

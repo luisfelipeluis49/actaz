@@ -18,10 +18,16 @@ mod document_templates;
 mod erasure;
 #[path = "../erp_home/mod.rs"]
 mod erp_home;
+#[path = "../error_pages.rs"]
+mod error_pages;
 #[path = "../ged_lifecycle/mod.rs"]
 mod ged_lifecycle;
+#[path = "../global_search/mod.rs"]
+mod global_search;
 #[path = "../lgpd_requests/mod.rs"]
 mod lgpd_requests;
+#[path = "../nav_access.rs"]
+mod nav_access;
 #[path = "../notifications/mod.rs"]
 mod notifications;
 #[path = "../oab_registrations.rs"]

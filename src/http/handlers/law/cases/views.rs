@@ -152,6 +152,9 @@ pub(super) struct ActivityRow {
     pub(super) id: i64,
     pub(super) action: String,
     pub(super) user_name: Option<String>,
+    /// Who was added, removed or made responsible, and who was responsible before.
+    pub(super) person_name: Option<String>,
+    pub(super) previous_name: Option<String>,
     pub(super) metadata: serde_json::Value,
     pub(super) created_at: Timestamp,
 }

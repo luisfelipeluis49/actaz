@@ -22,6 +22,7 @@ pub async fn index(
 
     let members = firm_members(ctx.firm.id).await?;
     let can_manage = LegalCasePolicy::create(&user, ctx.firm.id).await;
+    let missing_closing_dates = count_missing_closing_dates(&user, ctx.firm.id).await?;
 
     Ok(inertia::render(
         "Erp/Law/Cases/Index",
@@ -33,6 +34,7 @@ pub async fn index(
             practice_areas => practice_area_options(),
             client_polos => CLIENT_POLOS,
             can_manage => can_manage,
+            missing_closing_dates => missing_closing_dates,
         },
     )
     .without_ssr())
@@ -206,6 +208,16 @@ async fn task_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<TaskRow>> 
         .collect())
 }
 
+/// The people an entry is about: who was added, removed or made responsible, and who was responsible before.
+fn people_in(log: &ActivityLog) -> (Option<i64>, Option<i64>) {
+    let id = |key: &str| log.metadata[key].as_i64();
+    match log.action.as_str() {
+        "legal_case.member_added" | "legal_case.member_removed" => (id("user_id"), None),
+        "legal_case.responsible_changed" => (id("to"), id("from")),
+        _ => (None, None),
+    }
+}
+
 async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<ActivityRow>> {
     let logs = ActivityLog::query()
         .filter(
@@ -218,11 +230,20 @@ async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Activi
         .limit(ACTIVITY_LIMIT)
         .get()
         .await?;
-    let actor_names = user_names(logs.iter().filter_map(|l| l.user_id)).await?;
+    // Collected before the query: a borrowing iterator held over it makes the handler's future too general to check.
+    let mut mentioned: Vec<i64> = Vec::new();
+    for log in &logs {
+        let (person, previous) = people_in(log);
+        mentioned.extend([log.user_id, person, previous].into_iter().flatten());
+    }
+    let names = user_names(mentioned.into_iter()).await?;
+    let name = |id: Option<i64>| id.and_then(|id| names.get(&id).cloned());
     Ok(logs
         .into_iter()
         .map(|l| ActivityRow {
-            user_name: l.user_id.and_then(|id| actor_names.get(&id).cloned()),
+            user_name: name(l.user_id),
+            person_name: name(people_in(&l).0),
+            previous_name: name(people_in(&l).1),
             id: l.id,
             metadata: shown_metadata(&l.action, l.metadata),
             action: l.action,
@@ -242,6 +263,7 @@ fn shown_metadata(action: &str, metadata: serde_json::Value) -> serde_json::Valu
 async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models::Firm, legal_case: &LegalCase) {
     let firm_id = firm.id;
     props.insert("can_manage", LegalCasePolicy::update(user, legal_case).await);
+    props.insert("can_generate_documents", can_generate_documents(user, legal_case).await);
     props.insert(
         "can_log_expenses",
         crate::models::CaseExpensePolicy::log(user, firm_id).await,
@@ -255,6 +277,10 @@ async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models
         "can_manage_portal",
         crate::models::PortalAccessPolicy::manage(user, firm_id).await,
     );
+    insert_ai_setting(props, firm);
+}
+
+fn insert_ai_setting(props: &mut Props, firm: &crate::models::Firm) {
     props.insert(
         "ai_validation_enabled",
         crate::services::agent_runtime::effective_erp_ai_enabled(
@@ -262,6 +288,12 @@ async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models
             Some(firm),
         ),
     );
+}
+
+/// The form fills in the client of the case, so it opens only for a person who may see contacts.
+async fn can_generate_documents(user: &User, legal_case: &LegalCase) -> bool {
+    DocumentTemplatePolicy::generate(user, &legal_case.firm_id).await
+        && (legal_case.contact_id.is_none() || ContactPolicy::view_any(user, legal_case.firm_id).await)
 }
 
 /// Client-portal settings and the publications shown there (never for sealed cases).
@@ -311,6 +343,7 @@ async fn portal_publications(firm_id: i64, case_id: i64) -> laravel::Result<Vec<
 async fn insert_sections(props: &mut Props, user: &User, legal_case: &LegalCase) -> laravel::Result<()> {
     let confidentiality: Confidentiality = confidentiality::for_case(user, legal_case).await?;
     props.insert("confidentiality", confidentiality);
+    props.insert("access", case_access::for_case(user, legal_case).await?);
     props.insert(
         "court_events",
         super::super::court_events::dossier_section(user, legal_case).await?,

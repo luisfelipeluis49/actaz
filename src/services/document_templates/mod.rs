@@ -14,4 +14,5 @@ pub mod generation;
 pub mod grammar;
 pub mod key_rotation;
 pub mod starter;
+pub mod subject;
 pub mod versioning;
