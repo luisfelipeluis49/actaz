@@ -4,6 +4,7 @@ pub(super) async fn render_form(
     user: &User,
     ctx: &FirmContext,
     legal_case: Option<LegalCase>,
+    suggestion: Option<CaseSuggestion>,
 ) -> laravel::Result<Page> {
     let clients = db::table("contacts")
         .select(["id", "name"])
@@ -29,6 +30,7 @@ pub(super) async fn render_form(
         props! {
             firm => ctx.firm.clone(),
             legal_case => legal_case.map(CaseView::from),
+            suggestion => suggestion,
             clients => clients,
             members => members,
             practice_areas => practice_area_options(),
@@ -37,6 +39,21 @@ pub(super) async fn render_form(
         },
     )
     .without_ssr())
+}
+
+/// The client and the area of a won opportunity, for the form of a new case. Winning runs the conflict check, so an open
+/// opportunity suggests nothing.
+pub(super) async fn suggestion_from(
+    user: &User,
+    firm_id: i64,
+    opportunity_id: i64,
+) -> laravel::Result<Option<CaseSuggestion>> {
+    user.authorize(OpportunityPolicy::view_any, firm_id).await?;
+    let opportunity = find_opportunity(firm_id, opportunity_id).await?;
+    Ok((opportunity.status == "won").then(|| CaseSuggestion {
+        contact_id: opportunity.contact_id,
+        practice_area: opportunity.case_area(),
+    }))
 }
 
 /// Active members of the firm, for the responsible lawyer select and filter.

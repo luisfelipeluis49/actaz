@@ -5,6 +5,7 @@ use app::models::{FaqItem, Firm, PublicSiteContent, PublishedLawyer};
 use laravel::model::create;
 use laravel::testing::{TestResponse, prelude::*};
 
+mod areas;
 mod assistant_and_mail;
 mod settings;
 mod switch;
@@ -53,7 +54,7 @@ fn content() -> PublicSiteContent {
         email: Some("contato@mouratavares.example.test".to_owned()),
         address: Some("Rua Jatobá, 4321, Niterói/RJ".to_owned()),
         office_hours: Some("10h-17h".to_owned()),
-        practice_areas: vec!["direito-imobiliario".to_owned(), "direito-do-consumidor".to_owned()],
+        practice_areas: vec!["direito-do-consumidor".to_owned(), "direito-imobiliario".to_owned()],
         lawyers: vec![PublishedLawyer {
             name: "Beatriz Moura".to_owned(),
             state: "RJ".to_owned(),

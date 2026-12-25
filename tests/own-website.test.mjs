@@ -117,6 +117,39 @@ await describe('the drawn pages', () => {
         assert.match(html, /Use o contato que você já tem com o escritório\./);
     });
 
+    void test('the demo website keeps its eight areas in their order, and the booking sorts them by title', async () => {
+        const areas = [
+            'Direito Empresarial',
+            'Direito do Trabalho',
+            'Direito Tributário',
+            'Direito Societário',
+            'Recuperação Judicial e Falência',
+            'Direito do Consumidor',
+            'Direito Imobiliário',
+            'Direito Administrativo',
+        ];
+        const page = async (wanted) => draw(fixture.demo.find(({ path }) => path === wanted));
+        const linked = [...(await page('/atuacao')).matchAll(/href="\/atuacao\/[^"]+"[^>]*>(.*?)<\/a>/g)];
+        const titles = linked.map(([, html]) => html.replace(/<[^>]*>/g, '').trim());
+        const shown = titles.filter((title) => areas.includes(title));
+        assert.deepEqual(shown, [...areas, ...areas.slice(0, 4)], 'the page, then the footer with the first four');
+        const options = [...(await page('/agendamento')).matchAll(/<option value="[^"]+">([^<]*)<\/option>/g)];
+        assert.deepEqual(
+            options.map(([, title]) => title).filter((title) => areas.includes(title) || title === 'Outro assunto'),
+            [
+                'Direito Administrativo',
+                'Direito do Consumidor',
+                'Direito do Trabalho',
+                'Direito Empresarial',
+                'Direito Imobiliário',
+                'Direito Societário',
+                'Direito Tributário',
+                'Recuperação Judicial e Falência',
+                'Outro assunto',
+            ],
+        );
+    });
+
     void test('with the website off, the privacy notice stands on its own', async () => {
         const privacy = fixture.own.find(({ path }) => path === '/privacidade');
         const site = { ...fixture.bare[0].props.site, name: privacy.props.site.name, enabled: false };

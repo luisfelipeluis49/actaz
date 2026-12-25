@@ -111,6 +111,12 @@ pub(super) struct PersonSummary {
 }
 
 #[derive(Serialize)]
+pub(super) struct CaseSuggestion {
+    pub(super) contact_id: i64,
+    pub(super) practice_area: Option<&'static str>,
+}
+
+#[derive(Serialize)]
 pub(super) struct SelectOption {
     pub(super) value: String,
     pub(super) label: String,

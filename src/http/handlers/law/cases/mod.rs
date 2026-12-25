@@ -20,6 +20,7 @@ use crate::models::follow_up::CANCEL_CASE_OPENED;
 use crate::models::legal_case::{
     CASE_TYPE_EXTRAJUDICIAL, CASE_TYPE_JUDICIAL, CLIENT_POLOS, CaseText, search_condition,
 };
+use crate::models::opportunity::{OpportunityPolicy, find_opportunity};
 use crate::models::sealed_case_view::{SURFACE_CASE_EDIT, SURFACE_DOSSIER};
 use crate::models::{
     ActivityLog, ConfidentialAccessLog, Contact, Deadline, FirmSecurityPolicy, FirmUser, LEVEL_CONFIDENCIAL,

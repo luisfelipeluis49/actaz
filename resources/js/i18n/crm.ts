@@ -128,6 +128,7 @@ export const funnelText = {
     noOpportunities: 'Nenhuma oportunidade.',
     newOpportunity: 'Nova oportunidade',
     editOpportunity: 'Editar oportunidade',
+    createCase: 'Cadastrar processo',
     opportunityTitle: 'Título curto',
     titleHelp: 'Use um rótulo genérico, sem dados sensíveis ou detalhes do caso.',
     practiceArea: 'Área de atuação',

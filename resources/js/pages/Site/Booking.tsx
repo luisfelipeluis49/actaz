@@ -27,7 +27,8 @@ const OTHER_AREA = 'outro';
 const slots = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
 
 export default function Booking({ publicIdentity }: { publicIdentity: PublicIdentity | null }) {
-    const { name, practice_areas: areas, demo } = usePublicSite();
+    const { name, practice_areas, demo } = usePublicSite();
+    const areas = practice_areas.toSorted((one, next) => one.title.localeCompare(next.title, 'pt-BR'));
     const hasAreas = areas.length > 0;
     const heroText = publicIdentity
         ? `Escolha ${hasAreas ? 'a área, a data' : 'a data'} e o horário de sua preferência. Nossa equipe confirmará o atendimento pelo telefone ou e-mail informado.`

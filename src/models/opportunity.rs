@@ -46,6 +46,28 @@ pub struct Opportunity {
     pub updated_at: Timestamp,
 }
 
+impl Opportunity {
+    /// The practice area (`support::practice_areas`) of a case that comes from this opportunity. `None` for `outro`, which
+    /// has no single area.
+    pub fn case_area(&self) -> Option<&'static str> {
+        case_area(&self.practice_area)
+    }
+}
+
+fn case_area(funnel_area: &str) -> Option<&'static str> {
+    match funnel_area {
+        "civel" => Some("direito-civil"),
+        "trabalhista" => Some("direito-do-trabalho"),
+        "previdenciario" => Some("direito-previdenciario"),
+        "criminal" => Some("direito-penal"),
+        "familia" => Some("direito-de-familia-e-sucessoes"),
+        "tributario" => Some("direito-tributario"),
+        "empresarial" => Some("direito-empresarial"),
+        "consumidor" => Some("direito-do-consumidor"),
+        _ => None,
+    }
+}
+
 pub async fn find_opportunity(firm_id: i64, id: i64) -> laravel::Result<Opportunity> {
     Opportunity::query()
         .filter(Opportunity::firm_id.eq(firm_id) & Opportunity::id.eq(id))
@@ -114,5 +136,18 @@ impl OpportunityPolicy {
             && FirmUser::user_has_permission(user.id, firm_id, "crm.funnel.manage")
                 .await
                 .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PRACTICE_AREAS, case_area};
+    use crate::support::practice_areas::is_practice_area;
+
+    #[test]
+    fn every_area_of_the_funnel_except_other_has_one_area_of_a_case() {
+        for area in PRACTICE_AREAS {
+            assert_eq!(case_area(area).is_some_and(is_practice_area), area != "outro", "{area}");
+        }
     }
 }
