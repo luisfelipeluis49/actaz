@@ -81,15 +81,12 @@ async fn a_fixed_fee_that_begins_again_has_no_instalment_from_before(app: Applic
     s.agree("hora", 0, "2027-02-01").await?;
     s.agree("contratual_fixo", 500_000, "2027-03-05").await?;
     assert_eq!(s.missing().await?, missing("sem_cobranca", 500_000));
-    let from = |due_on| PlanInput {
-        instalments: planned(&[(due_on, 500_000)]),
+    // An instalment knows its fee, whatever its day.
+    let again = PlanInput {
+        instalments: planned(&[("2027-03-04", 500_000)]),
         ..s.plan(1)
     };
-    assert!(
-        s.save(from("2027-03-04")).await.is_err(),
-        "once billed, nothing would count it"
-    );
-    s.save(from("2027-03-05")).await?;
+    s.save(again).await?;
     s.draft(&[&s.due().await?[0].0]).await?;
     assert_eq!((s.missing().await?, s.due().await?), (vec![], vec![]));
     Ok(())

@@ -193,11 +193,11 @@ async fn clients_of(
     books: &BTreeMap<i64, FeeBook>,
     cases: &[CaseRow],
 ) -> laravel::Result<BTreeMap<i64, Client>> {
-    let agreed = books
-        .values()
-        .flat_map(|book| &book.terms)
-        .filter_map(|terms| terms.client_id);
-    let ids: Vec<i64> = agreed.chain(cases.iter().filter_map(|case| case.client_id)).collect();
+    let planned = books.values().flat_map(|book| &book.instalments);
+    let planned = planned.filter_map(|part| part.client_id);
+    let agreed = books.values().flat_map(FeeBook::clients);
+    let own = cases.iter().filter_map(|case| case.client_id);
+    let ids: Vec<i64> = agreed.chain(planned).chain(own).collect();
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -276,8 +276,8 @@ async fn insert_fee_item_tx(
     };
     tx.query(
         "INSERT INTO invoice_items(firm_id,invoice_id,kind,description,amount_cents,reservation_active,
-           fee_case_id,fee_month,fee_instalment_id,legal_case_id_snapshot,case_number_snapshot)
-         SELECT $1,$2,'honorario',$3,$4,true,lc.id,$5,$6,lc.id,
+           fee_case_id,fee_month,fee_instalment_id,fee_subtracted_cents,legal_case_id_snapshot,case_number_snapshot)
+         SELECT $1,$2,'honorario',$3,$4,true,lc.id,$5,$6,$8,lc.id,
            CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END
          FROM legal_cases lc WHERE lc.firm_id=$1 AND lc.id=$7 RETURNING id",
     )
@@ -288,12 +288,16 @@ async fn insert_fee_item_tx(
     .bind(month)
     .bind(instalment)
     .bind(case_id)
+    .bind(due.subtracted_cents)
     .scalar::<i64>()
     .await?
     .ok_or_else(|| laravel::abort(404))
 }
 
-type FeeItem = (i64, Option<Date>, Option<i64>, i64);
+type FeeItem = (i64, Option<Date>, Option<i64>, i64, i64);
+
+/// A month or instalment on a draft, with its amount and what was left out of it.
+type Held = (Source, i64, i64);
 
 /// Refuses to issue a fee that could not be put on this invoice today as it stands on the draft: another amount or
 /// kind was agreed, the plan or the client changed, or the case was closed before that month.
@@ -303,19 +307,19 @@ pub(super) async fn ensure_fees_hold_tx(
 ) -> laravel::Result<()> {
     let items = tx
         .query(
-            "SELECT fee_case_id,fee_month,fee_instalment_id,amount_cents FROM invoice_items
+            "SELECT fee_case_id,fee_month,fee_instalment_id,amount_cents,fee_subtracted_cents FROM invoice_items
              WHERE firm_id=$1 AND invoice_id=$2 AND kind='honorario' ORDER BY fee_case_id,id",
         )
         .bind(firm_id)
         .bind(invoice_id)
         .select_as::<FeeItem>()
         .await?;
-    let mut cases = BTreeMap::<i64, Vec<(Source, i64)>>::new();
-    for (case_id, month, instalment, amount) in items {
+    let mut cases = BTreeMap::<i64, Vec<Held>>::new();
+    for (case_id, month, instalment, amount, left_out) in items {
         let month = month.map(|day| Source::Month(Month::of(day)));
         let source = month.or(instalment.map(Source::Instalment));
         let source = source.ok_or_else(|| laravel::abort(500))?;
-        cases.entry(case_id).or_default().push((source, amount));
+        cases.entry(case_id).or_default().push((source, amount, left_out));
     }
     for (case_id, held) in cases {
         if !still_due_tx(tx, (firm_id, case_id, client_id), &held).await? {
@@ -332,7 +336,7 @@ pub(super) async fn ensure_fees_hold_tx(
 async fn still_due_tx(
     tx: &mut Transaction<'_>,
     (firm_id, case_id, client_id): (i64, i64, i64),
-    held: &[(Source, i64)],
+    held: &[Held],
 ) -> laravel::Result<bool> {
     // Without a lock: sealing a case locks it before its items, and this invoice holds the items already.
     let contact = tx
@@ -343,12 +347,13 @@ async fn still_due_tx(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let mut book = fee_billing::book_tx(tx, firm_id, case_id).await?;
-    let sources: Vec<Source> = held.iter().map(|(source, _)| *source).collect();
+    let sources: Vec<Source> = held.iter().map(|(source, ..)| *source).collect();
     book.release(&sources);
     let due = book.due(laravel::now().in_tz("America/Sao_Paulo")?.date());
-    let offers = |(source, amount): &(Source, i64)| {
+    let offers = |(source, amount, left_out): &Held| {
         due.iter().any(|due| {
-            due.source == *source && due.amount_cents == *amount && due.client_id.or(contact) == Some(client_id)
+            let same = due.source == *source && due.amount_cents == *amount && due.subtracted_cents == *left_out;
+            same && due.client_id.or(contact) == Some(client_id)
         })
     };
     Ok(held.iter().all(offers))

@@ -9,6 +9,7 @@ import {
     StatementReversalForm,
     StatementTotals,
 } from '../../../components/finance/part-a/client-funds/StatementSections';
+import { type FeeQuestion, StatementFeeSection } from '../../../components/finance/part-a/client-funds/StatementFee';
 import {
     type StatementDetail,
     type StatementExpense,
@@ -19,7 +20,15 @@ import {
 type Statement = StatementDetail & { contact_id: number };
 type Item = StatementItem & { legal_case_id: number | null };
 type Expense = StatementExpense & { legal_case_id: number };
-type Props = { firm: { name: string }; statement: Statement; items: Item[]; expenses: Expense[]; can_manage: boolean };
+type Props = {
+    firm: { name: string };
+    statement: Statement;
+    items: Item[];
+    expenses: Expense[];
+    /** `null` when it kept no fee without a title. */
+    fee_question: FeeQuestion | null;
+    can_manage: boolean;
+};
 
 function StatementFacts({ firm, statement }: Pick<Props, 'firm' | 'statement'>) {
     return (
@@ -38,7 +47,8 @@ function StatementFacts({ firm, statement }: Pick<Props, 'firm' | 'statement'>) 
 
 const backLink = 'ax-focus-ring rounded-control underline underline-offset-4';
 
-export default function ClientFundStatementPage({ firm, statement, items, expenses, can_manage }: Props) {
+export default function ClientFundStatementPage({ firm, statement, items, expenses, ...props }: Props) {
+    const { fee_question: question, can_manage } = props;
     const printHref = `/erp/financeiro/valores-de-terceiros/prestacoes/${statement.id}/imprimir`;
     return (
         <ErpLayout
@@ -64,6 +74,9 @@ export default function ClientFundStatementPage({ firm, statement, items, expens
                     </Notice>
                 )}
                 {can_manage && !statement.reversed ? <StatementReversalForm statementId={statement.id} /> : null}
+                {question && (
+                    <StatementFeeSection statementId={statement.id} question={question} canManage={can_manage} />
+                )}
                 <StatementTotals statement={statement} />
                 <StatementItemsSection items={items} />
                 <StatementExpensesSection expenses={expenses} />

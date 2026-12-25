@@ -17,7 +17,7 @@ export type BillingPlan = {
     /** The month in which the case was closed. */
     closed_in: string | null;
     pauses: { from_month: string; to_month: string | null }[];
-    /** On an invoice or charged by a fee event, as `billed` of an instalment. */
+    /** The months of which nothing is left to charge. */
     billed_months: string[];
     instalments: {
         id: number;
@@ -25,17 +25,22 @@ export type BillingPlan = {
         total: number;
         due_on: string;
         amount_cents: string;
-        billed: boolean;
+        /** What nothing charges yet. */
+        rest_cents: string;
+        /** `anterior`: of an earlier fee, can only be given up. `cobrada`: whole or in part. */
+        hold: 'aberta' | 'anterior' | 'cobrada';
     }[];
-    /** Typed by a person. */
+    /** Typed by a person for the fixed fee in force. */
     charged_before_cents: string;
     /** What is charged of the fixed fee in force. */
     billed_cents: string;
     left_cents: string | null;
+    /** What is left in instalments that the form does not change, because a part of them is charged. */
+    kept_cents: string;
     missing: MissingFee[];
     /** The version that does not say whether it replaces the fee before it. */
     unanswered_version: number | null;
-    /** What a fee event can stand for. */
+    /** What an amount charged beside the invoices can stand for. */
     open_sources: FeeSource[];
 };
 
@@ -44,7 +49,8 @@ export type MissingFee =
     | 'cobranca_diferente'
     | 'sem_resposta'
     | 'fora_do_periodo'
-    | 'parcelas_substituidas';
+    | 'parcelas_substituidas'
+    | 'abatimento_desfeito';
 
 export type FeeSource = { target: string; description: string; due_on: string | null; amount_cents: string };
 
@@ -58,32 +64,36 @@ export type PlanInput = {
     /** The open instalments that the form took over, so that a newer change is noticed. */
     open_instalments: number[];
     instalments: InstalmentInput[];
+    /** Instalments of an earlier fee that nobody will charge. */
+    given_up: number[];
     charged_before_brl: string;
 };
 
 /** `2027-03` → `03/2027`. */
 export const monthPt = (month: string) => month.slice(0, 7).split('-').reverse().join('/');
 
-/** The form as the plan stands: only the instalments that are on no invoice can change. */
+/** The form as the plan stands: only the instalments of the fee in force that nothing charges can change. */
 export function planInput(plan: BillingPlan): PlanInput {
-    const open = plan.instalments.filter(({ billed }) => !billed);
+    const open = plan.instalments.filter(({ hold }) => hold === 'aberta');
     const typed = open.map((part) => ({ due_on: part.due_on, amount_brl: centsInput(part.amount_cents) }));
-    const first = plan.fixed_cents !== null && typed.length === 0 && BigInt(plan.left_cents ?? '0') > 0n;
+    const left = leftCents(plan, centsInput(plan.charged_before_cents));
+    const first = plan.fixed_cents !== null && typed.length === 0 && left > 0n;
     return {
         revision: plan.revision,
         first_month: plan.first_month ?? '',
         last_month: plan.last_month ?? '',
         pauses: plan.pauses.map((pause) => ({ from_month: pause.from_month, to_month: pause.to_month ?? '' })),
         open_instalments: open.map(({ id }) => id),
-        instalments: first ? [{ due_on: '', amount_brl: centsInput(plan.left_cents ?? '0') }] : typed,
+        instalments: first ? [{ due_on: '', amount_brl: centsInput(left.toString()) }] : typed,
+        given_up: [],
         charged_before_brl: centsInput(plan.charged_before_cents),
     };
 }
 
 /** What the open instalments must add up to, with the amount already charged as it is typed now. */
 export function leftCents(plan: BillingPlan, chargedBefore: string): bigint {
-    const charged = BigInt(parseBrlCents(chargedBefore) ?? '0') + BigInt(plan.billed_cents);
-    const left = BigInt(plan.fixed_cents ?? '0') - charged;
+    const settled = BigInt(parseBrlCents(chargedBefore) ?? '0') + BigInt(plan.billed_cents) + BigInt(plan.kept_cents);
+    const left = BigInt(plan.fixed_cents ?? '0') - settled;
     return left > 0n ? left : 0n;
 }
 

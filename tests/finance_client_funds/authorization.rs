@@ -71,6 +71,10 @@ async fn create_with_agreement(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents: 1_000,
+            fee_for: Some(client_funds::FeeFor {
+                case_id: None,
+                target: "nenhum",
+            }),
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -100,6 +104,10 @@ async fn create_with_agreement_and_titles(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents: 1_000,
+            fee_for: Some(client_funds::FeeFor {
+                case_id: None,
+                target: "nenhum",
+            }),
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -267,6 +275,7 @@ async fn assert_mixed_accounts_rejected(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -301,6 +310,7 @@ async fn statements_allocate_each_receipt_to_its_receiving_account_and_reject_mi
         client_funds::NewStatement {
             receipt_ids: &[one, two],
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -351,6 +361,7 @@ async fn race_statement(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -393,6 +404,7 @@ async fn negative_net_and_mixed_clients_are_rejected(_: Application) -> laravel:
         client_funds::NewStatement {
             receipt_ids: &[a],
             fee_cents: 2_000,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -424,6 +436,7 @@ async fn assert_mixed_clients_rejected(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,

@@ -114,6 +114,7 @@ async fn pass_on(firm_id: i64, admin: &User, receipt: i64, (from, to): (i64, i64
     let statement = client_funds::NewStatement {
         receipt_ids: &[receipt],
         fee_cents: 0,
+        fee_for: None,
         authorization_id: None,
         expense_ids: &[],
         tax_cents: 0,

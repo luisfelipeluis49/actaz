@@ -20,6 +20,9 @@ pub(super) struct StatementInput {
     pub(super) authorization_id: Option<i64>,
     pub(super) case_fee_agreement_id: Option<i64>,
     pub(super) fee_cents: String,
+    /// What a fee kept without a title stands for: the case and `mes:<yyyy-mm>`, `parcela:<id>` or `nenhum`.
+    pub(super) fee_case_id: Option<i64>,
+    pub(super) fee_target: Option<String>,
     pub(super) expense_ids: Vec<i64>,
     pub(super) fee_title_ids: Option<Vec<i64>>,
     pub(super) confirm_free_standing_fee_retention: Option<bool>,
@@ -54,6 +57,9 @@ pub(super) async fn store_statement(
     let refs = resolve_statement_targets(&user, &ctx, &targets).await?;
     let input: StatementInput = request.validate().await?;
     let (fee, tax) = check_statement_body(&input, &refs)?;
+    if let Some(case_id) = input.fee_case_id {
+        record_case_view(&user, &ctx, case_id, "client_fund_statement").await?;
+    }
     enforce_release_sod(&user, &ctx, &refs).await?;
     let id = persist_statement(&ctx, &user, &input, &refs, fee, tax).await?;
     Ok(Redirect::to(format!("{PATH}/prestacoes/{id}")))
@@ -314,6 +320,7 @@ async fn persist_statement(
     let statement = client_funds::NewStatement {
         receipt_ids: &refs.receipt_ids,
         fee_cents: fee,
+        fee_for: fee_for(input.fee_case_id, input.fee_target.as_deref()),
         authorization_id: input.authorization_id,
         expense_ids: &refs.expense_ids,
         tax_cents: tax,
@@ -343,8 +350,19 @@ async fn persist_statement(
     }
 }
 
+/// An empty answer is none.
+pub(super) fn fee_for(case_id: Option<i64>, target: Option<&str>) -> Option<client_funds::FeeFor<'_>> {
+    let target = target.map(str::trim).filter(|target| !target.is_empty())?;
+    Some(client_funds::FeeFor { case_id, target })
+}
+
 /// Loads the case behind a client fund item and records a view if it is sealed.
-async fn record_case_view(user: &User, ctx: &FirmContext, case_id: i64, reason: &'static str) -> laravel::Result<()> {
+pub(super) async fn record_case_view(
+    user: &User,
+    ctx: &FirmContext,
+    case_id: i64,
+    reason: &'static str,
+) -> laravel::Result<()> {
     let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     if case.is_sealed {
         SealedCaseView::record(user.id, &case, reason).await?;
@@ -374,35 +392,42 @@ pub(super) async fn render_statement(user: User, id: i64, component: &str) -> la
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let mut items = client_funds::statement_items(ctx.firm.id, id).await?;
-    for item in &mut items {
-        if let Some(case_id) = item.legal_case_id {
-            if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
-                return Err(laravel::abort(404));
-            }
-            let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-            if case.is_sealed {
-                SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
-            }
-            item.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
-        }
-    }
     let mut expenses = client_funds::statement_expenses(ctx.firm.id, id).await?;
-    for expense in &mut expenses {
-        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(expense.legal_case_id)).await? {
-            return Err(laravel::abort(404));
-        }
-        let case = LegalCase::find_visible(user.id, ctx.firm.id, expense.legal_case_id).await?;
-        if case.is_sealed {
-            SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
-        }
-        expense.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
-    }
+    name_visible_cases(&user, &ctx, &mut items, &mut expenses).await?;
     let can_manage = user.authorize(FinancePolicy::manage, ctx.firm.id).await.is_ok();
+    let fee_question = statement_question(&user, &ctx, id).await?;
     Ok(inertia::render(
         component,
-        props! {firm=>ctx.firm,statement=>statement,items=>items,expenses=>expenses,can_manage=>can_manage},
+        props! {firm=>ctx.firm,statement=>statement,items=>items,expenses=>expenses,fee_question=>fee_question,can_manage=>can_manage},
     )
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Puts the number of each case on its lines. One case that the person may not see hides the whole statement.
+async fn name_visible_cases(
+    user: &User,
+    ctx: &FirmContext,
+    items: &mut [client_funds::StatementItemRow],
+    expenses: &mut [client_funds::StatementExpenseRow],
+) -> laravel::Result<()> {
+    let receipts = items
+        .iter_mut()
+        .map(|item| (item.legal_case_id, &mut item.case_reference));
+    let costs = expenses
+        .iter_mut()
+        .map(|expense| (Some(expense.legal_case_id), &mut expense.case_reference));
+    for (case_id, reference) in receipts.chain(costs) {
+        let Some(case_id) = case_id else { continue };
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+            return Err(laravel::abort(404));
+        }
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
+        }
+        *reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
+    }
+    Ok(())
 }

@@ -1,11 +1,13 @@
-//! Fee events beside the invoices (#519, ADR 0099): both make a receivable, and one month or instalment takes only one.
+//! Fees charged beside the invoices (#519, ADR 0099): by a fee event, or kept from the client's money in a statement.
+//! Both are taken off the month or instalment they stand for.
 use laravel::time::civil::Date;
+use serde::Serialize;
 
-use super::book::{FeeBook, Source};
+use super::book::{Due, FeeBook, Source};
 use super::month::Month;
 use crate::support::money::Money;
 
-/// What a person said that the amount of an event stands for.
+/// What a person said that the amount stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EventTarget {
     Fee(Source),
@@ -35,7 +37,7 @@ impl EventTarget {
         Some(Self::Fee(source))
     }
 
-    /// From the columns of `case_fee_events`.
+    /// From the columns of `case_fee_events` and `client_fund_statement_fees`.
     pub(crate) fn stored(kind: Option<&str>, month: Option<Date>, instalment: Option<i64>) -> Option<Self> {
         match kind? {
             "mes" => month.map(|day| Self::Fee(Source::Month(Month::of(day)))),
@@ -54,16 +56,25 @@ impl EventTarget {
     }
 }
 
-/// A fee event that has a receivable.
+/// Where money of an agreed fee was charged outside of the invoices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChargedBy {
+    /// A fee event that has a receivable.
+    Event,
+    /// A fee kept from the client's money, without a title.
+    Statement,
+}
+
 #[derive(Debug, Clone)]
-pub struct EventClaim {
-    pub recognised_on: Date,
+pub struct Claim {
+    pub by: ChargedBy,
+    pub on: Date,
     pub amount_cents: i64,
     /// `None` when nobody said it.
     pub target: Option<EventTarget>,
 }
 
-impl EventClaim {
+impl Claim {
     fn is_for(&self, source: Source) -> bool {
         self.target == Some(EventTarget::Fee(source))
     }
@@ -71,42 +82,69 @@ impl EventClaim {
     /// An event of February can stand for January, and hardly for March.
     fn may_be_for(&self, source: Source) -> bool {
         let near = match source {
-            Source::Month(month) => month <= Month::of(self.recognised_on),
+            Source::Month(month) => month <= Month::of(self.on),
             Source::Instalment(_) => true,
         };
         self.target.is_none() && near
     }
 
     fn note(&self, source: Source) -> Option<String> {
-        let day = self.recognised_on.strftime("%d/%m/%Y");
+        let day = self.on.strftime("%d/%m/%Y");
         let amount = Money::brl(self.amount_cents).format_pt_br();
         if self.is_for(source) {
+            let by = match self.by {
+                ChargedBy::Event => "em um evento de honorários",
+                ChargedBy::Statement => "retidos do dinheiro do cliente na prestação de contas",
+            };
             return Some(format!(
-                "O evento de honorários de {day} já cobra {amount} deste valor."
+                "{amount} já cobrados em {day}, {by}. Aqui está só o que falta."
             ));
         }
-        self.may_be_for(source).then(|| {
-            format!(
+        self.may_be_for(source).then(|| match self.by {
+            ChargedBy::Event => format!(
                 "O evento de honorários de {day}, de {amount}, não diz a que mês ou parcela se refere. \
                  Confira se já é este valor e responda nos honorários do processo."
-            )
+            ),
+            ChargedBy::Statement => format!(
+                "A prestação de contas de {day} reteve {amount} de honorários e não diz a que mês ou parcela se \
+                 referem. Confira se já é este valor e responda na prestação de contas."
+            ),
         })
     }
 }
 
+/// A choice in the question "a que mês ou parcela este valor se refere?".
+#[derive(Debug, Clone, Serialize)]
+pub struct SourceView {
+    /// See [`EventTarget::code`].
+    pub target: String,
+    pub description: String,
+    pub due_on: Option<String>,
+    pub amount_cents: String,
+}
+
 impl FeeBook {
-    /// The events that name this month or instalment charge all of it.
-    pub(super) fn is_taken(&self, source: Source, amount_cents: i64) -> bool {
-        let own = self.events.iter().filter(|event| event.is_for(source));
-        let charged: i64 = own.map(|event| event.amount_cents).sum();
-        charged > 0 && charged >= amount_cents
+    pub fn source_views(&self, today: Date) -> Vec<SourceView> {
+        let view = |due: Due| SourceView {
+            target: EventTarget::Fee(due.source).code(),
+            description: due.description,
+            due_on: due.due_on.map(|day| day.to_string()),
+            amount_cents: due.amount_cents.to_string(),
+        };
+        self.open_sources(today).into_iter().map(view).collect()
     }
 
-    pub(super) fn event_notes(&self, source: Source) -> Vec<String> {
-        self.events.iter().filter_map(|event| event.note(source)).collect()
+    /// What events and statements already charged for this month or instalment.
+    pub(super) fn charged_cents(&self, source: Source) -> i64 {
+        let own = self.claims.iter().filter(|claim| claim.is_for(source));
+        own.map(|claim| claim.amount_cents).sum()
     }
 
-    /// A contractual event of this case must say what it stands for.
+    pub(super) fn claim_notes(&self, source: Source) -> Vec<String> {
+        self.claims.iter().filter_map(|claim| claim.note(source)).collect()
+    }
+
+    /// A contractual event of this case must say what it stands for, and so must a fee kept from the client's money.
     pub fn asks_events(&self) -> bool {
         self.bills_months() || self.bills_instalments()
     }

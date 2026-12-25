@@ -122,6 +122,8 @@ pub struct NewReceipt<'a> {
 pub struct NewStatement<'a> {
     pub receipt_ids: &'a [i64],
     pub fee_cents: i64,
+    /// Asked when a fee is kept without a title from a client with a monthly or fixed fee.
+    pub fee_for: Option<FeeFor<'a>>,
     pub authorization_id: Option<i64>,
     pub expense_ids: &'a [i64],
     pub tax_cents: i64,

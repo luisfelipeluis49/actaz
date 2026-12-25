@@ -4,14 +4,16 @@
 mod book;
 mod claims;
 mod events;
+mod instalments;
 mod load;
 mod month;
 mod plan;
 mod terms;
 
-pub use book::{Due, FeeBook, Instalment, Source};
-pub use claims::{EventClaim, EventTarget};
+pub use book::{Due, FeeBook, Source};
+pub use claims::{ChargedBy, Claim, EventTarget, SourceView};
 pub(crate) use events::{chosen_target_tx, ensure_event_is_new_tx};
+pub use instalments::{Hold, Instalment};
 pub use load::{book, books};
 pub(crate) use load::{book_tx, instalment_case_tx};
 pub use month::Month;

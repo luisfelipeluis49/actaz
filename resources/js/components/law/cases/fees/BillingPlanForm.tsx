@@ -1,6 +1,7 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
+import { AgreedFeeInfo } from '@/components/finance/AgreedFeeInfo';
 import { Button, FormField, Input, useToast } from '@/components/ui';
 
 import { agreedFeesText as text } from '../../../../i18n/agreed-fees';
@@ -16,6 +17,7 @@ import {
     type PlanInput,
     typedCents,
 } from './billing-plan';
+import { datePt } from './types';
 import { bigControl } from './ui';
 
 type PlanForm = InertiaFormProps<PlanInput>;
@@ -162,7 +164,7 @@ function InstalmentRow({ form, part, index }: { form: PlanForm; part: Instalment
                     onChange={(event) => change({ due_on: event.target.value })}
                 />
             </FormField>
-            <FormField label={text.instalmentAmount(index + 1)} className="min-w-40 flex-1">
+            <FormField label={text.instalmentAmount(index + 1)} aside={<AgreedFeeInfo />} className="min-w-40 flex-1">
                 <Input
                     className={bigControl}
                     inputMode="decimal"
@@ -189,6 +191,7 @@ function FixedFeeFields({ form, left }: { form: PlanForm; left: bigint }) {
         <>
             <FormField
                 label={text.chargedBefore}
+                aside={<AgreedFeeInfo />}
                 hint={text.chargedBeforeHint}
                 error={errors.charged_before_brl}
                 className="max-w-sm"
@@ -221,6 +224,36 @@ function InstalmentTotals({ form, left }: { form: PlanForm; left: bigint }) {
     );
 }
 
+/** What an earlier fee left owed. It is billed as it is, or given up. */
+function EarlierInstalments({ form, plan }: FieldsProps) {
+    const earlier = plan.instalments.filter(({ hold }) => hold === 'anterior');
+    if (earlier.length === 0) return null;
+    const { given_up: givenUp } = form.data;
+    const toggle = (id: number, checked: boolean) =>
+        form.setData('given_up', checked ? [...givenUp, id] : givenUp.filter((item) => item !== id));
+    return (
+        <fieldset className="grid gap-2">
+            <legend className="mb-1 text-sm font-semibold text-foreground">{text.earlier}</legend>
+            <p className="text-sm text-foreground-muted">{text.earlierHint}</p>
+            {earlier.map((part) => (
+                <label key={part.id} className="flex min-h-11 items-center gap-3 text-sm tabular-nums">
+                    <input
+                        className="ax-focus-ring size-5 shrink-0 accent-primary"
+                        type="checkbox"
+                        checked={givenUp.includes(part.id)}
+                        onChange={(event) => toggle(part.id, event.target.checked)}
+                    />
+                    {text.giveUp(
+                        text.instalmentNumber(part.number, part.total),
+                        money(part.amount_cents),
+                        datePt(part.due_on),
+                    )}
+                </label>
+            ))}
+        </fieldset>
+    );
+}
+
 function InstalmentFields({ form, plan }: FieldsProps) {
     const fixed = plan.fixed_cents !== null;
     const left = leftCents(plan, form.data.charged_before_brl);
@@ -234,6 +267,7 @@ function InstalmentFields({ form, plan }: FieldsProps) {
             </ul>
             <ListError>{form.errors.instalments}</ListError>
             {fixed && <InstalmentTotals form={form} left={left} />}
+            <EarlierInstalments form={form} plan={plan} />
         </div>
     );
 }

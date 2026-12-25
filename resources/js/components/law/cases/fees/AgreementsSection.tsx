@@ -77,8 +77,15 @@ function AgreementsTable({ agreements }: { agreements: Agreement[] }) {
     );
 }
 
-/** `hasEarlierFee`: a monthly or fixed fee was agreed before. A success fee always comes on top of it. */
-function AmountFields({ hasEarlierFee }: { hasEarlierFee: boolean }) {
+/**
+ * Whether a new fee of this kind may replace one agreed before, so that a person must say it. A success fee always
+ * comes on top, and a new price for hours takes the place of the old one.
+ */
+const asksPrevious = (kind: string, earlier: string[]) =>
+    kind !== 'exito' && earlier.some((before) => before !== 'exito' && !(before === 'hora' && kind === 'hora'));
+
+/** `earlier`: the kinds of the fees agreed before. */
+function AmountFields({ earlier }: { earlier: string[] }) {
     const [kind, setKind] = useState('contratual_fixo');
     return (
         <>
@@ -99,7 +106,7 @@ function AmountFields({ hasEarlierFee }: { hasEarlierFee: boolean }) {
             <FormField label="Valor em reais" aside={<AgreedFeeInfo />}>
                 <Input className={bigControl} name="amount_brl" inputMode="decimal" placeholder="0,00" />
             </FormField>
-            {hasEarlierFee && kind !== 'exito' && <PreviousFeeField wide />}
+            {asksPrevious(kind, earlier) && <PreviousFeeField wide />}
             <FormField label="Percentual de êxito (bps)" aside={<AgreedFeeInfo general />}>
                 <Input className={bigControl} name="success_bps" type="number" min="1" max="10000" />
             </FormField>
@@ -136,16 +143,13 @@ function ContractFields() {
 }
 
 function NewAgreementForm({ caseId, agreements }: { caseId: number; agreements: Agreement[] }) {
-    const hasEarlierFee = agreements.some(({ fee_kind: kind }) =>
-        ['contratual_mensal', 'contratual_fixo'].includes(kind),
-    );
     return (
         <NewRecordForm
             title="Nova versão do acordo"
             action={`/erp/juridico/cases/${caseId}/honorarios/acordos`}
             submit="Salvar nova versão"
         >
-            <AmountFields hasEarlierFee={hasEarlierFee} />
+            <AmountFields earlier={agreements.map(({ fee_kind: kind }) => kind)} />
             <ContractFields />
         </NewRecordForm>
     );

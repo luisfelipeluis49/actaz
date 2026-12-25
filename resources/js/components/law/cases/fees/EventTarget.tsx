@@ -1,4 +1,5 @@
 import { Form } from '@inertiajs/react';
+import type { ChangeEvent } from 'react';
 
 import { Button, FormField, Select } from '@/components/ui';
 
@@ -9,11 +10,23 @@ import type { FeeSource } from './billing-plan';
 import { datePt, type FeeEventRecord } from './types';
 import { bigControl, FormErrors, WarningNote } from './ui';
 
-/** The open months and instalments that the amount of a contractual event can stand for (#519). */
-export function EventTargetField({ sources }: { sources: FeeSource[] }) {
+type FieldProps = {
+    sources: FeeSource[];
+    /** For a form that keeps the answer itself. */
+    value?: string;
+    onChange?: (target: string) => void;
+    error?: string;
+};
+
+/** The open months and instalments that an amount charged beside the invoices can stand for (#519). */
+export function EventTargetField({ sources, value, onChange, error }: FieldProps) {
+    const kept = onChange && {
+        value,
+        onChange: (event: ChangeEvent<HTMLSelectElement>) => onChange(event.target.value),
+    };
     return (
-        <FormField label={text.eventTarget} hint={text.eventTargetHint} className="sm:col-span-2">
-            <Select name="fee_target" required defaultValue="" className={bigControl}>
+        <FormField label={text.eventTarget} hint={text.eventTargetHint} error={error} className="sm:col-span-2">
+            <Select name="fee_target" required className={bigControl} {...(kept ?? { defaultValue: '' })}>
                 <option value="" disabled>
                     {text.eventTargetRequired}
                 </option>

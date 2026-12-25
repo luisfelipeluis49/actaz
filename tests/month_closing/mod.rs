@@ -11,6 +11,7 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use laravel::validation::InvalidInput;
 
+mod agreed_fees;
 mod client_money;
 mod corrections;
 mod figures;

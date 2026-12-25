@@ -18,14 +18,15 @@ export const agreedFeesText = {
     different: (left: string) =>
         `As parcelas não somam o que falta cobrar (${left}). Nenhuma entra na fila até você corrigir.`,
     replaced:
-        'Há parcelas que venceriam depois de outro honorário tomar o lugar do valor fixo, e por isso elas não entram na fila. Remova as que não são mais devidas. Para cobrar uma delas, acrescente um item manual à fatura.',
+        'Há parcelas que venceriam depois de outro honorário tomar o lugar do valor fixo, e por isso elas não entram na fila. Em “Alterar cobrança”, tire as que não são mais devidas. Para cobrar uma delas, acrescente um item manual à fatura.',
     outOfPeriod:
-        'Há um honorário mensal em vigor depois do último mês desta cobrança. Mude o último mês para ele entrar na fila.',
+        'Há um honorário mensal em vigor depois do último mês desta cobrança. Para ele entrar na fila, mude o último mês e registre uma pausa nos meses em que nada deve ser cobrado, senão eles também entram.',
+    undone: 'Uma fatura cobrou só o resto de um mês ou parcela, porque o restante tinha sido cobrado em um evento ou em uma prestação de contas. Essa cobrança foi cancelada depois. Registre um novo evento para essa diferença, ou cancele a fatura e faça outra.',
     otherKind: 'O acordo em vigor não é mensal nem fixo. Aqui aparece só o que ficou de um acordo anterior.',
     closedIn: (month: string) => `O processo foi encerrado em ${month}. Este é o último mês cobrado.`,
 
     previousFee: 'E o valor combinado antes?',
-    previousFeeHint: 'Já há honorário mensal ou fixo neste processo. A resposta decide o que ainda falta cobrar.',
+    previousFeeHint: 'Já há outro honorário combinado neste processo. A resposta decide o que ainda falta cobrar.',
     previousFeeRequired: 'Escolha uma opção',
     replaces: 'Substitui o valor anterior',
     adds: 'Soma ao anterior',
@@ -34,7 +35,7 @@ export const agreedFeesText = {
 
     eventTarget: 'A que mês ou parcela este valor se refere?',
     eventTargetHint:
-        'O mês ou a parcela sai da fila de faturamento quando este valor cobre todo o preço dele. Se não cobrir, continua na fila com um aviso.',
+        'Este valor é abatido do mês ou da parcela na fila de faturamento. Se sobrar uma diferença, só ela continua na fila. Ele não pode passar do que falta.',
     eventTargetRequired: 'Escolha o mês ou a parcela',
     eventApart: 'Nenhum: é um valor à parte',
     eventTargetOption: (description: string, amount: string, due: string | null) =>
@@ -60,6 +61,8 @@ export const agreedFeesText = {
     state: 'Situação',
     billed: 'Já cobrada',
     open: 'A faturar',
+    openEarlier: 'A faturar, de um honorário anterior',
+    openRest: (rest: string) => `Falta faturar ${rest}`,
     chargedOutside: 'Já cobrado sem parcela',
 
     define: 'Definir cobrança',
@@ -76,7 +79,8 @@ export const agreedFeesText = {
     removePause: (position: number) => `Remover pausa ${position}`,
     noProration: 'Um mês é sempre cobrado inteiro, no valor que valia no primeiro dia dele.',
     chargedBefore: 'Já cobrado fora daqui',
-    chargedBeforeHint: 'Parte do valor combinado que o cliente já pagou ou recebeu em outra cobrança.',
+    chargedBeforeHint:
+        'Parte deste valor combinado que o escritório já cobrou do cliente sem usar estas parcelas. Conta só para o honorário fixo atual.',
     divide: 'Dividir em parcelas mensais',
     divideCount: 'Número de parcelas',
     divideFirst: 'Primeiro vencimento',
@@ -85,6 +89,11 @@ export const agreedFeesText = {
     instalmentAmount: (position: number) => `Valor da parcela ${position}`,
     addInstalment: 'Adicionar parcela',
     removeInstalment: (position: number) => `Remover parcela ${position}`,
+    earlier: 'Parcelas de um honorário anterior',
+    earlierHint:
+        'Elas não fazem parte da soma acima. As que venceram antes da troca continuam na fila até serem cobradas. Marque só as que o escritório não vai mais cobrar.',
+    giveUp: (number: string, amount: string, due: string) =>
+        `Não cobrar mais a parcela ${number}, de ${amount}, com vencimento em ${due}`,
     left: 'Falta cobrar',
     sum: 'Soma das parcelas',
 };

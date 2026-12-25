@@ -32,6 +32,10 @@ impl Month {
         Self(self.0 + 1)
     }
 
+    pub(super) fn previous(self) -> Self {
+        Self(self.0 - 1)
+    }
+
     /// Every month from the first to the last one; none without a first one.
     pub(super) fn until(first: Option<Self>, last: Self) -> impl Iterator<Item = Self> {
         std::iter::successors(first, |month| Some(month.next())).take_while(move |month| *month <= last)

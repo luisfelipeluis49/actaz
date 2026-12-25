@@ -1,10 +1,12 @@
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { formatFinanceCents } from '../../../../i18n/finance-money.js';
+import { EventTargetField } from '../../../law/cases/fees/EventTarget';
 import { Button, Card, cn, FormField, Input, Select } from '../../../ui';
 import { checkboxClass, MutedText, SectionTitle } from '../shared';
 import { AccountSelect, Refusals, SelectField } from './FundsFields';
 import { authorizationKindLabel, type ClientFundsProps } from './funds-types';
-import { amountId, type StatementBuilder } from './useStatementBuilder';
+import { targetsOf } from './StatementFee';
+import { amountId, asksFeeAnswer, type StatementBuilder } from './useStatementBuilder';
 
 type Props = { props: ClientFundsProps; builder: StatementBuilder };
 const money = formatFinanceCents;
@@ -129,11 +131,27 @@ function RetainedAmount({ builder, field, label }: RetainedAmountProps) {
     );
 }
 
+/** Which month or instalment the kept fee pays for, so that it is not billed again. */
+function FeeAnswerField({ builder }: { builder: StatementBuilder }) {
+    const { statementForm: form, feeChoices } = builder;
+    if (!asksFeeAnswer(form, feeChoices)) return null;
+    const serverErrors: Record<string, string | undefined> = form.errors;
+    return (
+        <EventTargetField
+            sources={targetsOf(feeChoices)}
+            value={form.data.fee_answer}
+            onChange={(answer) => form.setData('fee_answer', answer)}
+            error={serverErrors.fee_target}
+        />
+    );
+}
+
 function MoneyFields({ builder }: { builder: StatementBuilder }) {
     const { statementForm: form } = builder;
     return (
         <>
             <RetainedAmount builder={builder} field="fee_brl" label={text.feeRetained} />
+            <FeeAnswerField builder={builder} />
             <AuthorizationUsedField builder={builder} />
             {builder.retentionAgreementsForSelection.length > 0 && <CaseFeeAgreementField builder={builder} />}
             <RetainedAmount builder={builder} field="tax_brl" label={text.taxRetained} />
@@ -234,7 +252,7 @@ function StatementSummary({ builder }: { builder: StatementBuilder }) {
 }
 
 /** Refusals of these show at their field. */
-const SHOWN = ['fee_brl', 'fee_cents', 'tax_brl', 'tax_cents', 'transferred_on', 'proof_reference'];
+const SHOWN = ['fee_brl', 'fee_cents', 'tax_brl', 'tax_cents', 'fee_target', 'transferred_on', 'proof_reference'];
 
 /** "Prestação de contas" builder: pick receipts and expenses, set retentions, issue the statement. */
 export function StatementBuilderSection({ props, builder }: Props) {

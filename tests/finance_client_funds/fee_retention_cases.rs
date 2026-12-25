@@ -15,6 +15,7 @@ async fn case_fee_title_statement(
     let input = |fee_cents| client_funds::NewStatement {
         receipt_ids: &receipt_ids,
         fee_cents,
+        fee_for: None,
         authorization_id: Some(authorization_id),
         expense_ids: &[],
         tax_cents: 0,
@@ -245,6 +246,7 @@ async fn assert_case_statement_rules(
     let input = || client_funds::NewStatement {
         receipt_ids: &receipt_ids,
         fee_cents: 1_000,
+        fee_for: None,
         authorization_id: Some(authorization_id),
         expense_ids: &[],
         tax_cents: 0,
@@ -317,6 +319,7 @@ async fn partial_retention_statement(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 1_000,
+            fee_for: None,
             authorization_id: Some(authorization_id),
             expense_ids: &[],
             tax_cents: 0,

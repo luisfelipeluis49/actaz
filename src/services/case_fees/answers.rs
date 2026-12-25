@@ -24,7 +24,15 @@ pub async fn set_event_target(
         lock_firm(tx, firm_id).await?;
         // The event gives back what it holds, so it can also take the same one again.
         store_target_tx(tx, (firm_id, case_id, event_id), None).await?;
-        let target = chosen_target_tx(tx, (firm_id, case_id), Some(chosen)).await?;
+        let amount = tx
+            .query("SELECT amount_cents FROM case_fee_events WHERE firm_id=$1 AND legal_case_id=$2 AND id=$3")
+            .bind(firm_id)
+            .bind(case_id)
+            .bind(event_id)
+            .scalar::<i64>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        let target = chosen_target_tx(tx, (firm_id, case_id), (Some(chosen), amount)).await?;
         store_target_tx(tx, (firm_id, case_id, event_id), target).await?;
         let kind = stored_target(target).0;
         audit_tx(
@@ -66,7 +74,8 @@ async fn store_target_tx(
     Ok(())
 }
 
-/// A new version, other than a success fee, says whether it replaces the monthly or fixed fee before it.
+/// A new version, other than a success fee, says whether it replaces the fee before it: a monthly or fixed one, or, for
+/// a new monthly or fixed fee, also the hours. A success fee never counts, and a new price for hours replaces the old.
 pub(super) async fn previous_fee_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -76,10 +85,11 @@ pub(super) async fn previous_fee_tx(
         && tx
             .query(
                 "SELECT EXISTS(SELECT 1 FROM case_fee_agreements WHERE firm_id=$1 AND legal_case_id=$2
-                   AND fee_kind IN ('contratual_fixo','contratual_mensal'))",
+                   AND (fee_kind IN ('contratual_fixo','contratual_mensal') OR (fee_kind='hora' AND $3<>'hora')))",
             )
             .bind(firm_id)
             .bind(input.case_id)
+            .bind(input.fee_kind)
             .scalar::<bool>()
             .await?
             .unwrap_or(false);

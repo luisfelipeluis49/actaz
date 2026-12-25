@@ -82,6 +82,7 @@ impl Scene {
             pauses: Vec::new(),
             open_instalments: &[],
             instalments: Vec::new(),
+            given_up: &[],
             charged_before_cents: 0,
             membership_id: self.member,
             actor_id: self.admin.id,
@@ -92,10 +93,11 @@ impl Scene {
         fee_billing::save_plan(self.firm.id, plan).await
     }
 
-    /// The instalments that nothing charges, by due date.
+    /// The instalments that the form of the plan can change, by due date.
     pub(super) async fn open(&self) -> laravel::Result<Vec<i64>> {
         let book = fee_billing::book(self.firm.id, self.case.id).await?;
-        Ok(book.open_instalments().map(|part| part.id).collect())
+        let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
+        Ok(book.editable_instalments(today).map(|part| part.id).collect())
     }
 
     /// A fixed fee in instalments of (due date, cents).

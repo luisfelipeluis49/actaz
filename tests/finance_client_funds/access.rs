@@ -98,6 +98,7 @@ async fn restricted_statement(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,

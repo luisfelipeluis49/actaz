@@ -1,6 +1,6 @@
 //! How a case bills its agreed fee: months or instalments (#519, ADR 0099).
 use super::*;
-use crate::services::fee_billing::{self, FeeBook, Month, PlanInput};
+use crate::services::fee_billing::{self, FeeBook, Hold, Month, PlanInput};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -17,6 +17,8 @@ pub(super) struct PlanForm {
     /// The open instalments that the page showed.
     open_instalments: Vec<i64>,
     instalments: Vec<InstalmentForm>,
+    /// Instalments of an earlier fee that a person gives up.
+    given_up: Option<Vec<i64>>,
     charged_before_brl: Option<String>,
 }
 
@@ -58,6 +60,7 @@ pub(super) async fn save_plan(
         pauses: pauses.collect(),
         open_instalments: &form.open_instalments,
         instalments: typed_instalments(&form.instalments)?,
+        given_up: form.given_up.as_deref().unwrap_or_default(),
         charged_before_cents: charged_before(&form)?,
         membership_id: member.id,
         actor_id: user.id,
@@ -111,24 +114,15 @@ pub(super) async fn plan_view(firm_id: i64, case_id: i64) -> laravel::Result<Opt
         "closed_in":book.closed_in.map(Month::code),
         "pauses":pauses(&book),
         "billed_months":book.charged_months().iter().map(|month| month.code()).collect::<Vec<_>>(),
-        "instalments":instalments(&book),
-        "charged_before_cents":book.charged_before_cents.to_string(),
+        "instalments":instalments(&book, today),
+        "charged_before_cents":book.charged_before(today).to_string(),
         "billed_cents":book.billed_cents(today).to_string(),
         "left_cents":agreed.fixed.then(|| book.left_to_plan(today).to_string()),
+        "kept_cents":book.kept_cents(today).to_string(),
         "missing":missing,
         "unanswered_version":book.unanswered(today).map(|terms| terms.version),
-        "open_sources":open_sources(&book, today),
+        "open_sources":book.source_views(today),
     })))
-}
-
-/// What a fee event can stand for.
-fn open_sources(book: &FeeBook, today: laravel::time::civil::Date) -> Vec<Value> {
-    let view = |due: fee_billing::Due| {
-        let target = fee_billing::EventTarget::Fee(due.source).code();
-        let due_on = due.due_on.map(|day| day.to_string());
-        json!({"target":target,"description":due.description,"due_on":due_on,"amount_cents":due.amount_cents.to_string()})
-    };
-    book.open_sources(today).into_iter().map(view).collect()
 }
 
 fn pauses(book: &FeeBook) -> Vec<Value> {
@@ -136,7 +130,12 @@ fn pauses(book: &FeeBook) -> Vec<Value> {
     book.pauses.iter().map(view).collect()
 }
 
-fn instalments(book: &FeeBook) -> Vec<Value> {
-    let view = |part: &fee_billing::Instalment| json!({"id":part.id,"number":part.number,"total":part.total,"due_on":part.due_on.to_string(),"amount_cents":part.amount_cents.to_string(),"billed":book.is_billed(part)});
+fn instalments(book: &FeeBook, today: laravel::time::civil::Date) -> Vec<Value> {
+    let hold = |part: &fee_billing::Instalment| match book.hold(part, today) {
+        Hold::Open => "aberta",
+        Hold::Earlier => "anterior",
+        Hold::Charged => "cobrada",
+    };
+    let view = |part: &fee_billing::Instalment| json!({"id":part.id,"number":part.number,"total":part.total,"due_on":part.due_on.to_string(),"amount_cents":part.amount_cents.to_string(),"rest_cents":book.instalment_rest(part).to_string(),"hold":hold(part)});
     book.instalments.iter().map(view).collect()
 }

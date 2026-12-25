@@ -1,4 +1,6 @@
 //! What the versions of a fee agreement come to on a day.
+use std::collections::BTreeMap;
+
 use laravel::time::civil::Date;
 
 use super::month::Month;
@@ -32,22 +34,19 @@ pub struct InForce {
     pub fixed_cents: i64,
     pub fixed: bool,
     pub fixed_client: Option<i64>,
-    /// The day a fixed fee began again after another kind had taken its place. What was billed before is of the old one.
-    pub fixed_since: Option<Date>,
-    /// The day another kind took the place of the fixed fee.
-    pub fixed_ended_on: Option<Date>,
+    /// The version with which this fixed fee began. A fixed fee after another kind, or one that another client agreed
+    /// in the place of the old one, is a new fee: what was charged before belongs to the old one.
+    pub fixed_version: i32,
     pub hourly: bool,
 }
 
 impl InForce {
     fn with(mut self, terms: &Terms) -> Self {
-        if terms.adds != Some(true) {
+        let adds = terms.adds == Some(true);
+        if !adds {
             self.monthly_cents = 0;
             self.hourly = false;
-            if self.fixed && terms.fee_kind != FIXED {
-                self.fixed = false;
-                self.fixed_ended_on = Some(terms.effective_on);
-            }
+            self.fixed &= terms.fee_kind == FIXED;
         }
         self.begun = true;
         match terms.fee_kind.as_str() {
@@ -57,15 +56,14 @@ impl InForce {
                 self.monthly_client = terms.client_id;
             }
             FIXED => {
-                if self.fixed_ended_on.is_some() {
-                    self.fixed_since = Some(terms.effective_on);
-                    self.fixed_cents = 0;
+                let goes_on = self.fixed && (adds || same_client(self.fixed_client, terms.client_id));
+                if !goes_on {
+                    self.fixed_version = terms.version;
                 }
-                let before = if terms.adds == Some(true) { self.fixed_cents } else { 0 };
+                let before = if goes_on && adds { self.fixed_cents } else { 0 };
                 self.fixed_cents = before + terms.amount_cents;
                 self.fixed_client = terms.client_id;
                 self.fixed = true;
-                self.fixed_ended_on = None;
             }
             _ => self.hourly = true,
         }
@@ -78,13 +76,44 @@ impl InForce {
     }
 }
 
+/// Nobody named on one of the sides is no other client.
+pub(super) fn same_client(one: Option<i64>, other: Option<i64>) -> bool {
+    one.zip(other).is_none_or(|(one, other)| one == other)
+}
+
 fn all<'a>(terms: impl Iterator<Item = &'a Terms>) -> InForce {
     terms.fold(InForce::default(), InForce::with)
 }
 
-/// The versions that had begun on the day, in the order they were agreed.
+/// The versions that had begun on the day, in the order they were agreed. One that a later version replaced before it
+/// began was never in force.
+fn begun(terms: &[Terms], day: Date) -> impl Iterator<Item = &Terms> {
+    let overtaken = |own: &Terms| {
+        terms.iter().any(|later| {
+            later.version > own.version && later.adds != Some(true) && later.effective_on <= own.effective_on
+        })
+    };
+    terms
+        .iter()
+        .filter(move |own| own.effective_on <= day && !overtaken(own))
+}
+
 pub fn in_force(terms: &[Terms], day: Date) -> InForce {
-    all(terms.iter().filter(|terms| terms.effective_on <= day))
+    all(begun(terms, day))
+}
+
+/// The day on which each fixed fee that is no longer in force ended, by the version with which it began.
+pub fn fixed_ends(terms: &[Terms], day: Date) -> BTreeMap<i32, Date> {
+    let mut ends = BTreeMap::new();
+    let mut before = InForce::default();
+    for version in begun(terms, day) {
+        let after = before.with(version);
+        if before.fixed && !(after.fixed && after.fixed_version == before.fixed_version) {
+            ends.insert(before.fixed_version, version.effective_on);
+        }
+        before = after;
+    }
+    ends
 }
 
 /// The price of a month, billed or not: the fee on its first day, or the one that begins in it when there was none

@@ -2,7 +2,9 @@
 //! nobody reads either of them once the case is sealed.
 use laravel::db::{self, Transaction};
 
-/// The number of each case of a draft as it is now, when the invoice is issued.
+use super::field_error;
+
+/// The number of each case of a draft as it is now, when the invoice is issued. Only a number that changed is written.
 pub(super) async fn refresh_case_numbers_tx(
     tx: &mut Transaction<'_>,
     (firm_id, invoice_id): (i64, i64),
@@ -12,13 +14,27 @@ pub(super) async fn refresh_case_numbers_tx(
          SET case_number_snapshot=CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END
          FROM legal_cases lc
          WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind IN ('honorario','despesa')
-           AND lc.firm_id=ii.firm_id AND lc.id=ii.legal_case_id_snapshot",
+           AND lc.firm_id=ii.firm_id AND lc.id=ii.legal_case_id_snapshot
+           AND ii.case_number_snapshot IS DISTINCT FROM
+               CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END",
     )
     .bind(firm_id)
     .bind(invoice_id)
     .update()
-    .await?;
+    .await
+    .map_err(changed_expense)?;
     Ok(())
+}
+
+/// The database checks the amount of an expense again when its item changes.
+fn changed_expense(error: laravel::Error) -> laravel::Error {
+    if !error.to_string().contains("invoice expense item must match") {
+        return error;
+    }
+    field_error(
+        "expense_ids",
+        "O valor a reembolsar de uma despesa mudou depois deste rascunho. Exclua o rascunho e monte outro pela fila.",
+    )
 }
 
 /// Takes the number of a case that was just sealed out of every invoice, also out of the issued ones.

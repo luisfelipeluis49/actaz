@@ -216,7 +216,7 @@ pub(super) async fn refresh_draft_total(
     Ok(())
 }
 
-pub(super) async fn case_visible_to_tx(
+pub(crate) async fn case_visible_to_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,

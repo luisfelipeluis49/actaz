@@ -22,6 +22,15 @@ function MonthFacts({ plan }: { plan: BillingPlan }) {
     return <Facts items={items} />;
 }
 
+type Instalment = BillingPlan['instalments'][number];
+
+/** Whether something charges it, and what is left when that is only a part. */
+function instalmentState({ hold, amount_cents: price, rest_cents: rest }: Instalment) {
+    if (BigInt(rest) === 0n) return text.billed;
+    if (rest !== price) return text.openRest(money(rest));
+    return hold === 'anterior' ? text.openEarlier : text.open;
+}
+
 function InstalmentTable({ plan }: { plan: BillingPlan }) {
     if (plan.instalments.length === 0) return null;
     return (
@@ -40,7 +49,7 @@ function InstalmentTable({ plan }: { plan: BillingPlan }) {
                         <TableCell className="tabular-nums">{text.instalmentNumber(part.number, part.total)}</TableCell>
                         <TableCell className="tabular-nums">{datePt(part.due_on)}</TableCell>
                         <TableCell className="tabular-nums">{money(part.amount_cents)}</TableCell>
-                        <TableCell>{part.billed ? text.billed : text.open}</TableCell>
+                        <TableCell>{instalmentState(part)}</TableCell>
                     </TableRow>
                 ))}
             </TableBody>
@@ -53,6 +62,7 @@ const warnings: Record<Exclude<MissingFee, 'sem_resposta'>, (plan: BillingPlan) 
     cobranca_diferente: (plan) => text.different(money(plan.left_cents ?? '0')),
     fora_do_periodo: () => text.outOfPeriod,
     parcelas_substituidas: () => text.replaced,
+    abatimento_desfeito: () => text.undone,
 };
 
 type SectionProps = { caseId: number; plan: BillingPlan; agreements: Agreement[]; canManage: boolean };

@@ -115,6 +115,7 @@ const PLAN = {
     charged_before_cents: '0',
     billed_cents: '0',
     left_cents: '1000000',
+    kept_cents: '0',
     missing: ['sem_cobranca'],
     unanswered_version: null,
     open_sources: [],
@@ -186,10 +187,25 @@ await test('a retainer has a start, an end and pauses, and what was billed stays
 });
 
 await test('the form names the open instalments that it takes over, and keeps the billed ones', async () => {
-    const part = { number: 1, total: 2, due_on: '2027-02-10', amount_cents: '600000', billed: true };
+    const part = {
+        number: 1,
+        total: 2,
+        due_on: '2027-02-10',
+        amount_cents: '600000',
+        rest_cents: '0',
+        hold: 'cobrada',
+    };
     const instalments = [
         { ...part, id: 7 },
-        { ...part, id: 8, number: 2, due_on: '2027-04-10', amount_cents: '400000', billed: false },
+        {
+            ...part,
+            id: 8,
+            number: 2,
+            due_on: '2027-04-10',
+            amount_cents: '400000',
+            rest_cents: '400000',
+            hold: 'aberta',
+        },
     ];
     const plan = { revision: 2, instalments, billed_cents: '600000', left_cents: '400000', missing: [] };
     const container = await open(Fees, casePage(plan));
@@ -200,6 +216,35 @@ await test('the form names the open instalments that it takes over, and keeps th
     const data = takeCalls().at(-1)[2];
     assert.deepEqual(data.open_instalments, [8]);
     assert.deepEqual(data.instalments, [{ due_on: '2027-04-10', amount_brl: '4000,00' }]);
+});
+
+await test('the form keeps what an earlier fee left owed apart, and a person can give it up', async () => {
+    const part = { number: 4, total: 6, due_on: '2027-04-10', amount_cents: '100000', rest_cents: '100000' };
+    const instalments = [
+        { ...part, id: 4, hold: 'anterior' },
+        { ...part, id: 5, number: 5, due_on: '2027-05-10', rest_cents: '50000', hold: 'cobrada' },
+    ];
+    const plan = { revision: 1, instalments, fixed_cents: '600000', left_cents: '600000', missing: [] };
+    const container = await open(Fees, casePage(plan));
+    assert.match(plain(container), /A faturar, de um honorário anterior/);
+    assert.match(plain(container), /Falta faturar R\$ 500,00/);
+    await press('Alterar cobrança', container);
+    assert.match(plain(container), /Falta cobrar: R\$ 6\.000,00 · Soma das parcelas: R\$ 6\.000,00/);
+    const included = [...container.querySelectorAll('button[aria-label]')].map((e) => e.getAttribute('aria-label'));
+    const notices = included.filter((label) => /CBS|valor combinado|tribut/i.test(label));
+    assert.ok(notices.length >= 2, `the notice is beside both amounts: ${included.join()}`);
+    const giveUp = [...container.querySelectorAll('input[type=checkbox]')];
+    assert.equal(giveUp.length, 1, 'only what is of the earlier fee and not charged');
+    await act(() => giveUp[0].click());
+    await send(container);
+    const data = takeCalls().at(-1)[2];
+    assert.deepEqual([data.given_up, data.open_instalments], [[4], []]);
+    assert.equal(data.instalments.length, 1);
+});
+
+await test('the text for a fee after the last month leads to the pause', async () => {
+    const container = await open(Fees, casePage({ bills_months: true, missing: ['fora_do_periodo'] }));
+    assert.match(plain(container), /mude o último mês e registre uma pausa/);
 });
 
 const JANUARY = {
@@ -282,6 +327,14 @@ await test('a new fee says whether it replaces the one before it', async () => {
     assert.equal(isThere(field('E o valor combinado antes?', done)), true);
     await fill(done.querySelector('[name="fee_kind"]'), 'exito');
     assert.equal(isThere(field('E o valor combinado antes?', done)), false, 'a success fee comes on top');
+
+    const hours = { ...AGREEMENT, fee_kind: 'hora', amount_cents: null };
+    const later = await open(Fees, { ...casePage({}), billing_plan: null, agreements: [hours] });
+    await press('Nova versão do acordo', later);
+    await fill(later.querySelector('[name="fee_kind"]'), 'contratual_mensal');
+    assert.equal(isThere(field('E o valor combinado antes?', later)), true, 'hours may go on beside a monthly fee');
+    await fill(later.querySelector('[name="fee_kind"]'), 'hora');
+    assert.equal(isThere(field('E o valor combinado antes?', later)), false, 'a new price for hours');
 });
 
 const DOCUMENT = {

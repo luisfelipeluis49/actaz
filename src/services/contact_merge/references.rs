@@ -26,6 +26,7 @@ pub const CONTACT_REFERENCES: &[(&str, &str, Treatment)] = &[
     ("case_fee_agreements", "client_contact_id", Blocks),
     ("case_fee_events", "client_contact_id", Blocks),
     ("case_fee_events", "opposing_contact_id", Blocks),
+    ("case_fee_instalments", "client_contact_id", Blocks),
     ("case_fee_reciprocal_obligations", "client_contact_id", Blocks),
     ("channel_capture_entries", "contact_id", Moved),
     ("client_fund_bank_details", "contact_id", MovedIfAbsent),

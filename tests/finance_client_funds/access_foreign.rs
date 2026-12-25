@@ -108,25 +108,23 @@ async fn seed_foreign_statement(
         4_000,
     )
     .await?;
-    let statement_id = client_funds::create_statement(
-        other_id,
-        client_funds::NewStatement {
-            receipt_ids: &[receipt_id],
-            fee_cents: 0,
-            authorization_id: None,
-            expense_ids: &[],
-            tax_cents: 0,
-            tax_description: None,
-            holding_account_id: holding,
-            firm_account_id: holding,
-            destination_account_id: holding,
-            transferred_on: "2027-05-18",
-            proof_reference: "foreign",
-            created_by: other_member,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let statement = client_funds::NewStatement {
+        receipt_ids: &[receipt_id],
+        fee_cents: 0,
+        fee_for: None,
+        authorization_id: None,
+        expense_ids: &[],
+        tax_cents: 0,
+        tax_description: None,
+        holding_account_id: holding,
+        firm_account_id: holding,
+        destination_account_id: holding,
+        transferred_on: "2027-05-18",
+        proof_reference: "foreign",
+        created_by: other_member,
+        audit_user_id: admin.id,
+    };
+    let statement_id = client_funds::create_statement(other_id, statement).await?;
     Ok((holding, receipt_id, statement_id))
 }
 

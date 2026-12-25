@@ -138,6 +138,7 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE client_fund_statement_fee_settlements",
     "DROP TABLE client_fund_statement_expenses",
     "DROP TABLE client_fund_statement_items",
+    "DROP TABLE client_fund_statement_fees",
     "DROP TABLE client_fund_statements",
     "DROP TABLE client_fund_statement_counters",
     "DROP TABLE client_fund_receipts",

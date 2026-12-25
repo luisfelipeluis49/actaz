@@ -71,7 +71,7 @@ async fn event_target_tx(
     if input.kind != "contratual" {
         return Ok(None);
     }
-    chosen_target_tx(tx, (firm_id, input.case_id), input.fee_target).await
+    chosen_target_tx(tx, (firm_id, input.case_id), (input.fee_target, input.amount_cents)).await
 }
 
 /// Loads the case's contact, checks the acting member and any agreement's compatibility with the kind.

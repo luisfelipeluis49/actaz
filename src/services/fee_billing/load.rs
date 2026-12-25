@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use laravel::db::{self, Transaction};
 use laravel::time::civil::Date;
 
-use super::book::{FeeBook, Instalment};
-use super::claims::{EventClaim, EventTarget};
+use super::book::FeeBook;
+use super::claims::{ChargedBy, Claim, EventTarget};
+use super::instalments::Instalment;
 use super::month::Month;
 use super::terms::Terms;
 
@@ -43,12 +44,14 @@ pub(crate) async fn instalment_case_tx(
 async fn load_tx(tx: &mut Transaction<'_>, firm_id: i64, case_id: Option<i64>) -> laravel::Result<Books> {
     let mut books = Books::new();
     load_terms_tx(tx, (firm_id, case_id), &mut books).await?;
-    load_closings_tx(tx, (firm_id, case_id), &mut books).await?;
+    load_cases_tx(tx, (firm_id, case_id), &mut books).await?;
+    load_reopenings_tx(tx, (firm_id, case_id), &mut books).await?;
     load_plans_tx(tx, (firm_id, case_id), &mut books).await?;
     load_pauses_tx(tx, (firm_id, case_id), &mut books).await?;
     load_instalments_tx(tx, (firm_id, case_id), &mut books).await?;
     load_billed_tx(tx, (firm_id, case_id), &mut books).await?;
     load_events_tx(tx, (firm_id, case_id), &mut books).await?;
+    load_statements_tx(tx, (firm_id, case_id), &mut books).await?;
     Ok(books)
 }
 
@@ -79,26 +82,45 @@ async fn load_terms_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, book
     Ok(())
 }
 
-/// Cases that ended, with the day when somebody wrote it down.
-async fn load_closings_tx(
+/// The client of each case, and whether it ended, with the day when somebody wrote it down.
+async fn load_cases_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, books: &mut Books) -> laravel::Result<()> {
+    let rows = tx
+        .query(
+            "SELECT id,contact_id,status IN ('closed','archived'),closed_on FROM legal_cases
+             WHERE firm_id=$1 AND ($2::bigint IS NULL OR id=$2)
+               AND EXISTS(SELECT 1 FROM case_fee_agreements a WHERE a.firm_id=legal_cases.firm_id AND a.legal_case_id=legal_cases.id)",
+        )
+        .bind(firm_id)
+        .bind(case_id)
+        .select_as::<(i64, Option<i64>, bool, Option<Date>)>()
+        .await?;
+    for (case, client_id, closed, closed_on) in rows {
+        let book = books.entry(case).or_default();
+        book.client_id = client_id;
+        book.closed = closed;
+        book.closed_in = closed_on.filter(|_| closed).map(Month::of);
+    }
+    Ok(())
+}
+
+async fn load_reopenings_tx(
     tx: &mut Transaction<'_>,
     (firm_id, case_id): Scope,
     books: &mut Books,
 ) -> laravel::Result<()> {
     let rows = tx
         .query(
-            "SELECT id,closed_on FROM legal_cases
-             WHERE firm_id=$1 AND ($2::bigint IS NULL OR id=$2) AND status IN ('closed','archived')
-               AND EXISTS(SELECT 1 FROM case_fee_agreements a WHERE a.firm_id=legal_cases.firm_id AND a.legal_case_id=legal_cases.id)",
+            "SELECT legal_case_id,closed_on,reopened_on FROM legal_case_reopenings
+             WHERE firm_id=$1 AND ($2::bigint IS NULL OR legal_case_id=$2) ORDER BY id",
         )
         .bind(firm_id)
         .bind(case_id)
-        .select_as::<(i64, Option<Date>)>()
+        .select_as::<(i64, Option<Date>, Date)>()
         .await?;
-    for (case, closed_on) in rows {
-        let book = books.entry(case).or_default();
-        book.closed = true;
-        book.closed_in = closed_on.map(Month::of);
+    for (case, closed_on, reopened_on) in rows {
+        if let Some(book) = books.get_mut(&case) {
+            book.reopened.push((closed_on.map(Month::of), Month::of(reopened_on)));
+        }
     }
     Ok(())
 }
@@ -106,19 +128,20 @@ async fn load_closings_tx(
 async fn load_plans_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, books: &mut Books) -> laravel::Result<()> {
     let plans = tx
         .query(
-            "SELECT legal_case_id,revision,first_month,last_month,charged_before_cents FROM case_fee_plans
+            "SELECT legal_case_id,revision,first_month,last_month,charged_before_cents,charged_before_version FROM case_fee_plans
              WHERE firm_id=$1 AND ($2::bigint IS NULL OR legal_case_id=$2)",
         )
         .bind(firm_id)
         .bind(case_id)
-        .select_as::<(i64, i32, Option<Date>, Option<Date>, i64)>()
+        .select_as::<(i64, i32, Option<Date>, Option<Date>, i64, i32)>()
         .await?;
-    for (case, revision, first, last, charged_before) in plans {
+    for (case, revision, first, last, charged_before, fixed_version) in plans {
         let book = books.entry(case).or_default();
         book.revision = revision;
         book.first_month = first.map(Month::of);
         book.last_month = last.map(Month::of);
         book.charged_before_cents = charged_before;
+        book.charged_before_version = fixed_version;
     }
     Ok(())
 }
@@ -140,6 +163,8 @@ async fn load_pauses_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, boo
     Ok(())
 }
 
+type InstalmentRow = (i64, i64, i32, Option<i64>, i32, i32, Date, i64);
+
 async fn load_instalments_tx(
     tx: &mut Transaction<'_>,
     (firm_id, case_id): Scope,
@@ -147,16 +172,18 @@ async fn load_instalments_tx(
 ) -> laravel::Result<()> {
     let instalments = tx
         .query(
-            "SELECT legal_case_id,id,number,total,due_on,amount_cents FROM case_fee_instalments
+            "SELECT legal_case_id,id,agreement_version,client_contact_id,number,total,due_on,amount_cents FROM case_fee_instalments
              WHERE firm_id=$1 AND ($2::bigint IS NULL OR legal_case_id=$2) AND removed_at IS NULL ORDER BY due_on,id",
         )
         .bind(firm_id)
         .bind(case_id)
-        .select_as::<(i64, i64, i32, i32, Date, i64)>()
+        .select_as::<InstalmentRow>()
         .await?;
-    for (case, id, number, total, due_on, amount_cents) in instalments {
+    for (case, id, version, client_id, number, total, due_on, amount_cents) in instalments {
         books.entry(case).or_default().instalments.push(Instalment {
             id,
+            version,
+            client_id,
             number,
             total,
             due_on,
@@ -170,22 +197,22 @@ async fn load_instalments_tx(
 async fn load_billed_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, books: &mut Books) -> laravel::Result<()> {
     let rows = tx
         .query(
-            "SELECT fee_case_id,fee_month,fee_instalment_id FROM invoice_items
+            "SELECT fee_case_id,fee_month,fee_instalment_id,fee_subtracted_cents FROM invoice_items
              WHERE firm_id=$1 AND ($2::bigint IS NULL OR fee_case_id=$2) AND kind='honorario' AND reservation_active",
         )
         .bind(firm_id)
         .bind(case_id)
-        .select_as::<(i64, Option<Date>, Option<i64>)>()
+        .select_as::<(i64, Option<Date>, Option<i64>, i64)>()
         .await?;
-    for (case, month, instalment) in rows {
+    for (case, month, instalment, left_out) in rows {
         let book = books.entry(case).or_default();
-        book.billed_months.extend(month.map(Month::of));
-        book.billed_instalments.extend(instalment);
+        book.billed_months.extend(month.map(|day| (Month::of(day), left_out)));
+        book.billed_instalments.extend(instalment.map(|id| (id, left_out)));
     }
     Ok(())
 }
 
-type EventRow = (i64, Date, i64, Option<String>, Option<Date>, Option<i64>);
+type ClaimRow = (i64, Date, i64, Option<String>, Option<Date>, Option<i64>);
 
 /// Contractual fee events that have a receivable of their own. One whose instalment left the plan says nothing any more.
 async fn load_events_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, books: &mut Books) -> laravel::Result<()> {
@@ -200,14 +227,55 @@ async fn load_events_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, boo
         )
         .bind(firm_id)
         .bind(case_id)
-        .select_as::<EventRow>()
+        .select_as::<ClaimRow>()
         .await?;
-    for (case, recognised_on, amount_cents, kind, month, instalment) in rows {
-        books.entry(case).or_default().events.push(EventClaim {
-            recognised_on,
+    add_claims(books, ChargedBy::Event, rows);
+    Ok(())
+}
+
+/// Fees kept from the client's money without a title. The month or instalment that a person named says of which case
+/// they are. Without an answer it is the case of the receipts, or every case with a fee that this client agreed.
+async fn load_statements_tx(
+    tx: &mut Transaction<'_>,
+    (firm_id, case_id): Scope,
+    books: &mut Books,
+) -> laravel::Result<()> {
+    let rows = tx
+        .query(
+            "SELECT a.legal_case_id,s.transferred_on,s.fees_cents,f.fee_target,f.fee_month,part.id
+             FROM client_fund_statements s
+             JOIN LATERAL (SELECT max(i.legal_case_id) AS legal_case_id FROM client_fund_statement_items i
+               WHERE i.firm_id=s.firm_id AND i.statement_id=s.id AND i.fee_entry_id IS NOT NULL
+               HAVING count(*)>0) own ON true
+             LEFT JOIN client_fund_statement_fees f ON f.firm_id=s.firm_id AND f.statement_id=s.id
+             LEFT JOIN case_fee_instalments part
+               ON part.firm_id=f.firm_id AND part.id=f.fee_instalment_id AND part.removed_at IS NULL
+             JOIN LATERAL (SELECT DISTINCT a.legal_case_id FROM case_fee_agreements a
+               JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
+               WHERE a.firm_id=s.firm_id AND a.fee_kind<>'exito' AND CASE
+                 WHEN f.statement_id IS NOT NULL THEN a.legal_case_id=f.legal_case_id
+                 WHEN own.legal_case_id IS NOT NULL THEN a.legal_case_id=own.legal_case_id
+                 ELSE COALESCE(a.client_contact_id,lc.contact_id)=s.contact_id END) a ON true
+             WHERE s.firm_id=$1 AND ($2::bigint IS NULL OR a.legal_case_id=$2) AND s.fees_cents>0
+               AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals r
+                              WHERE r.firm_id=s.firm_id AND r.statement_id=s.id)
+             ORDER BY s.transferred_on,s.id",
+        )
+        .bind(firm_id)
+        .bind(case_id)
+        .select_as::<ClaimRow>()
+        .await?;
+    add_claims(books, ChargedBy::Statement, rows);
+    Ok(())
+}
+
+fn add_claims(books: &mut Books, by: ChargedBy, rows: Vec<ClaimRow>) {
+    for (case, on, amount_cents, kind, month, instalment) in rows {
+        books.entry(case).or_default().claims.push(Claim {
+            by,
+            on,
             amount_cents,
             target: EventTarget::stored(kind.as_deref(), month, instalment),
         });
     }
-    Ok(())
 }

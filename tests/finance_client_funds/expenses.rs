@@ -16,6 +16,7 @@ pub(super) async fn statement_for(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids,
             tax_cents: 0,

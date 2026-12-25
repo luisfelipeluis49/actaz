@@ -24,6 +24,7 @@ export const blockedWorkText = {
     unanswered: 'O novo valor combinado não diz se substitui o anterior ou se soma a ele.',
     outOfPeriod: 'O honorário mensal em vigor começou depois do último mês da cobrança.',
     replaced: 'Outro honorário tomou o lugar do valor fixo, e ainda há parcelas dele em aberto.',
+    undone: 'Uma fatura cobrou só o resto de um mês ou parcela, e a outra parte da cobrança foi cancelada depois.',
     openFees: 'Abrir honorários do processo',
     restricted: (count: number, amount: string) =>
         `Processo restrito · ${count === 1 ? '1 item' : `${count} itens`} · ${amount}. Quem tem acesso ao processo resolve o que falta.`,

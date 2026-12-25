@@ -2,7 +2,7 @@ use laravel::db::Transaction;
 
 /// Monthly fees and the instalments of fixed fees on invoices (#519, ADR 0099).
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    for sql in PLANS.iter().chain(ANSWERS).chain(ITEMS).chain(GUARDS).copied() {
+    for sql in PLANS.iter().chain(CLOSINGS).chain(ANSWERS).chain(ITEMS).chain(GUARDS).copied() {
         tx.query(sql).statement().await?;
     }
     Ok(())
@@ -17,6 +17,7 @@ const PLANS: &[&str] = &[
         first_month DATE CHECK (EXTRACT(DAY FROM first_month) = 1),
         last_month DATE CHECK (EXTRACT(DAY FROM last_month) = 1),
         charged_before_cents BIGINT NOT NULL DEFAULT 0 CHECK (charged_before_cents >= 0),
+        charged_before_version INTEGER NOT NULL DEFAULT 0,
         revision INTEGER NOT NULL DEFAULT 1,
         updated_by BIGINT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -40,6 +41,8 @@ const PLANS: &[&str] = &[
         id BIGSERIAL PRIMARY KEY,
         firm_id BIGINT NOT NULL,
         legal_case_id BIGINT NOT NULL,
+        agreement_version INTEGER NOT NULL,
+        client_contact_id BIGINT,
         number INTEGER NOT NULL CHECK (number > 0),
         total INTEGER NOT NULL CHECK (total >= number),
         due_on DATE NOT NULL,
@@ -49,12 +52,37 @@ const PLANS: &[&str] = &[
         removed_at TIMESTAMPTZ,
         UNIQUE (firm_id, id),
         FOREIGN KEY (firm_id, legal_case_id) REFERENCES case_fee_plans(firm_id, legal_case_id) ON DELETE RESTRICT,
+        FOREIGN KEY (firm_id, client_contact_id) REFERENCES contacts(firm_id, id) ON DELETE RESTRICT,
         FOREIGN KEY (firm_id, created_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT
     )",
     "CREATE INDEX case_fee_instalments_case ON case_fee_instalments (firm_id, legal_case_id) WHERE removed_at IS NULL",
 ];
 
-/// What a person says about an amount: whether a new fee replaces the one before it, and what a fee event stands for.
+/// When a case was closed and opened again. Its status and `closed_on` say only how it is now, so every writer of a
+/// status leaves a row here.
+const CLOSINGS: &[&str] = &[
+    "CREATE TABLE legal_case_reopenings (
+        id BIGSERIAL PRIMARY KEY,
+        firm_id BIGINT NOT NULL,
+        legal_case_id BIGINT NOT NULL,
+        closed_on DATE,
+        reopened_on DATE NOT NULL,
+        FOREIGN KEY (firm_id, legal_case_id) REFERENCES legal_cases(firm_id, id) ON DELETE CASCADE
+    )",
+    "CREATE INDEX legal_case_reopenings_case ON legal_case_reopenings (firm_id, legal_case_id)",
+    "CREATE FUNCTION record_legal_case_reopening() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO legal_case_reopenings(firm_id,legal_case_id,closed_on,reopened_on)
+            VALUES(OLD.firm_id,OLD.id,OLD.closed_on,(now() AT TIME ZONE 'America/Sao_Paulo')::date);
+            RETURN NULL;
+        END; $$",
+    "CREATE TRIGGER legal_cases_reopening AFTER UPDATE OF status ON legal_cases FOR EACH ROW
+        WHEN (OLD.status IN ('closed','archived') AND NEW.status NOT IN ('closed','archived'))
+        EXECUTE FUNCTION record_legal_case_reopening()",
+];
+
+/// What a person says about an amount: whether a new fee replaces the one before it, and what a fee event or a fee
+/// kept from a client's money stands for.
 const ANSWERS: &[&str] = &[
     "ALTER TABLE case_fee_agreements ADD COLUMN adds_to_previous BOOLEAN",
     // The function of 2026_12_05_000010. An old version can be answered once; nothing else of it ever changes.
@@ -76,6 +104,36 @@ const ANSWERS: &[&str] = &[
         ADD CHECK (fee_target IS NULL OR event_kind = 'contratual'),
         ADD FOREIGN KEY (firm_id, fee_instalment_id) REFERENCES case_fee_instalments(firm_id, id) ON DELETE RESTRICT",
     "CREATE INDEX case_fee_events_instalment ON case_fee_events (firm_id, fee_instalment_id) WHERE fee_instalment_id IS NOT NULL",
+    // Beside the statement, which never changes. Without a row nobody was asked. `legal_case_id` is the case of the
+    // month or instalment, because a receipt may have none.
+    "CREATE TABLE client_fund_statement_fees (
+        firm_id BIGINT NOT NULL,
+        statement_id BIGINT NOT NULL,
+        legal_case_id BIGINT,
+        fee_target TEXT NOT NULL CHECK (fee_target IN ('mes','parcela','nenhum')),
+        fee_month DATE CHECK (EXTRACT(DAY FROM fee_month) = 1),
+        fee_instalment_id BIGINT,
+        answered_by BIGINT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (firm_id, statement_id),
+        CHECK ((fee_target = 'nenhum') = (legal_case_id IS NULL)),
+        CHECK ((fee_target = 'mes') = (fee_month IS NOT NULL)),
+        CHECK ((fee_target = 'parcela') = (fee_instalment_id IS NOT NULL)),
+        FOREIGN KEY (firm_id, statement_id) REFERENCES client_fund_statements(firm_id, id) ON DELETE RESTRICT,
+        FOREIGN KEY (firm_id, legal_case_id) REFERENCES legal_cases(firm_id, id) ON DELETE RESTRICT,
+        FOREIGN KEY (firm_id, fee_instalment_id) REFERENCES case_fee_instalments(firm_id, id) ON DELETE RESTRICT,
+        FOREIGN KEY (firm_id, answered_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT
+    )",
+    "CREATE INDEX client_fund_statement_fees_case ON client_fund_statement_fees (firm_id, legal_case_id) WHERE legal_case_id IS NOT NULL",
+    "CREATE FUNCTION fee_instalment_charged_cents(p_firm_id BIGINT, p_instalment_id BIGINT) RETURNS BIGINT LANGUAGE sql STABLE AS $$
+        SELECT (COALESCE((SELECT sum(amount_cents) FROM case_fee_events WHERE firm_id=p_firm_id
+                    AND fee_instalment_id=p_instalment_id AND stage IN ('a_receber','receita_realizada')),0)
+              + COALESCE((SELECT sum(s.fees_cents) FROM client_fund_statement_fees f
+                    JOIN client_fund_statements s ON s.firm_id=f.firm_id AND s.id=f.statement_id
+                    WHERE f.firm_id=p_firm_id AND f.fee_instalment_id=p_instalment_id
+                      AND NOT EXISTS (SELECT 1 FROM client_fund_statement_reversals r
+                                      WHERE r.firm_id=s.firm_id AND r.statement_id=s.id)),0))::bigint
+        $$",
 ];
 
 const ITEMS: &[&str] = &[
@@ -83,6 +141,8 @@ const ITEMS: &[&str] = &[
         ADD COLUMN fee_case_id BIGINT,
         ADD COLUMN fee_month DATE CHECK (EXTRACT(DAY FROM fee_month) = 1),
         ADD COLUMN fee_instalment_id BIGINT,
+        ADD COLUMN fee_subtracted_cents BIGINT NOT NULL DEFAULT 0
+            CHECK (fee_subtracted_cents = 0 OR (fee_subtracted_cents > 0 AND kind = 'honorario')),
         ADD FOREIGN KEY (firm_id, fee_case_id) REFERENCES legal_cases(firm_id, id) ON DELETE RESTRICT,
         ADD FOREIGN KEY (firm_id, fee_instalment_id) REFERENCES case_fee_instalments(firm_id, id) ON DELETE RESTRICT",
     "ALTER TABLE invoice_items DROP CONSTRAINT invoice_items_kind_check",
@@ -139,7 +199,8 @@ const ITEMS: &[&str] = &[
                    OR (NEW.fee_instalment_id IS NOT NULL AND NOT EXISTS (
                      SELECT 1 FROM case_fee_instalments part
                      WHERE part.firm_id=NEW.firm_id AND part.id=NEW.fee_instalment_id AND part.legal_case_id=NEW.fee_case_id
-                       AND part.removed_at IS NULL AND part.amount_cents=NEW.amount_cents))
+                       AND part.removed_at IS NULL AND part.amount_cents=NEW.amount_cents+NEW.fee_subtracted_cents
+                       AND NEW.fee_subtracted_cents=fee_instalment_charged_cents(part.firm_id,part.id)))
                 THEN RAISE EXCEPTION 'invoice fee item must reserve an agreed fee of the invoice client'; END IF;
                 RETURN NEW;
             END IF;
@@ -157,7 +218,7 @@ const ITEMS: &[&str] = &[
 ];
 
 const GUARDS: &[&str] = &[
-    // An instalment that an invoice or an event charges stays as it was charged.
+    // An instalment that an invoice, an event or a statement of client money charges stays as it was charged.
     "CREATE FUNCTION guard_case_fee_instalment() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF TG_OP='DELETE' OR OLD.removed_at IS NOT NULL OR NEW.removed_at IS NULL
@@ -167,9 +228,8 @@ const GUARDS: &[&str] = &[
             IF EXISTS (SELECT 1 FROM invoice_items WHERE firm_id=OLD.firm_id AND fee_instalment_id=OLD.id AND reservation_active) THEN
                 RAISE EXCEPTION 'the instalment is on an invoice';
             END IF;
-            IF (SELECT sum(amount_cents) FROM case_fee_events WHERE firm_id=OLD.firm_id AND fee_instalment_id=OLD.id
-                AND stage IN ('a_receber','receita_realizada')) >= OLD.amount_cents THEN
-                RAISE EXCEPTION 'a fee event charges the instalment';
+            IF fee_instalment_charged_cents(OLD.firm_id,OLD.id) > 0 THEN
+                RAISE EXCEPTION 'something else already charges the instalment';
             END IF;
             RETURN NEW;
         END; $$",

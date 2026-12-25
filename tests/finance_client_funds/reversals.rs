@@ -13,6 +13,7 @@ async fn racing_statement(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids,
             tax_cents: 0,
@@ -113,6 +114,7 @@ async fn reversal_statement(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -239,6 +241,7 @@ async fn seed_merge_records(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -396,25 +399,23 @@ async fn client_fund_statement_starts_the_shared_financial_retention_window(_: A
     let office = account(firm.id, &admin, "banco", "Conta da sociedade").await?;
     let destination = account(firm.id, &admin, "banco", "Conta de transferência").await?;
     let receipt_id = receipt(firm.id, &admin, member_id, contact, holding, None, "2027-05-10", 2_500).await?;
-    client_funds::create_statement(
-        firm.id,
-        client_funds::NewStatement {
-            receipt_ids: &[receipt_id],
-            fee_cents: 0,
-            authorization_id: None,
-            expense_ids: &[],
-            tax_cents: 0,
-            tax_description: None,
-            holding_account_id: holding,
-            firm_account_id: office,
-            destination_account_id: destination,
-            transferred_on: "2027-05-11",
-            proof_reference: "TRF retenção",
-            created_by: member_id,
-            audit_user_id: admin.id,
-        },
-    )
-    .await?;
+    let statement = client_funds::NewStatement {
+        receipt_ids: &[receipt_id],
+        fee_cents: 0,
+        fee_for: None,
+        authorization_id: None,
+        expense_ids: &[],
+        tax_cents: 0,
+        tax_description: None,
+        holding_account_id: holding,
+        firm_account_id: office,
+        destination_account_id: destination,
+        transferred_on: "2027-05-11",
+        proof_reference: "TRF retenção",
+        created_by: member_id,
+        audit_user_id: admin.id,
+    };
+    client_funds::create_statement(firm.id, statement).await?;
     assert!(client_funds::client_fund_balances(firm.id).await?.is_empty());
     assert_eq!(crm_retention::sweep_firm(firm.id, date("2032-12-31")).await?, 0);
     assert_eq!(crm_retention::sweep_firm(firm.id, date("2033-01-01")).await?, 1);
