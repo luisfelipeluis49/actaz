@@ -3,7 +3,7 @@
 use app::models::{
     ActivityLog, CaseMember, Firm, FirmUser, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LegalCase, Profile, User,
 };
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
