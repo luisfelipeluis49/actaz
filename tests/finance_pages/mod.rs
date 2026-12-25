@@ -185,6 +185,7 @@ async fn agreement(books: &Books, case_id: i64, cents: i64) -> laravel::Result<i
             contract_filed_on: None,
             retention_clause: None,
             effective_on: "2026-01-01",
+            adds_to_previous: Some(false),
             membership_id: books.member,
             actor_id: books.admin.id,
         },

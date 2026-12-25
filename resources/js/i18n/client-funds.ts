@@ -93,6 +93,12 @@ export const clientFundsText = {
     retentionTitles: 'Títulos de honorários que serão baixados',
     feeTitleLabel: (id: number) => `Fatura ou título de honorários nº ${id}`,
     confirmFreeStanding: 'Confirmo a retenção sem título de honorários em aberto para este cliente e processo.',
+    feeAnswerTitle: 'O que os honorários retidos pagam',
+    feeAnswer: (said: string) => `Referente a: ${said}`,
+    feeUnanswered:
+        'Esta prestação não diz a que mês ou parcela os honorários retidos se referem. O cliente pode ser cobrado de novo pelo mesmo valor.',
+    saveFeeAnswer: 'Salvar resposta',
+    changeFeeAnswer: 'Alterar resposta',
     authorizationUsed: 'Autorização registrada (alternativa)',
     caseFeeAgreementUsed: 'Acordo com cláusula de retenção (alternativa)',
     caseFeeAgreementExplanation: 'A cláusula de retenção do acordo escolhido será registrada como base da retenção.',

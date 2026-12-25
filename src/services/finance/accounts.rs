@@ -33,7 +33,7 @@ pub async fn accounts(firm_id: i64) -> laravel::Result<Vec<Account>> {
     db::query!(
         "SELECT a.id, a.kind, a.name, a.bank_code, a.branch, a.account_number_last4,
         a.account_number_encrypted IS NOT NULL AS account_number_present,
-        a.active, a.opening_balance_cents::text AS opening_balance_cents,
+        a.active, a.shown_on_invoices, a.opening_balance_cents::text AS opening_balance_cents,
         a.opened_on::text AS opened_on,
         (a.opening_balance_cents + COALESCE((
             SELECT sum(CASE e.direction WHEN 'entrada' THEN e.amount_cents ELSE -e.amount_cents END)
@@ -117,20 +117,24 @@ pub async fn create_account(firm_id: i64, input: NewAccount<'_>) -> laravel::Res
     db::transaction(async |tx| create_account_tx(tx, firm_id, &input, encrypted, last4).await).await
 }
 
-/// The last four characters of an account number, when it has at least six.
-fn account_last4(number: Option<&str>) -> Option<String> {
-    number.and_then(|number| {
-        (number.len() >= 6).then(|| {
-            number
-                .chars()
-                .rev()
-                .take(4)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect::<String>()
-        })
-    })
+/// An account number as the bank writes it: digits, and at the end a check digit that can be an X, with or without a
+/// hyphen before it. `None` when it is anything else.
+pub fn parse_account_number(typed: &str) -> Option<String> {
+    let number = typed.trim().to_ascii_uppercase();
+    let (main, check) = match number.split_once('-') {
+        Some((main, check)) => (main, check),
+        None => (number.strip_suffix('X').unwrap_or(&number), "0"),
+    };
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let check = check == "X" || (digits(check) && check.len() <= 2);
+    (digits(main) && check && number.len() <= 80).then_some(number)
+}
+
+/// The last four digits of an account number, when it has at least six. Bank files are compared with them, so an X does
+/// not count.
+pub(super) fn account_last4(number: Option<&str>) -> Option<String> {
+    let digits: String = number?.chars().filter(char::is_ascii_digit).collect();
+    (digits.len() >= 6).then(|| digits[digits.len() - 4..].to_owned())
 }
 
 async fn insert_account_tx(
@@ -205,12 +209,15 @@ async fn set_account_active(firm_id: i64, id: i64, active: bool, audit_user_id: 
             .await?
             .first()
             .ok_or_else(|| laravel::abort(404))?;
-        tx.query("UPDATE finance_accounts SET active = $1, updated_at = now() WHERE firm_id = $2 AND id = $3")
-            .bind(active)
-            .bind(firm_id)
-            .bind(id)
-            .update()
-            .await?;
+        tx.query(
+            "UPDATE finance_accounts SET active = $1, shown_on_invoices = shown_on_invoices AND $1, updated_at = now()
+             WHERE firm_id = $2 AND id = $3",
+        )
+        .bind(active)
+        .bind(firm_id)
+        .bind(id)
+        .update()
+        .await?;
         audit_tx(
             tx,
             AuditEvent {

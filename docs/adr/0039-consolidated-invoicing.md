@@ -1,7 +1,7 @@
 # ADR 0039: Consolidated invoicing
 
 - **Status:** Accepted
-- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); withheld amount typed by hand: [#485](https://github.com/luisfelipeluis49/actaz/issues/485) (2026-12-24); public bodies: [#479](https://github.com/luisfelipeluis49/actaz/issues/479) (2026-12-25); blocked work, dates and the list: [#519](https://github.com/luisfelipeluis49/actaz/issues/519) (2026-12-25)
+- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); withheld amount typed by hand: [#485](https://github.com/luisfelipeluis49/actaz/issues/485) (2026-12-24); public bodies: [#479](https://github.com/luisfelipeluis49/actaz/issues/479) (2026-12-25); blocked work, dates and the list: [#519](https://github.com/luisfelipeluis49/actaz/issues/519) (2026-12-25); agreed fees and the client's invoice: [ADR 0099](0099-agreed-fees-and-the-client-invoice.md) (2026-12-25)
 - **Depends on:** [Finance core (ADR 0035)](0035-finance-core.md), [timesheets (ADR 0036)](0036-timesheets-with-rate-masking.md), [payables and receivables (ADR 0037)](0037-finance-payables-receivables.md)
 - **Legal rules:** 11, 17, 18, 19 and 22 in [finance legal rules](../domain/finance-legal-rules.md)
 
@@ -143,6 +143,7 @@ The queue has only what can go on an invoice now: approved time and expenses of 
 | `contato_lead`: the contact of the case is a lead | "Tornar cliente", for who may edit contacts and move a deal to "Ganho"; the others read whom to ask |
 | `sem_contato`: the case has no client | the registration of the case |
 | `sem_comprovante`: the expense has no receipt | the expenses of the case |
+| `sem_cobranca`, `cobranca_diferente`: an agreed fee has no plan, or its instalments do not add up ([ADR 0099](0099-agreed-fees-and-the-client-invoice.md)) | the fees of the case |
 
 - **A lead is not billed.** An invoice, a receivable and a note need the data of a client, so the contact becomes one first. A person confirms it, it is logged as `contact.converted`, and nothing is sent.
 - **The conflict check of "Ganho" applies** (ADR [0025](0025-crm-conflict-check.md)). Under the lock of the firm, every open opportunity of the lead is screened, and one match that nobody cleared, or a check that did not finish, refuses the conversion with the message of the funnel. A lead with no open opportunity is refused too and sent to create one, because the opposing parties and the clearance live there.
@@ -157,7 +158,7 @@ The queue has only what can go on an invoice now: approved time and expenses of 
 
 ## Consequences
 
-- Case-fee milestones remain outside the queue (TODO(#42)). Reimbursable expense reservations and title creation are implemented by #145 and use the invoice draft lifecycle described above.
+- Monthly fees and the instalments of fixed fees are in the queue since #519 ([ADR 0099](0099-agreed-fees-and-the-client-invoice.md)). Milestones that are not dates remain outside it (TODO(#42)). Reimbursable expense reservations and title creation are implemented by #145 and use the invoice draft lifecycle described above.
 - NFS-e is recorded after emission and missing data warns without blocking. Autonomous lawyers see the receipt/RPA label and no automatic IRPF/INSS calculation.
 - The finance receivable is the invoice's net amount and links to the client contact. The existing title service remains the source of truth for settlement and cancellation status.
 - Full invoice editing, external tax authority integration and automatic RPA tax calculations remain out of scope.

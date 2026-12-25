@@ -7,6 +7,8 @@ export type LedgerAccount = {
     account_number_last4: string | null;
     account_number_present: boolean;
     active: boolean;
+    /** Invoices tell the client to pay into it. */
+    shown_on_invoices: boolean;
     opening_balance_cents: string;
     opened_on: string;
     balance_cents: string;
@@ -37,6 +39,8 @@ export type FiscalSettings = { legal_form: string; tax_regime: string; revenue_r
 export type LedgerPage = {
     firm: { name: string };
     accounts: LedgerAccount[];
+    /** By account; only for who may change them. */
+    pix_keys: Record<number, string>;
     categories: LedgerCategory[];
     /** The latest ones, newest first, up to `ENTRY_LIMIT`. */
     entries: LedgerEntry[];

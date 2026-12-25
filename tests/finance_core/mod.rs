@@ -9,6 +9,7 @@ mod access;
 mod accounts;
 mod constraints;
 mod entries;
+mod receiving;
 mod settings;
 
 const PATH: &str = "/erp/financeiro";

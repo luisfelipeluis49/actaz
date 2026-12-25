@@ -38,6 +38,7 @@ fn contract_v1_input(
         contract_filed_on: Some("2027-01-15"),
         retention_clause: Some("Retenção até R$ 1.000,00"),
         effective_on: "2027-01-10",
+        adds_to_previous: Some(false),
         membership_id,
         actor_id,
     }
@@ -62,6 +63,7 @@ fn additive_v2_input(
         contract_filed_on: Some("2027-02-02"),
         retention_clause: None,
         effective_on: "2027-02-01",
+        adds_to_previous: Some(false),
         membership_id,
         actor_id,
     }
@@ -274,6 +276,7 @@ fn rotation_input(case_id: i64, client_id: i64, membership_id: i64, actor_id: i6
         contract_filed_on: Some("2027-01-02"),
         retention_clause: Some("Retenção teste"),
         effective_on: "2027-01-01",
+        adds_to_previous: Some(false),
         membership_id,
         actor_id,
     }

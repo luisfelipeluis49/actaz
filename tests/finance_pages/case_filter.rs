@@ -16,6 +16,7 @@ async fn sucumbencia(books: &Books) -> laravel::Result<()> {
             kind: "sucumbencia",
             amount_cents: 250_000,
             recognition_on: "2027-02-01",
+            fee_target: Some("nenhum"),
             client_contact_id: None,
             opposing_contact_id: Some(opposing),
             responsible_membership_id: Some(books.member),

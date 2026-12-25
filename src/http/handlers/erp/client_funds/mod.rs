@@ -14,12 +14,14 @@ mod index;
 mod receipts;
 mod reversals;
 mod statement;
+mod statement_fee;
 
 use export::*;
 use index::*;
 use receipts::*;
 use reversals::*;
 use statement::*;
+use statement_fee::*;
 
 const PATH: &str = "/erp/financeiro/valores-de-terceiros";
 
@@ -42,6 +44,10 @@ pub fn routes(route: &mut Router) {
     );
     route.get("/erp/financeiro/valores-de-terceiros/prestacoes.csv", export_statements);
     route.get("/erp/financeiro/valores-de-terceiros/prestacoes/{id}", show_statement);
+    route.put(
+        "/erp/financeiro/valores-de-terceiros/prestacoes/{id}/honorario",
+        set_statement_fee,
+    );
     route.get(
         "/erp/financeiro/valores-de-terceiros/prestacoes/{id}/imprimir",
         print_statement,

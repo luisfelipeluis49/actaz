@@ -160,7 +160,7 @@ async fn assert_unmasked_client_view(app: &Application, billing: &Billing<'_>) -
         unmasked_view.prop("invoice.description").unwrap().as_str().unwrap(),
         format!("Honorários advocatícios — Fatura nº {unmasked_number} — Ref. 04/2027")
     );
-    assert_eq!(unmasked_view.prop("items.0.member_name").unwrap(), "Administrador Demo");
+    assert!(unmasked_view.prop("items.0.member_name").is_none());
     assert_eq!(unmasked_view.prop("items.0.amount_cents").unwrap(), "35000");
     assert_eq!(
         unmasked_view.prop("items.1.description").unwrap(),

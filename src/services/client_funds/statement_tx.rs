@@ -44,10 +44,12 @@ impl Statement<'_> {
         let totals = self.totals(&receipts, &expenses)?;
         let fee_titles = self.fee_titles_tx(tx, &receipts, contact_id).await?;
         self.check_fee_basis_tx(tx, &receipts, contact_id).await?;
+        let fee_answer = self.fee_answer_tx(tx, &receipts, fee_titles.is_empty()).await?;
         let year = self.statement_year()?;
         let categories = categories_tx(tx, firm_id).await?;
         self.ensure_accounts_active_tx(tx).await?;
         let statement_id = self.insert_statement_tx(tx, contact_id, year, &totals).await?;
+        self.store_answer_tx(tx, statement_id, fee_answer).await?;
         let competence = format!("{}-01", &input.transferred_on[..7]);
         let posting = Posting {
             contact_id,

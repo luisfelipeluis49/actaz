@@ -4,8 +4,10 @@ use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
+use super::fees::{FeeKey, add_fee_item_tx};
 use super::{
-    audit_contact_classification_tx, audit_tx, field_error, lock_firm, member_id, refresh_draft_total, valid_month,
+    GENERIC_SERVICE, audit_contact_classification_tx, audit_tx, field_error, lock_firm, member_id, refresh_draft_total,
+    valid_month,
 };
 
 // This command is intentionally explicit so each user-controlled draft field stays visible at call sites.
@@ -40,6 +42,7 @@ struct DraftRequest<'a> {
     client_id: i64,
     time_ids: BTreeSet<i64>,
     expense_ids: BTreeSet<i64>,
+    fees: BTreeSet<FeeKey>,
     competence_month: &'a str,
     public_body_payer: bool,
     client_is_company: Option<bool>,
@@ -89,22 +92,11 @@ pub async fn create_draft_with_fiscal(
     free_text: Option<&str>,
     created_by: i64,
 ) -> laravel::Result<i64> {
-    validate_draft_input(time_entry_ids, case_expense_ids, competence_month, free_text)?;
-    let time_ids = unique_ids(
-        time_entry_ids,
-        "time_entry_ids",
-        "A lista de atividades contém duplicidades.",
-    )?;
-    let expense_ids = unique_ids(
-        case_expense_ids,
-        "expense_ids",
-        "A lista de despesas contém duplicidades.",
-    )?;
-    let req = DraftRequest {
-        firm_id,
+    let draft = NewDraft {
         client_id,
-        time_ids,
-        expense_ids,
+        time_entry_ids,
+        case_expense_ids,
+        fees: &[],
         competence_month,
         public_body_payer,
         client_is_company,
@@ -112,19 +104,61 @@ pub async fn create_draft_with_fiscal(
         free_text,
         created_by,
     };
+    create_draft_from(firm_id, draft).await
+}
+
+/// Everything that a draft can be made of. `created_by` is a user.
+pub struct NewDraft<'a> {
+    pub client_id: i64,
+    pub time_entry_ids: &'a [i64],
+    pub case_expense_ids: &'a [i64],
+    pub fees: &'a [FeeKey],
+    /// The first day of the month.
+    pub competence_month: &'a str,
+    pub public_body_payer: bool,
+    pub client_is_company: Option<bool>,
+    pub client_is_simples_nacional: Option<bool>,
+    pub free_text: Option<&'a str>,
+    pub created_by: i64,
+}
+
+pub async fn create_draft_from(firm_id: i64, draft: NewDraft<'_>) -> laravel::Result<i64> {
+    validate_draft_input(&draft)?;
+    let time_ids = unique_ids(
+        draft.time_entry_ids,
+        "time_entry_ids",
+        "A lista de atividades contém duplicidades.",
+    )?;
+    let expense_ids = unique_ids(
+        draft.case_expense_ids,
+        "expense_ids",
+        "A lista de despesas contém duplicidades.",
+    )?;
+    let fees = unique_ids(draft.fees, "fees", "A lista de honorários contém duplicidades.")?;
+    let req = DraftRequest {
+        firm_id,
+        client_id: draft.client_id,
+        time_ids,
+        expense_ids,
+        fees,
+        competence_month: draft.competence_month,
+        public_body_payer: draft.public_body_payer,
+        client_is_company: draft.client_is_company,
+        client_is_simples_nacional: draft.client_is_simples_nacional,
+        free_text: draft.free_text,
+        created_by: draft.created_by,
+    };
     db::transaction(async |tx| create_draft_tx(tx, req).await).await
 }
 
 /// Something must be billed, the competence must be a month and the free text, if any, 1-255 characters.
-fn validate_draft_input(
-    time_entry_ids: &[i64],
-    case_expense_ids: &[i64],
-    competence_month: &str,
-    free_text: Option<&str>,
-) -> laravel::Result<()> {
-    if (time_entry_ids.is_empty() && case_expense_ids.is_empty())
-        || !valid_month(competence_month)
-        || free_text.is_some_and(|text| text.trim().is_empty() || text.chars().count() > 255)
+fn validate_draft_input(draft: &NewDraft<'_>) -> laravel::Result<()> {
+    let empty = draft.time_entry_ids.is_empty() && draft.case_expense_ids.is_empty() && draft.fees.is_empty();
+    if empty
+        || !valid_month(draft.competence_month)
+        || draft
+            .free_text
+            .is_some_and(|text| text.trim().is_empty() || text.chars().count() > 255)
     {
         return Err(field_error(
             "time_entry_ids",
@@ -135,7 +169,7 @@ fn validate_draft_input(
 }
 
 /// Returns the ids as a set, rejecting any duplicate with a field error.
-fn unique_ids(ids: &[i64], field: &'static str, message: &'static str) -> laravel::Result<BTreeSet<i64>> {
+fn unique_ids<T: Copy + Ord>(ids: &[T], field: &str, message: &str) -> laravel::Result<BTreeSet<T>> {
     let set = ids.iter().copied().collect::<BTreeSet<_>>();
     if set.len() != ids.len() {
         return Err(field_error(field, message));
@@ -246,6 +280,9 @@ async fn create_draft_tx(tx: &mut Transaction<'_>, req: DraftRequest<'_>) -> lar
     for expense_id in req.expense_ids {
         add_expense_item(tx, req.firm_id, req.client_id, invoice_id, req.created_by, expense_id).await?;
     }
+    for fee in req.fees {
+        add_fee_item_tx(tx, (req.firm_id, req.client_id), invoice_id, fee, req.created_by).await?;
+    }
     refresh_draft_total(tx, req.firm_id, invoice_id).await?;
     audit_tx(
         tx,
@@ -292,7 +329,7 @@ async fn add_time_entry_item(
     }
     let rate = row.3.ok_or_else(|| laravel::abort(422))?;
     let amount = crate::services::timesheets::amount_cents(rate, row.2).ok_or_else(|| laravel::abort(422))?;
-    let encrypted = crypt::encrypt_string("Serviços advocatícios")?;
+    let encrypted = crypt::encrypt_string(GENERIC_SERVICE)?;
     tx.query("INSERT INTO invoice_items (firm_id,invoice_id,kind,time_entry_id,description,quantity_minutes,amount_cents,reservation_active)
                 VALUES ($1,$2,'tempo',$3,$4,$5,$6,true)")
         .bind(firm_id).bind(invoice_id).bind(time_entry_id).bind(encrypted).bind(row.2).bind(amount).insert().await?;
@@ -321,7 +358,7 @@ async fn add_expense_item(
     let encrypted = crypt::encrypt_string("Reembolso de despesas")?;
     let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
                 SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,
-                    CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+                    CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END
                 FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
                 WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
         .bind(firm_id).bind(invoice_id).bind(expense_id).bind(encrypted).bind(outstanding)

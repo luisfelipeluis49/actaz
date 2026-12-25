@@ -117,6 +117,7 @@ async fn event(
             kind,
             amount_cents,
             recognition_on: "2027-02-01",
+            fee_target: Some("nenhum"),
             client_contact_id: client_id,
             opposing_contact_id: opposing_id,
             responsible_membership_id: responsible,

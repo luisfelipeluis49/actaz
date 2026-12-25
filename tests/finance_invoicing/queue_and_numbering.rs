@@ -9,8 +9,13 @@ async fn assert_simples_public_payer_view(app: &Application, admin: &User, draft
         .assert_ok()
         .assert_inertia();
     assert_eq!(simples_view.prop("invoice.status").unwrap(), "emitida");
-    assert_eq!(simples_view.prop("invoice.public_body_payer").unwrap(), true);
-    assert_eq!(simples_view.prop("invoice.simples_nacional").unwrap(), true);
+    // What the firm still has to do is not for the client (#519).
+    for reminder in ["public_body_payer", "simples_nacional"] {
+        assert!(
+            simples_view.prop(&format!("invoice.{reminder}")).is_none(),
+            "{reminder}"
+        );
+    }
     assert!(simples_view.prop("invoice.nsfe_number").unwrap().is_null());
     assert_eq!(simples_view.prop("invoice.irrf_cents").unwrap(), "0");
     assert_eq!(simples_view.prop("invoice.csll_cents").unwrap(), "0");
@@ -30,7 +35,7 @@ async fn assert_rpa_view(app: &Application, admin: &User, rpa_draft: i64) {
 }
 
 #[laravel::test]
-async fn client_view_exposes_nonblocking_simples_public_payer_and_rpa_notices(app: Application) -> laravel::Result<()> {
+async fn client_view_leaves_out_the_reminders_of_the_firm_and_marks_an_rpa(app: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
     query!("UPDATE contacts SET is_company=true WHERE firm_id={firm.id} AND id={client.id}")
         .update()

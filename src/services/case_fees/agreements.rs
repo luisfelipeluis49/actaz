@@ -28,7 +28,7 @@ pub async fn agreements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<FeeAg
         "SELECT id,legal_case_id,client_contact_id,version,fee_kind,amount_cents,success_bps,minimum_cents,
             contract_reference_encrypted AS contract_reference,contract_reference_date::text AS contract_reference_date,
             contract_filed_on::text AS contract_filed_on,retention_clause_encrypted AS retention_clause,
-            effective_on::text AS effective_on,supersedes_id
+            effective_on::text AS effective_on,supersedes_id,adds_to_previous
          FROM case_fee_agreements WHERE firm_id={firm_id} AND legal_case_id={case_id}
          ORDER BY version DESC,id DESC"
     )
@@ -42,7 +42,7 @@ pub async fn agreement(firm_id: i64, agreement_id: i64) -> laravel::Result<FeeAg
         "SELECT id,legal_case_id,client_contact_id,version,fee_kind,amount_cents,success_bps,minimum_cents,
             contract_reference_encrypted AS contract_reference,contract_reference_date::text AS contract_reference_date,
             contract_filed_on::text AS contract_filed_on,retention_clause_encrypted AS retention_clause,
-            effective_on::text AS effective_on,supersedes_id FROM case_fee_agreements
+            effective_on::text AS effective_on,supersedes_id,adds_to_previous FROM case_fee_agreements
          WHERE firm_id={firm_id} AND id={agreement_id}"
     )
     .select_one_as::<StoredAgreement>()
@@ -180,6 +180,7 @@ async fn create_agreement_tx(
 ) -> laravel::Result<i64> {
     lock_firm(tx, firm_id).await?;
     let case_contact = check_agreement_links(tx, firm_id, input).await?;
+    let adds_to_previous = previous_fee_tx(tx, firm_id, input).await?;
     let (version, supersedes) = next_agreement_version(tx, firm_id, input.case_id).await?;
     let id = insert_agreement(
         tx,
@@ -189,6 +190,7 @@ async fn create_agreement_tx(
             case_contact,
             version,
             supersedes,
+            adds_to_previous,
             contract,
             retention,
         },
@@ -270,6 +272,7 @@ struct AgreementRecord {
     case_contact: Option<i64>,
     version: i32,
     supersedes: Option<i64>,
+    adds_to_previous: Option<bool>,
     contract: Option<String>,
     retention: Option<String>,
 }
@@ -280,11 +283,11 @@ async fn insert_agreement(
     input: &NewAgreement<'_>,
     record: AgreementRecord,
 ) -> laravel::Result<i64> {
-    tx.query("INSERT INTO case_fee_agreements(firm_id,legal_case_id,client_contact_id,version,supersedes_id,fee_kind,amount_cents,success_bps,minimum_cents,hourly_config_id,contract_reference_encrypted,contract_reference_date,contract_filed_on,retention_clause_encrypted,effective_on,created_by)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15::date,$16) RETURNING id")
+    tx.query("INSERT INTO case_fee_agreements(firm_id,legal_case_id,client_contact_id,version,supersedes_id,fee_kind,amount_cents,success_bps,minimum_cents,hourly_config_id,contract_reference_encrypted,contract_reference_date,contract_filed_on,retention_clause_encrypted,effective_on,created_by,adds_to_previous)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15::date,$16,$17) RETURNING id")
         .bind(firm_id).bind(input.case_id).bind(input.client_contact_id.or(record.case_contact)).bind(record.version).bind(record.supersedes)
         .bind(input.fee_kind).bind(input.amount_cents).bind(input.success_bps).bind(input.minimum_cents).bind(input.hourly_config_id)
-        .bind(record.contract).bind(input.contract_reference_date).bind(input.contract_filed_on).bind(record.retention).bind(input.effective_on).bind(input.membership_id)
+        .bind(record.contract).bind(input.contract_reference_date).bind(input.contract_filed_on).bind(record.retention).bind(input.effective_on).bind(input.membership_id).bind(record.adds_to_previous)
         .scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))
 }
 
@@ -304,6 +307,7 @@ pub(super) fn agreement_from_row(row: StoredAgreement) -> laravel::Result<FeeAgr
         has_retention_clause: row.retention_clause.is_some(),
         effective_on: row.effective_on,
         supersedes_id: row.supersedes_id,
+        adds_to_previous: row.adds_to_previous,
     })
 }
 

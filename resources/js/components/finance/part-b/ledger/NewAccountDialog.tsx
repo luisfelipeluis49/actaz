@@ -3,6 +3,7 @@ import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import { financeText as text } from '../../../../i18n/finance';
 import { Reveal } from '../../../motion';
 import { FormField, Input, Select } from '../../../ui';
+import { accountNumberInput } from '../account-number';
 import { today } from '../dates';
 import { bind } from '../forms/bind';
 import { FormDialog, WIDE } from '../forms/FormDialog';
@@ -56,11 +57,10 @@ function BankFields({ form }: { form: AccountForm }) {
                 className={WIDE}
             >
                 <Input
-                    inputMode="numeric"
                     autoComplete="off"
                     maxLength={80}
                     value={data.account_number}
-                    onChange={(event) => form.setData('account_number', event.target.value.replace(/\D/g, ''))}
+                    onChange={(event) => form.setData('account_number', accountNumberInput(event.target.value))}
                 />
             </FormField>
         </Reveal>

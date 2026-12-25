@@ -1,5 +1,6 @@
 import type { InertiaFormProps } from '@inertiajs/react';
 
+import { agreedFeesText } from '../../../i18n/agreed-fees';
 import { invoicingText as text } from '../../../i18n/invoicing';
 import {
     Button,
@@ -16,9 +17,11 @@ import {
     TableHeaderCell,
     TableRow,
 } from '../../ui';
+import { FeeTable } from './AgreedFeesQueue';
 import {
     brDate,
     type ExpenseQueueItem,
+    type FeeQueueItem,
     groupBy,
     hours,
     money,
@@ -35,6 +38,7 @@ export type DraftCreateData = {
     client_id: number;
     time_entry_ids: number[];
     expense_ids: number[];
+    fees: string[];
     competence_month: string;
     public_body_payer: boolean;
     client_is_company: boolean | null;
@@ -45,8 +49,10 @@ export type DraftCreateForm = InertiaFormProps<DraftCreateData>;
 export type Selection = {
     selected: number[];
     selectedExpenses: number[];
+    selectedFees: string[];
     toggleTime: (id: number, checked: boolean) => void;
     toggleExpense: (id: number, checked: boolean) => void;
+    toggleFee: (fee: string, checked: boolean) => void;
 };
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
@@ -163,6 +169,9 @@ function CaseTable({ caseRows, selection }: { caseRows: QueueItem[]; selection: 
             <h4 className="text-sm font-semibold text-foreground">
                 {text.caseSelectedTotal(label, money(caseTotal.toString()))}
             </h4>
+            {caseRows.some((row) => row.covered_by_fee) && (
+                <p className="text-sm text-foreground-muted">{agreedFeesText.coveredHours}</p>
+            )}
             <Table caption={text.caseActivities(label)} captionHidden>
                 <TableHead>
                     <tr>
@@ -222,24 +231,33 @@ function ExpenseTable({ expenseRows, selection }: { expenseRows: ExpenseQueueIte
     );
 }
 
-type ClientGroupProps = {
-    rows: QueueItem[];
-    expenseRows: ExpenseQueueItem[];
-    selection: Selection;
-    creating: boolean;
-    onCreate: () => void;
-};
+/** What one client can be billed for. */
+export type ClientWork = { rows: QueueItem[]; expenseRows: ExpenseQueueItem[]; feeRows: FeeQueueItem[] };
+type ClientGroupProps = ClientWork & { selection: Selection; creating: boolean; onCreate: () => void };
 
-function ClientGroup({ rows, expenseRows, selection, creating, onCreate }: ClientGroupProps) {
-    const chosen = rows.filter((row) => selection.selected.includes(row.time_entry_id));
-    const chosenExpenses = expenseRows.filter((row) => selection.selectedExpenses.includes(row.expense_id));
-    const selectedTotal = sumCents(chosen) + sumCents(chosenExpenses);
+/** The part of a client's work that is ticked. */
+export function chosenOf({ rows, expenseRows, feeRows }: ClientWork, selection: Selection): ClientWork {
+    return {
+        rows: rows.filter((row) => selection.selected.includes(row.time_entry_id)),
+        expenseRows: expenseRows.filter((row) => selection.selectedExpenses.includes(row.expense_id)),
+        feeRows: feeRows.filter((row) => selection.selectedFees.includes(row.fee)),
+    };
+}
+
+const everything = ({ rows, expenseRows, feeRows }: ClientWork) => [...feeRows, ...rows, ...expenseRows];
+
+function ClientGroup({ selection, creating, onCreate, ...work }: ClientGroupProps) {
+    const { rows, expenseRows, feeRows } = work;
+    const chosen = everything(chosenOf(work, selection));
     return (
         <div className="grid gap-3 border-t border-border pt-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="font-semibold text-foreground">{rows[0]?.client_name ?? expenseRows[0]?.client_name}</h3>
-                <p className="text-sm tabular-nums">{text.clientSelectedTotal(money(selectedTotal.toString()))}</p>
+                <h3 className="font-semibold text-foreground">{everything(work)[0]?.client_name}</h3>
+                <p className="text-sm tabular-nums">{text.clientSelectedTotal(money(sumCents(chosen).toString()))}</p>
             </div>
+            {feeRows.length > 0 && (
+                <FeeTable rows={feeRows} selected={selection.selectedFees} toggle={selection.toggleFee} />
+            )}
             {Object.entries(groupBy(rows, (row) => row.case_label)).map(([caseLabel, caseRows]) => (
                 <CaseTable key={caseLabel} caseRows={caseRows} selection={selection} />
             ))}
@@ -247,7 +265,7 @@ function ClientGroup({ rows, expenseRows, selection, creating, onCreate }: Clien
             <Button
                 variant="secondary"
                 className="justify-self-start"
-                disabled={creating || (chosen.length === 0 && chosenExpenses.length === 0)}
+                disabled={creating || chosen.length === 0}
                 onClick={onCreate}
             >
                 {text.createDraft}
@@ -256,16 +274,20 @@ function ClientGroup({ rows, expenseRows, selection, creating, onCreate }: Clien
     );
 }
 
-function RestrictedList({
-    restricted,
-    restrictedExpenses,
-}: {
-    restricted: RestrictedRow[];
-    restrictedExpenses: RestrictedExpenseRow[];
-}) {
+type RestrictedProps = Pick<QueueSectionProps, 'restricted' | 'restrictedExpenses' | 'restrictedFees'>;
+
+function RestrictedList({ restricted, restrictedExpenses, restrictedFees }: RestrictedProps) {
     const box = 'rounded-control border border-border bg-surface-subtle p-3 text-sm';
     return (
         <>
+            {restrictedFees.map((row) => (
+                <div key={`fee-${row.client_id}`} className={box}>
+                    <strong>{row.client_name}</strong>
+                    <span className="block">
+                        {agreedFeesText.restricted(row.count)} · {money(row.amount_cents)}
+                    </span>
+                </div>
+            ))}
             {restricted.map((row, index) => (
                 <div key={`${row.client_id}-${index}`} className={box}>
                     <strong>{row.client_name}</strong>
@@ -289,8 +311,10 @@ function RestrictedList({
 export type QueueSectionProps = {
     queue: QueueItem[];
     expenseQueue: ExpenseQueueItem[];
+    feeQueue: FeeQueueItem[];
     restricted: RestrictedRow[];
     restrictedExpenses: RestrictedExpenseRow[];
+    restrictedFees: RestrictedExpenseRow[];
     legalForm: string;
     taxRegime: string;
     issFixo: boolean;
@@ -298,7 +322,7 @@ export type QueueSectionProps = {
     create: DraftCreateForm;
     selection: Selection;
     creating: boolean;
-    onCreate: (clientId: number, rows: QueueItem[], expenseRows: ExpenseQueueItem[]) => void;
+    onCreate: (clientId: number, work: ClientWork) => void;
 };
 
 function RegimeNotice({ legalForm, taxRegime }: { legalForm: string; taxRegime: string }) {
@@ -318,22 +342,25 @@ function RegimeNotice({ legalForm, taxRegime }: { legalForm: string; taxRegime: 
 }
 
 function ClientGroups(props: QueueSectionProps) {
-    const queueByClient = groupBy(props.queue, (row) => row.client_id);
-    const expensesByClient = groupBy(props.expenseQueue, (row) => row.client_id);
-    const clientIds = [...new Set([...Object.keys(queueByClient), ...Object.keys(expensesByClient)])];
+    const time = groupBy(props.queue, (row) => row.client_id);
+    const expenses = groupBy(props.expenseQueue, (row) => row.client_id);
+    const fees = groupBy(props.feeQueue, (row) => row.client_id);
+    const clientIds = [...new Set([fees, time, expenses].flatMap((groups) => Object.keys(groups)))];
     return (
         <>
             {clientIds.map((clientId) => {
-                const rows = queueByClient[clientId] ?? [];
-                const expenseRows = expensesByClient[clientId] ?? [];
+                const work = {
+                    rows: time[clientId] ?? [],
+                    expenseRows: expenses[clientId] ?? [],
+                    feeRows: fees[clientId] ?? [],
+                };
                 return (
                     <ClientGroup
                         key={clientId}
-                        rows={rows}
-                        expenseRows={expenseRows}
+                        {...work}
                         selection={props.selection}
                         creating={props.creating}
-                        onCreate={() => props.onCreate(Number(clientId), rows, expenseRows)}
+                        onCreate={() => props.onCreate(Number(clientId), work)}
                     />
                 );
             })}
@@ -342,11 +369,15 @@ function ClientGroups(props: QueueSectionProps) {
 }
 
 export function QueueSection(props: QueueSectionProps) {
-    const empty =
-        !props.queue.length &&
-        !props.expenseQueue.length &&
-        !props.restricted.length &&
-        !props.restrictedExpenses.length;
+    const lists = [
+        props.queue,
+        props.expenseQueue,
+        props.feeQueue,
+        props.restricted,
+        props.restrictedExpenses,
+        props.restrictedFees,
+    ];
+    const empty = lists.every((list) => list.length === 0);
     return (
         <Card as="section" className="grid gap-4 p-4 sm:p-6" aria-labelledby="queue-title">
             <div>
@@ -359,7 +390,7 @@ export function QueueSection(props: QueueSectionProps) {
             {props.issFixo && <p className="text-sm text-foreground">{text.issFixedShort}</p>}
             <DraftOptions create={props.create} canAddManual={props.canAddManual} />
             <ClientGroups {...props} />
-            <RestrictedList restricted={props.restricted} restrictedExpenses={props.restrictedExpenses} />
+            <RestrictedList {...props} />
             {empty && <p className="text-sm text-foreground-muted">{text.noQueue}</p>}
         </Card>
     );

@@ -111,6 +111,33 @@ pub(super) async fn add_manual_item(
     Ok(Redirect::back())
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ItemTextForm {
+    /// Empty brings the generic text back.
+    #[validate(max_length(300))]
+    text: Option<String>,
+}
+
+/// What the client reads of one activity.
+pub(super) async fn update_item_text(
+    Authenticated(user): Authenticated<User>,
+    Params((id, item_id)): Params<(i64, i64)>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let case_id = invoicing::time_item_case(ctx.firm.id, id, item_id).await?;
+    let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    if case.is_sealed {
+        SealedCaseView::record(user.id, &case, "invoice_draft_item").await?;
+    }
+    let form: ItemTextForm = request.validate().await?;
+    invoicing::set_item_text(ctx.firm.id, (id, item_id), form.text.as_deref(), user.id).await?;
+    Ok(Redirect::back())
+}
+
 pub(super) async fn remove_draft_item(
     Authenticated(user): Authenticated<User>,
     Params((id, item_id)): Params<(i64, i64)>,
@@ -126,7 +153,7 @@ pub(super) async fn remove_draft_item(
     .select_one_as::<(String, Option<i64>)>()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
-    if item.0 == "tempo" || item.0 == "despesa" {
+    if item.0 != "manual" {
         let case_id = item.1.ok_or_else(|| laravel::abort(404))?;
         if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
             return Err(laravel::abort(404));

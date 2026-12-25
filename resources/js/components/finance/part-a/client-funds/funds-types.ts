@@ -1,4 +1,5 @@
 import { clientFundsText as text } from '../../../../i18n/client-funds';
+import type { FeeChoice } from './StatementFee';
 
 export type Receipt = {
     id: number;
@@ -64,6 +65,8 @@ export type ClientFundsProps = {
     authorizations: Authorization[];
     retention_agreements: RetentionAgreement[];
     fee_titles: FeeTitle[];
+    /** What a fee kept without a title can stand for. */
+    fee_choices: FeeChoice[];
     clients: Client[];
     cases: Case[];
     accounts: Account[];

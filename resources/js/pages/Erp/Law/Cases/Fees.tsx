@@ -3,6 +3,8 @@ import { Head } from '@inertiajs/react';
 import { LeadLink } from '../../../../components/deadlines/surface';
 import CaseTabs from '../../../../components/law/cases/CaseTabs';
 import AgreementsSection from '../../../../components/law/cases/fees/AgreementsSection';
+import type { BillingPlan } from '../../../../components/law/cases/fees/billing-plan';
+import BillingPlanSection from '../../../../components/law/cases/fees/BillingPlanSection';
 import DestaqueSection from '../../../../components/law/cases/fees/DestaqueSection';
 import EventsSection from '../../../../components/law/cases/fees/EventsSection';
 import ReciprocalSection from '../../../../components/law/cases/fees/ReciprocalSection';
@@ -21,6 +23,8 @@ type Props = {
         contact_id: number | null;
     };
     agreements: Agreement[];
+    /** `null` when no fee of the case was ever monthly or fixed. */
+    billing_plan: BillingPlan | null;
     events: FeeEvent[];
     reciprocal: Reciprocal[];
     destaque_requests: Destaque[];
@@ -30,16 +34,19 @@ type Props = {
     can_cancel: boolean;
 };
 
-function FeeSections({ legal_case, agreements, events, members, can_manage, ...props }: Props) {
+function FeeSections({ legal_case, agreements, events, members, can_manage, billing_plan: plan, ...props }: Props) {
     const caseId = legal_case.id;
+    const agreed = { caseId, agreements, canManage: can_manage };
     return (
         <div className="space-y-6">
-            <AgreementsSection caseId={caseId} agreements={agreements} canManage={can_manage} />
+            <AgreementsSection {...agreed} plan={plan} />
+            {plan && <BillingPlanSection {...agreed} plan={plan} />}
             <EventsSection
                 caseId={caseId}
                 events={events}
                 agreements={agreements}
                 members={members}
+                sources={plan?.open_sources ?? null}
                 canManage={can_manage}
                 canCancel={props.can_cancel}
             />

@@ -2,7 +2,7 @@ use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
-use super::{audit_tx, field_error, lock_firm};
+use super::{GENERIC_SERVICE, audit_tx, field_error, lock_firm};
 use crate::services::finance::parse_brl_cents;
 
 pub async fn add_time_entry(
@@ -21,7 +21,7 @@ pub async fn add_time_entry(
             .bind(firm_id).bind(time_entry_id).select_one_as::<(i64,Option<i64>,i32,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
         if entry.1!=Some(client_id){return Err(laravel::abort(404));}
         let amount=crate::services::timesheets::amount_cents(entry.3.ok_or_else(||laravel::abort(422))?,entry.2).ok_or_else(||laravel::abort(422))?;
-        let description=crypt::encrypt_string("Serviços advocatícios")?;
+        let description=crypt::encrypt_string(GENERIC_SERVICE)?;
         let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,time_entry_id,description,quantity_minutes,amount_cents,reservation_active)
             VALUES($1,$2,'tempo',$3,$4,$5,$6,true) RETURNING id").bind(firm_id).bind(invoice_id).bind(time_entry_id).bind(description).bind(entry.2).bind(amount)
             .scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
@@ -60,7 +60,7 @@ async fn add_case_expense_tx(
     super::drafts::attach_expense_to_invoice(tx, firm_id, invoice_id, expense_id).await?;
     let description = crypt::encrypt_string("Reembolso de despesas")?;
     let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
-            SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+            SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END
             FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
             WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
         .bind(firm_id).bind(invoice_id).bind(expense_id).bind(description).bind(amount)
@@ -208,7 +208,7 @@ pub(super) async fn refresh_draft_total(
     firm_id: i64,
     invoice_id: i64,
 ) -> laravel::Result<()> {
-    tx.query("UPDATE invoices SET gross_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind IN ('tempo','manual')),
+    tx.query("UPDATE invoices SET gross_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind<>'despesa'),
         expense_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind='despesa'),
         net_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2)
         WHERE firm_id=$1 AND id=$2 AND status='rascunho'")
@@ -216,7 +216,7 @@ pub(super) async fn refresh_draft_total(
     Ok(())
 }
 
-pub(super) async fn case_visible_to_tx(
+pub(crate) async fn case_visible_to_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,

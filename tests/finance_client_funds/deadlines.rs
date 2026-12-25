@@ -155,6 +155,7 @@ async fn bank_details_are_encrypted_and_purged_at_zero_balance(_: Application) -
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,
@@ -261,6 +262,7 @@ async fn statement_for_receipts(
         client_funds::NewStatement {
             receipt_ids,
             fee_cents,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,

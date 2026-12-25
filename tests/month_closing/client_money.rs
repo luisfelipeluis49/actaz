@@ -30,6 +30,7 @@ impl Office {
         let statement = client_funds::NewStatement {
             receipt_ids: &[receipt],
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 0,

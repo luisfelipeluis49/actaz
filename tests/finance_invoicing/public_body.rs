@@ -265,7 +265,8 @@ async fn a_typed_amount_still_replaces_the_calculation(app: Application) -> lara
     Ok(())
 }
 
-/// Only the rules from the start date on are calculated: an earlier invoice keeps its amounts and the warning.
+/// Only the rules from the start date on are calculated: an earlier invoice keeps its amounts, and says to the
+/// client what was not withheld, without the notes of the firm (#519).
 #[laravel::test]
 async fn before_the_start_nothing_changes(app: Application) -> laravel::Result<()> {
     let s = scene(&app).await?;
@@ -278,10 +279,12 @@ async fn before_the_start_nothing_changes(app: Application) -> laravel::Result<(
         assert_eq!(rule(draft).await?, None);
         let html = client_pdf(&app, &s, draft).await;
         assert!(
-            html.contains(OLD_WARNING) && html.contains("IN RFB 2.356/2026"),
+            html.contains("PIS, COFINS e CSLL não foram descontados nesta fatura"),
             "{html}"
         );
-        assert!(!html.contains("1.234/2012"), "that rule ended on 2026-12-31: {html}");
+        for note in [OLD_WARNING, "IN RFB", "1.234/2012"] {
+            assert!(!html.contains(note), "{note}: {html}");
+        }
     }
     Ok(())
 }

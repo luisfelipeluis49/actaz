@@ -31,6 +31,7 @@ async fn seed_protected(firm_id: i64, admin: &User, member_id: i64) -> laravel::
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 0,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 100,

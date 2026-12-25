@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
-import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
+import { EMITTED_INVOICE, invoicingProps, PARTIES } from './support/invoicing-props.mjs';
 
 installDom();
 const React = await import('react');
@@ -83,26 +83,29 @@ await test('the rule takes the place of the warning, on the draft and for the cl
         number: '2027/000001',
         description: 'Honorários',
         autonomous: false,
-        simples_nacional: false,
         total_minutes: 60,
         public_body_payer: true,
     };
     const ruled = { ...client, withholding_basis: NOTE, irrf_rate_bps: 480 };
-    const page = await show(InvoiceClient, { invoice: ruled, items: [] });
+    const page = await show(InvoiceClient, { invoice: ruled, items: [], parties: PARTIES, payment: null });
     assert.match(page.container.textContent, /IRRF retido \(4,8%\)/);
     assert.match(page.container.textContent, /Órgão público federal/);
     assert.doesNotMatch(page.container.textContent, WARNING);
     await page.unmount();
 
     const exempt = { ...ruled, irrf_cents: '0', csll_cents: '0', is_exempt: true };
-    const simples = await show(InvoiceClient, { invoice: exempt, items: [] });
+    const simples = await show(InvoiceClient, { invoice: exempt, items: [], parties: PARTIES, payment: null });
     assert.doesNotMatch(simples.container.textContent, /IRRF retido|CSLL retida/, 'nothing is withheld, so no lines');
     await simples.unmount();
 
-    const notice = { withholding_basis: null, payer_notice: 'Conferir retenções aplicáveis a órgão público pagador' };
-    const older = await show(InvoiceClient, { invoice: { ...client, ...notice }, items: [] });
+    const older = await show(InvoiceClient, {
+        invoice: { ...client, withholding_basis: null },
+        items: [],
+        parties: PARTIES,
+        payment: null,
+    });
     assert.match(older.container.textContent, /IRRF retido \(1,5%\)/);
-    assert.match(older.container.textContent, WARNING);
+    assert.doesNotMatch(older.container.textContent, WARNING, 'a reminder for the firm is not for the client');
     await older.unmount();
 });
 

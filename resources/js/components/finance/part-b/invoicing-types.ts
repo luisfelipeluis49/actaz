@@ -1,5 +1,6 @@
 import { formatFinanceCents } from '../../../i18n/finance-money';
 import { invoicingText as text } from '../../../i18n/invoicing';
+import type { MissingFee } from '../../law/cases/fees/billing-plan';
 
 export type QueueItem = {
     time_entry_id: number;
@@ -9,6 +10,21 @@ export type QueueItem = {
     minutes: number;
     band_code: string;
     amount_cents: string;
+    /** The case has a monthly or fixed fee, which may already pay for this work. */
+    covered_by_fee?: boolean;
+};
+/** One month or one instalment of an agreed fee. */
+export type FeeQueueItem = {
+    /** What the server knows it by. */
+    fee: string;
+    client_id: number;
+    client_name: string;
+    case_label: string;
+    description: string;
+    due_on: string | null;
+    amount_cents: string;
+    /** Why a person must look before billing it; the client never reads this. */
+    notes: string[];
 };
 export type ExpenseQueueItem = {
     expense_id: number;
@@ -20,13 +36,13 @@ export type ExpenseQueueItem = {
 };
 /** Approved work that cannot be billed yet, and the first thing it is missing. */
 export type BlockedItem = {
-    kind: 'tempo' | 'despesa';
+    kind: 'tempo' | 'despesa' | 'honorario';
     id: number;
     legal_case_id: number;
     case_label: string;
     client_id: number | null;
     client_name: string | null;
-    missing: 'sem_contato' | 'contato_lead' | 'sem_comprovante';
+    missing: 'sem_contato' | 'contato_lead' | 'sem_comprovante' | MissingFee;
     done_on: string;
     minutes: number | null;
     amount_cents: string;
@@ -73,6 +89,12 @@ export type DraftItem = {
     description: string;
     quantity_minutes: number | null;
     amount_cents: string;
+    /** Day of an activity; `null` when its case is hidden from this person. */
+    worked_on?: string | null;
+    /** What the member wrote for the firm. The client never gets it. */
+    work_note?: string | null;
+    /** A person wrote its text for the client. */
+    has_own_text?: boolean;
 };
 /** What a typed federal withholding stood for when a person typed it. */
 export type TypedKind = 'contribuicoes' | 'orgao_publico' | 'recibo';

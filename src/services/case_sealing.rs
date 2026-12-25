@@ -2,7 +2,7 @@
 //! `LegalCase::write_text` keeps in step itself.
 
 use crate::services::{
-    agent_runtime, case_act_explanations, court_filing, document_validation, filing_proofs, portal, rag,
+    agent_runtime, case_act_explanations, court_filing, document_validation, filing_proofs, invoicing, portal, rag,
 };
 
 const PLACEHOLDER: &str = "[sigiloso]";
@@ -14,6 +14,7 @@ pub async fn follow(firm_id: i64, case_id: i64, sealed: bool) -> laravel::Result
     // Assisted court-filing packages and attachments (#212, ADR 0079).
     Box::pin(court_filing::reseal_for_case(firm_id, case_id, sealed)).await?;
     if sealed {
+        Box::pin(invoicing::hide_sealed_case(firm_id, case_id)).await?;
         Box::pin(rag::purge_case(firm_id, case_id)).await?;
         Box::pin(agent_runtime::scrub_runs_for_case(firm_id, case_id, PLACEHOLDER)).await?;
         Box::pin(document_validation::scrub_for_case(firm_id, case_id, PLACEHOLDER)).await?;

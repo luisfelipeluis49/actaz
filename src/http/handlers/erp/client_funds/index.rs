@@ -9,6 +9,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
     let statements = visible_statements(&user, &ctx).await?;
     let authorizations = visible_authorizations(&user, &ctx).await?;
     let (case_options, retention_agreements) = case_choices(&user, &ctx).await?;
+    let fee_choices = visible_fee_choices(&user, &ctx, client_funds::fee_choices(ctx.firm.id).await?).await?;
     let clients = client_choices(&ctx).await?;
     let accounts = account_choices(&ctx).await?;
     let expense_options = expense_choices(&user, &ctx).await?;
@@ -16,7 +17,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let bank_details = bank_details_for_clients(&ctx, &clients, can_manage).await?;
     Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
-        authorizations=>authorizations,retention_agreements=>retention_agreements,fee_titles=>fee_titles,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
+        authorizations=>authorizations,retention_agreements=>retention_agreements,fee_titles=>fee_titles,fee_choices=>fee_choices,cases=>case_options,clients=>clients,accounts=>accounts,expenses=>expense_options,bank_details=>bank_details,can_manage=>can_manage})
         .without_ssr().encrypt_history(true).with_header("cache-control","private, no-store"))
 }
 
@@ -61,7 +62,7 @@ async fn visible_statements(
 }
 
 /// A statement is visible only when the user can view every case behind its items and expenses.
-async fn statement_visible(user: &User, ctx: &FirmContext, statement_id: i64) -> laravel::Result<bool> {
+pub(super) async fn statement_visible(user: &User, ctx: &FirmContext, statement_id: i64) -> laravel::Result<bool> {
     let items = client_funds::statement_items(ctx.firm.id, statement_id).await?;
     let mut can_view = true;
     for item in items {

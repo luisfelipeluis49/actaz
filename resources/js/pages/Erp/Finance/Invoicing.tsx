@@ -2,12 +2,20 @@ import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import { BlockedWork } from '../../../components/finance/part-b/BlockedWork';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
-import { type DraftCreateData, QueueSection, type Selection } from '../../../components/finance/part-b/InvoicingQueue';
+import {
+    chosenOf,
+    type ClientWork,
+    type DraftCreateData,
+    QueueSection,
+    type Selection,
+} from '../../../components/finance/part-b/InvoicingQueue';
+import { NoReceivingAccount, type ReceivingState } from '../../../components/finance/part-b/NoReceivingAccount';
 import { TaxSettingsLinks } from '../../../components/finance/part-b/TaxSettingsLinks';
 import type {
     BlockedItem,
     DraftItem,
     ExpenseQueueItem,
+    FeeQueueItem,
     FirmNfseSettings,
     Invoice,
     InvoicePages,
@@ -31,6 +39,8 @@ type Props = {
     expense_queue: ExpenseQueueItem[];
     restricted: RestrictedRow[];
     restricted_expenses: RestrictedExpenseRow[];
+    fee_queue: FeeQueueItem[];
+    restricted_fees: RestrictedExpenseRow[];
     blocked: BlockedItem[];
     restricted_blocked: RestrictedBlocked | null;
     can_make_client: boolean;
@@ -41,6 +51,7 @@ type Props = {
     categories: InvoicingCategory[];
     can_manage: boolean;
     can_add_manual: boolean;
+    receiving: ReceivingState;
     is_admin: boolean;
     month: string;
     today: string;
@@ -54,39 +65,58 @@ type Props = {
     nfse_rules_start: string;
 };
 
-const toggle = (id: number, checked: boolean) => (current: number[]) =>
-    checked ? [...current, id] : current.filter((value) => value !== id);
+const toggle =
+    <T,>(id: T, checked: boolean) =>
+    (current: T[]) =>
+        checked ? [...current, id] : current.filter((value) => value !== id);
 
-function useDraftQueue(props: Props) {
-    const [selected, setSelected] = useState<number[]>(props.queue.map((item) => item.time_entry_id));
+function useSelection(props: Props): Selection {
+    // Hours that a monthly or fixed fee may already pay for are billed only when a person ticks them.
+    const [selected, setSelected] = useState<number[]>(
+        props.queue.filter((item) => !item.covered_by_fee).map((item) => item.time_entry_id),
+    );
+    const [selectedFees, setSelectedFees] = useState<string[]>(
+        // One with a note waits for a person to look at it.
+        props.fee_queue.filter((item) => item.notes.length === 0).map((item) => item.fee),
+    );
     const [selectedExpenses, setSelectedExpenses] = useState<number[]>(
         props.expense_queue.map((item) => item.expense_id),
     );
+    return {
+        selected,
+        selectedExpenses,
+        selectedFees,
+        toggleTime: (id, checked) => setSelected(toggle(id, checked)),
+        toggleExpense: (id, checked) => setSelectedExpenses(toggle(id, checked)),
+        toggleFee: (fee, checked) => setSelectedFees(toggle(fee, checked)),
+    };
+}
+
+function useDraftQueue(props: Props) {
+    const selection = useSelection(props);
     const [creating, setCreating] = useState(false);
     const create = useForm<DraftCreateData>({
         client_id: 0,
         time_entry_ids: [],
         expense_ids: [],
+        fees: [],
         competence_month: props.month,
         public_body_payer: false,
         client_is_company: null,
         client_is_simples_nacional: null,
         free_text: '',
     });
-    const selection: Selection = {
-        selected,
-        selectedExpenses,
-        toggleTime: (id, checked) => setSelected(toggle(id, checked)),
-        toggleExpense: (id, checked) => setSelectedExpenses(toggle(id, checked)),
-    };
-    const submitDraft = (clientId: number, rows: QueueItem[], expenseRows: ExpenseQueueItem[]) => {
-        const timeEntryIds = rows.filter((row) => selected.includes(row.time_entry_id)).map((row) => row.time_entry_id);
-        const expenseIds = expenseRows
-            .filter((row) => selectedExpenses.includes(row.expense_id))
-            .map((row) => row.expense_id);
+    const submitDraft = (clientId: number, work: ClientWork) => {
+        const chosen = chosenOf(work, selection);
         router.post(
             '/erp/financeiro/faturamento',
-            { ...create.data, client_id: clientId, time_entry_ids: timeEntryIds, expense_ids: expenseIds },
+            {
+                ...create.data,
+                client_id: clientId,
+                time_entry_ids: chosen.rows.map((row) => row.time_entry_id),
+                expense_ids: chosen.expenseRows.map((row) => row.expense_id),
+                fees: chosen.feeRows.map((row) => row.fee),
+            },
             {
                 preserveScroll: true,
                 preserveState: 'errors',
@@ -148,6 +178,23 @@ function PageErrorsBanner() {
     );
 }
 
+/** What to know or to solve before billing. */
+function BeforeQueue(props: Props) {
+    return (
+        <>
+            {props.can_manage && props.receiving !== 'ready' && (
+                <NoReceivingAccount state={props.receiving} isAdmin={props.is_admin} />
+            )}
+            {props.can_manage && <TaxSettingsLinks nfse={props.is_admin ? props.nfse_settings : undefined} />}
+            <BlockedWork
+                rows={props.blocked}
+                restricted={props.restricted_blocked}
+                canMakeClient={props.can_make_client}
+            />
+        </>
+    );
+}
+
 export default function InvoicingPage(props: Props) {
     const { create, selection, creating, submitDraft } = useDraftQueue(props);
     return (
@@ -156,18 +203,15 @@ export default function InvoicingPage(props: Props) {
             <RulesStart value={props.nfse_rules_start}>
                 <div className="grid gap-6">
                     <PageErrorsBanner />
-                    {props.can_manage && <TaxSettingsLinks nfse={props.is_admin ? props.nfse_settings : undefined} />}
-                    <BlockedWork
-                        rows={props.blocked}
-                        restricted={props.restricted_blocked}
-                        canMakeClient={props.can_make_client}
-                    />
+                    <BeforeQueue {...props} />
                     {props.can_manage && (
                         <QueueSection
                             queue={props.queue}
                             expenseQueue={props.expense_queue}
                             restricted={props.restricted}
                             restrictedExpenses={props.restricted_expenses}
+                            feeQueue={props.fee_queue}
+                            restrictedFees={props.restricted_fees}
                             legalForm={props.legal_form}
                             taxRegime={props.tax_regime}
                             issFixo={props.iss_settings.iss_fixo}

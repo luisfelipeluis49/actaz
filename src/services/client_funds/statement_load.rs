@@ -157,7 +157,7 @@ impl Statement<'_> {
                     LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
                     LEFT JOIN case_expenses ce ON ce.firm_id=ii.firm_id AND ce.id=ii.case_expense_id
                     WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.client_contact_id=$2 AND i.status='emitida'
-                      AND (te.legal_case_id=$3 OR ce.legal_case_id=$3))))
+                      AND (te.legal_case_id=$3 OR ce.legal_case_id=$3 OR ii.fee_case_id=$3))))
               AND t.kind='receber' AND t.status IN ('aberto','parcial')
               AND (EXISTS(SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
                    OR EXISTS(SELECT 1 FROM case_fee_event_titles ft WHERE ft.firm_id=t.firm_id AND ft.finance_title_id=t.id)))")
@@ -194,7 +194,7 @@ impl Statement<'_> {
                         LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
                         LEFT JOIN case_expenses ce ON ce.firm_id=ii.firm_id AND ce.id=ii.case_expense_id
                         WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.client_contact_id=$3 AND i.status='emitida'
-                          AND (te.legal_case_id=$4 OR ce.legal_case_id=$4))))
+                          AND (te.legal_case_id=$4 OR ce.legal_case_id=$4 OR ii.fee_case_id=$4))))
                   AND t.kind='receber' AND t.status IN ('aberto','parcial')
                   AND (EXISTS(SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
                        OR EXISTS(SELECT 1 FROM case_fee_event_titles ft WHERE ft.firm_id=t.firm_id AND ft.finance_title_id=t.id))")

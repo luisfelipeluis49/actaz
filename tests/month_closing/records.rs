@@ -93,6 +93,7 @@ fn contract_fees(case_id: i64, membership_id: i64, actor_id: i64) -> case_fees::
         kind: "contratual",
         amount_cents: 50_000,
         recognition_on: DAY,
+        fee_target: None,
         client_contact_id: None,
         opposing_contact_id: None,
         responsible_membership_id: None,

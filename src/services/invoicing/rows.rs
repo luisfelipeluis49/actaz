@@ -10,6 +10,7 @@ pub struct QueueRow {
     pub legal_case_id: i64,
     pub case_label: String,
     pub is_sealed: bool,
+    pub worked_on: laravel::time::civil::Date,
     pub minutes: i32,
     pub band_code: String,
     pub amount_cents: String,
@@ -56,14 +57,23 @@ pub struct InvoiceRow {
     pub has_free_text: bool,
 }
 
+/// An item of a draft. The handler hides the case of who may not see it.
 #[derive(Debug, Serialize)]
 pub struct InvoiceItemRow {
     pub id: i64,
     pub invoice_id: i64,
     pub kind: String,
     pub description: String,
+    /// A person wrote the text of the activity for the client.
+    pub has_own_text: bool,
     pub quantity_minutes: Option<i32>,
     pub amount_cents: String,
+    /// Of a time item.
+    pub worked_on: Option<String>,
+    /// What the member wrote for the firm. It never goes to the client.
+    pub work_note: Option<String>,
+    #[serde(skip)]
+    pub legal_case_id: Option<i64>,
 }
 
 #[derive(db::FromRow)]
@@ -74,4 +84,7 @@ pub(super) struct StoredInvoiceItem {
     pub(super) description: Encrypted<String>,
     pub(super) quantity_minutes: Option<i32>,
     pub(super) amount_cents: i64,
+    pub(super) worked_on: Option<String>,
+    pub(super) work_note: Option<Encrypted<String>>,
+    pub(super) legal_case_id: Option<i64>,
 }

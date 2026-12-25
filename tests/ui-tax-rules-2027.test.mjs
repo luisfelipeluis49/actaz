@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
-import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
+import { EMITTED_INVOICE, invoicingProps, PARTIES } from './support/invoicing-props.mjs';
 import { PREVIEW } from './support/nfse-preview.mjs';
 import { taxSettingsProps } from './support/tax-settings-props.mjs';
 
@@ -161,32 +161,32 @@ await test('invoicing list marks uncalculated contributions under net and draft 
     await queueView.unmount();
 });
 
+const BOTH = { parties: PARTIES, payment: null };
 const CLIENT = {
     ...EMITTED_INVOICE,
     number: '2027/000001',
     description: 'Honorários',
     autonomous: false,
-    simples_nacional: false,
     total_minutes: 60,
 };
 
 await test('the client reads the CSLL, the old amount, or that nothing was calculated', async () => {
     const cases = [
-        { fields: { csll_cents: '1000' }, shown: /CSLL retida \(1%\)/, absent: /não está calculada|4,65%/ },
+        { fields: { csll_cents: '1000' }, shown: /CSLL retida \(1%\)/, absent: /não foram descontados|4,65%/ },
         {
             fields: { csll_cents: '0', csrf_cents: '4650' },
             shown: /PIS, COFINS e CSLL retidos \(4,65%\)/,
-            absent: /não está calculada|\(1%\)/,
+            absent: /não foram descontados|\(1%\)/,
         },
-        { fields: { csll_cents: null }, shown: /não está calculada nesta fatura/, absent: /\(1%\)|4,65%/ },
+        { fields: { csll_cents: null }, shown: /PIS, COFINS e CSLL não foram descontados/, absent: /\(1%\)|4,65%/ },
         {
-            fields: { csll_cents: '0', csrf_cents: '0', legacy_tax_rules: true, payer_notice: 'IN RFB nº 1.234/2012' },
-            shown: /IN RFB nº 1\.234\/2012/,
-            absent: /CSLL retida|IN RFB 2\.356\/2026/,
+            fields: { csll_cents: '0', csrf_cents: '0', legacy_tax_rules: true },
+            shown: /Valor líquido/,
+            absent: /CSLL retida/,
         },
     ];
     for (const { fields, shown, absent } of cases) {
-        const view = await show(InvoiceClient, { invoice: { ...CLIENT, ...fields }, items: [] });
+        const view = await show(InvoiceClient, { invoice: { ...CLIENT, ...fields }, items: [], ...BOTH });
         assert.match(view.container.textContent, shown);
         assert.doesNotMatch(view.container.textContent, absent);
         await view.unmount();

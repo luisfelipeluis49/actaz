@@ -4,10 +4,11 @@ use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::public_body::PublicRule;
+use super::sealing::refresh_case_numbers_tx;
 use super::typed_withholding::TypedAmount;
 use super::{
-    TaxedFee, Withholding, audit_tx, case_visible_to_tx, field_error, lock_firm, member_id, month_ref,
-    payer_public_body_tx, valid_dates, withholding_for,
+    TaxedFee, Withholding, audit_tx, field_error, lock_firm, member_id, month_ref, payer_public_body_tx, valid_dates,
+    withholding_for,
 };
 
 pub async fn emit(
@@ -44,11 +45,11 @@ pub async fn emit_with_input(
 }
 
 /// The draft invoice being issued.
-struct Emission {
-    firm_id: i64,
-    invoice_id: i64,
-    created_by: i64,
-    client_contact_id: i64,
+pub(super) struct Emission {
+    pub(super) firm_id: i64,
+    pub(super) invoice_id: i64,
+    pub(super) created_by: i64,
+    pub(super) client_contact_id: i64,
     competence_month: String,
     public_body_payer: bool,
     typed: Option<TypedAmount>,
@@ -85,6 +86,7 @@ pub async fn emit_in_transaction(
     let items = emission.items_tx(tx).await?;
     let (gross, expense_total) = item_totals(&items)?;
     emission.snapshot_items_tx(tx).await?;
+    refresh_case_numbers_tx(tx, (firm_id, invoice_id)).await?;
     let amounts = emission.amounts_tx(tx, gross, expense_total, &issued_on).await?;
     let number = emission.next_number_tx(tx, &issued_on).await?;
     let dates = (number.as_str(), issued_on.as_str(), due_on);
@@ -155,82 +157,6 @@ impl Emission {
         Ok(())
     }
 
-    /// The issuer must be able to see every case the invoice bills.
-    async fn ensure_visible_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<()> {
-        let (firm_id, invoice_id) = (self.firm_id, self.invoice_id);
-        let case_ids = tx.query("SELECT te.legal_case_id FROM invoice_items ii JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
-                    WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='tempo'
-                UNION SELECT e.legal_case_id FROM invoice_items ii JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
-                    WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa' ORDER BY 1")
-                .bind(firm_id).bind(invoice_id).select_as::<(i64,)>().await?;
-        for (case_id,) in case_ids {
-            if !case_visible_to_tx(tx, firm_id, self.created_by, case_id).await? {
-                return Err(laravel::abort(404));
-            }
-        }
-        Ok(())
-    }
-
-    /// Expenses need receipts and an unchanged amount; time entries and expenses must still be reserved for this client.
-    async fn ensure_emittable_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<()> {
-        let (firm_id, invoice_id) = (self.firm_id, self.invoice_id);
-        let missing_receipt = tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
-                WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa' AND NOT EXISTS(
-                    SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id))")
-                .bind(firm_id).bind(invoice_id).scalar::<bool>().await?.unwrap_or(true);
-        if missing_receipt {
-            return Err(field_error(
-                "expense_ids",
-                "Cada despesa reembolsável precisa de ao menos um comprovante.",
-            ));
-        }
-        let changed_expense_amount = tx
-            .query(
-                "SELECT EXISTS(SELECT 1 FROM invoice_items ii
-                JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
-                WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa'
-                  AND ii.amount_cents > case_expense_outstanding_cents(e.firm_id,e.id))",
-            )
-            .bind(firm_id)
-            .bind(invoice_id)
-            .scalar::<bool>()
-            .await?
-            .unwrap_or(true);
-        if changed_expense_amount {
-            return Err(field_error(
-                "expense_ids",
-                "O valor a reembolsar da despesa mudou; atualize o rascunho",
-            ));
-        }
-        self.ensure_reservations_tx(tx).await
-    }
-
-    async fn ensure_reservations_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<()> {
-        let (firm_id, invoice_id) = (self.firm_id, self.invoice_id);
-        let reservation_mismatch=tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii
-                JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
-                JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
-                WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.reservation_active
-                  AND (te.status<>'aprovado' OR NOT te.billable OR te.invoice_id IS DISTINCT FROM ii.invoice_id OR lc.contact_id IS DISTINCT FROM $3))")
-                .bind(firm_id).bind(invoice_id).bind(self.client_contact_id).scalar::<bool>().await?.unwrap_or(true);
-        if reservation_mismatch {
-            return Err(laravel::abort(404));
-        }
-        let expense_reservation_mismatch = tx.query("SELECT EXISTS(SELECT 1 FROM invoice_items ii
-                JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
-                JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-                WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa'
-                  AND (e.invoice_id IS DISTINCT FROM ii.invoice_id OR e.status<>'registrada' OR NOT e.reimbursable
-                    OR e.funding_state<>'adiantada_escritorio_pendente' OR lc.contact_id IS DISTINCT FROM $3
-                    OR EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
-                    OR e.client_fund_statement_id IS NOT NULL))")
-                .bind(firm_id).bind(invoice_id).bind(self.client_contact_id).scalar::<bool>().await?.unwrap_or(true);
-        if expense_reservation_mismatch {
-            return Err(laravel::abort(404));
-        }
-        Ok(())
-    }
-
     /// The chosen fee category must be a fee category; returns the expense reimbursement category, if any.
     async fn expense_category_tx(&self, tx: &mut Transaction<'_>, category_id: i64) -> laravel::Result<Option<i64>> {
         let categories = tx
@@ -270,7 +196,7 @@ impl Emission {
     async fn snapshot_items_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<()> {
         let (firm_id, invoice_id) = (self.firm_id, self.invoice_id);
         tx.query("UPDATE invoice_items ii SET billing_mode_snapshot=COALESCE(cfg.billing_mode,'por_hora'),mask_rates_snapshot=COALESCE(cfg.mask_rates,false),
-                legal_case_id_snapshot=te.legal_case_id,case_number_snapshot=lc.case_number,minutes_snapshot=te.minutes,
+                legal_case_id_snapshot=te.legal_case_id,case_number_snapshot=CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END,minutes_snapshot=te.minutes,
                 worked_on_snapshot=te.worked_on,rate_cents_snapshot=te.rate_cents_snapshot,band_code_snapshot=te.band_code_snapshot
                 FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
                 LEFT JOIN case_billing_configs cfg ON cfg.firm_id=te.firm_id AND cfg.legal_case_id=te.legal_case_id
@@ -481,7 +407,7 @@ impl Emission {
 /// (kind, time entry id, expense id, amount) of an invoice item that bills.
 type InvoiceItem = (String, Option<i64>, Option<i64>, i64);
 
-/// Gross fees (time and manual items) and expense total; both must fit and sum to a positive amount.
+/// Gross fees (everything but expenses) and expense total; both must fit and sum to a positive amount.
 fn item_totals(items: &[InvoiceItem]) -> laravel::Result<(i64, i64)> {
     let sum = |expenses: bool| {
         items

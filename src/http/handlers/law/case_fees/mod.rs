@@ -11,8 +11,10 @@ use laravel::prelude::*;
 use serde_json::Value;
 
 mod agreements;
+mod answers;
 mod obligations;
 mod pages;
+mod plan;
 mod split;
 
 use agreements::*;
@@ -23,11 +25,20 @@ use split::*;
 pub fn routes(route: &mut Router) {
     route.get("/erp/juridico/cases/{id}/honorarios", index);
     route.post("/erp/juridico/cases/{id}/honorarios/acordos", create_agreement);
+    route.put("/erp/juridico/cases/{id}/honorarios/cobranca", plan::save_plan);
     route.get(
         "/erp/juridico/cases/{id}/honorarios/acordos/{agreement_id}/historico",
         agreement_history,
     );
+    route.put(
+        "/erp/juridico/cases/{id}/honorarios/acordos/{agreement_id}/valor-anterior",
+        answers::answer_previous_fee,
+    );
     route.post("/erp/juridico/cases/{id}/honorarios/eventos", create_event);
+    route.put(
+        "/erp/juridico/cases/{id}/honorarios/eventos/{event_id}/referencia",
+        answers::set_event_target,
+    );
     route.post(
         "/erp/juridico/cases/{id}/honorarios/eventos/{event_id}/transicoes",
         transition_event,
@@ -40,6 +51,10 @@ pub fn routes(route: &mut Router) {
         "/erp/juridico/cases/{id}/honorarios/sucumbencia-reciproca",
         create_reciprocal,
     );
+    destaque_and_sucumbencia(route);
+}
+
+fn destaque_and_sucumbencia(route: &mut Router) {
     route.post("/erp/juridico/cases/{id}/honorarios/destaques", create_destaque);
     route.post(
         "/erp/juridico/cases/{id}/honorarios/destaques/{request_id}/pronto",
@@ -71,6 +86,8 @@ struct AgreementInput {
     contract_filed_on: Option<String>,
     retention_clause: Option<String>,
     effective_on: String,
+    /// `substitui` or `soma`.
+    previous_fee: Option<String>,
 }
 
 #[laravel::input]
@@ -89,6 +106,8 @@ struct FeeEventInput {
     responsible_membership_id: Option<i64>,
     recognition_on: String,
     evidence_reference: Option<String>,
+    /// `mes:<yyyy-mm>`, `parcela:<id>` or `nenhum`.
+    fee_target: Option<String>,
 }
 
 #[laravel::input]

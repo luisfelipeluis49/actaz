@@ -7,6 +7,7 @@ import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { useConfirm } from '../../../ui';
 import { optionalCents, UNCLEAR_AMOUNT } from '../../part-b/money';
 import { type ClientFundsProps, path } from './funds-types';
+import { answerOf, type FeeChoice } from './StatementFee';
 
 type StatementData = {
     receipt_ids: number[];
@@ -16,6 +17,8 @@ type StatementData = {
     expense_ids: number[];
     fee_title_ids: number[];
     confirm_free_standing_fee_retention: boolean;
+    /** What a fee without a title stands for, as `targetsOf` codes it. */
+    fee_answer: string;
     tax_brl: string;
     tax_description: string;
     holding_account_id: string;
@@ -34,6 +37,7 @@ function useStatementForm() {
         expense_ids: [],
         fee_title_ids: [],
         confirm_free_standing_fee_retention: false,
+        fee_answer: '',
         tax_brl: '0,00',
         tax_description: '',
         holding_account_id: '',
@@ -91,7 +95,7 @@ function useStatementMoney(
 }
 
 /** Retention bases (authorizations, case fee agreements, fee titles) valid for the picked receipts. */
-function useRetentionOptions(props: ClientFundsProps, picked: ReturnType<typeof usePicked>) {
+function useRetentionOptions(props: ClientFundsProps, form: StatementForm, picked: ReturnType<typeof usePicked>) {
     const { pickedClient, pickedCaseId, pickedSameCase } = picked;
     const authorizationsForClient = props.authorizations.filter(
         (authorization) => authorization.contact_id === pickedClient && !authorization.revoked,
@@ -105,7 +109,16 @@ function useRetentionOptions(props: ClientFundsProps, picked: ReturnType<typeof 
             title.contact_id === pickedClient &&
             title.legal_case_id === picked.picked[0]?.legal_case_id,
     );
-    return { authorizationsForClient, retentionAgreementsForSelection, feeTitlesForSelection };
+    // An authorization without a case is for every case of the client: money of one can pay the fee of another.
+    const authorization = authorizationsForClient.find(({ id }) => id === Number(form.data.authorization_id));
+    const onlyCaseId = form.data.case_fee_agreement_id ? pickedCaseId : (authorization?.legal_case_id ?? null);
+    const feeChoices = props.fee_choices.filter((choice) =>
+        onlyCaseId === null
+            ? pickedSameCase &&
+              (choice.case_id === pickedCaseId || (pickedClient !== null && choice.contact_ids.includes(pickedClient)))
+            : choice.case_id === onlyCaseId,
+    );
+    return { authorizationsForClient, retentionAgreementsForSelection, feeTitlesForSelection, feeChoices };
 }
 
 type Selection = {
@@ -127,9 +140,14 @@ function checkAmounts(form: StatementForm) {
     return unclear;
 }
 
+/** The question is only about a fee that settles no title. */
+export const asksFeeAnswer = (form: StatementForm, choices: FeeChoice[]) =>
+    choices.length > 0 && optionalAmount(form.data.fee_brl) !== 0n && form.data.fee_title_ids.length === 0;
+
 function postStatement(form: StatementForm, selection: Selection, onFinish: () => void) {
-    form.transform((data) => ({
+    form.transform(({ fee_answer: answer, ...data }) => ({
         ...data,
+        ...answerOf(answer),
         fee_cents: optionalCents(data.fee_brl),
         tax_cents: optionalCents(data.tax_brl),
         authorization_id: data.authorization_id ? Number(data.authorization_id) : null,
@@ -178,6 +196,7 @@ function useStatementActions(props: ClientFundsProps, form: StatementForm, selec
         form.setData('case_fee_agreement_id', '');
         form.setData('fee_title_ids', []);
         form.setData('confirm_free_standing_fee_retention', false);
+        form.setData('fee_answer', '');
     }
     function toggleExpense(id: number, checked: boolean) {
         const next = checked ? [...selectedExpenses, id] : selectedExpenses.filter((item) => item !== id);
@@ -198,7 +217,7 @@ export function useStatementBuilder(props: ClientFundsProps) {
     const statementForm = useStatementForm();
     const picked = usePicked(props, selectedReceipts);
     const money = useStatementMoney(props, statementForm, selectedExpenses, picked);
-    const options = useRetentionOptions(props, picked);
+    const options = useRetentionOptions(props, statementForm, picked);
     const selection = { selectedReceipts, setSelectedReceipts, selectedExpenses, setSelectedExpenses };
     const actions = useStatementActions(props, statementForm, selection);
     return {

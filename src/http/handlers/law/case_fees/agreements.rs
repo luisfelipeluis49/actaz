@@ -35,6 +35,7 @@ pub(super) async fn create_agreement(
             contract_filed_on: input.contract_filed_on.as_deref(),
             retention_clause: input.retention_clause.as_deref(),
             effective_on: &input.effective_on,
+            adds_to_previous: input.previous_fee.as_deref().and_then(answers::adds),
             membership_id: member.id,
             actor_id: user.id,
         },
@@ -75,6 +76,7 @@ pub(super) async fn create_event(
             kind: &input.kind,
             amount_cents: amount,
             recognition_on: &input.recognition_on,
+            fee_target: input.fee_target.as_deref(),
             client_contact_id: if input.kind == "sucumbencia" {
                 None
             } else {

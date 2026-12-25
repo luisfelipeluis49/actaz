@@ -27,6 +27,7 @@ function fundsProps(kind) {
         authorizations: [],
         retention_agreements: [],
         fee_titles: [],
+        fee_choices: [],
         clients: [],
         cases: [],
         accounts: [{ id: 3, name: 'Conta', kind, active: true }],

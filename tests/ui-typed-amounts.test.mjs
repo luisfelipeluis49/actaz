@@ -53,6 +53,7 @@ const funds = {
     authorizations: [],
     retention_agreements: [],
     fee_titles: [],
+    fee_choices: [],
     clients: [{ id: 2, name: 'Cliente' }],
     cases: [],
     accounts: [{ id: 3, name: 'Conta', kind: 'transitoria_terceiros', active: true }],

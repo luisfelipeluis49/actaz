@@ -36,6 +36,7 @@ async fn assert_statement_needs_authorization(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 1_000,
+            fee_for: None,
             authorization_id: None,
             expense_ids: &[],
             tax_cents: 500,
@@ -89,6 +90,7 @@ async fn assert_revoked_authorization_blocks(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 1_000,
+            fee_for: None,
             authorization_id: Some(authorization),
             expense_ids: &[],
             tax_cents: 500,
@@ -125,26 +127,23 @@ async fn assert_future_authorization_blocks(
         Some("2027-05-19"),
     )
     .await?;
-    let late_statement = client_funds::create_statement(
-        firm_id,
-        client_funds::NewStatement {
-            receipt_ids: &[receipt_id],
-            fee_cents: 1_000,
-            authorization_id: Some(late_authorization),
-            expense_ids: &[],
-            tax_cents: 0,
-            tax_description: None,
-            holding_account_id: holding,
-            firm_account_id: office,
-            destination_account_id: destination,
-            transferred_on: "2027-05-18",
-            proof_reference: "TRF-late-auth",
-            created_by: member_id,
-            audit_user_id: admin.id,
-        },
-    )
-    .await;
-    assert!(late_statement.is_err());
+    let statement = client_funds::NewStatement {
+        receipt_ids: &[receipt_id],
+        fee_cents: 1_000,
+        fee_for: None,
+        authorization_id: Some(late_authorization),
+        expense_ids: &[],
+        tax_cents: 0,
+        tax_description: None,
+        holding_account_id: holding,
+        firm_account_id: office,
+        destination_account_id: destination,
+        transferred_on: "2027-05-18",
+        proof_reference: "TRF-late-auth",
+        created_by: member_id,
+        audit_user_id: admin.id,
+    };
+    assert!(client_funds::create_statement(firm_id, statement).await.is_err());
     Ok(())
 }
 
@@ -184,6 +183,7 @@ async fn confirmed_retention_statement(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 1_000,
+            fee_for: None,
             authorization_id: Some(authorization),
             expense_ids: &[],
             tax_cents: 500,
@@ -236,6 +236,7 @@ async fn assert_clause_statement_text(
         client_funds::NewStatement {
             receipt_ids: &[receipt_id],
             fee_cents: 100,
+            fee_for: None,
             authorization_id: Some(authorization),
             expense_ids: &[],
             tax_cents: 0,

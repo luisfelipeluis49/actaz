@@ -174,7 +174,7 @@ async fn assert_entry_rotated(firm_id: i64, entry_id: i64, reversal_id: i64) -> 
     Ok(())
 }
 
-fn app_with_previous_key() -> Application {
+pub(super) fn app_with_previous_key() -> Application {
     app::testing::configure()
         .with_env("APP_CIPHER", "AES-256-CBC")
         .with_env("APP_PREVIOUS_KEYS", OLD_KEY)

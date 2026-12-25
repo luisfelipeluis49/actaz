@@ -8,7 +8,7 @@ use crate::common::pdf::fake_renderer;
 async fn the_client_reads_which_contributions_were_calculated(app: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
     let [new, early, old] = three_invoices(&firm, &admin, &client, &case).await?;
-    let not_calculated = "não está calculada nesta fatura";
+    let not_calculated = "PIS, COFINS e CSLL não foram descontados";
     for (invoice, csll, shown, absent) in [
         (new, json!("10000"), ["CSLL retida (1%)", "9.750,00"], not_calculated),
         (early, json!(null), [not_calculated, "9.850,00"], "CSLL retida"),
@@ -290,7 +290,8 @@ async fn public_body_level_sets_the_rule_across_draft_client_and_pdf(app: Applic
     invoicing::emit(firm.id, draft, cat, "2027-06-30", "2027-06-02", admin.id).await?;
     let path = format!("/erp/financeiro/faturamento/{draft}/cliente");
     let page = app.get(&path).acting_as(&admin).await.assert_ok().assert_inertia();
-    assert_eq!(page.prop("invoice.public_body_payer").unwrap(), true);
+    let basis = page.prop("invoice.withholding_basis").unwrap().to_string();
+    assert!(basis.contains("Órgão público federal"), "{basis}");
     let renderer = fake_renderer(&app);
     app.get(format!("{path}.pdf")).acting_as(&admin).await.assert_ok();
     let html = &renderer.pages()[0].html;
@@ -325,9 +326,10 @@ pub(super) async fn mark_client_as_union_public_body(
     .await
 }
 
-/// Pre-change historical invoices with `csrf_cents = 0` must not show "CSLL retida (1%)" and must keep IN 1.234/2012.
+/// A historical invoice with `csrf_cents = 0` must not show "CSLL retida (1%)". The rule of a public payer is a note for
+/// the firm: the client does not read it (#519).
 #[laravel::test]
-async fn legacy_historical_invoice_hides_csll_and_keeps_in_1234(app: Application) -> laravel::Result<()> {
+async fn legacy_historical_invoice_hides_csll_and_the_notes_of_the_firm(app: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
     let cat = category(firm.id, "honorarios_contratuais").await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 50_000).await?;
@@ -340,9 +342,9 @@ async fn legacy_historical_invoice_hides_csll_and_keeps_in_1234(app: Application
     let renderer = fake_renderer(&app);
     app.get(format!("{path}.pdf")).acting_as(&admin).await.assert_ok();
     let html = &renderer.pages()[0].html;
-    assert!(html.contains("IN RFB nº 1.234/2012"), "{html}");
-    assert!(!html.contains("CSLL retida"), "{html}");
-    assert!(!html.contains("IN RFB 2.356/2026"), "{html}");
+    for note in ["1.234/2012", "CSLL retida", "IN RFB 2.356/2026", "Conferir retenções"] {
+        assert!(!html.contains(note), "{note}: {html}");
+    }
     Ok(())
 }
 

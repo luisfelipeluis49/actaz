@@ -11,15 +11,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, Params(case_id): Pa
     let destaque_requests = case_fees::destaque_requests(ctx.firm.id, case_id).await?;
     let accounts = finance::accounts(ctx.firm.id).await?;
     let firm_id = ctx.firm.id;
-    let members = db::query!(
-        "SELECT fu.id,u.name,fu.vinculo FROM firm_user fu JOIN users u ON u.id=fu.user_id
-        WHERE fu.firm_id={firm_id} AND fu.active ORDER BY u.name,fu.id"
-    )
-    .select_as::<(i64, String, String)>()
-    .await?
-    .into_iter()
-    .map(|(id, name, vinculo)| serde_json::json!({"id":id,"name":name,"vinculo":vinculo}))
-    .collect::<Vec<_>>();
+    let members = active_members(firm_id).await?;
     let mut event_views = Vec::new();
     for event in events {
         let history = case_fees::transitions(ctx.firm.id, event.id).await?;
@@ -28,17 +20,30 @@ pub async fn index(Authenticated(user): Authenticated<User>, Params(case_id): Pa
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let can_cancel = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let notice = nfse::fee_tax_notice(firm_id).await?;
+    let billing_plan = plan::plan_view(firm_id, case_id).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/Fees",
         props! { firm => ctx.firm,
             legal_case => serde_json::json!({"id":legal_case.id,"title":legal_case.title,"case_number":legal_case.case_number,"is_sealed":legal_case.is_sealed,"status":legal_case.status,"contact_id":legal_case.contact_id}),
             agreements => agreements, events => event_views, reciprocal => reciprocal, destaque_requests => destaque_requests,
             members => members, accounts => accounts, can_manage => can_manage, can_cancel => can_cancel,
-            fee_tax_notice => notice },
+            fee_tax_notice => notice, billing_plan => billing_plan },
     )
     .without_ssr()
     .encrypt_history(true)
     .with_headers([("cache-control", "private, no-store"), ("pragma", "no-cache")]))
+}
+
+/// Active members with how each one is tied to the firm.
+async fn active_members(firm_id: i64) -> laravel::Result<Vec<Value>> {
+    let rows = db::query!(
+        "SELECT fu.id,u.name,fu.vinculo FROM firm_user fu JOIN users u ON u.id=fu.user_id
+        WHERE fu.firm_id={firm_id} AND fu.active ORDER BY u.name,fu.id"
+    )
+    .select_as::<(i64, String, String)>()
+    .await?;
+    let view = |(id, name, vinculo)| serde_json::json!({"id":id,"name":name,"vinculo":vinculo});
+    Ok(rows.into_iter().map(view).collect())
 }
 
 pub async fn agreement_history(
@@ -80,15 +85,7 @@ pub async fn split_agreements_index(Authenticated(user): Authenticated<User>) ->
     user.authorize(FirmUserPolicy::manage_distribution, ctx.firm.id).await?;
     let agreements = case_fees::split_agreements(ctx.firm.id).await?;
     let firm_id = ctx.firm.id;
-    let members = db::query!(
-        "SELECT fu.id,u.name,fu.vinculo FROM firm_user fu JOIN users u ON u.id=fu.user_id
-        WHERE fu.firm_id={firm_id} AND fu.active ORDER BY u.name,fu.id"
-    )
-    .select_as::<(i64, String, String)>()
-    .await?
-    .into_iter()
-    .map(|(id, name, vinculo)| serde_json::json!({"id":id,"name":name,"vinculo":vinculo}))
-    .collect::<Vec<_>>();
+    let members = active_members(firm_id).await?;
     Ok(inertia::render(
         "Erp/Finance/SucumbenciaSplits",
         props! {firm=>ctx.firm,agreements=>agreements,members=>members},

@@ -110,15 +110,13 @@ async fn assert_client_documents(app: &Application, s: &Scene, invoice: i64) {
     let renderer = fake_renderer(app);
     app.get(format!("{path}.pdf")).acting_as(&s.admin).await.assert_ok();
     let html = &renderer.pages()[0].html;
-    for text in [
-        "Tributos federais retidos (valor digitado)",
-        "465,00",
-        "digitado pelo escritório",
-        "9.385,00",
-    ] {
+    for text in ["PIS, COFINS e CSLL retidos (valor informado)", "465,00", "9.385,00"] {
         assert!(html.contains(text), "{text}: {html}");
     }
-    assert!(!html.contains("não está calculada") && !html.contains("4,65"), "{html}");
+    assert!(
+        !html.contains("não foram descontados") && !html.contains("4,65"),
+        "{html}"
+    );
 }
 
 async fn assert_list_and_books(app: &Application, s: &Scene) -> laravel::Result<()> {

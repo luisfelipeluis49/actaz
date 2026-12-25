@@ -89,7 +89,7 @@ async fn assert_public_body_pdf(app: &Application, s: &Scene, invoice: i64) {
         .assert_ok();
     let html = &renderer.pages()[0].html;
     assert!(
-        html.contains("no lugar do IRRF e da CSLL") && html.contains("945,00"),
+        html.contains("Retido pelo órgão público (valor informado)") && html.contains("945,00"),
         "{html}"
     );
     assert!(!html.contains("IRRF retido") && !html.contains("CSLL retida"), "{html}");
@@ -246,7 +246,7 @@ async fn a_receipt_keeps_its_amount_and_its_words(app: Application) -> laravel::
     let renderer = fake_renderer(&app);
     app.get(format!("{path}.pdf")).acting_as(&s.admin).await.assert_ok();
     let html = &renderer.pages()[0].html;
-    assert!(html.contains("O valor retido de IRPF e INSS foi digitado"), "{html}");
+    assert!(html.contains("IRPF e INSS retidos (valor informado)"), "{html}");
     assert!(!html.contains("órgão público"), "{html}");
     Ok(())
 }
