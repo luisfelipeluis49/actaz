@@ -7,7 +7,8 @@
 //! 3. write the immutable opening log (user, CPF, client CNPJ, communication id, act type, UTC instant and the
 //!    court-local instant from the #103 G1 zone resolver) **before** anything else, so the record that ciência was
 //!    taken can never be lost;
-//! 4. create the deadline right away through the normal path ([`outcomes`]).
+//! 4. create the deadline right away through the normal path ([`outcomes`]). When that fails, the communication gets a
+//!    critical alert and the lawyer reads it at once: the court counts from now on.
 
 use laravel::db;
 use laravel::model::update;
@@ -53,6 +54,8 @@ pub async fn open(
         Ok(auth) => auth,
         Err(message) => return Ok(Err(message)),
     };
+    // Read before the request: after it nothing may stand between the ciência and its log.
+    let zone = court_zone(&communication).await?;
     let result = api
         .open(&auth, &communication.process_number(), &communication.source_id)
         .await;
@@ -62,7 +65,7 @@ pub async fn open(
         user,
         cpf: representative.cpf.as_str(),
         confirmation_text,
-        stamp: CourtStamp::now(&communication).await?,
+        stamp: CourtStamp::now(zone)?,
     };
     let recorded = match ctx.record_result(result).await? {
         Ok(recorded) => recorded,
@@ -143,12 +146,27 @@ async fn finish_opening(
     let metadata = json!({ "result": opening_result, "court_time_zone": stamp.zone });
     log(&communication, user, "domicilio.opened", metadata).await?;
 
-    let applied = Box::pin(outcomes::apply(client, communication, Some(user.id))).await?;
+    let applied = deadline_after_ciencia(client, &communication, user.id).await?;
     Ok(if already {
         Opened::Before(applied)
     } else {
         Opened::Now(applied)
     })
+}
+
+/// The deadline must exist now. When it can't be stored, the alert must.
+async fn deadline_after_ciencia(
+    client: &DomicilioClient,
+    communication: &DomicilioCommunication,
+    user_id: i64,
+) -> laravel::Result<Applied> {
+    match Box::pin(outcomes::apply(client, communication, Some(user_id))).await {
+        Ok(applied) => Ok(applied),
+        Err(error) => {
+            tracing::error!(communication_id = communication.id, %error, "no deadline after a ciência");
+            outcomes::deadline_missing(communication, user_id).await
+        }
+    }
 }
 
 /// The instant of the opening and its court-local rendering (#103 G1 zone resolver).
@@ -160,10 +178,7 @@ struct CourtStamp {
 }
 
 impl CourtStamp {
-    async fn now(communication: &DomicilioCommunication) -> laravel::Result<Self> {
-        let legal_case = outcomes::linked_case(communication).await?;
-        let court = outcomes::court_of(communication, legal_case.as_ref()).await?;
-        let zone = time_zone_for(&court).await?;
+    fn now(zone: String) -> laravel::Result<Self> {
         let now = laravel::now();
         let local = now.in_tz(&zone)?;
         Ok(Self {
@@ -173,6 +188,12 @@ impl CourtStamp {
             zone,
         })
     }
+}
+
+async fn court_zone(communication: &DomicilioCommunication) -> laravel::Result<String> {
+    let legal_case = outcomes::linked_case(communication).await?;
+    let court = outcomes::court_of(communication, legal_case.as_ref()).await?;
+    time_zone_for(&court).await
 }
 
 struct OpeningCtx<'a> {

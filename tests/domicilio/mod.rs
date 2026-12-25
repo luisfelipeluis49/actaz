@@ -9,7 +9,7 @@ use app::jobs::SyncDomicilio;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::domicilio::{
     DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative,
-    DomicilioSecret, OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_DEADLINE, confirmation_text,
+    DomicilioSecret, OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_DEADLINE, OUTCOME_PENDING, confirmation_text,
 };
 use app::models::{
     Contact, Deadline, Firm, FirmUser, LegalCase, Profile, Publication, PublicationDeadline, Task, User,
@@ -203,6 +203,7 @@ async fn sync(w: &World, today: civil::Date) {
 
 mod access_and_credentials;
 mod courts;
+mod failures;
 mod kept_deadlines;
 mod listing_and_deadlines;
 mod opening_and_retention;

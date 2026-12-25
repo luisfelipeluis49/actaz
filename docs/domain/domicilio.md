@@ -152,7 +152,11 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
 | The case is criminal (#519) | The criminal count (CPP art. 798), with the earlier date until someone answers about art. 798-A. Without a term in days: 2 days, provisional (CPP arts. 382 and 619), in place of the 5 business days |
 | Which holidays count (#519) | The ones of the superior court that `tribunalOrigem` names, else of the tribunal of the CNJ number. The comarca of the case only when `varaJudicial` is an organ of the first instance: a câmara, a turma recursal or an unknown organ gets no city holidays |
 | The engine refuses the calculation | Critical alert: create the deadline by hand |
+| ActaZ registered the ciência, but then failed to create the deadline (#519) | The same alert, and the lawyer reads it at once. The communication stays pending, so the next listing tries again; when it succeeds, the alert goes away |
 
+- Everything that follows from one communication is stored together or not at all, under a lock of its row, so the listing,
+  an opening and a link never settle it twice. The notices go out after that: one that fails is written to the log of
+  the server and undoes nothing. Linking a case is part of the same step (#519).
 - The 3-business-day window counts from the day after sending, skipping the court calendar's non-business days; a
   court "data final para ciência" that is earlier ends it earlier. TODO(legal): whether recess days (CPC Art. 220)
   count among the 3 days; counting them gives the earlier alert.

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
 use laravel::prelude::*;
@@ -394,7 +395,7 @@ async fn apply_pending_outcome(
         return Ok("Comunicação vinculada ao processo.");
     }
     let client = DomicilioClient::find_for_firm(firm_id, communication.domicilio_client_id).await?;
-    match outcomes::apply(&client, communication.clone(), Some(user_id)).await? {
+    match outcomes::apply(&client, communication, Some(user_id)).await? {
         outcomes::Applied::DeadlineCreated(_) | outcomes::Applied::DeadlineUpdated(_) => {
             Ok("Comunicação vinculada; o prazo foi criado.")
         }
@@ -405,33 +406,43 @@ async fn apply_pending_outcome(
     }
 }
 
+/// The link and what follows from it, all or nothing: a link without its deadline would look finished. The row is read
+/// under its lock, because the listing job may settle it at the same time.
+async fn link(user: &User, firm_id: i64, id: i64, input: &LinkInput) -> laravel::Result<&'static str> {
+    db::transaction(async |_| {
+        let mut communication = outcomes::locked(firm_id, id).await?;
+        if !LegalCase::can_view_id(user.id, firm_id, communication.legal_case_id).await? {
+            return Err(laravel::abort(404));
+        }
+        validate_link(user, firm_id, &communication, input).await?;
+        update!(communication {
+            legal_case_id: Some(input.legal_case_id),
+            djen_publication_id: input.djen_publication_id,
+        })
+        .await?;
+        record_activity(
+            Some(firm_id),
+            Some(user.id),
+            "domicilio.linked",
+            Some(SUBJECT_COMMUNICATION),
+            Some(communication.id),
+            json!({ "legal_case_id": input.legal_case_id, "djen_publication_id": input.djen_publication_id }),
+        )
+        .await?;
+        apply_pending_outcome(firm_id, &communication, user.id).await
+    })
+    .await
+}
+
 pub async fn update(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
     request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut communication = DomicilioCommunication::find_visible(user.id, ctx.firm.id, id).await?;
+    let communication = DomicilioCommunication::find_visible(user.id, ctx.firm.id, id).await?;
     user.authorize(DomicilioPolicy::work, &communication).await?;
     let input = request.validate::<LinkInput>().await?;
-
-    validate_link(&user, ctx.firm.id, &communication, &input).await?;
-
-    update!(communication {
-        legal_case_id: Some(input.legal_case_id),
-        djen_publication_id: input.djen_publication_id,
-    })
-    .await?;
-    record_activity(
-        Some(ctx.firm.id),
-        Some(user.id),
-        "domicilio.linked",
-        Some(SUBJECT_COMMUNICATION),
-        Some(communication.id),
-        json!({ "legal_case_id": input.legal_case_id, "djen_publication_id": input.djen_publication_id }),
-    )
-    .await?;
-
-    let message = apply_pending_outcome(ctx.firm.id, &communication, user.id).await?;
+    let message = Box::pin(link(&user, ctx.firm.id, communication.id, &input)).await?;
     Ok(Redirect::to(communication_path(communication.id)).with("status", message))
 }
