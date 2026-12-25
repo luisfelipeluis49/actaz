@@ -21,7 +21,7 @@ const CITY_SETTINGS = {
     iss_rate_bps: 200,
 };
 
-async function render(settings = {}) {
+async function render(settings = {}, overrides = {}) {
     installDom();
     setPage({ url: '/erp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] } } });
     globalThis.__INERTIA_ERRORS__ = undefined;
@@ -30,6 +30,7 @@ async function render(settings = {}) {
     const props = invoicingProps({
         invoices: [EMITTED_INVOICE],
         nfse_settings: { ...base.nfse_settings, ...CITY_SETTINGS, ...settings },
+        ...overrides,
     });
     return mount(React.createElement(Invoicing, { firm: { name: 'Escritório' }, ...props }));
 }
@@ -82,6 +83,15 @@ await test('each firm outside Simples sees only the tax fields its authority nee
         const view = await render(settings);
         assert.equal(Boolean(field(view.container, TAXATION)), false, JSON.stringify(settings));
         assert.doesNotMatch(view.container.textContent, /Prefeitura de São Paulo/);
+        await view.unmount();
+    }
+});
+
+await test('the settings say that no real note can be issued while the server refuses it', async () => {
+    const notice = 'A emissão em Produção ainda não está liberada';
+    for (const nfse_production_notice of [notice, null]) {
+        const view = await render({}, { nfse_production_notice });
+        assert.equal(view.container.textContent.includes(notice), nfse_production_notice !== null);
         await view.unmount();
     }
 });
