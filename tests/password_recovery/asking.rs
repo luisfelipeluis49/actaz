@@ -95,6 +95,32 @@ async fn a_member_of_another_firm_is_led_to_their_own_firm(app: Application) -> 
     Ok(())
 }
 
+/// Active in both firms: the open page decides, and without the page of a firm it is the first one.
+#[laravel::test(app = recovery_app)]
+async fn a_member_of_two_firms_stays_in_the_firm_of_the_page(app: Application) -> laravel::Result<()> {
+    give_the_firm_an_address().await?;
+    let second = create!(Firm::factory() {
+        domain: Some("outro.example.test".to_owned())
+    })
+    .await?;
+    add_member(&second, &user().await?, membership().await?.profile_id).await?;
+    let mail = mail::fake();
+    let pages = ["https://outro.example.test", ADDRESS, "https://erp.actaz.test"];
+    let mut sent = Vec::new();
+    for page in pages {
+        app.post(format!("{page}/esqueci-senha"))
+            .form([("email", EMAIL)])
+            .await
+            .assert_redirect();
+        sent = links(&mail, sent.len() + 1).await;
+        app.travel(91.seconds());
+    }
+    for (link, origin) in sent.iter().zip(["https://outro.example.test", ADDRESS, ADDRESS]) {
+        assert!(link.starts_with(&format!("{origin}/redefinir-senha#")), "{link}");
+    }
+    Ok(())
+}
+
 #[laravel::test(app = recovery_app)]
 async fn the_address_may_be_typed_in_capitals(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();

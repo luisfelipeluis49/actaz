@@ -15,6 +15,8 @@ use crate::services::security_hardening::{
     end_all_sessions, note_password, password_changed_since, record_failed_login, requires_two_factor_enrolment,
     user_has_enabled_2fa, verify_two_factor,
 };
+use crate::services::user_lifecycle::{membership_to_enter, why_no_access};
+use crate::support::validation::field_error;
 
 #[laravel::input]
 #[validate(anyone)]
@@ -76,19 +78,16 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
     let user = authenticate(&auth, &input.email, &input.password, &client_ip).await?;
     clear_login_attempts(&input.email, &client_ip).await?;
 
-    if user.deleted_at.is_some() {
-        invalid!(email => "Sua conta está suspensa ou foi removida do escritório.");
-    }
-
-    let Some(membership) = FirmUser::active_for_user(user.id).await? else {
-        invalid!(email => "Sua conta está suspensa, removida ou aguardando aceite do convite.");
-    };
-
+    let membership = membership_to_enter(&user, None).await?;
+    // Without a membership as well: what happened to the access is only for the person with both factors.
     if user_has_enabled_2fa(user.id).await? {
         let remember = input.remember.unwrap_or(false);
-        start_two_factor_challenge(input.request(), &user, &membership, remember)?;
+        start_two_factor_challenge(input.request(), &user, membership.as_ref(), remember)?;
         return Ok(Redirect::to("/login/2fa"));
     }
+    let Some(membership) = membership else {
+        return Err(field_error("email", why_no_access(&user).await?));
+    };
 
     complete_login(
         &auth,
@@ -111,15 +110,14 @@ pub(crate) fn request_client_ip(request: &Request) -> String {
 pub(crate) fn start_two_factor_challenge(
     request: &Request,
     user: &User,
-    membership: &FirmUser,
+    membership: Option<&FirmUser>,
     remember: bool,
 ) -> laravel::Result<()> {
     let session = request.session()?;
     session.regenerate()?;
     let now_secs = laravel::now().timestamp().as_second();
     session.put("pending_2fa_user_id", user.id);
-    session.put("pending_2fa_firm_id", membership.firm_id);
-    session.put("pending_2fa_membership_id", membership.id);
+    session.put("pending_2fa_firm_id", membership.map(|membership| membership.firm_id));
     session.put("pending_2fa_remember", remember);
     session.put("pending_2fa_expires_at", now_secs + 600);
     note_password(session, user);
@@ -174,11 +172,10 @@ pub async fn verify_two_factor_challenge(
         return Ok(Redirect::to("/login").with("status", "O tempo para digitar o código acabou. Entre novamente."));
     }
 
-    let firm_id = session.get::<i64>("pending_2fa_firm_id").unwrap_or(0);
-    let membership_id = session.get::<i64>("pending_2fa_membership_id").unwrap_or(0);
+    let firm_id = session.get::<i64>("pending_2fa_firm_id");
     let remember = session.get::<bool>("pending_2fa_remember").unwrap_or(false);
 
-    let Some(user) = User::find(user_id).await?.filter(|user| user.deleted_at.is_none()) else {
+    let Some(user) = User::find(user_id).await? else {
         clear_pending_2fa(session);
         return Ok(Redirect::to("/login"));
     };
@@ -191,8 +188,20 @@ pub async fn verify_two_factor_challenge(
     check_two_factor_code(user_id, &input).await?;
     clear_pending_2fa(session);
 
+    // Asked again here: the access may have ended while the login waited for its code.
+    let Some(membership) = membership_to_enter(&user, firm_id).await? else {
+        return Ok(Redirect::to("/login").with("status", why_no_access(&user).await?));
+    };
     // The same `user` as above: if the password changes from here on, the new session does not match it and ends.
-    complete_login(&auth, input.request(), user, firm_id, membership_id, remember).await
+    complete_login(
+        &auth,
+        input.request(),
+        user,
+        membership.firm_id,
+        membership.id,
+        remember,
+    )
+    .await
 }
 
 pub(crate) async fn complete_login(
@@ -237,7 +246,6 @@ pub(crate) async fn complete_login(
 fn clear_pending_2fa(session: &laravel::session::Session) {
     session.forget("pending_2fa_user_id");
     session.forget("pending_2fa_firm_id");
-    session.forget("pending_2fa_membership_id");
     session.forget("pending_2fa_remember");
     session.forget("pending_2fa_expires_at");
     session.forget(PENDING_PASSWORD);

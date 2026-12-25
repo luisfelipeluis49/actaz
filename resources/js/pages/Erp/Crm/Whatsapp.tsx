@@ -1,5 +1,6 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 
+import { textLink } from '../../../components/adm/AdmUi';
 import { CrmIcon } from '../../../components/crm/icons';
 import { SplitView } from '../../../components/crm/SplitView';
 import {
@@ -20,18 +21,45 @@ interface Props {
     active_thread: ThreadItem | null;
     messages: MessageItem[];
     templates?: WhatsappTemplate[];
+    connected?: boolean;
+    can_configure?: boolean;
 }
 
-export default function CrmWhatsapp({ firm, threads, active_thread, messages, templates = [] }: Props) {
+/** An empty inbox of a firm that is not connected must not look like a quiet day. */
+function EmptyInbox({ connected, canConfigure }: { connected: boolean; canConfigure: boolean }) {
+    const { inbox } = whatsappText;
+    const icon = <CrmIcon name="whatsapp" className="size-5" />;
+    if (connected) {
+        return (
+            <EmptyState icon={icon} title={text.none}>
+                {text.noneHint}
+            </EmptyState>
+        );
+    }
+    return (
+        <EmptyState icon={icon} title={inbox.notConnected}>
+            {inbox.notConnectedHint}{' '}
+            {canConfigure ? (
+                <Link href="/adm/whatsapp" className={textLink}>
+                    {inbox.connect}
+                </Link>
+            ) : (
+                inbox.askToConnect
+            )}
+        </EmptyState>
+    );
+}
+
+export default function CrmWhatsapp(props: Props) {
+    const { firm, threads, active_thread, messages, templates = [] } = props;
+    const { connected = true, can_configure = false } = props;
     const waiting = threads.filter((thread) => thread.needs_human_attention).length;
     const summary = threads.length > 0 && <p>{text.summary(threads.length, waiting)}</p>;
     return (
         <ErpLayout firmName={firm.name} title={whatsappText.inboxTitle} description={summary}>
             <Head title={whatsappText.inboxTitle} />
             {threads.length === 0 ? (
-                <EmptyState icon={<CrmIcon name="whatsapp" className="size-5" />} title={text.none}>
-                    {text.noneHint}
-                </EmptyState>
+                <EmptyInbox connected={connected} canConfigure={can_configure} />
             ) : (
                 <SplitView list={<ThreadList threads={threads} activeId={active_thread?.id} />}>
                     {active_thread ? (

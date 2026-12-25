@@ -1,6 +1,6 @@
 import { Section } from '@/components/ui';
 
-import { activityLabels, caseFieldLabels, caseStatusLabels, labelFor } from '../../../i18n/cases';
+import { activityLabel, caseFieldLabels, caseStatusLabels, labelFor } from '../../../i18n/cases';
 import { countOf, teamText, type WorkKind } from '../../../i18n/team';
 import HistoryLine from './HistoryLine';
 import LongList from './LongList';
@@ -48,7 +48,7 @@ export default function CaseActivity({ activity }: { activity: ActivityRow[] }) 
                     {(row) => (
                         <HistoryLine
                             key={row.id}
-                            title={activityLabels[row.action] ?? row.action}
+                            title={activityLabel(row.action)}
                             detail={describe(row)}
                             at={row.created_at}
                             by={row.user_name}

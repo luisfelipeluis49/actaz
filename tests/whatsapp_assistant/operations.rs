@@ -75,7 +75,7 @@ async fn assert_non_json_output_is_never_sent(
     assert!(
         sent_after_2[1]
             .body
-            .contains("atendimento automático está indisponível")
+            .contains("Uma pessoa da nossa equipe vai responder")
     );
     assert_eq!(crm_task_count(firm_id).await?, 1);
     Ok(())

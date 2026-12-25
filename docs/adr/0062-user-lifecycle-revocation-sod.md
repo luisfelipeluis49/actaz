@@ -167,8 +167,16 @@ no cookie. They find the firm by the host, as before. Their 404 is now the plain
 - **A reset ends** every session, remember cookie and login that waits for its code, and clears the failed-login counters of the account from every
   IP address (`login_attempts.account_hash`). It does **not** turn the second factor off, and it does not clear the counter of wrong codes. Nobody is signed in by
   a reset. The person gets the notice "Sua senha foi alterada", without a link. The activity log gets `auth.password_reset`.
-- **Open:** a change of the password on the security page does not end a link that was sent less than an hour before. The broker has no way to
-  take a link back. Whoever could use that link reads the mailbox and could ask for another one anyway.
+- **An open link ends** with a change of the password, with "Sair de todos os dispositivos", and with everything else that ends all sessions
+  of a person: the suspension or removal from their last firm and a reset. The broker has no call for this, so `end_reset_link` deletes its cache
+  entry `password_reset:web:{user id}`; a test pins that name, because laravel-rust does not promise it. ActaZ has no change of e-mail; the broker
+  binds a token to the address, so that would end a link too.
+
+  *Why not bind the link to a digest of the password hash and the e-mail:* "Sair de todos os dispositivos" changes neither, so the link would
+  live on. And deleting the entry also stops a reset that has already checked its link: the broker lets only the request go on that deletes it.
+- **The page of the link needs no session.** `/redefinir-senha` opens and accepts the form when the session of the browser has expired, or when an
+  administrator must still set up the second factor. An expired session does end there. After a reset, this browser forgets whoever was signed
+  in, with their remember cookie; their other devices stay signed in.
 
 *Not chosen:* a table of our own for the tokens. It would let the password and the token change in one transaction, at the price of our own code for the most
 sensitive part. With the broker, a failure between the two leaves the old password in place and the person asks for a new link.
@@ -176,8 +184,18 @@ sensitive part. With the broker, a failure between the two leaves the old passwo
 **2. "Sair de todos os dispositivos"** on the security page ends every session and remember cookie, this device included, like the button of the
 client portal. API tokens are not sessions and stay.
 
-**3. A refused member reads why.** The per-request check answered with a bare "403 Forbidden". It now shows a page, still with status 403, that says "Acesso
-suspenso" or "Acesso encerrado" and to ask an administrator. It names neither the firm, nor the person, nor the reason. JSON requests still get a plain 403.
+**3. A person without access reads why.** It depends on whether a session is left.
+
+- **Their only firm suspends them:** all sessions end at once, as before, so the next click leads to `/login`. That page cannot say more, because
+  the server no longer knows who asks. After the right password, and the second factor if it is on, the login says that the access is suspended
+  or ended, or that the invitation is still open, and to ask an administrator. With a wrong password the answer is the one for every address.
+- **They have a second active firm:** their sessions stay. A session that works in the firm that ended the access gets a page, with status 403,
+  that says "Acesso suspenso" or "Acesso encerrado" in place of the bare "403 Forbidden". JSON requests still get a plain 403.
+- **Their only firm removes them:** the account loses its name and e-mail at once, so their login gets the answer of an unknown address. To
+  tell them more, ActaZ would have to keep the address of a person whose data it has just erased. The firm tells them.
+
+No message names the firm, the person or the reason. The membership is asked again after the code of the second factor, so an access that ends
+while a login waits is not opened.
 
 ## Amendment (2026-12-25, #519): a lost second factor
 
