@@ -2,6 +2,7 @@ use app::models::{Contact, Firm, FirmUser, LegalCase, User};
 use laravel::testing::prelude::*;
 use laravel::{db, model::create};
 
+use super::matrix::{case_of, opposing_party};
 use super::{JUSTIFICATION, client, opportunity, path, seeded, stage};
 
 #[laravel::test]
@@ -235,6 +236,56 @@ async fn checks_the_registered_document_of_a_client(app: Application) -> laravel
         .assert_json_path("report.hits.0.kind", "document")
         .assert_json_path("report.hits.0.source", "lead_opponent")
         .assert_json_path("report.hits.0.contact_id", lead.id);
+    Ok(())
+}
+
+/// "Não informado" with a CPF is somebody: the document is compared, in both directions, and the text is not.
+#[laravel::test]
+async fn a_party_without_a_name_is_compared_by_its_document(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let known = client(firm.id, "Noêmia Valverde Rocha").await?;
+    let cpf = laravel::crypt::encrypt_string("52998224725")?;
+    register_document(firm.id, known.id, admin.id, &cpf).await?;
+    let (_, id) = opportunity(firm.id, "Pessoa Atendida Primeiro").await?;
+    let party = json!({"party_name": "Não informado", "document": "529.982.247-25"});
+    app.post(path(id, "partes-contrarias"))
+        .acting_as(&admin)
+        .json(party)
+        .await
+        .assert_ok()
+        .assert_json_path("report.hits.0.kind", "document")
+        .assert_json_path("report.hits.0.contact_id", known.id);
+    let won = stage(firm.id, "won").await?;
+    app.patch(path(id, "etapa"))
+        .acting_as(&admin)
+        .json(json!({"stage_id": won}))
+        .await
+        .assert_status(409);
+
+    // The other direction: a new lead with that CPF.
+    let (person, own) = opportunity(firm.id, "Terceira Pessoa Distinta").await?;
+    register_document(firm.id, person.id, admin.id, &cpf).await?;
+    app.post(path(own, "verificacoes-de-conflito"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_path("report.hits.0.source", "lead_opponent")
+        .assert_json_path("report.hits.0.kind", "document");
+    Ok(())
+}
+
+/// Twice "Não informado" is not twice the same person.
+#[laravel::test]
+async fn two_parties_without_a_name_do_not_match(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    case_of(firm.id, None, "Não informado").await?;
+    let (_, id) = opportunity(firm.id, "Pessoa Atendida Depois").await?;
+    opposing_party(firm.id, id, "Não informado").await?;
+    app.post(path(id, "verificacoes-de-conflito"))
+        .acting_as(&admin)
+        .await
+        .assert_json_path("report.unnamed_party", true)
+        .assert_json_count_at("report.hits", 0);
     Ok(())
 }
 

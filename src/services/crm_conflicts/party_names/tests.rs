@@ -67,6 +67,9 @@ const LISTS: &[&str] = &[
 /// Each text with the company in it that must be compared under its own name.
 const COMPANIES: &[(&str, &str)] = &[
     ("C&A; João Carlos Pereira", "c a"),
+    ("Polo Ltda.; João Carlos Pereira", "polo"),
+    ("João Carlos Pereira e Polo Ltda.", "polo"),
+    ("Capaz/João Carlos Pereira", "capaz"),
     ("C&A, João Carlos Pereira", "c a"),
     ("João Carlos Pereira/C&A", "c a"),
     ("C&A e João Carlos Pereira", "c a"),

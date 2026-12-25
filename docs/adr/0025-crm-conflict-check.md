@@ -51,7 +51,8 @@ and “S/A”, “C&A” and “0001/2026” stay whole. A hyphen without spaces
   fourth group, half of a company name is left out too: “Serviços” in “Aurora Comércio e Serviços”, “Cia” in “Souza &
   Cia”. Without this rule two companies of that kind would always match each other.
 - A text that names nobody at all, such as “-”, “Ltda.”, “N/A”, “Não informado” or “Em apuração”, is no opposing party.
-  The page says that this party was not compared, and never “no conflict”.
+  The page says that this party was not compared, and never “no conflict”. With a CPF or CNPJ it is compared by that
+  number. A text that ends in “Ltda.”, “S.A.” or the like is a company, whatever its words say (“Polo Ltda.”).
 
 These lists are **not** split, and only their whole text is compared: names one after the other without a separator, “com”,
 “contra”, “v.”, “esposa” without “e”, “sua” or a comma before it, a full stop between two names, and marks above 50. A

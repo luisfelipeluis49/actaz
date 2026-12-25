@@ -3,6 +3,8 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use unicode_normalization::char::is_combining_mark;
+
 use super::matching::normalize_name;
 
 /// A list as a set: a check looks up every word of thousands of texts.
@@ -50,6 +52,9 @@ const PARTNERS: [&str; 8] = [
     "irmaos",
 ];
 
+/// Alone they may be a company. Beside others they say nothing: "polo passivo", "no momento".
+const POSSIBLE_NAMES: [&str; 5] = ["polo", "momento", "capaz", "ato", "levantamento"];
+
 /// Short forms for "not applicable", "nothing", "no number". "N&A" is a company.
 const NOT_APPLICABLE: [&str; 4] = ["n a", "n d", "n i", "s n"];
 
@@ -80,8 +85,17 @@ pub(super) fn names_somebody(text: &str) -> bool {
     is_somebody(text, &normalize_name(text))
 }
 
+/// Whether the text ends in "Ltda.", "S.A." or the like, which `name` has no more: "Polo Ltda.", "N&A Ltda.".
+fn is_company(text: &str, name: &str) -> bool {
+    let words = text.split(|char: char| !char.is_alphanumeric() && !is_combining_mark(char));
+    words.filter(|word| !word.is_empty()).count() > name.split(' ').count()
+}
+
 /// [`names_somebody`] for a text that is already normalized as `name`.
 pub(super) fn is_somebody(text: &str, name: &str) -> bool {
+    if !name.is_empty() && (is_company(text, name) || POSSIBLE_NAMES.contains(&name)) {
+        return true;
+    }
     if name.is_empty() || (NOT_APPLICABLE.contains(&name) && !text.contains('&')) {
         return false;
     }
@@ -101,9 +115,11 @@ pub(super) fn is_distinctive(name: &str) -> bool {
         .any(|word| is_word(word) && says_who(word) && !is_article(word))
 }
 
-/// Whether the piece beside an "e" is more than a half of "Comércio e Serviços". "C&A" and "99" are.
+/// Whether the piece beside an "e", which names somebody, is more than a half of "Comércio e Serviços". "C&A" and "99"
+/// are.
 pub(super) fn stands_alone(name: &str) -> bool {
-    name.split(' ').any(|word| says_who(word) && !is_article(word))
+    let is_shared = |word| COMMON.contains(word) || PARTNERS.contains(&word) || is_article(word);
+    !name.split(' ').all(is_shared)
 }
 
 /// Whether the piece beside an "&" is only the end of "Souza & Cia".
@@ -148,6 +164,8 @@ mod tests {
         "Segredo de justiça",
         "Parte contrária: não informada",
         "Nenhuma",
+        "Polo passivo",
+        "Nada no momento",
     ];
 
     const SOMEBODY: &[&str] = &[
@@ -164,6 +182,10 @@ mod tests {
         "X",
         "1º Ofício de Notas",
         "Definir Consultoria",
+        "Polo Ltda.",
+        "Polo",
+        "Pendente S.A.",
+        "Outros Ltda.",
     ];
 
     #[test]

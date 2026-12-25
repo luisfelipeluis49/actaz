@@ -350,7 +350,11 @@ impl<'a> Screener<'a> {
 }
 
 /// The whole text comes first. A part of it that only holds common words is compared with equal names only.
-fn names_of(keys: Vec<String>, with_similar: bool) -> Vec<Name> {
+/// Somebody without a name keeps an empty one, which equals no other: their document is compared with it.
+fn names_of(mut keys: Vec<String>, with_similar: bool) -> Vec<Name> {
+    if keys.is_empty() {
+        keys.push(String::new());
+    }
     let names = keys.into_iter().enumerate().map(|(index, key)| {
         let is_searched = with_similar && (index == 0 || is_distinctive(&key));
         Name::new(key, is_searched)
