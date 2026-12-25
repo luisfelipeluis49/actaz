@@ -280,9 +280,13 @@ await test('a new price that is used up says what to do, also after the plan was
     assert.match(listed, /O que já foi cobrado passa em R\$ 5\.000,00 do valor fixo combinado\. /);
     assert.match(listed, /registre outra versão do acordo com o total dos dois valores/);
     assert.match(listed, /salve como está/);
+    assert.doesNotMatch(listed, /item manual/);
     const known = await said('500000', 'Clara Sato', []);
     assert.match(known, /passa em R\$ 5\.000,00 do valor fixo combinado com Clara Sato/);
     assert.doesNotMatch(known, /salve como está/);
+    // Another version would be a fee of the client of the case now.
+    assert.doesNotMatch(known, /total dos dois valores/);
+    assert.match(known, /acrescente um item manual a uma fatura desse cliente/);
     assert.match(await said('0', null, ['fixo_ja_cobrado']), /Não falta cobrar nada do novo valor fixo/);
 });
 
