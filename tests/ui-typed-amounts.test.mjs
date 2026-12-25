@@ -138,17 +138,18 @@ await test('the budget marks the unclear cells and saves nothing until they are 
     await send(form);
     assert.equal(calls().length, 0);
     assert.equal(january.getAttribute('aria-invalid'), 'true');
-    assert.match(errorOf(january), /não foi salvo/);
+    assert.equal(errorOf(january), UNCLEAR);
+    assert.match(page.textContent, /O orçamento não foi salvo\. Corrija os campos marcados\./);
     assert.equal(document.activeElement, january);
 
     await change(january, '500,00');
-    assert.equal(page.querySelector('#budget-unclear'), null);
+    assert.doesNotMatch(page.textContent, /não foi salvo/);
     await change(february, '1.');
     assert.equal(february.getAttribute('aria-invalid'), null, 'a cell is marked only after a try to save');
     await change(february, '');
     await send(form);
     assert.equal(calls().length, 1);
-    const { lines } = globalThis.__INERTIA_DATA__;
+    const [[, , { lines }]] = calls();
     assert.deepEqual(
         lines.slice(0, 3).map((line) => line.planned_cents),
         ['50000', '0', '0'],
