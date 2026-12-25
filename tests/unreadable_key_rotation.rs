@@ -144,11 +144,7 @@ const OLD_INDEX: &str = "computed-with-the-old-key";
 
 /// The case row and the thread as they are stored: text, computed value.
 async fn stored(sql: &'static str, id: i64) -> laravel::Result<(String, String)> {
-    let row = db::connection()
-        .query(sql)
-        .bind(id)
-        .select_one_as::<(String, String)>()
-        .await?;
+    let row = db::transaction(async |tx| tx.query(sql).bind(id).select_one_as::<(String, String)>().await).await?;
     Ok(row.expect("row"))
 }
 
