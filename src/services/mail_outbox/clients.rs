@@ -94,6 +94,26 @@ pub async fn cancel_for_contact(firm_id: i64, contact_id: i64, category: Option<
     .await
 }
 
+/// The contact of the portal an e-mail goes to.
+pub async fn contact_of(firm_id: i64, mail_id: i64) -> laravel::Result<Option<i64>> {
+    let contact = db::query!("SELECT contact_id FROM mail_outbox WHERE firm_id = {firm_id} AND id = {mail_id}")
+        .scalar::<Option<i64>>()
+        .await?;
+    Ok(contact.flatten())
+}
+
+/// Stops one e-mail that has not left yet.
+pub async fn cancel_one(firm_id: i64, mail_id: i64) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    db::query!(
+        "UPDATE mail_outbox SET status = {STATUS_CANCELLED}, claim_token = NULL, updated_at = {now}
+         WHERE firm_id = {firm_id} AND id = {mail_id} AND status IN ({STATUS_PENDING}, {STATUS_PROCESSING})"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
 /// Deletes every e-mail to a contact, with the name and the address in it, for an erasure or an anonymization.
 pub async fn erase_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result<u64> {
     db::query!("DELETE FROM mail_outbox WHERE firm_id = {firm_id} AND contact_id = {contact_id}")

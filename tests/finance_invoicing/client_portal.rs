@@ -7,7 +7,7 @@ use crate::common::members::member_with_permissions;
 use crate::common::pdf::{change_while_drawing, fake_renderer};
 use app::jobs::DeliverMailOutbox;
 use app::mail::OutboxPlainMail;
-use app::services::agent_runtime::load_portal_visible_cases_for_contact;
+use app::services::agent_runtime::load_cases_told_on_whatsapp;
 use app::services::portal;
 use laravel::mail::{self, MailFake};
 use laravel::testing::TestResponse;
@@ -369,13 +369,81 @@ async fn a_new_client_of_the_case_inherits_no_invoice(app: Application) -> larav
 #[laravel::test]
 async fn the_assistant_learns_nothing_from_an_invoice(app: Application) -> laravel::Result<()> {
     let (s, _, invoice, _) = Box::pin(shown(&app)).await?;
-    query!("UPDATE legal_cases SET portal_enabled=true WHERE id={s.case.id}")
+    query!("UPDATE legal_cases SET portal_enabled=true, confidentiality_level='normal' WHERE id={s.case.id}")
         .update()
         .await?;
-    let with_invoice = load_portal_visible_cases_for_contact(s.firm.id, s.client.id).await?;
+    let with_invoice = load_cases_told_on_whatsapp(s.firm.id, s.client.id).await?;
     choose(&app, &s.admin, invoice, false).await.assert_redirect();
-    let without = load_portal_visible_cases_for_contact(s.firm.id, s.client.id).await?;
+    let without = load_cases_told_on_whatsapp(s.firm.id, s.client.id).await?;
     assert_eq!(with_invoice.len(), 1);
     assert_eq!(format!("{with_invoice:?}"), format!("{without:?}"));
+    Ok(())
+}
+
+/// A client who paid a part reads what is left, at the list and above the invoice.
+#[laravel::test]
+async fn a_partly_paid_invoice_says_what_is_left(app: Application) -> laravel::Result<()> {
+    let (s, login, invoice, id) = Box::pin(shown(&app)).await?;
+    assert_eq!(rows(&app, &login).await[0]["open_cents"], Value::Null);
+    let (title, account) = query!(
+        "SELECT i.receivable_title_id, a.id FROM invoices i JOIN finance_accounts a ON a.firm_id=i.firm_id
+         WHERE i.id={invoice} AND a.shown_on_invoices"
+    )
+    .select_one_as::<(i64, i64)>()
+    .await?
+    .expect("title and account");
+    let payment = finance::NewSettlement {
+        account_id: account,
+        principal_cents: 10_000,
+        acrescimo_cents: 0,
+        desconto_cents: 0,
+        paid_on: "2027-03-10",
+        created_by: s.member,
+        audit_user_id: s.admin.id,
+    };
+    finance::settle_title(s.firm.id, title, payment).await?;
+    let row = rows(&app, &login).await.remove(0);
+    let total: i64 = row["net_cents"].as_str().expect("total").parse().expect("cents");
+    let left = json!((total - 10_000).to_string());
+    assert_eq!((&row["state"], &row["open_cents"]), (&json!("aberta"), &left));
+    let page = open(&app, &login, &format!("/{id}")).await;
+    let standing = page.assert_inertia().prop("standing").cloned();
+    assert_eq!(standing, Some(json!({ "state": "aberta", "open_cents": left })));
+    Ok(())
+}
+
+/// The client of an invoice need not be the client of its case. Sealing the case takes the invoice back, and the e-mail
+/// that still waits for that person asks once more before it leaves.
+#[laravel::test]
+async fn a_waiting_notice_about_an_invoice_taken_back_never_leaves(app: Application) -> laravel::Result<()> {
+    let _queue = laravel::queue::fake();
+    let s = scene(&app).await?;
+    Box::pin(sign_in(&app, &s.admin, s.client.id, EMAIL)).await?;
+    let mail = mail::fake();
+    let news = || {
+        let sent = mail.sent::<OutboxPlainMail>();
+        sent.iter()
+            .filter(|sent| sent.mailable().subject.starts_with("Novidade"))
+            .count()
+    };
+    let kept = Box::pin(issued_hour(&s, None)).await?;
+    choose(&app, &s.admin, kept, true).await.assert_redirect();
+    DeliverMailOutbox::default().handle().await?;
+    assert_eq!(news(), 1, "a true notice leaves");
+    app.travel(laravel::time::ToSpan::minutes(11));
+
+    let invoice = Box::pin(issued_hour(&s, None)).await?;
+    choose(&app, &s.admin, invoice, true).await.assert_redirect();
+    let other = create!(Contact::factory() { firm_id: s.firm.id, name: "Cliente do processo" }).await?;
+    query!("UPDATE legal_cases SET contact_id={other.id} WHERE id={s.case.id}")
+        .update()
+        .await?;
+    portal::disable_for_sealed_case(s.firm.id, s.case.id).await?;
+    let waiting = json!({ "category": "portal_news", "contact_id": s.client.id, "status": "pending" });
+    app.assert_database_has("mail_outbox", waiting).await;
+    DeliverMailOutbox::default().handle().await?;
+    assert_eq!(news(), 1);
+    let stopped = json!({ "category": "portal_news", "contact_id": s.client.id, "status": "cancelled" });
+    app.assert_database_has("mail_outbox", stopped).await;
     Ok(())
 }

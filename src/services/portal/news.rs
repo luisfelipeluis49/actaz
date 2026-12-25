@@ -8,7 +8,7 @@ use laravel::db;
 use laravel::queue;
 
 use super::document_releases::released_documents;
-use super::document_requests::{RequestNotice, queue_notice, reachable_client};
+use super::document_requests::{RequestNotice, forget_announcements, open_requests, queue_notice, reachable_client};
 use super::invoice_releases::released_invoices;
 use super::login_tx::lock_portal_access_tx;
 
@@ -141,4 +141,31 @@ pub(super) async fn withdraw_notice_without_news(firm_id: i64, contact_id: i64) 
         forget_cancelled_news(firm_id, contact_id).await?;
     }
     Ok(())
+}
+
+/// Asked right before a notice leaves, whatever made it empty since it was queued: whether the client may still sign in
+/// and still finds what it speaks about. A notice about nothing is cancelled here.
+pub async fn notice_may_leave(firm_id: i64, mail_id: i64, category: &str) -> laravel::Result<bool> {
+    db::transaction(async |_tx| {
+        let Some(contact_id) = mail_outbox::contact_of(firm_id, mail_id).await? else {
+            return Ok(true);
+        };
+        let is_news = category == CATEGORY_PORTAL_NEWS;
+        let has_content = if is_news {
+            !news_told_by(firm_id, contact_id, Some(mail_id)).await?.is_empty()
+        } else {
+            !open_requests(firm_id, contact_id).await?.is_empty()
+        };
+        if has_content && reachable_client(firm_id, contact_id).await?.is_some() {
+            return Ok(true);
+        }
+        mail_outbox::cancel_one(firm_id, mail_id).await?;
+        if is_news {
+            forget_cancelled_news(firm_id, contact_id).await?;
+        } else {
+            forget_announcements(firm_id, contact_id).await?;
+        }
+        Ok(false)
+    })
+    .await
 }

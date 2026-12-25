@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 
-import { Badge, buttonClasses, Card } from '../../components/ui';
+import { InvoiceStateBadge, type InvoiceState } from '../../components/portal/InvoiceStateBadge';
+import { buttonClasses, Card } from '../../components/ui';
 import { formatIsoDateBR } from '../../i18n/cases';
 import { formatFinanceCents } from '../../i18n/finance-money';
 import { portalStrings } from '../../i18n/portal';
@@ -14,7 +15,9 @@ interface InvoiceRow {
     issued_on: string | null;
     due_on: string | null;
     net_cents: string;
-    state: keyof typeof strings.states;
+    state: InvoiceState;
+    /** What is left of an invoice that is paid in part. */
+    open_cents: string | null;
 }
 
 interface Props {
@@ -23,20 +26,19 @@ interface Props {
     invoices: InvoiceRow[];
 }
 
-const TONES = { aberta: 'neutral', vencida: 'danger', paga: 'success', cancelada: 'neutral' } as const;
-
 function InvoiceCard({ invoice }: { invoice: InvoiceRow }) {
     const number = invoice.number ?? '';
     const facts = [
         [strings.issued, formatIsoDateBR(invoice.issued_on)],
         [strings.due, formatIsoDateBR(invoice.due_on)],
         [strings.amount, formatFinanceCents(invoice.net_cents)],
+        ...(invoice.open_cents ? [[strings.stillOpen, formatFinanceCents(invoice.open_cents)]] : []),
     ];
     return (
         <Card as="article" className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
                 <h2 className="font-serif text-xl leading-tight text-foreground">{strings.number(number)}</h2>
-                <Badge tone={TONES[invoice.state]}>{strings.states[invoice.state]}</Badge>
+                <InvoiceStateBadge state={invoice.state} />
             </div>
             <div className="mt-3 flex flex-wrap items-end justify-between gap-4">
                 <dl className="flex flex-wrap gap-x-8 gap-y-2 text-sm">

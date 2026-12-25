@@ -70,6 +70,8 @@ pub struct ClientInvoiceRow {
     pub net_cents: String,
     /// `aberta`, `vencida`, `paga` or `cancelada`.
     pub state: &'static str,
+    /// What is still owed, when a part is paid already.
+    pub open_cents: Option<String>,
 }
 
 /// The client's invoices, newest first, with the state the firm sees too.
@@ -91,6 +93,7 @@ pub async fn invoices_for_client(firm_id: i64, contact_id: i64) -> laravel::Resu
             Some(ClientInvoiceRow {
                 public_id,
                 state: client_state(&row.invoice.status, row.payment_state.as_deref()),
+                open_cents: still_open(&row),
                 number: row.invoice.invoice_number,
                 issued_on: row.invoice.issued_on,
                 due_on: row.invoice.due_on,
@@ -98,6 +101,12 @@ pub async fn invoices_for_client(firm_id: i64, contact_id: i64) -> laravel::Resu
             })
         })
         .collect())
+}
+
+/// The amount left of an issued invoice that is paid in part, as the firm's list says it.
+fn still_open(row: &invoicing::ListedInvoice) -> Option<String> {
+    let owes = matches!(row.payment_state.as_deref(), Some("parcial" | "vencida"));
+    (owes && row.outstanding_cents != row.invoice.net_cents).then(|| row.outstanding_cents.clone())
 }
 
 /// An invoice that is paid in part is still open for the client.
@@ -191,7 +200,8 @@ pub async fn show_invoice_in(
     {
         return Err(field_error(
             "show_in_portal",
-            "Esta fatura cobra um processo em segredo de justiça e não pode ir para o portal.",
+            "Esta fatura cobra um processo em segredo de justiça e não pode ir para o portal. \
+             Ela pode ser emitida com a opção de mostrar no portal desmarcada.",
         ));
     }
     audit_staff_act((firm_id, invoice_id), contact_id, actor_user_id, "shown").await?;

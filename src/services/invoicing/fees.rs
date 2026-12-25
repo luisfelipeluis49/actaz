@@ -193,11 +193,9 @@ async fn clients_of(
     books: &BTreeMap<i64, FeeBook>,
     cases: &[CaseRow],
 ) -> laravel::Result<BTreeMap<i64, Client>> {
-    let planned = books.values().flat_map(|book| &book.instalments);
-    let planned = planned.filter_map(|part| part.client_id);
     let agreed = books.values().flat_map(FeeBook::clients);
     let own = cases.iter().filter_map(|case| case.client_id);
-    let ids: Vec<i64> = agreed.chain(planned).chain(own).collect();
+    let ids: Vec<i64> = agreed.chain(own).collect();
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }

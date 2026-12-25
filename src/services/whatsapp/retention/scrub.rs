@@ -16,11 +16,33 @@ pub async fn scrub_for_contact(
         .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
         .get()
         .await?;
+    // Before the messages go: they are what leads to these conversations.
+    forget_in_threads_of_others(firm_id, contact_id).await?;
     if erase_completely {
         erase(firm_id, contact_id, &threads).await
     } else {
         anonymize(firm_id, contact_id, &threads, placeholder).await
     }
+}
+
+/// A person who has the former number of another contact wrote in a conversation that stays linked to that contact
+/// (`whatsapp::sender`). It keeps the messages of the other contact, but nothing that this person told the assistant.
+async fn forget_in_threads_of_others(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let hashes = db::query!(
+        "UPDATE whatsapp_threads t SET contact_name_encrypted = NULL, ai_intake_state_encrypted = NULL
+         WHERE t.firm_id = {firm_id} AND t.contact_id IS DISTINCT FROM {contact_id}
+           AND EXISTS (SELECT 1 FROM whatsapp_messages m
+                       WHERE m.firm_id = t.firm_id AND m.thread_id = t.id AND m.contact_id = {contact_id})
+         RETURNING t.phone_hash"
+    )
+    .select_as::<(String,)>()
+    .await?;
+    for (hash,) in hashes {
+        db::query!("DELETE FROM whatsapp_webhook_events WHERE firm_id = {firm_id} AND phone_hash = {hash}")
+            .delete()
+            .await?;
+    }
+    Ok(())
 }
 
 async fn erase(firm_id: i64, contact_id: i64, threads: &[WhatsappThread]) -> laravel::Result<()> {

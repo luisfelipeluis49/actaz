@@ -4,6 +4,7 @@ mod invitation;
 mod lifecycle;
 mod login_race;
 mod logout;
+mod moved_publication;
 mod news;
 mod notices;
 mod outbox_and_hardening;

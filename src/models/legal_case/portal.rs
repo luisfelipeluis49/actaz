@@ -46,4 +46,27 @@ impl LegalCase {
     pub fn is_released_to_client(&self) -> bool {
         self.portal_enabled && self.can_be_released_to_client()
     }
+
+    /// # What may be told on WhatsApp: the one rule of every path that writes there by itself (ADR 0060, #519)
+    ///
+    /// Condition for the released cases that the WhatsApp assistant may tell this contact about: only those of the
+    /// level `normal`. Their texts pass through Meta and a language model. The portal keeps its own, wider rule.
+    pub fn told_on_whatsapp(firm_id: i64, contact_id: i64) -> Condition {
+        LegalCase::released_to_client(firm_id, contact_id) & LegalCase::confidentiality_level.eq(LEVEL_NORMAL)
+    }
+
+    /// Condition for the released cases that [`LegalCase::told_on_whatsapp`] leaves out.
+    pub fn kept_from_whatsapp(firm_id: i64, contact_id: i64) -> Condition {
+        LegalCase::released_to_client(firm_id, contact_id) & LegalCase::confidentiality_level.ne(LEVEL_NORMAL)
+    }
+
+    /// The rule of [`LegalCase::told_on_whatsapp`] for an already loaded case, whoever its client is.
+    pub fn may_be_told_on_whatsapp(&self) -> bool {
+        self.is_released_to_client() && self.text_may_leave()
+    }
+
+    /// Whether text of the case may go to WhatsApp or, for its client, to a language model, once it is released.
+    pub fn text_may_leave(&self) -> bool {
+        self.can_be_released_to_client() && self.confidentiality_level == LEVEL_NORMAL
+    }
 }

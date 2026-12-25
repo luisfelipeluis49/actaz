@@ -4,12 +4,14 @@ import { isZero, money } from '../money';
 import { type FlowLine, type FlowPage, linesOf } from './flow';
 
 const NUMBER = 'text-right whitespace-nowrap tabular-nums';
+/* On a phone only the period and the balance are columns: what came in and went out is said under the period. */
+const MOVEMENT = `${NUMBER} max-sm:hidden`;
 const NAME = 'px-4 py-3 text-left font-normal whitespace-nowrap';
 
 function Amount({ cents }: { cents: string }) {
-    if (!isZero(cents)) return <TableCell className={NUMBER}>{money(cents)}</TableCell>;
+    if (!isZero(cents)) return <TableCell className={MOVEMENT}>{money(cents)}</TableCell>;
     return (
-        <TableCell className={cn(NUMBER, 'text-foreground-muted')}>
+        <TableCell className={cn(MOVEMENT, 'text-foreground-muted')}>
             <span aria-hidden="true">–</span>
             <span className="sr-only">nada</span>
         </TableCell>
@@ -19,6 +21,25 @@ function Amount({ cents }: { cents: string }) {
 function Balance({ cents }: { cents: string | null }) {
     const look = cents?.startsWith('-') ? 'text-danger' : 'text-foreground';
     return <TableCell className={cn(NUMBER, 'font-medium', look)}>{cents !== null && money(cents)}</TableCell>;
+}
+
+function Movements({ line }: { line: FlowLine }) {
+    const named = [
+        ['Entradas', line.income],
+        ['Saídas', line.expense],
+        ['Despesa pessoal', line.personal],
+    ];
+    return (
+        <span className="mt-0.5 block text-foreground-muted tabular-nums sm:hidden">
+            {named
+                .filter(([, cents]) => !isZero(cents))
+                .map(([label, cents]) => (
+                    <span key={label} className="block">
+                        {label} {money(cents)}
+                    </span>
+                ))}
+        </span>
+    );
 }
 
 function Line({ line, personal }: { line: FlowLine; personal: boolean }) {
@@ -31,12 +52,30 @@ function Line({ line, personal }: { line: FlowLine; personal: boolean }) {
                         contados como se fossem pagos hoje
                     </span>
                 )}
+                <Movements line={line} />
             </th>
             <Amount cents={line.income} />
             <Amount cents={line.expense} />
             {personal && <Amount cents={line.personal} />}
             <Balance cents={line.balance} />
         </TableRow>
+    );
+}
+
+/** The cash the forecast starts from. Its label spans the columns there are: two on a phone. */
+function Cash({ label, cents, columns }: { label: string; cents: string; columns: number }) {
+    return (
+        <tbody className="border-y border-border bg-surface-subtle font-semibold">
+            <tr>
+                <th scope="row" colSpan={columns} className="px-4 py-3 text-left max-sm:hidden">
+                    {label}
+                </th>
+                <th scope="row" className="px-2 py-3 text-left sm:hidden">
+                    {label}
+                </th>
+                <td className={cn(NUMBER, 'px-4 py-3', cents.startsWith('-') && 'text-danger')}>{money(cents)}</td>
+            </tr>
+        </tbody>
     );
 }
 
@@ -75,30 +114,25 @@ export function FlowTable({ page, startingBalance, now }: FlowTableProps) {
         <Table
             caption="Fluxo de caixa: o que entrou e saiu e o que está previsto, em reais"
             captionHidden
-            /* On a phone the columns take what they need: narrower, and the table scrolls if it must. */
+            /* On a phone the columns take what they need, and the text is smaller. */
             className="max-sm:text-xs sm:table-fixed max-sm:[&_td]:px-2 max-sm:[&_th]:px-2"
         >
             <TableHead>
                 <tr>
                     <TableHeaderCell className="sm:w-[34%]">Período</TableHeaderCell>
                     {headers.map((label) => (
-                        <TableHeaderCell key={label} className="text-right">
+                        <TableHeaderCell key={label} className={label === 'Saldo' ? 'text-right' : MOVEMENT}>
                             {label}
                         </TableHeaderCell>
                     ))}
                 </tr>
             </TableHead>
             <Lines key={`done ${shape}`} title="Realizado" lines={done} personal={personal} />
-            <tbody className="border-y border-border bg-surface-subtle font-semibold">
-                <tr>
-                    <th scope="row" colSpan={personal ? 4 : 3} className="px-4 py-3 text-left">
-                        {from > now ? `Previsto no início de ${shortDate(from)}` : `Em caixa hoje, ${shortDate(now)}`}
-                    </th>
-                    <td className={cn(NUMBER, 'px-4 py-3', startingBalance.startsWith('-') && 'text-danger')}>
-                        {money(startingBalance)}
-                    </td>
-                </tr>
-            </tbody>
+            <Cash
+                label={from > now ? `Previsto no início de ${shortDate(from)}` : `Em caixa hoje, ${shortDate(now)}`}
+                cents={startingBalance}
+                columns={personal ? 4 : 3}
+            />
             <Lines key={`expected ${shape}`} title="Previsto" lines={expected} personal={personal} />
         </Table>
     );

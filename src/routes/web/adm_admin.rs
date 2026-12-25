@@ -1,4 +1,4 @@
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{Throttle, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{adm, law};
@@ -26,6 +26,10 @@ fn adm_taxes_and_identity(route: &mut Router) {
     route.get("/adm/whatsapp", adm::whatsapp::show);
     route.post("/adm/whatsapp/{firm_id}", adm::whatsapp::save);
     route.post("/adm/whatsapp/{firm_id}/check", adm::whatsapp::check);
+    // One request to Meta and the check that follows take longer than the usual 30 seconds when Meta is slow.
+    route
+        .post("/adm/whatsapp/{firm_id}/register", adm::whatsapp::register)
+        .middleware(Timeout::after(60.seconds()));
     route.delete("/adm/whatsapp/{firm_id}", adm::whatsapp::disconnect);
 }
 

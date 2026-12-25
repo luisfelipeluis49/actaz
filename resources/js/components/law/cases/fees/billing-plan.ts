@@ -11,6 +11,8 @@ export type BillingPlan = {
     /** The fees in force; `null` without one. */
     monthly_cents: string | null;
     fixed_cents: string | null;
+    /** Who agreed that fixed fee, when it is not the client of the case now. */
+    fixed_client: string | null;
     agreed_month: string | null;
     first_month: string | null;
     last_month: string | null;
@@ -27,16 +29,27 @@ export type BillingPlan = {
         amount_cents: string;
         /** What nothing charges yet. */
         rest_cents: string;
-        /** `anterior`: of an earlier fee, can only be given up. `cobrada`: whole or in part. */
-        hold: 'aberta' | 'anterior' | 'cobrada';
+        /** Who agreed it, when that is not the client of the case now. */
+        client: string | null;
+        /** `anterior`: of another fee, can only be given up. `cobrada`: whole or in part. `desistida`: given up. */
+        hold: 'aberta' | 'anterior' | 'cobrada' | 'desistida';
     }[];
     /** Typed by a person for the fixed fee in force. */
     charged_before_cents: string;
     /** What is charged of the fixed fee in force. */
     billed_cents: string;
+    /** What the firm gave up of it. */
+    given_up_cents: string;
     left_cents: string | null;
     /** What is left in instalments that the form does not change, because a part of them is charged. */
     kept_cents: string;
+    /** What replaced fixed fees left without an instalment, by their version. */
+    unplanned: { version: number; amount_cents: string; client: string | null }[];
+    /**
+     * The fixed fees for which more was charged than their price, with the cents above it. One with a new price that
+     * is used up exactly has 0 until somebody saves the plan.
+     */
+    above_price: { version: number; amount_cents: string; client: string | null }[];
     missing: MissingFee[];
     /** The version that does not say whether it replaces the fee before it. */
     unanswered_version: number | null;
@@ -50,6 +63,8 @@ export type MissingFee =
     | 'sem_resposta'
     | 'fora_do_periodo'
     | 'parcelas_substituidas'
+    | 'fixo_sem_cobranca'
+    | 'fixo_ja_cobrado'
     | 'abatimento_desfeito';
 
 export type FeeSource = { target: string; description: string; due_on: string | null; amount_cents: string };
@@ -66,6 +81,8 @@ export type PlanInput = {
     instalments: InstalmentInput[];
     /** Instalments of an earlier fee that nobody will charge. */
     given_up: number[];
+    /** The versions of `unplanned` that nobody will charge. */
+    given_up_rests: number[];
     charged_before_brl: string;
 };
 
@@ -86,15 +103,23 @@ export function planInput(plan: BillingPlan): PlanInput {
         open_instalments: open.map(({ id }) => id),
         instalments: first ? [{ due_on: '', amount_brl: centsInput(left.toString()) }] : typed,
         given_up: [],
+        given_up_rests: [],
         charged_before_brl: centsInput(plan.charged_before_cents),
     };
 }
 
 /** What the open instalments must add up to, with the amount already charged as it is typed now. */
 export function leftCents(plan: BillingPlan, chargedBefore: string): bigint {
-    const settled = BigInt(parseBrlCents(chargedBefore) ?? '0') + BigInt(plan.billed_cents) + BigInt(plan.kept_cents);
-    const left = BigInt(plan.fixed_cents ?? '0') - settled;
+    const parts = [parseBrlCents(chargedBefore) ?? '0', plan.billed_cents, plan.given_up_cents, plan.kept_cents];
+    const left = parts.reduce((rest, cents) => rest - BigInt(cents), BigInt(plan.fixed_cents ?? '0'));
     return left > 0n ? left : 0n;
+}
+
+/** What the client of the case was charged of the fixed fee in force; `null` when that is nothing. */
+export function chargedOfFixed(plan: BillingPlan | null): string | null {
+    if (!plan || plan.fixed_cents === null || plan.fixed_client !== null) return null;
+    const charged = BigInt(plan.billed_cents) + BigInt(plan.charged_before_cents);
+    return charged > 0n ? charged.toString() : null;
 }
 
 export const typedCents = (parts: InstalmentInput[]) =>

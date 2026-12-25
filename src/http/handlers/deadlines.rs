@@ -56,6 +56,8 @@ struct DeadlineRow {
     workflow_status: WorkflowStatus,
     /// Nobody answers for it, or a person who can no longer do the work (#519).
     needs_assignee: bool,
+    /// Its publication went to another case and nobody checked it yet (#519).
+    publication_moved: bool,
 }
 
 #[derive(Serialize)]
@@ -113,6 +115,7 @@ fn deadline_row(
     needs_assignee: bool,
 ) -> DeadlineRow {
     DeadlineRow {
+        publication_moved: false,
         needs_assignee,
         workflow_status: deadline.workflow(),
         id: deadline.id,
@@ -142,12 +145,18 @@ async fn deadline_rows(
     waiting: &[Deadline],
 ) -> laravel::Result<Vec<DeadlineRow>> {
     let mut scale = UrgencyScale::new(firm_id, today);
+    let moved = Deadline::moved_publication_ids(firm_id).await?;
     let mut rows = Vec::with_capacity(deadlines.len());
     for deadline in deadlines {
         let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
         let urgency = scale.rate(&deadline).await?;
         let needs_assignee = waiting.iter().any(|w| w.id == deadline.id);
-        rows.push(deadline_row(deadline, case, members, urgency, needs_assignee));
+        let publication_moved = moved.contains(&deadline.id) && deadline.warns_of_moved_publication();
+        let row = deadline_row(deadline, case, members, urgency, needs_assignee);
+        rows.push(DeadlineRow {
+            publication_moved,
+            ..row
+        });
     }
     Ok(rows)
 }

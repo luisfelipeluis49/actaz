@@ -2,7 +2,9 @@ pub mod assistant;
 pub mod connection;
 pub mod meta;
 pub mod opt_in;
+pub mod registration;
 pub mod retention;
+pub mod sender;
 pub mod templates;
 pub mod webhook;
 

@@ -204,7 +204,7 @@ await test('PortalLayout: flash banner, links, logout forms, glass header and so
     const root = view.container.querySelector('[data-ui-app]');
     assert.equal(root.querySelector('[role="status"]:not([aria-live])')?.textContent, 'Dados salvos.');
     const hrefs = [...root.querySelectorAll('nav a')].map((link) => link.getAttribute('href'));
-    assert.deepEqual(hrefs, ['/portal', '/portal/meus-dados', '/portal/privacidade']);
+    assert.deepEqual(hrefs, ['/portal', '/portal/faturas', '/portal/meus-dados', '/portal/privacidade']);
     const actions = [...root.querySelectorAll('nav form')].map((form) => [form.getAttribute('action'), form.method]);
     assert.deepEqual(actions, [
         ['/portal/sair', 'post'],

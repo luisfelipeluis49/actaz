@@ -14,6 +14,10 @@ use crate::models::{
 };
 use crate::services::criminal_recount;
 
+use super::portal_visible::{
+    PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest, PortalVisibleMovement,
+};
+
 pub const SEALED_PLACEHOLDER: &str = "Processo restrito";
 
 #[derive(Clone, Debug, Serialize)]
@@ -279,63 +283,20 @@ pub async fn resolve_case_for_portal(firm_id: i64, case_id: i64) -> laravel::Res
     .await
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleMovement {
-    pub id: i64,
-    pub availability_date: String,
-    pub summary: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleDeadline {
-    pub id: i64,
-    pub title: String,
-    pub kind: String,
-    pub soft_deadline: Option<String>,
-    pub fatal_deadline: String,
-    pub completed: bool,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleDocumentRequest {
-    pub id: i64,
-    pub label: String,
-    pub expected_kind_label: String,
-    pub instruction: Option<String>,
-    pub due_on: Option<String>,
-    pub status: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleCase {
-    pub id: i64,
-    pub title: String,
-    pub case_number: Option<String>,
-    pub status: String,
-    pub court: Option<String>,
-    pub portal_status_summary: Option<String>,
-    pub movements: Vec<PortalVisibleMovement>,
-    pub deadlines: Vec<PortalVisibleDeadline>,
-    pub open_document_requests: Vec<PortalVisibleDocumentRequest>,
-}
-
-/// Loads ONLY the cases released to `contact_id` (`LegalCase::released_to_client`) and their curated portal-visible
-/// items (#61, ADR 0058).
-pub async fn load_portal_visible_cases_for_contact(
-    firm_id: i64,
-    contact_id: i64,
-) -> laravel::Result<Vec<PortalVisibleCase>> {
+/// Loads ONLY the cases that WhatsApp may tell `contact_id` about (`LegalCase::told_on_whatsapp`: released and `normal`)
+/// and their curated portal-visible items (#61, ADR 0060). For the WhatsApp assistant; the portal has its own reads.
+pub async fn load_cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<PortalVisibleCase>> {
     Box::pin(async move {
         let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
         if !access.is_some_and(|a| a.is_login_allowed()) {
             return Ok(Vec::new());
         }
 
-        let cases = released_cases(firm_id, contact_id).await?;
+        let cases = cases_told_on_whatsapp(firm_id, contact_id).await?;
         let mut out = Vec::with_capacity(cases.len());
         for legal_case in cases {
-            // Defense in depth: never read text if sealed or portal disabled.
-            if !legal_case.is_released_to_client() {
+            // Defense in depth: never read the text of a case that may not leave.
+            if !legal_case.may_be_told_on_whatsapp() {
                 continue;
             }
             out.push(portal_visible_case(firm_id, contact_id, legal_case).await?);
@@ -345,9 +306,23 @@ pub async fn load_portal_visible_cases_for_contact(
     .await
 }
 
-async fn released_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
+/// Whether the client can open a case in the portal that WhatsApp may not tell about. Never which, nor how many. Without
+/// access to the portal the answer is no: a hint at the portal would give away that a case exists.
+pub async fn has_cases_kept_from_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
+    let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
+    if !access.is_some_and(|access| access.is_login_allowed()) {
+        return Ok(false);
+    }
+    let kept = LegalCase::query()
+        .filter(LegalCase::kept_from_whatsapp(firm_id, contact_id))
+        .count()
+        .await?;
+    Ok(kept > 0)
+}
+
+async fn cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
     LegalCase::query()
-        .filter(LegalCase::released_to_client(firm_id, contact_id))
+        .filter(LegalCase::told_on_whatsapp(firm_id, contact_id))
         .order_by(LegalCase::updated_at.desc())
         .order_by(LegalCase::id.desc())
         .limit(20)
@@ -409,12 +384,7 @@ async fn portal_movements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Por
 
 async fn portal_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Vec<PortalVisibleDeadline>> {
     let deadlines = Deadline::query()
-        .filter(
-            Deadline::firm_id.eq(firm_id)
-                & Deadline::legal_case_id.eq(case_id)
-                & Deadline::portal_visible.eq(true)
-                & Deadline::cancelled_at.is_null(),
-        )
+        .filter(Deadline::released_to_portal(firm_id) & Deadline::legal_case_id.eq(case_id))
         .order_by(Deadline::fatal_deadline.asc())
         .order_by(Deadline::id.asc())
         .limit(10)

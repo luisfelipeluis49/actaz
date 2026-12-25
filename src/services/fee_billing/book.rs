@@ -18,18 +18,21 @@ pub struct FeeBook {
     pub terms: Vec<Terms>,
     /// 0 while nobody has said how to bill.
     pub revision: i32,
+    /// When somebody last saved the plan, and the newest version of the agreement then.
+    pub planned_on: Option<Date>,
+    pub planned_version: i32,
     pub first_month: Option<Month>,
     pub last_month: Option<Month>,
     /// First and last month of each pause; one without an end lasts until somebody ends it.
     pub pauses: Vec<(Month, Option<Month>)>,
     /// By due date.
     pub instalments: Vec<Instalment>,
-    /// The part of a fixed fee that was charged outside of the instalments, as typed by a person, and the
-    /// [`InForce::fixed_version`] of that fee.
-    pub charged_before_cents: i64,
-    pub charged_before_version: i32,
-    /// On a draft or an issued invoice, each with the cents that the invoice left out because something else had
-    /// charged them.
+    /// Instalments that nobody owes any more. They count as done in their fee.
+    pub given_up: Vec<Instalment>,
+    /// The part of a fixed fee that was charged outside of the instalments, as typed by a person, by the
+    /// [`FixedFee::version`](super::fixed::FixedFee::version) of that time.
+    pub charged_before: BTreeMap<i32, i64>,
+    /// On a draft or an issued invoice, with the cents of the invoice.
     pub billed_months: BTreeMap<Month, i64>,
     pub billed_instalments: BTreeMap<i64, i64>,
     /// Charged outside of the invoices.
@@ -76,11 +79,17 @@ impl FeeBook {
         in_force(&self.terms, self.day(today))
     }
 
-    /// The client of the case and whoever agreed one of its fees.
+    /// The client of the case and whoever agreed one of its fees. An agreement can lack the client that its
+    /// instalments have.
     pub fn clients(&self) -> Vec<i64> {
         let agreed = self.terms.iter().filter_map(|terms| terms.client_id);
-        let clients: BTreeSet<i64> = agreed.chain(self.client_id).collect();
+        let planned = self.instalments.iter().filter_map(|part| part.client_id);
+        let clients: BTreeSet<i64> = agreed.chain(planned).chain(self.client_id).collect();
         clients.into_iter().collect()
+    }
+
+    pub(super) fn newest_version(&self) -> i32 {
+        self.terms.iter().map(|terms| terms.version).max().unwrap_or(0)
     }
 
     pub fn bills_months(&self) -> bool {
@@ -110,8 +119,8 @@ impl FeeBook {
         self.closed_in.is_none_or(|closed| month <= closed)
     }
 
-    /// The cents that an invoice of this month or instalment left out; `None` when no invoice has it.
-    fn left_out(&self, source: Source) -> Option<i64> {
+    /// The cents that an invoice charges of this month or instalment; `None` when no invoice has it.
+    fn invoiced_cents(&self, source: Source) -> Option<i64> {
         match source {
             Source::Month(month) => self.billed_months.get(&month).copied(),
             Source::Instalment(id) => self.billed_instalments.get(&id).copied(),
@@ -119,13 +128,13 @@ impl FeeBook {
     }
 
     pub(super) fn is_invoiced(&self, source: Source) -> bool {
-        self.left_out(source).is_some()
+        self.invoiced_cents(source).is_some()
     }
 
-    /// What nothing charges of this price. An invoice charges all but what it left out, so a rest comes back when the
-    /// event or the statement that had charged it goes away.
+    /// What nothing charges of this price. A rest comes back when the event or the statement that had charged it goes
+    /// away, or when the parties agree a higher price for a month that is billed.
     pub(super) fn rest_cents(&self, source: Source, price_cents: i64) -> i64 {
-        (self.left_out(source).unwrap_or(price_cents) - self.charged_cents(source)).max(0)
+        (price_cents - self.invoiced_cents(source).unwrap_or(0) - self.charged_cents(source)).max(0)
     }
 
     /// A month or instalment with what is left of its price.
@@ -159,17 +168,19 @@ impl FeeBook {
             .collect()
     }
 
+    fn month_rest(&self, month: Month) -> i64 {
+        let price = monthly_fee(&self.terms, month).map_or(0, |fee| fee.monthly_cents);
+        self.rest_cents(Source::Month(month), price)
+    }
+
     /// The months of which nothing is left to charge.
     pub fn charged_months(&self) -> BTreeSet<Month> {
         let named = self.claims.iter().filter_map(|claim| match claim.target? {
             EventTarget::Fee(Source::Month(month)) => Some(month),
             _ => None,
         });
-        let price = |month| monthly_fee(&self.terms, month).map_or(0, |fee| fee.monthly_cents);
         let months = self.billed_months.keys().copied().chain(named);
-        months
-            .filter(|month| self.rest_cents(Source::Month(*month), price(*month)) == 0)
-            .collect()
+        months.filter(|month| self.month_rest(*month) == 0).collect()
     }
 
     pub fn due(&self, today: Date) -> Vec<Due> {
@@ -184,11 +195,17 @@ impl FeeBook {
         }
         let open = self.open_months(self.first_month, Month::of(today)).into_iter();
         open.map(|(month, fee)| Due {
-            client_id: fee.monthly_client,
             notes: self.month_notes(month),
-            ..self.open_due(Source::Month(month), fee.monthly_cents, &month_description(month))
+            ..self.due_month(month, fee)
         })
         .collect()
+    }
+
+    fn due_month(&self, month: Month, fee: InForce) -> Due {
+        Due {
+            client_id: fee.monthly_client,
+            ..self.open_due(Source::Month(month), fee.monthly_cents, &month_description(month))
+        }
     }
 
     fn month_notes(&self, month: Month) -> Vec<String> {
@@ -203,18 +220,17 @@ impl FeeBook {
     /// What an amount charged elsewhere can stand for: the instalments and the months until the next one of which
     /// something is left. Before there is a plan, the months count from the agreement.
     pub fn open_sources(&self, today: Date) -> Vec<Due> {
-        let months = self.open_months(self.first_month.or(self.agreed_month()), Month::of(today).next());
-        let months = months.into_iter().map(|(month, fee)| (month, fee.monthly_cents));
-        // An invoice left a part out, and what had charged that part went away.
-        let left = self.billed_months.iter().map(|(month, left_out)| (*month, *left_out));
-        let left = left.filter(|(month, cents)| self.rest_cents(Source::Month(*month), *cents) > 0);
-        let mut months: Vec<_> = months.chain(left).collect();
-        months.sort_unstable();
-        let months = months
+        let mut months = self.open_months(self.first_month.or(self.agreed_month()), Month::of(today).next());
+        // Something that charged a part of a billed month went away.
+        let undone = self.billed_months.keys().filter(|month| self.month_rest(**month) > 0);
+        months.extend(undone.filter_map(|month| monthly_fee(&self.terms, *month).map(|fee| (*month, fee))));
+        months.sort_unstable_by_key(|(month, _)| *month);
+        let mut sources: Vec<Due> = months
             .into_iter()
-            .map(|(month, price)| self.open_due(Source::Month(month), price, &month_description(month)));
-        let parts = self.open_instalments().map(|part| self.due_instalment(part));
-        months.chain(parts).collect()
+            .map(|(month, fee)| self.due_month(month, fee))
+            .collect();
+        sources.extend(self.open_parts(today));
+        sources
     }
 
     /// Gives back what one invoice holds, to see whether it could be billed again just as it is.
@@ -235,7 +251,7 @@ impl FeeBook {
     /// Why a part of the agreed fee cannot be billed yet, with the cents of it.
     pub fn missing(&self, today: Date) -> Vec<(&'static str, i64)> {
         let mut missing: Vec<_> = self.missing_months(today).into_iter().collect();
-        let undone = self.undone_cents();
+        let undone = self.undone_cents(today);
         if undone > 0 {
             missing.push(("abatimento_desfeito", undone));
         }
@@ -246,27 +262,36 @@ impl FeeBook {
         missing
     }
 
-    /// What invoices left out, and nothing charges any more.
-    fn undone_cents(&self) -> i64 {
-        let months = self.billed_months.keys().map(|month| Source::Month(*month));
-        let parts = self.billed_instalments.keys().map(|id| Source::Instalment(*id));
-        months.chain(parts).map(|source| self.rest_cents(source, 0)).sum()
+    /// What is left of billed months and instalments, and nothing charges.
+    fn undone_cents(&self, today: Date) -> i64 {
+        let months: i64 = self.billed_months.keys().map(|month| self.month_rest(*month)).sum();
+        let fixed = self.fixed(today);
+        let parts: i64 = fixed.all().iter().map(|fee| fixed.undone_cents(fee)).sum();
+        months + parts
     }
 
-    /// Nobody planned the months, or a monthly fee began after the last planned one.
+    /// Nobody planned the months, or a month outside of the plan has a price that was agreed or began after somebody
+    /// saved the plan. What that person knew and left out is not owed.
     fn missing_months(&self, today: Date) -> Option<(&'static str, i64)> {
         let now = Month::of(today).max(self.agreed_month()?);
-        if self.first_month.is_none() {
+        let Some(first) = self.first_month else {
             let (_, fee) = self.open_months(self.agreed_month(), now).pop()?;
             return Some(("sem_cobranca", fee.monthly_cents));
-        }
-        let end = self.last_month?;
-        let fee = |month| monthly_fee(&self.terms, month);
-        let ended_with = Month::until(self.agreed_month(), end).filter_map(fee).last();
-        let later = Month::until(Some(end.next()), now).filter(|month| self.is_worked(*month));
-        let newer = later.filter_map(fee).last()?;
-        let is_new = ended_with.is_none_or(|old| newer.monthly_version > old.monthly_version);
-        is_new.then_some(("fora_do_periodo", newer.monthly_cents))
+        };
+        let last = self.last_month.unwrap_or(now);
+        let outside = Month::until(self.agreed_month(), now).filter(|month| *month < first || *month > last);
+        let owed = outside.filter(|month| self.is_worked(*month) && !self.is_paused(*month));
+        let owed = owed.filter(|month| !self.is_invoiced(Source::Month(*month)) && self.month_rest(*month) > 0);
+        let fees = owed.filter_map(|month| monthly_fee(&self.terms, month));
+        let newer = fees.filter(|fee| !self.was_known(fee.monthly_version)).last()?;
+        Some(("fora_do_periodo", newer.monthly_cents))
+    }
+
+    /// Agreed and in force when somebody last saved the plan.
+    pub(super) fn was_known(&self, version: i32) -> bool {
+        let own = self.terms.iter().find(|terms| terms.version == version);
+        let begun = own.is_some_and(|own| self.planned_on.is_some_and(|day| own.effective_on <= self.day(day)));
+        begun && version <= self.planned_version
     }
 }
 
@@ -294,5 +319,7 @@ fn closed_note((closed, reopened): (Option<Month>, Month), month: Month) -> Opti
     ))
 }
 
+#[cfg(test)]
+mod histories;
 #[cfg(test)]
 mod tests;

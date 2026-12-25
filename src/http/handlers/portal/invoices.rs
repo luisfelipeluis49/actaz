@@ -2,6 +2,7 @@
 
 use laravel::inertia::{Page, props};
 use laravel::prelude::*;
+use serde_json::json;
 
 use super::cases::portal_page;
 use super::{ClientMeta, PortalClient, PortalFirmView, enforce_client_download_limit};
@@ -29,6 +30,8 @@ pub async fn show_invoice(
     let (firm_id, contact_id) = (client.firm.id, client.contact.id);
     let released = portal::find_released_invoice(firm_id, contact_id, &public_id).await?;
     let document = client_document(Reader::Client, firm_id, released.invoice_id).await?;
+    let listed = portal::invoices_for_client(firm_id, contact_id).await?;
+    let standing = listed.into_iter().find(|row| row.public_id == public_id);
     portal::record_invoice_view(firm_id, contact_id, &public_id, "portal.invoice.viewed", meta.as_pair()).await?;
     Ok(portal_page(
         "Portal/InvoiceShow",
@@ -36,6 +39,7 @@ pub async fn show_invoice(
             firm => PortalFirmView::from(&client.firm),
             contact_name => client.contact.name.clone(),
             invoice => invoice_data(&document),
+            standing => standing.map(|row| json!({ "state": row.state, "open_cents": row.open_cents })),
             pdf_url => format!("/portal/faturas/{public_id}/pdf"),
             items => document.lines,
             parties => document.parties,

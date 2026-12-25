@@ -28,7 +28,7 @@ pub use invoice_releases::{
 pub use login::{email_opens_another_access, request_login, verify_magic_token, verify_otp_code};
 pub(crate) use login_tx::end_access_of_old_email_tx;
 pub use maintenance::{rotate_encrypted_fields, scrub_for_contact, sweep_expired};
-pub use news::notify_news;
+pub use news::{notice_may_leave, notify_news};
 pub use session::{AuthenticatedPortalClient, authenticate_session, logout_everywhere, logout_session};
 
 use crate::models::PortalAuditLog;

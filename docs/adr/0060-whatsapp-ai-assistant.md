@@ -42,8 +42,8 @@ Four firm-scoped tables:
 
 ### 5. Identity, AI Assistant Scope, and Fallbacks
 
-- **Identity matching:** Inbound sender phone is normalized via `support::br_phone::normalize_phone` and matched against non-anonymized `contacts` of that `firm_id`. Exactly one match identifies the contact; if more than one contact shares the phone, the sender is treated as unknown (intake flow, no case data) and flagged `potential_duplicate`.
-  - **Known contact (with active `portal_accesses` row):** Client flow. Case data is loaded exclusively through `agent_runtime::case_context::load_portal_visible_cases_for_contact(firm_id, contact_id)`, which requires an active (`convidado` or `ativo`) `portal_accesses` row and enforces `is_sealed = false` and `portal_enabled = true`, exposing only ADR 0058 portal-visible fields. Sealed cases, court credentials, finance data, and unapproved AI drafts never reach the LLM.
+- **Identity matching:** Inbound sender phone is normalized via `support::br_phone::normalize_phone` and matched against non-anonymized `contacts` of that `firm_id`. A conversation that is already linked keeps its contact only while the number is theirs (amendment of 2026-12-25). Exactly one match identifies the contact; if more than one contact shares the phone, the sender is treated as unknown (intake flow, no case data) and flagged `potential_duplicate`.
+  - **Known contact (with active `portal_accesses` row):** Client flow. Case data is loaded exclusively through `agent_runtime::case_context::load_cases_told_on_whatsapp(firm_id, contact_id)`, which requires an active (`convidado` or `ativo`) `portal_accesses` row and takes only released cases of the level `normal` (`LegalCase::told_on_whatsapp`, amendment below), exposing only ADR 0058 portal-visible fields. Sealed cases, court credentials, finance data, and unapproved AI drafts never reach the LLM.
   - **Unknown sender (or unlinked/ambiguous lead):** Intake flow. Before the first AI exchange, sends a deterministic `pt-BR` privacy notice (controller, third-party AI provider disclosure, `/privacidade` and revocation contact) and records `privacy_acknowledged` with the consent text version only after the sender replies to continue (no LLM call before acknowledgement). Collects name, subject, and urgency across turns and records/updates the lead and interaction via `channel_capture::capture` with `channel = "whatsapp"` (known contacts bypass the 30/hour new-contact cap; over-cap intake is skipped without linking `contact_id`).
 - **AI Gate, Flood Limit & Budget:** The assistant enforces an atomic per-phone hourly turn cap (20/hour) before any LLM call, and runs only when `effective_erp_ai_enabled(&gemini, Some(&firm))` is true and the firm's monthly token budget (ADR 0055) is not exhausted (`agent_routing::select(&RoutingPurpose::Outro, ...)` with `is_read_only: false`). Every LLM call is recorded in `ai_usage_events`.
 - **Guardrails & Handover:** The system prompt strictly prohibits legal advice or outcome promises (OAB Provimento 205/2021) and forbids writing any record other than intake lead/interaction via `channel_capture::capture`. When the user requests human assistance, the model signals low confidence / handover, or model output fails structured JSON parsing, `needs_human_attention` is set atomically on the thread and a single deduped `Task` (`area = "crm"`, `status = "todo"`) is created for firm staff; raw non-JSON model output is never sent to a client.
@@ -69,3 +69,44 @@ Four firm-scoped tables:
 - `src/services/agents/` stays at 2 files and data-agnostic; `tests/sealed_cases.rs` and `tests/llm_path_guard.rs` remain untouched.
 - All WhatsApp credentials, phone numbers, and message bodies are encrypted at rest and excluded from logs.
 - #64 (multichannel capture unification) can reuse `whatsapp_webhook_events`, `whatsapp_threads`, and `whatsapp_messages`.
+
+## Amendment (2026-12-25, #519): only cases of the level `normal`
+
+**Decision of the owner.** A case of the level `confidencial` or above gives the assistant nothing: no title, number, status, movement, deadline, hearing, document request, explanation or count, neither in the prompt nor in an answer. The portal does not change: there the client still reads it.
+
+**One rule**, in `src/models/legal_case/portal.rs`: `LegalCase::told_on_whatsapp` (query) and `may_be_told_on_whatsapp` (loaded case) are the release of ADR 0058 **and** the level `normal`. It names the level that may leave, so a new level stays out until somebody decides otherwise.
+
+**What the client reads.** New cases are `confidencial` by default, so this is the normal case. When the client can open such a case in the portal, a fixed text (`assistant/kept_apart.rs`) says that not everything can be handled on WhatsApp, gives the address of the portal login and the office as the way, and offers a person. It never says which cases, nor how many.
+
+- The model is **not** told. Its prompt is byte for byte the one of a client without such cases.
+- With `normal` cases too, the model's answer about those goes out, followed by the fixed text.
+- Without any `normal` case the model's answer is dropped, because it would say that the client has no case. Only its judgement whether a person is needed is used, as before. The message `ATENDENTE`, which the text offers, calls a person whatever the model says.
+- A client whose cases are not released, are in secrecy, or who has no access to the portal gets the answers of before: the text would give away that a case exists.
+
+**One wording for everybody.** Without the hidden cases the list in the prompt is incomplete, and the model may not know that. So every prompt, also that of a client without a case, says that the list may be incomplete and forbids a total and any statement that there is no other case, hearing, deadline, movement or document request. For such questions the model points to the portal or to a person.
+
+**What changes while the model writes.** Right before the send, after the capture, the task and the notices, the told cases are read again with all their items. If anything differs (the level, a withdrawn or edited item, the client of the case, the number of the contact), the answer is dropped and the fixed text goes out (when nothing is kept apart: the usual text that a person will answer). What the model was given before the change cannot be taken back. A known client's prompt holds the system text and the message of that moment only: no earlier answer comes back, because none is kept for the model. The conversation itself stays in the inbox of the firm.
+
+**Everything that writes on WhatsApp by itself, or by one click:**
+
+| Path | Content | Case of the level `confidencial` |
+| --- | --- | --- |
+| Assistant, known client (`assistant/inbound.rs`) | released items of the cases, through the model | **changed:** nothing, fixed text |
+| Assistant, unknown sender (`intake`) | what the sender wrote; never case data | unchanged |
+| Privacy notice, fixed answer without an assistant, confirmation of `SAIR` | fixed texts | unchanged |
+| Explanation of an act (`case_act_explanations/workflow.rs`, on approval) | the approved text, or the template `atualizacao_portal` with a fixed subject | already refused (ADR 0082); now reads the same rule |
+| Collection reminder (`finance_collection/delivery/whatsapp.rs`) | template with the due date of the invoice; no case | unchanged |
+| Document requests, portal invitation | by e-mail, never by WhatsApp; the text names no case | unchanged |
+| Follow-ups, deadline and hearing reminders | inside ActaZ and by e-mail to the team | unchanged |
+| Reply or template sent from the inbox (`retention.rs`) | what a member of the firm types | unchanged: not automatic |
+
+### The number must still be the contact's
+
+A conversation keeps its contact, but a number can get another owner. The linked contact counts for everything sent automatically only while the number is theirs (`src/services/whatsapp/sender.rs`):
+
+- **It is the phone of the contact now,** compared as for the collection reminders: with and without the ninth digit is the same number.
+- **Or staff confirmed it by merging.** There is no button that links a conversation to a contact. The merge of two contacts is that choice: the lead of a client's second number becomes the client. `crm.contact.merged` in the activity log names the conversations (`confirmed_whatsapp_threads`). The confirmation ends when the phone of the contact changes afterwards (`contact.updated` with the field `phone`, also written by an LGPD correction), or when the number is the phone of another contact. No migration, and no personal data in the log. Merges from before this rule name no conversation: such a number is unknown until staff type it as the phone.
+
+Otherwise the sender is unknown: privacy notice, intake, no case, no portal note, no explanation of an act. The first message notes `whatsapp.thread.number_left` once, makes the conversation wait for a person, and drops what the old contact had told the assistant (name, subject, the yes to the privacy notice). The inbox says so above the conversation while it is true. The conversation and its history stay at the old contact for staff; the new messages belong to the new lead, also in the LGPD copy.
+
+Limits: the conversation stays linked to the old contact, and nobody can link it to another one. A new owner who is a client of the firm therefore stays unknown to the assistant there, even with the number in their record; a person answers them. Moving the link would also move the old history to them, so this needs a decision. An opt-out counts for the conversation, so `SAIR` of the new owner also stops the reminders to the old contact until a new opt-in: too few messages, never too many. Erasing the old contact erases the whole conversation. Erasing the new person removes their messages, their name, what they told the assistant and the raw events, and keeps the messages of the old contact. The retention jobs delete none of the three log entries that this rule reads.

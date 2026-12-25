@@ -105,6 +105,7 @@ export const portalStrings = {
         issued: 'Emissão',
         due: 'Vencimento',
         amount: 'Valor',
+        stillOpen: 'Falta pagar',
         open: 'Ver fatura',
         openLabel: (number: string) => `Ver fatura ${number}`,
         back: 'Voltar para Faturas',

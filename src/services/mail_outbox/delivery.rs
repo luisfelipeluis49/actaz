@@ -6,7 +6,10 @@ use uuid::Uuid;
 
 use crate::mail::OutboxPlainMail;
 use crate::services::finance_collection::{self, CollectionMailGate};
-use crate::services::mail_outbox::CATEGORY_COLLECTION_REMINDER;
+use crate::services::mail_outbox::{
+    CATEGORY_COLLECTION_REMINDER, CATEGORY_PORTAL_DOCUMENT_REQUEST, CATEGORY_PORTAL_NEWS,
+};
+use crate::services::portal;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryReport {
@@ -92,6 +95,10 @@ pub async fn deliver_one(row: &ClaimedRow, report: &mut DeliveryReport) -> larav
     let subject = crypt::decrypt_string(&row.subject_encrypted)?;
     let body = crypt::decrypt_string(&row.body_encrypted)?;
     if row.category == CATEGORY_COLLECTION_REMINDER && !check_collection_gate(row, &email).await? {
+        return Ok(());
+    }
+    let is_notice = [CATEGORY_PORTAL_NEWS, CATEGORY_PORTAL_DOCUMENT_REQUEST].contains(&row.category.as_str());
+    if is_notice && !portal::notice_may_leave(row.firm_id, row.id, &row.category).await? {
         return Ok(());
     }
     if !confirm_mail_claim(row).await? {

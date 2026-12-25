@@ -506,6 +506,13 @@ await test('conflicts: the warning stands above the case, and a case that nobody
     assert.equal(Boolean(button('Verificar conflitos')), false, 'only who may edit the case checks it');
 });
 
+await test('conflicts: the saved result of a case names its frequent parties', async () => {
+    await open({ conflict_status: 'clear', conflict_frequent_parties: ['Banco Aurora'] });
+    const shown = textOf(section('case-conflicts'));
+    assert.match(shown, /Nenhum possível conflito/);
+    assert.match(shown, /Banco Aurora é parte contrária frequente: processos contra essa parte não geram aviso\./);
+});
+
 await test('conflicts: a merge of the client asks for a new check until somebody checks', async () => {
     await open({ conflict_status: null, conflict_client_merged: true });
     assert.match(warning(), /Verifique os conflitos novamente/);

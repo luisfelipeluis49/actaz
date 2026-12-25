@@ -107,6 +107,7 @@ await test('the list of the client says in plain words how each invoice stands',
         due_on: '2027-03-31',
         net_cents: '35000',
         state,
+        open_cents: state === 'vencida' ? '12000' : null,
     });
     const invoices = ['aberta', 'vencida', 'paga', 'cancelada'].map((state, index) => invoice(state, index + 1));
     await show(PortalInvoices, { firm: { name: 'Escritório' }, contact_name: 'Ana', invoices });
@@ -115,5 +116,7 @@ await test('the list of the client says in plain words how each invoice stands',
     assert.equal(cards.length, 4);
     cards.forEach((card, index) => assert.match(card.textContent, words[index]));
     assert.match(cards[0].textContent, /31\/03\/2027.*R\$\s*350,00/);
+    assert.doesNotMatch(cards[0].textContent, /Falta pagar/);
+    assert.match(cards[1].textContent, /Falta pagar\s*R\$\s*120,00/);
     assert.equal(cards[0].querySelector('a').getAttribute('href'), `/portal/faturas/${'1'.repeat(32)}`);
 });

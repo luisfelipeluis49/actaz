@@ -1,7 +1,7 @@
 //! A document of the firm reaches exactly the client it was released to, and only while the release stands (#519).
 
 use app::models::{Contact, Firm, LegalCase, PortalAuditLog, User, VaultDocument};
-use app::services::agent_runtime::load_portal_visible_cases_for_contact;
+use app::services::agent_runtime::load_cases_told_on_whatsapp;
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::vault::{self, NewDocument};
 use app::services::{ged, portal};
@@ -413,9 +413,9 @@ async fn only_who_manages_the_portal_and_sees_the_vault_releases(app: Applicatio
 #[laravel::test]
 async fn the_assistant_learns_nothing_from_a_release(app: Application) -> laravel::Result<()> {
     let g = Box::pin(given(&app)).await?;
-    let before = load_portal_visible_cases_for_contact(g.legal_case.firm_id, g.contact.id).await?;
+    let before = load_cases_told_on_whatsapp(g.legal_case.firm_id, g.contact.id).await?;
     g.released(&app).await?;
-    let after = load_portal_visible_cases_for_contact(g.legal_case.firm_id, g.contact.id).await?;
+    let after = load_cases_told_on_whatsapp(g.legal_case.firm_id, g.contact.id).await?;
     assert_eq!(after.len(), 1);
     assert_eq!(format!("{before:?}"), format!("{after:?}"));
     Ok(())

@@ -1,8 +1,9 @@
 //! How a case bills its agreed fee: months or instalments (#519, ADR 0099).
 use super::*;
-use crate::services::fee_billing::{self, FeeBook, Hold, Month, PlanInput};
+use crate::services::fee_billing::{self, FeeBook, FixedBook, FixedFee, Hold, Month, PlanInput};
+use laravel::time::civil::Date;
 use serde_json::json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -19,6 +20,8 @@ pub(super) struct PlanForm {
     instalments: Vec<InstalmentForm>,
     /// Instalments of an earlier fee that a person gives up.
     given_up: Option<Vec<i64>>,
+    /// The versions of the replaced fixed fees of which a person gives up what has no instalment.
+    given_up_rests: Option<Vec<i32>>,
     charged_before_brl: Option<String>,
 }
 
@@ -61,6 +64,7 @@ pub(super) async fn save_plan(
         open_instalments: &form.open_instalments,
         instalments: typed_instalments(&form.instalments)?,
         given_up: form.given_up.as_deref().unwrap_or_default(),
+        given_up_rests: form.given_up_rests.as_deref().unwrap_or_default(),
         charged_before_cents: charged_before(&form)?,
         membership_id: member.id,
         actor_id: user.id,
@@ -99,43 +103,86 @@ pub(super) async fn plan_view(firm_id: i64, case_id: i64) -> laravel::Result<Opt
         return Ok(None);
     }
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
-    let agreed = book.agreed(today);
+    let mut sources = book.source_views(today);
+    fee_billing::name_other_clients(firm_id, sources.iter_mut().collect()).await?;
+    let others = book.clients().into_iter().filter(|id| Some(*id) != book.client_id);
+    let names = fee_billing::contact_names(firm_id, others.collect()).await?;
     // The months and the instalments can lack the same thing.
     let missing: BTreeSet<&str> = book.missing(today).into_iter().map(|(code, _)| code).collect();
-    Ok(Some(json!({
+    let mut plan = months(&book, today);
+    plan.extend(fixed_fee(&book.fixed(today), &names));
+    plan.extend(fields(json!({
         "revision":book.revision,
-        "bills_months":book.bills_months(),
         "bills_instalments":book.bills_instalments(),
-        "monthly_cents":(agreed.monthly_cents > 0).then(|| agreed.monthly_cents.to_string()),
-        "fixed_cents":agreed.fixed.then(|| agreed.fixed_cents.to_string()),
+        "instalments":instalments(&book, today, &names),
+        "missing":missing,
+        "unanswered_version":book.unanswered(today).map(|terms| terms.version),
+        "open_sources":sources,
+    })));
+    Ok(Some(Value::Object(plan)))
+}
+
+type Fields = serde_json::Map<String, Value>;
+
+fn fields(view: Value) -> Fields {
+    match view {
+        Value::Object(fields) => fields,
+        _ => Fields::new(),
+    }
+}
+
+fn months(book: &FeeBook, today: Date) -> Fields {
+    let agreed = book.agreed(today).monthly_cents;
+    let pause = |(from, to): &(Month, Option<Month>)| json!({"from_month":from.code(),"to_month":to.map(Month::code)});
+    fields(json!({
+        "bills_months":book.bills_months(),
+        "monthly_cents":(agreed > 0).then(|| agreed.to_string()),
         "agreed_month":book.agreed_month().map(Month::code),
         "first_month":book.first_month.map(Month::code),
         "last_month":book.last_month.map(Month::code),
         "closed_in":book.closed_in.map(Month::code),
-        "pauses":pauses(&book),
+        "pauses":book.pauses.iter().map(pause).collect::<Vec<_>>(),
         "billed_months":book.charged_months().iter().map(|month| month.code()).collect::<Vec<_>>(),
-        "instalments":instalments(&book, today),
-        "charged_before_cents":book.charged_before(today).to_string(),
-        "billed_cents":book.billed_cents(today).to_string(),
-        "left_cents":agreed.fixed.then(|| book.left_to_plan(today).to_string()),
-        "kept_cents":book.kept_cents(today).to_string(),
-        "missing":missing,
-        "unanswered_version":book.unanswered(today).map(|terms| terms.version),
-        "open_sources":book.source_views(today),
-    })))
+    }))
 }
 
-fn pauses(book: &FeeBook) -> Vec<Value> {
-    let view = |(from, to): &(Month, Option<Month>)| json!({"from_month":from.code(),"to_month":to.map(Month::code)});
-    book.pauses.iter().map(view).collect()
+/// The names of the clients who agreed a fee and are not the client of the case now.
+type Names = BTreeMap<i64, String>;
+
+/// The fixed fee that the form plans, and what replaced ones left without an instalment.
+fn fixed_fee(fixed: &FixedBook<'_>, names: &Names) -> Fields {
+    let planned = fixed.planned();
+    let cents = |of: &dyn Fn(&FixedFee) -> i64| planned.map_or(0, of).to_string();
+    let rest = |fee: &FixedFee| json!({"version":fee.version,"amount_cents":fixed.unplanned_cents(fee).to_string(),"client":fee.client_id.and_then(|id| names.get(&id))});
+    let rests = fixed.all().iter().filter(|fee| fixed.unplanned_cents(fee) > 0);
+    let above = |fee: &FixedFee| {
+        let client = fee.client_id.and_then(|id| names.get(&id));
+        let cents = fixed.above_price(fee)?.to_string();
+        Some(json!({"version":fee.version,"amount_cents":cents,"client":client}))
+    };
+    fields(json!({
+        "fixed_cents":planned.map(|fee| fee.total_cents.to_string()),
+        "fixed_client":planned.and_then(|fee| names.get(&fee.client_id?)),
+        "left_cents":planned.map(|fee| fixed.left_cents(fee).to_string()),
+        "charged_before_cents":cents(&|fee| fixed.charged_before(fee)),
+        "billed_cents":cents(&|fee| fixed.billed_cents(fee)),
+        "given_up_cents":cents(&|fee| fixed.given_up_cents(fee)),
+        "kept_cents":cents(&|fee| fixed.kept_cents(fee)),
+        "unplanned":rests.map(rest).collect::<Vec<_>>(),
+        "above_price":fixed.all().iter().filter_map(above).collect::<Vec<_>>(),
+    }))
 }
 
-fn instalments(book: &FeeBook, today: laravel::time::civil::Date) -> Vec<Value> {
-    let hold = |part: &fee_billing::Instalment| match book.hold(part, today) {
+fn instalments(book: &FeeBook, today: Date, names: &Names) -> Vec<Value> {
+    let fixed = book.fixed(today);
+    let hold = |part: &fee_billing::Instalment| match fixed.hold(part) {
         Hold::Open => "aberta",
         Hold::Earlier => "anterior",
         Hold::Charged => "cobrada",
     };
-    let view = |part: &fee_billing::Instalment| json!({"id":part.id,"number":part.number,"total":part.total,"due_on":part.due_on.to_string(),"amount_cents":part.amount_cents.to_string(),"rest_cents":book.instalment_rest(part).to_string(),"hold":hold(part)});
-    book.instalments.iter().map(view).collect()
+    let view = |part: &fee_billing::Instalment, hold: &str| json!({"id":part.id,"number":part.number,"total":part.total,"due_on":part.due_on.to_string(),"amount_cents":part.amount_cents.to_string(),"rest_cents":book.instalment_rest(part).to_string(),"client":part.client_id.and_then(|id| names.get(&id)),"hold":hold});
+    let planned = book.instalments.iter().map(|part| view(part, hold(part)));
+    planned
+        .chain(book.given_up.iter().map(|part| view(part, "desistida")))
+        .collect()
 }

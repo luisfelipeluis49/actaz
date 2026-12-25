@@ -83,6 +83,7 @@ impl Scene {
             open_instalments: &[],
             instalments: Vec::new(),
             given_up: &[],
+            given_up_rests: &[],
             charged_before_cents: 0,
             membership_id: self.member,
             actor_id: self.admin.id,

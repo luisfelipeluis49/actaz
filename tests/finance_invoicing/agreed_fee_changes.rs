@@ -4,20 +4,20 @@ use super::agreed_fees::{LIST, Scene, codes, planned, scene};
 use super::*;
 use app::services::fee_billing::{self, PlanInput};
 
-fn travel(app: &Application, day: &str) -> laravel::Result<()> {
+pub(super) fn travel(app: &Application, day: &str) -> laravel::Result<()> {
     app.travel_to(format!("{day}T15:00:00Z").parse::<Timestamp>()?);
     Ok(())
 }
 
 /// Equal instalments of R$ 1.000,00 on the tenth of the first months of 2027.
-async fn thousands(s: &Scene, count: usize) -> laravel::Result<()> {
+pub(super) async fn thousands(s: &Scene, count: usize) -> laravel::Result<()> {
     let days: Vec<String> = (1..=count).map(|month| format!("2027-{month:02}-10")).collect();
     let parts: Vec<(&str, i64)> = days.iter().map(|day| (day.as_str(), 100_000)).collect();
     s.fixed(&parts).await
 }
 
 /// Issues the first `count` lines of the queue.
-async fn bill(s: &Scene, count: usize) -> laravel::Result<()> {
+pub(super) async fn bill(s: &Scene, count: usize) -> laravel::Result<()> {
     let due = s.due().await?;
     let draft = s.draft(&codes(&due[..count])).await?;
     s.emit(draft).await?;

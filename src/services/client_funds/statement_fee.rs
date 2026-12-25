@@ -35,7 +35,10 @@ pub async fn fee_choices(firm_id: i64) -> laravel::Result<Vec<FeeChoice>> {
         contact_ids: book.clients(),
         sources: book.source_views(today),
     };
-    Ok(asked.map(choice).collect())
+    let mut choices: Vec<FeeChoice> = asked.map(choice).collect();
+    let views = choices.iter_mut().flat_map(|choice| &mut choice.sources);
+    fee_billing::name_other_clients(firm_id, views.collect()).await?;
+    Ok(choices)
 }
 
 /// Whose money a statement passes on.
@@ -90,6 +93,8 @@ async fn asked_cases_tx(tx: &mut Transaction<'_>, firm_id: i64, kept: &Kept) -> 
              JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
              WHERE a.firm_id=$1 AND a.fee_kind IN ('contratual_fixo','contratual_mensal')
                AND CASE WHEN $2::bigint IS NULL THEN a.legal_case_id=$4 OR $3 IN (a.client_contact_id,lc.contact_id)
+                          OR EXISTS(SELECT 1 FROM case_fee_instalments owed WHERE owed.firm_id=a.firm_id AND owed.legal_case_id=a.legal_case_id
+                                    AND owed.removed_at IS NULL AND owed.client_contact_id=$3)
                         ELSE a.legal_case_id=$2 END
              ORDER BY 1",
         )

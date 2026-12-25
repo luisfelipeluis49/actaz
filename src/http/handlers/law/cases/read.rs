@@ -110,6 +110,10 @@ pub async fn show(
     props.insert("firm", ctx.firm);
     props.insert("conflict_status", legal_case.conflict_status.clone());
     props.insert("conflict_client_merged", crm_conflicts::asks_again(&legal_case).await?);
+    props.insert(
+        "conflict_frequent_parties",
+        crm_conflicts::marked_in_case(&legal_case).await?,
+    );
     props.insert("legal_case", CaseView::from(legal_case));
     Ok(inertia::render("Erp/Law/Cases/Show", props)
         .without_ssr()
@@ -173,6 +177,7 @@ async fn insert_records(props: &mut Props, firm_id: i64, legal_case: &LegalCase)
 
 async fn deadline_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<DeadlineRow>> {
     let under_review = crate::models::PublicationReview::pending_by_deadline(firm_id).await?;
+    let moved = Deadline::moved_publication_ids(firm_id).await?;
     let deadlines = Deadline::query()
         .filter(Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(case_id))
         .order_by(Deadline::fatal_deadline.asc())
@@ -191,6 +196,7 @@ async fn deadline_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Deadli
             cancelled_at: d.cancelled_at,
             publication_review_id: under_review.get(&d.id).copied(),
             portal_visible: d.portal_visible,
+            portal_held: moved.contains(&d.id),
         })
         .collect())
 }

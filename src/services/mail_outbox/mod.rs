@@ -6,8 +6,8 @@ mod job;
 mod rotation;
 
 pub use clients::{
-    CLIENT_MAIL_INTERVAL_MINUTES, cancel_for_contact, enqueue_for_contact, erase_for_contact, lock_contact,
-    recent_for_contact,
+    CLIENT_MAIL_INTERVAL_MINUTES, cancel_for_contact, cancel_one, contact_of, enqueue_for_contact, erase_for_contact,
+    lock_contact, recent_for_contact,
 };
 pub use delivery::{ClaimedRow, DeliveryReport, claim_rows, deliver_batch, deliver_one};
 pub use job::DeliverMailOutbox;

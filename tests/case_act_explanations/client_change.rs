@@ -2,7 +2,7 @@
 
 use app::models::case_act_explanation::CaseActExplanation;
 use app::models::{Contact, PortalAccess};
-use app::services::agent_runtime::load_portal_visible_cases_for_contact;
+use app::services::agent_runtime::load_cases_told_on_whatsapp;
 use app::services::case_act_explanations::export_for_contact;
 use app::services::lgpd_requests::export::restricted_counts;
 use laravel::model::{create, update};
@@ -68,7 +68,7 @@ async fn the_next_client_reads_nothing_that_was_published_for_the_former_one(app
     let html = page.text();
     assert!(!html.contains(FOR_THE_FIRST) && !html.contains(SUMMARY));
     assert!(portal_explanations(&app, &login, case_id).await.is_empty());
-    let for_assistant = load_portal_visible_cases_for_contact(firm_id, fix.contact.id).await?;
+    let for_assistant = load_cases_told_on_whatsapp(firm_id, fix.contact.id).await?;
     assert_eq!(for_assistant.len(), 1);
     assert!(for_assistant[0].movements.is_empty() && for_assistant[0].portal_status_summary.is_none());
     app.get(format!("/portal/processos/{case_id}"))

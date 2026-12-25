@@ -5,6 +5,8 @@ pub mod candidates;
 mod cases;
 mod disclose;
 mod documents;
+mod frequent;
+mod frequent_list;
 mod matching;
 mod party_names;
 mod party_words;
@@ -30,6 +32,8 @@ pub use cases::{CONFLICT_RESET, asks_again, check_case, forget_client_checks, sa
 #[doc(hidden)]
 pub use disclose::disclose_hits;
 pub use documents::contact_document;
+pub use frequent::{FrequentNote, Offer};
+pub use frequent_list::{FrequentParty, frequent_parties, mark_frequent, marked_in_case, unmark_frequent};
 #[doc(hidden)]
 pub use matching::MatchKind;
 pub use matching::normalize_name;
@@ -77,6 +81,8 @@ pub struct Hit {
     pub kind: MatchKind,
     pub side: Side,
     pub cleared: bool,
+    /// The names of the match that the reader may mark as frequent.
+    pub offers: Vec<Offer>,
 }
 
 /// One row of the result. A restricted row has only `source`, `name` and `cleared`.
@@ -96,6 +102,8 @@ struct VisibleHit {
     contact_name: Option<String>,
     record_id: Option<i64>,
     cleared: bool,
+    /// The names that "do not warn about this party again" may take.
+    markable: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -110,6 +118,10 @@ pub struct Report {
     unreadable_record: bool,
     /// The text of an opposing party names nobody, "-" or "não informado", so it was not compared.
     unnamed_party: bool,
+    /// The marked parties that the subject names.
+    frequent: Vec<FrequentNote>,
+    #[serde(skip)]
+    offers: Vec<Offer>,
     #[doc(hidden)]
     #[serde(skip)]
     pub sealed_disclosures: HashSet<i64>,
@@ -193,6 +205,18 @@ impl Report {
         self.unreadable_record.then_some(UNREADABLE_MESSAGE)
     }
 
+    /// The name among those that the report offers to mark.
+    pub fn offer(&self, name: &str) -> Option<&Offer> {
+        let key = normalize_name(name);
+        self.offers.iter().find(|offer| offer.key == key)
+    }
+
+    /// For a reader who may not mark.
+    fn forget_offers(&mut self) {
+        self.offers.clear();
+        self.hits.iter_mut().for_each(|hit| hit.markable.clear());
+    }
+
     pub async fn record_disclosures(&self, firm_id: i64, actor_id: i64) -> laravel::Result<()> {
         for &case_id in &self.sealed_disclosures {
             SealedCaseView::record_disclosure(firm_id, case_id, actor_id, SURFACE_CRM_CONFLICTS).await?;
@@ -255,6 +279,8 @@ fn incomplete_screening() -> (Screening, serde_json::Value) {
         message: Some(INCOMPLETE_MESSAGE),
         unreadable_record: false,
         unnamed_party: false,
+        frequent: Vec::new(),
+        offers: Vec::new(),
         sealed_disclosures: HashSet::new(),
     };
     (

@@ -1,4 +1,7 @@
+mod register;
 mod store;
+
+pub use register::register;
 
 use laravel::auth::Authenticated;
 use laravel::config::Section;

@@ -119,6 +119,10 @@ pub struct SourceView {
     /// See [`EventTarget::code`].
     pub target: String,
     pub description: String,
+    /// Who agreed it, when that is not the client of the case now. See
+    /// [`name_other_clients`](super::name_other_clients).
+    #[serde(skip)]
+    pub other_client: Option<i64>,
     pub due_on: Option<String>,
     pub amount_cents: String,
 }
@@ -128,6 +132,7 @@ impl FeeBook {
         let view = |due: Due| SourceView {
             target: EventTarget::Fee(due.source).code(),
             description: due.description,
+            other_client: due.client_id.filter(|id| Some(*id) != self.client_id),
             due_on: due.due_on.map(|day| day.to_string()),
             amount_cents: due.amount_cents.to_string(),
         };

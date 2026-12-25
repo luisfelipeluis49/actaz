@@ -83,6 +83,11 @@ belongs to the client of the case, so another client needs a new one. When the c
 page asks for a new check. When a stored record could not be read, or the
 opposing party is no name (“-”, “Ltda.”, “Não informado”), the page says that something was left out and does not say “no conflict”.
 
+A bank or the INSS may be marked as a **frequent opposing party** (**Não avisar mais sobre esta parte**, at the row of a
+match; undone under **Clientes → Gestão do CRM → Partes frequentes**). It then gives no warning against the opposing party
+of another case, and the dossier says so beside the saved result. As a client, contact or lead of the firm it warns as
+before.
+
 ### Type switch
 
 One form serves create and edit. Choosing **Judicial** shows the CNJ number and the court fields
@@ -190,7 +195,8 @@ see the case again when that changes.
   team. Suspended people don't count, and neither do administrators. Whoever leaves the team goes back to the list of cases.
 - **Level:** lowering it needs a reason. The activity log stores it as text, so the field asks not to write names.
   A case released to the client portal stays released when it becomes `confidencial`: the level is about people of the firm,
-  not about the client of the case (ADR 0064). Only sealing ends the release.
+  not about the client of the case (ADR 0064). Only sealing ends the release. The WhatsApp assistant speaks only about
+  released cases of the level `normal` (ADR 0060); the form, this panel and the portal form say so.
 - **Documents for the client (#519):** in the portal panel of the case, one Vault document of the case at a time, with a name for the
   client. The client keeps that version; [ADR 0058](../adr/0058-client-portal.md), section 5, says what ends a release.
 - **Activity log:** `legal_case.member_added` and `legal_case.member_removed` with `user_id`, also for each person who joins when

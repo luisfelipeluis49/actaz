@@ -19,6 +19,8 @@ export interface DeadlineRow {
     cancelled_at: string | null;
     publication_review_id: number | null;
     portal_visible: boolean;
+    /** Its publication was moved and nobody checked it yet: the portal does not show it (#519). */
+    portal_held: boolean;
 }
 
 export interface TaskRow {

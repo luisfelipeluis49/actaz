@@ -2,6 +2,7 @@ use crate::models::{Contact, WhatsappThread};
 use crate::services::agent_runtime::PortalVisibleCase;
 use crate::services::channel_capture::{self, CaptureChannel, CaptureOutcome, CapturePayload, CaptureSender};
 use crate::services::contact_intake::ConsentChoices;
+use crate::services::whatsapp::sender;
 use crate::services::whatsapp::webhook::sender_phone_for_contact;
 use laravel::model::update;
 use serde_json::{Value, json};
@@ -84,6 +85,10 @@ fn lead_description(urgency: Option<&str>, raw_message: &str) -> String {
 }
 
 async fn link_thread_to_contact(firm_id: i64, thread: &mut WhatsappThread, contact_id: i64) -> laravel::Result<()> {
+    if thread.contact_id.is_some_and(|linked| linked != contact_id) {
+        // The number left the linked contact. Staff keep the conversation where it is.
+        return sender::give_new_messages_to(thread, contact_id).await;
+    }
     if thread.contact_id != Some(contact_id) {
         update!(thread {
             contact_id: Some(contact_id),
@@ -163,11 +168,8 @@ pub(super) fn intake_response_schema() -> Value {
     })
 }
 
+/// One wording for every client, also for one without a case: it must not tell the model that something is kept from it.
 pub(super) fn build_portal_context_prompt(cases: &[PortalVisibleCase]) -> String {
-    if cases.is_empty() {
-        return "Nenhum processo habilitado para consulta no Portal do Cliente foi encontrado para este contato."
-            .to_string();
-    }
     let json_text = serde_json::to_string_pretty(cases).unwrap_or_else(|_| "[]".to_string());
-    format!("Processos visíveis no Portal do Cliente (use APENAS estes dados):\n{json_text}")
+    format!("Dados de processos do cliente que você pode usar (a lista pode estar incompleta):\n{json_text}")
 }

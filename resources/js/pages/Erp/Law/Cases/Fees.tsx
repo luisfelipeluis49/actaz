@@ -34,25 +34,19 @@ type Props = {
     can_cancel: boolean;
 };
 
-function FeeSections({ legal_case, agreements, events, members, can_manage, ...props }: Props) {
+function FeeSections({ legal_case, agreements, events, members, can_manage, billing_plan: plan, ...props }: Props) {
     const caseId = legal_case.id;
+    const agreed = { caseId, agreements, canManage: can_manage };
     return (
         <div className="space-y-6">
-            <AgreementsSection caseId={caseId} agreements={agreements} canManage={can_manage} />
-            {props.billing_plan && (
-                <BillingPlanSection
-                    caseId={caseId}
-                    plan={props.billing_plan}
-                    agreements={agreements}
-                    canManage={can_manage}
-                />
-            )}
+            <AgreementsSection {...agreed} plan={plan} />
+            {plan && <BillingPlanSection {...agreed} plan={plan} />}
             <EventsSection
                 caseId={caseId}
                 events={events}
                 agreements={agreements}
                 members={members}
-                sources={props.billing_plan?.open_sources ?? null}
+                sources={plan?.open_sources ?? null}
                 canManage={can_manage}
                 canCancel={props.can_cancel}
             />

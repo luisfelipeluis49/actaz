@@ -12,6 +12,8 @@ export interface ThreadItem {
     opted_out: boolean;
     opted_out_at: number | null;
     needs_human_attention: boolean;
+    /** Only of the open conversation: its number is no longer the phone of the contact. */
+    number_left?: boolean;
     last_message_at: number | null;
 }
 

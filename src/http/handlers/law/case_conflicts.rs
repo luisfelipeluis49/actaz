@@ -6,6 +6,7 @@ use laravel::db;
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::http::handlers::erp::frequent_parties::{self, MarkInput};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{LegalCase, LegalCasePolicy, User};
 use crate::services::crm_conflicts::{self, MIN_JUSTIFICATION, STALE_MESSAGE};
@@ -14,6 +15,7 @@ use crate::services::crm_funnel::{field_error, lock_funnel};
 pub fn routes(route: &mut Router) {
     route.post("/erp/juridico/cases/{id}/verificacoes-de-conflito", check);
     route.post("/erp/juridico/cases/{id}/liberacoes-de-conflito", clear);
+    route.post("/erp/juridico/cases/{id}/partes-frequentes", mark_party);
 }
 
 async fn check(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Response> {
@@ -56,6 +58,26 @@ async fn clear(
             ));
         }
         Box::pin(screen_and_record(&legal_case, &user, &input.snapshot, justification)).await
+    })
+    .await
+}
+
+async fn mark_party(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<MarkInput>,
+) -> laravel::Result<Response> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let firm_id = ctx.firm.id;
+    db::transaction(async |tx| {
+        let legal_case = lock_case(tx, &user, firm_id, id).await?;
+        user.authorize(LegalCasePolicy::clear_conflicts, &legal_case).await?;
+        let screening = crm_conflicts::screen(&legal_case, &user, false).await?;
+        if let Some(message) = frequent_parties::mark(firm_id, &user, &screening.report, &input).await? {
+            return Ok(json_response(StatusCode::CONFLICT, json!({"message": message})));
+        }
+        let report = Box::pin(crm_conflicts::check_case(&legal_case, &user)).await?;
+        report_state(&legal_case, &user, report).await
     })
     .await
 }
