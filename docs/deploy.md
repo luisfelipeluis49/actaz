@@ -258,6 +258,29 @@ Set in `actaz.env`:
 
 Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong.
 
+## WhatsApp (#519)
+
+Each firm saves its own account and token at `/adm/whatsapp`, which also lists the steps at Meta ([ADR 0057](adr/0057-whatsapp-cloud-api-onboarding.md)). The server has the settings of the one ActaZ app:
+
+- `WHATSAPP_PROVIDER=meta`. Without it ActaZ calls nothing at Meta, and WhatsApp delivers nothing.
+- `WHATSAPP_APP_SECRET`: the App Secret of the Meta app. It proves that a webhook comes from Meta.
+- `WHATSAPP_VERIFY_TOKEN` (optional): a second verify token for the callback address.
+- `WHATSAPP_GRAPH_BASE_URL` (optional): leave it unset. The default is the version that the program was tested with.
+
+The callback address at Meta is `https://<the ERP host>/webhooks/whatsapp`.
+
+### The Graph API version
+
+Meta ends every version. ActaZ uses **v25.0, which works until 29 July 2028** ([Meta's changelog](https://developers.facebook.com/documentation/development/graph-api/changelog), read on 2026-12-25). From 60 days before (30 May 2028), `check-env.sh` warns at every start, at every deploy and with `sudo actaz check-env`. A server that runs for weeks without one of these shows nothing, so also run it by hand in that time.
+
+What to do then:
+
+1. Read the Graph API changelog and the [WhatsApp changelog](https://developers.facebook.com/documentation/business-messaging/whatsapp/changelog) for every version after the one in use. Check the calls of `src/services/whatsapp/meta/` and the webhook fields of `webhook/`.
+2. Change the default in `src/config/services.rs`, the dates in `deploy/server/check-env.sh` and this section. Run the tests, release and deploy.
+3. A server that sets `WHATSAPP_GRAPH_BASE_URL` keeps the old version: remove the line, then `sudo actaz restart`.
+
+**Meta also changes the account model.** The WhatsApp Business Account is split into a "WhatsApp account" (numbers) and a "Messaging account" (templates, billing, webhooks); the `waba_id` that ActaZ saves is the Messaging account. From the first half of 2028, calls that name a phone number ID must use the WhatsApp account ID instead ([Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/account-model-evolution/onboarding)). ActaZ does not do that yet. Plan the change in 2027, before the version above ends.
+
 ## Database role
 
 `DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. `install.sh` creates such a role. The web server waits up to 30 seconds for the database and then refuses to start, so the service manager should start it again. See [ADR 0076](adr/0076-database-role-least-privilege.md).

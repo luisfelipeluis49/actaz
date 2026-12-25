@@ -85,7 +85,7 @@ fn meta_config() -> WhatsappConfig {
         provider: "meta".to_string(),
         app_secret: None,
         verify_token: None,
-        graph_base_url: "https://graph.facebook.com/v21.0".to_string(),
+        graph_base_url: "https://graph.facebook.com/v25.0".to_string(),
     }
 }
 

@@ -24,6 +24,7 @@ fn adm_taxes_and_identity(route: &mut Router) {
     route.get("/adm/site-identity", adm::site_identity::show);
     route.get("/adm/whatsapp", adm::whatsapp::show);
     route.post("/adm/whatsapp/{firm_id}", adm::whatsapp::save);
+    route.post("/adm/whatsapp/{firm_id}/check", adm::whatsapp::check);
     route.delete("/adm/whatsapp/{firm_id}", adm::whatsapp::disconnect);
 }
 

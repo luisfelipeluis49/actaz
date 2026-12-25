@@ -121,6 +121,32 @@ check_files() {
   fi
 }
 
+# Meta ends every version of its Graph API. A warning from 60 days before, so that nobody has to remember the date.
+# Dates read on 2026-12-25; the default is the one of src/config/services.rs. docs/deploy.md, "WhatsApp".
+check_graph_version() {
+  local url=${WHATSAPP_GRAPH_BASE_URL:-https://graph.facebook.com/v25.0} version end today left
+  url=${url%/}
+  version=${url##*/}
+  case $version in
+    v21.0) end=2027-01-21 ;;
+    v22.0) end=2027-05-20 ;;
+    v23.0) end=2027-10-08 ;;
+    v24.0) end=2028-02-18 ;;
+    v25.0) end=2028-07-29 ;;
+    *)
+      warn "the end date of the Graph API version in WHATSAPP_GRAPH_BASE_URL is not known here"
+      return 0
+      ;;
+  esac
+  today=${CHECK_ENV_TODAY:-$(date -u +%F)}
+  left=$((($(date -u -d "$end" +%s) - $(date -u -d "$today" +%s)) / 86400))
+  if ((left <= 0)); then
+    warn "Meta ended Graph API $version on $end: move WhatsApp to a newer version now (docs/deploy.md, \"WhatsApp\")"
+  elif ((left <= 60)); then
+    warn "Meta ends Graph API $version on $end, in $left days (docs/deploy.md, \"WhatsApp\")"
+  fi
+}
+
 check_services() {
   pair PDF_SERVICE_URL PDF_SERVICE_TOKEN
   if is_set PDF_SERVICE_URL; then
@@ -133,7 +159,10 @@ check_services() {
     bad "GEMINI_PAID_SERVICES must be \`true\` with GEMINI_API_KEY: only the paid terms protect client data"
   fi
   case ${WHATSAPP_PROVIDER:-fake} in
-    meta) require WHATSAPP_APP_SECRET "WHATSAPP_PROVIDER is \`meta\`" ;;
+    meta)
+      require WHATSAPP_APP_SECRET "WHATSAPP_PROVIDER is \`meta\`"
+      check_graph_version
+      ;;
     fake) warn "WHATSAPP_PROVIDER is not \`meta\`: WhatsApp delivers nothing" ;;
     *) bad "WHATSAPP_PROVIDER must be \`meta\` or unset" ;;
   esac

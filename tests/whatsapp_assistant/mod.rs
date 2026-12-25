@@ -1,4 +1,5 @@
 mod ai_off;
+mod connection;
 mod gateway;
 mod intake;
 mod known_clients;

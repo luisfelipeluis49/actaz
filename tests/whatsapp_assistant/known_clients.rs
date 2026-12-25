@@ -288,7 +288,7 @@ async fn meta_client_fails_closed_in_testing_and_maps_rate_limits() {
     assert!(err.backoff_seconds(0) >= 5);
 
     let client = MetaWhatsappClient::new(
-        "https://graph.facebook.com/v21.0",
+        "https://graph.facebook.com/v25.0",
         "pn-1",
         "tok",
         "ver",
