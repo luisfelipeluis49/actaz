@@ -209,7 +209,7 @@ This keeps the firm and its records, but it also closes an account whose passwor
 
 ## E-mail delivery
 
-- **`MAIL_MAILER`** is `resend`, with `RESEND_API_KEY` from [Resend](https://resend.com). ActaZ has no other mailer: SMTP does not exist in laravel-rust 0.3.0, and `ses` is AWS, which ActaZ does not use. The default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log, so `check-env.sh` refuses it.
+- **`MAIL_MAILER`** is `resend`, with `RESEND_API_KEY` from [Resend](https://resend.com). ActaZ has no other mailer: SMTP does not exist in laravel-rust, and `ses` is AWS, which ActaZ does not use. The default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log, so `check-env.sh` refuses it.
 - **`MAIL_FROM_ADDRESS`** and **`MAIL_FROM_NAME`**: the sender. The default address is `hello@example.com`, which mail services refuse. Use an address of a domain that your mail service has verified.
 - Links in e-mails and the webhook address for the payment provider use the domain of the firm, or `APP_URL` for a firm without a domain. In production they are always `https`, with the port of an `https` `APP_URL`. **A test server with a copy of the production database** would therefore send people to the production server: change `firms.domain` in the copy before the first start, and use the log mailer there.
 
@@ -227,7 +227,9 @@ Caddy is the only way in. `sudo actaz add-host <host>` serves a host name and ge
 
 ## Load balancer / idle timeout
 
-`laravel-rust` 0.3.0 closes a connection that sends no request for **75 seconds** ([ADR 0074](adr/0074-laravel-rust-0-3-0-upgrade.md)). A proxy in front must close its idle connections earlier, or visitors get occasional 502 errors. The `Caddyfile` sets 60 seconds; the default of Caddy, 2 minutes, would be wrong. Leave `SERVER_IDLE_TIMEOUT` unset.
+`laravel-rust` closes a connection that sends no request for **75 seconds** ([ADR 0074](adr/0074-laravel-rust-0-3-0-upgrade.md)). A proxy in front must close its idle connections earlier, or visitors get occasional 502 errors. The `Caddyfile` sets 60 seconds; the default of Caddy, 2 minutes, would be wrong. Leave `SERVER_IDLE_TIMEOUT` unset.
+
+**Slow uploads:** a request body that arrives slower than 16 KB per 60 seconds gets a 408 (`SERVER_BODY_TIMEOUT`, in seconds; `0` turns it off). Keep the default.
 
 ## Required setup for website intake (#115)
 

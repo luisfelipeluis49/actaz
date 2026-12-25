@@ -151,6 +151,7 @@ async fn revisao_contratual_executes_redacts_cpf_and_flags_fabricated_clause(app
             "workflow_key": "revisao_contratual"
         }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .acting_as(&admin)
         .await
         .assert_redirect();

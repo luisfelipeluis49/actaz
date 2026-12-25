@@ -18,7 +18,7 @@ pub struct StoreIncidentInput {
     pub title: String,
     #[validate(
         required,
-        one_of("vazamento", "acesso_indevido", "indisponibilidade", "perda_dispositivo", "outro")
+        one_of(["vazamento", "acesso_indevido", "indisponibilidade", "perda_dispositivo", "outro"])
     )]
     pub incident_type: String,
     #[validate(required.message("Informe a data/hora da detecção."))]
@@ -29,7 +29,7 @@ pub struct StoreIncidentInput {
     pub data_categories_affected: String,
     #[validate(min_value(0))]
     pub estimated_subjects_count: Option<i32>,
-    #[validate(required, one_of("baixo", "medio", "alto", "critico"))]
+    #[validate(required, one_of(["baixo", "medio", "alto", "critico"]))]
     pub severity: String,
     #[serde(default)]
     pub relevant_risk: bool,
@@ -42,7 +42,7 @@ pub struct StoreIncidentInput {
 pub struct UpdateIncidentInput {
     #[validate(required)]
     pub expected_revision: i64,
-    #[validate(required, one_of("aberto", "em_contencao", "comunicado_anpd", "encerrado"))]
+    #[validate(required, one_of(["aberto", "em_contencao", "comunicado_anpd", "encerrado"]))]
     pub status: String,
     #[serde(default)]
     pub relevant_risk: bool,

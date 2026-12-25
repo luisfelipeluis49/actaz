@@ -6,12 +6,14 @@ mod law_documents;
 mod law_secrecy;
 
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{LimitUploads, Throttle};
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{adm, auth, erp, invites, marketing, portal, site};
 use crate::http::middleware::resolve_firm::{require_marketing_host, require_public_intake, require_public_website};
-use crate::http::middleware::{portal_security_headers, private_no_store, require_portal_session, secure_upload_csrf};
+use crate::http::middleware::{
+    limit_secure_upload, portal_security_headers, private_no_store, require_portal_session, secure_upload_csrf,
+};
 
 pub fn routes(route: &mut Router) {
     marketing_routes(route);
@@ -114,7 +116,7 @@ fn portal_routes(route: &mut Router) {
                 route.get("/processos/{id}", portal::show_case);
                 route
                     .post("/solicitacoes/{id}/upload", portal::upload_document)
-                    .middleware(LimitUploads::megabytes(11))
+                    .middleware(limit_secure_upload(11))
                     .middleware(secure_upload_csrf)
                     .middleware(Throttle::per_minute(10).bucket("portal-upload"));
                 route.post("/sair", portal::logout);

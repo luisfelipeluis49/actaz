@@ -26,7 +26,7 @@ pub struct MarketingContactForm {
     pub firm: Option<String>,
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub phone: Option<String>,
-    #[validate(one_of("1", "2-5", "6-20", "21+").message("Selecione um tamanho de equipe válido."))]
+    #[validate(one_of(["1", "2-5", "6-20", "21+"]).message("Selecione um tamanho de equipe válido."))]
     pub team_size: Option<String>,
     #[validate(
         required.message("Conte brevemente como podemos ajudar."),
@@ -39,7 +39,7 @@ pub struct MarketingContactForm {
     pub lgpd_consent: bool,
     #[validate(
         required.message("Versão do termo de consentimento inválida."),
-        one_of("marketing-demo-2026-12").message("Versão do termo de consentimento inválida."),
+        one_of(["marketing-demo-2026-12"]).message("Versão do termo de consentimento inválida."),
     )]
     pub consent_text_version: String,
     /// Honeypot: real visitors never see or fill this field.

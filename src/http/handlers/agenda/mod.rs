@@ -44,9 +44,9 @@ pub fn routes(route: &mut Router) {
 
 #[laravel::query]
 pub struct AgendaFilters {
-    #[validate(one_of("all", "crm", "law", "adm"))]
+    #[validate(one_of(["all", "crm", "law", "adm"]))]
     pub area: Option<String>,
-    #[validate(one_of("board", "week", "list"))]
+    #[validate(one_of(["board", "week", "list"]))]
     pub view: Option<String>,
     /// `me` or a member's user ID.
     #[validate(max_length(20))]

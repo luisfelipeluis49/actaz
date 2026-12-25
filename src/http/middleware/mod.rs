@@ -9,7 +9,8 @@ mod signature_webhook_throttle;
 mod whatsapp_webhook_throttle;
 
 use hmac::{Hmac, KeyInit, Mac};
-use laravel::http::{Next, middleware};
+use laravel::http::middleware::{LimitBody, LimitUploads};
+use laravel::http::{MiddlewareGroup, Next, middleware};
 use laravel::prelude::*;
 use sha1::Sha1;
 use subtle::ConstantTimeEq;
@@ -57,6 +58,18 @@ pub async fn require_portal_session(mut request: Request, next: Next) -> laravel
     request.extensions_mut().insert(meta);
     request.extensions_mut().insert(std::sync::Arc::new(client));
     Ok(next.run(request).await)
+}
+
+/// The largest upload of a route that reads the form with `secure_upload`.
+///
+/// The framework applies `LimitUploads` only to forms that it reads itself. For any other reader, `LimitBody` counts for the
+/// whole form (2 MB when not set), so both get the same limit (ADR 0092).
+pub fn limit_secure_upload(megabytes: usize) -> MiddlewareGroup {
+    let mut limits = MiddlewareGroup::default();
+    limits
+        .append(LimitUploads::megabytes(megabytes))
+        .append(LimitBody::megabytes(megabytes));
+    limits
 }
 
 #[middleware]

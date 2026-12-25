@@ -1,6 +1,6 @@
 //! The federal tax that the client withholds and ActaZ does not calculate, typed by a person (#485, ADR 0039).
 //!
-//! ActaZ never suggests an amount or a rate here, and the amount never goes into a column of a calculated tax.
+//! ActaZ never calculates or fills in this amount, and it never goes into a column of a calculated tax.
 
 use laravel::db::{self, Transaction};
 use serde_json::json;

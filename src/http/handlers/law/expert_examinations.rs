@@ -40,7 +40,7 @@ pub struct ExaminationForm {
     pub fee: Option<String>,
     #[validate(
         required.message("Selecione a situação."),
-        one_of("appointed", "scheduled", "report_filed", "concluded").message("Selecione uma situação válida.")
+        one_of(["appointed", "scheduled", "report_filed", "concluded"]).message("Selecione uma situação válida.")
     )]
     pub status: String,
     pub responsible_user_id: Option<i64>,

@@ -218,6 +218,25 @@ async fn download_maps_multimodal_mime_extensions_and_oversized_body_returns_413
     Ok(())
 }
 
+/// The framework holds a form that it does not read itself to `LimitBody`, 2 MB by default (ADR 0092).
+#[laravel::test]
+async fn an_upload_above_the_default_body_limit_is_stored(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let mut large = PDF.to_vec();
+    large.resize(3 * 1024 * 1024, b' ');
+
+    app.post("/erp/juridico/documentos")
+        .acting_as(&f.admin)
+        .form([("title", "Documento de 3 MB"), ("kind", "other")])
+        .attach("file", Attachment::from_data(large, "grande.pdf"))
+        .await
+        .assert_redirect();
+
+    assert_eq!(VaultDocument::query().count().await?, 1);
+    Ok(())
+}
+
 /// Audio and video payloads with their declared MIME type and the extension the download must carry.
 fn multimodal_samples() -> [(&'static [u8], Option<&'static str>, &'static str); 6] {
     [

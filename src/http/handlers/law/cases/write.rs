@@ -301,7 +301,7 @@ async fn record_update_activity(
 #[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateCaseConfidentialityInput {
-    #[validate(required, one_of("normal", "confidencial"))]
+    #[validate(required, one_of(["normal", "confidencial"]))]
     pub confidentiality_level: String,
     #[validate(max_length(500))]
     pub reason: Option<String>,

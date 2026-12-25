@@ -66,16 +66,18 @@ async fn client_pdf(app: &Application, s: &Scene, invoice: i64) -> String {
 }
 
 /// Payer, agreement, fee, IRRF, CSLL and the rule that the invoice keeps.
-const EXAMPLES: [(&str, &str, i64, i64, i64, &str); 10] = [
+const EXAMPLES: [(&str, &str, i64, i64, i64, &str); 11] = [
     ("1", "", 1_000_000, 48_000, 10_000, "uniao"),
     ("estatal_federal", "", 1_000_000, 48_000, 10_000, "estatal_federal"),
     ("2", "nao", 1_000_000, 48_000, 0, "estado_municipio"),
     ("2", "sim", 1_000_000, 48_000, 10_000, "estado_municipio_convenio"),
     ("3", "nao", 1_000_000, 48_000, 0, "estado_municipio"),
     ("4", "nao", 1_000_000, 48_000, 0, "estado_municipio"),
-    // The Union waives R$ 10.00 of both taxes together, and not R$ 10.01.
-    ("1", "", 17_249, 0, 0, "uniao"),
-    ("1", "", 17_250, 828, 173, "uniao"),
+    // A federal body pays through Siafi and withholds any amount. A company of the Union waives R$ 10.00 of both taxes
+    // together, and not R$ 10.01.
+    ("1", "", 15_000, 720, 150, "uniao"),
+    ("estatal_federal", "", 17_249, 0, 0, "estatal_federal"),
+    ("estatal_federal", "", 17_250, 828, 173, "estatal_federal"),
     // A city withholds IRRF from any amount; its CSLL of R$ 10.00 is waived alone.
     ("4", "", 10_000, 480, 0, "estado_municipio"),
     ("4", "sim", 100_000, 4_800, 0, "estado_municipio_convenio"),
@@ -155,10 +157,10 @@ async fn a_firm_in_simples_receives_the_whole_fee(app: Application) -> laravel::
     Ok(())
 }
 
-/// No official text says whether reimbursed expenses are in the base, so they stay out and the draft says it. The
-/// client's document has the rule, and never the request to check it with the client.
+/// Reimbursed expenses are not in the service note, so nothing is withheld on them and the draft says what to send. The
+/// client's document has the rule, and never that request.
 #[laravel::test]
-async fn reimbursed_expenses_stay_out_of_the_base_with_a_warning(app: Application) -> laravel::Result<()> {
+async fn reimbursed_expenses_stay_out_of_the_base_with_a_note(app: Application) -> laravel::Result<()> {
     let _receipts = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
     let s = june(&app).await?;
     answer(&app, &s, "1", "").await;
@@ -179,12 +181,12 @@ async fn reimbursed_expenses_stay_out_of_the_base_with_a_warning(app: Applicatio
     )
     .await?;
     let notes = s.preview(draft).await?.withholding_notes.join("\n");
-    assert!(notes.contains("O reembolso de despesas ficou fora"), "{notes}");
+    assert!(notes.contains("As despesas ficam fora da NFS-e"), "{notes}");
     s.emit(draft, "2027-06-05").await?;
     assert_eq!(stored(draft).await?, (48_000, 10_000, 0, None, 942_000 + 25_000));
     let html = client_pdf(&app, &s, draft).await;
     assert!(html.contains("Órgão público federal: retém 4,8% de IRRF"), "{html}");
-    assert!(!html.contains("O reembolso de despesas ficou fora"), "{html}");
+    assert!(!html.contains("As despesas ficam fora"), "{html}");
     Ok(())
 }
 
@@ -396,7 +398,7 @@ async fn an_answer_for_older_data_is_refused(app: Application) -> laravel::Resul
 #[laravel::test]
 async fn the_client_reads_that_a_small_amount_is_waived(app: Application) -> laravel::Result<()> {
     let s = june(&app).await?;
-    answer(&app, &s, "1", "").await;
+    answer(&app, &s, "estatal_federal", "").await;
     let draft = s.draft(&[17_249], "2027-06-01").await?;
     s.emit(draft, "2027-06-05").await?;
     let html = client_pdf(&app, &s, draft).await;

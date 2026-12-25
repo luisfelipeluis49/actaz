@@ -33,7 +33,7 @@ pub(super) async fn destroy(
 #[laravel::input]
 #[validate(authenticated)]
 pub struct UpdateVaultConfidentialityInput {
-    #[validate(required, one_of("normal", "confidencial", "sigiloso"))]
+    #[validate(required, one_of(["normal", "confidencial", "sigiloso"]))]
     pub confidentiality_level: String,
     #[validate(max_length(500))]
     pub reason: Option<String>,

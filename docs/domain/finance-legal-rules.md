@@ -69,17 +69,18 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
 19. **Withholding when the client is a company.** **[corrected 2026-12-23, #473]**
     - Firm on Lucro Presumido or Real:
       - IRRF 1,5% (waived when ≤ R$ 10,00);
-      - CSLL 1% (waived when ≤ R$ 10,00, each payment alone). PIS and COFINS leave the withholding with the rules of 2027. For invoices from before those rules start, ActaZ calculates none of the three and says so. **[2026-12-24, #485]** A person can type the withheld amount on the draft; ActaZ never suggests one. BLOCK an amount that leaves nothing of the fee, or that was typed when the client was of another kind, until a person confirms or erases it;
+      - CSLL 1% (waived when ≤ R$ 10,00, each payment alone). PIS and COFINS leave the withholding with the rules of 2027. Until 2027-02-28 (STF, ADIs 8.053 and 8.071) the client still withholds 4,65% (CSLL 1%, COFINS 3%, PIS 0,65%; Lei 10.833/2003, arts. 30 and 31), beside the IRRF. For invoices from before those rules start, ActaZ calculates none of the three and says so. **[2026-12-24, #485]** A person can type the withheld amount on the draft; ActaZ never suggests one. BLOCK an amount that leaves nothing of the fee, or that was typed when the client was of another kind, until a person confirms or erases it;
       - Client company in Simples Nacional: exempt from withholding both IRRF and CSLL (IN RFB 2.356/2026, art. 27; expanding Lei 10.833/2003, art. 30 §2º); ISS is untouched. From the start date onward, emission is BLOCKED when the client's Simples Nacional status is unanswered and would change withholding;
       - ISS not retained by default (configurable, never for ISS fixo), at the city's rate on the service value of the note.
     - Firm on Simples Nacional: no IRRF or CSLL, plus a notice to attach the Simples declaration.
     - Autonomous lawyer: IRPF table plus INSS 11% (capped at the ceiling), and an RPA. ActaZ calculates neither; a person can type what a company client withholds.
     - Public body or company of the Union as payer (IN RFB 2.356/2026, arts. 13 to 18 and 135): **[2026-12-25, #479]**
-      - federal body, autarchy or foundation, public company or mixed-capital company of the Union, or another company that it controls and that must use Siafi: IRRF 4,8% + CSLL 1%, waived when the sum is ≤ R$ 10,00;
+      - federal body, autarchy or foundation: IRRF 4,8% + CSLL 1% on any amount, because it pays through Siafi (art. 135). A professional council is one, does not use Siafi and may waive up to R$ 10,00: WARN to confirm with it. The OAB is not part of the administration and withholds like a company (STF, Tema 1.054);
+      - public company or mixed-capital company of the Union, or another company that it controls and that must use Siafi: the same rates, waived when the sum is ≤ R$ 10,00;
       - state, Federal District or city: IRRF 4,8% without a waiver; CSLL 1% only with an agreement with the Union, waived when ≤ R$ 10,00;
       - company of a state or city: an ordinary company;
       - firm on Simples Nacional: nothing;
-      - BLOCK the issue while the answer that decides the amount is missing. WARN when reimbursed expenses are billed too. Before the start date: WARN to check, as before;
+      - BLOCK the issue while the answer that decides the amount is missing. Reimbursed expenses are outside the service note, so nothing is withheld on them: WARN to send the receipts, in the name of the body, with the invoice; a body that asks for one note with everything withholds on the whole amount. Before the start date: WARN to check, as before;
       - a typed amount (IRRF, CSLL, PIS and COFINS together) replaces the calculated IRRF and CSLL.
     - Examples without retained ISS: R$ 10.000,00 → net R$ 9.750,00; R$ 1.000,00 → R$ 985,00; R$ 500,00 → R$ 500,00. Paid by a federal body: R$ 10.000,00 → R$ 9.420,00; by a city without the agreement: R$ 9.520,00.
     - Sources, start date and open questions: ADR [0039](../adr/0039-consolidated-invoicing.md) and [0086](../adr/0086-nfse-issuance.md).
