@@ -1,53 +1,180 @@
-# Deploying ActaZ on Laravel Cloud
+# Deploying ActaZ on a server of your own
 
-ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia SSR sidecar. Laravel Cloud auto-detects the `laravel-rust` dependency in `Cargo.toml`.
+ActaZ runs on **one Linux server** with Debian 12 or 13, or Ubuntu 24.04, 2 to 4 GB of memory and an x86_64 processor. The scripts are in [`deploy/server/`](../deploy/server) and need nothing from a cloud provider. The decisions are in [ADR 0094](adr/0094-one-server.md). For the first firm, follow the [checklist of the first day](ops/first-day.md).
 
-## Build & Runtime Commands
+```text
+visitors ──https──> Caddy ──> actaz-web ───────> PostgreSQL 18 + pgvector
+                      │         │  └─ actaz-ssr (public websites, Node.js)      │
+                      │         └──> files in /var/lib/actaz/storage            ├── every 4 hours, encrypted ─> bucket
+           maintenance page     actaz-worker, actaz-scheduler ──────────────────┘
+```
 
-- **Build command:** `npm ci && npm run build && npm run build:ssr && cargo build --release`
-- **Web server:** `./target/release/app`
-- **Health check route:** `GET /up` (registered in `src/app.rs`)
-- **Deploy migration command:** `./target/release/app migrate --force`
-- **Backfill contact match keys (once on the #174 deploy, before traffic):** `./target/release/app contacts:backfill-match-keys`. It is idempotent and batched per firm; run it right after `migrate --force` and before opening traffic because capture, WhatsApp, and client-portal lookups read only from `contact_match_keys` (no fallback scan).
-- **Recompute WhatsApp phone hashes (once on the #228 deploy, before traffic):** `./target/release/app whatsapp:recompute-phone-hashes`. It is idempotent and batched; it recomputes keyed `phone_hash` blind indexes on non-erased `whatsapp_threads` and non-null `whatsapp_webhook_events` from their encrypted phone/payload columns (`whatsapp_hourly_turn_caps` is ephemeral and expires within 24h).
-- **Seed after migrating:** `./target/release/app db:seed --force`. It's idempotent, and it grants new permissions to the access profiles and gives existing firms new default categories. Without it, users get 403 on modules that add permissions. It creates no firm and no user, except with `APP_ENV=local` or `testing`. See README, "Seeding after migrations".
-- **Queue worker command:** `./target/release/app queue:work`
-- **Scheduler command:** `./target/release/app schedule:work`
+| Where | What |
+| --- | --- |
+| `/opt/actaz/current` | The release in use, a link into `/opt/actaz/releases` |
+| `/opt/actaz/server` | The scripts of `deploy/server`; the command is `actaz` |
+| `/etc/actaz/actaz.env` | The [environment](#environment) of ActaZ. Only root reads it |
+| `/etc/actaz/backup.env` | The settings of the [backup](#backups-and-restore). ActaZ itself cannot read them |
+| `/var/lib/actaz/storage` | Vault, receipts, filing proofs and site assets |
+| `/etc/caddy/actaz.d` | One file for each host name |
 
-## First start of a new server (#486)
+`sudo actaz` lists all commands, and `sudo actaz status` shows whether everything runs. The logs: `sudo journalctl -u 'actaz-*'`.
 
-The decisions behind this section are in [ADR 0090](adr/0090-first-production-start.md).
+## Build a release
 
-1. Set the environment: the [checklist](#production-environment-checklist), the [proxy](#proxy-and-hosts), [object storage](#object-storage), and the [e-mail delivery](#e-mail-delivery).
-2. Point the firm's domain at the server, with a certificate. The invitation link is `https://<firm domain>/convites/...`.
-3. Prepare the empty database and create the first firm:
+A small server cannot compile ActaZ. GitHub Actions does: start the workflow **Server release** by hand on `main` (Actions → Server release → Run workflow). It takes only commits of `main`. Then, on your own computer:
 
-   ```sh
-   ./target/release/app migrate --force
-   ./target/release/app db:seed --force
-   ./target/release/app firm:create \
-     --name "Silva & Souza Advogados" --slug silva-souza --domain silvasouza.com.br \
-     --admin-name "Marina Souza" --admin-email marina@silvasouza.com.br
-   ```
+```sh
+gh run download <run id> --name actaz-server-release
+scp actaz-*.tar.zst actaz-*.tar.zst.sha256 <user>@<server>:      # at Google Cloud: see the next section
+```
 
-4. Start the web server, a queue worker and the scheduler. `GET /up` answers 200.
-5. The administrator opens the link in the e-mail within 7 days, chooses a password and is signed in. Then the firm fills in and turns on [its public website](#the-public-website-of-a-firm-495).
+The archive holds the program, the built frontend, the SSR bundle with the official Node.js, and the server scripts. It holds no secret. `deploy/server/package.sh` packs it.
 
-**`firm:create`** creates the firm, its default categories, checklists and rules, and the invitation in one transaction. When a value is wrong, the slug or domain is taken, or the e-mail cannot be sent, it says so and creates nothing. It needs only the normal database role. If the e-mail already has an ActaZ account, the person accepts with the password of that account.
+## At Google Cloud
 
-The public website of the new firm is off. Its administrator turns it on.
+The server of ActaZ is there ([ADR 0094](adr/0094-one-server.md)). Values in `<...>` are yours. The person who runs this owns both projects: `<project>` for the server, and `<backup project>` for the bucket, so that losing the first does not lose the backups.
 
-`--print-invite-link` prints the link and sends no e-mail, for a server that cannot send e-mail yet. **The link is secret:** whoever opens it first becomes administrator. Do not use the option where the output is recorded, such as a deploy log. With `MAIL_MAILER=log` (the default) in production, the command works only with this option.
+```sh
+gcloud config set project <project>
+gcloud services enable compute.googleapis.com iap.googleapis.com oslogin.googleapis.com storage.googleapis.com
+R=southamerica-east1
+
+# An own network. The default one lets the whole internet reach port 22, so it goes away.
+gcloud compute firewall-rules list --filter='network~/default$' --format='value(name)' | xargs -r gcloud compute firewall-rules delete --quiet
+gcloud compute networks delete default --quiet
+gcloud compute networks create actaz --subnet-mode=custom
+gcloud compute networks subnets create actaz --network=actaz --region=$R --range=10.10.0.0/24
+gcloud compute firewall-rules create actaz-web --network=actaz --allow=tcp:80,tcp:443,udp:443 --source-ranges=0.0.0.0/0
+gcloud compute firewall-rules create actaz-ssh --network=actaz --allow=tcp:22 --source-ranges=35.235.240.0/20
+
+# The server. It gets no service account: whoever takes it over must not reach the project.
+gcloud compute addresses create actaz --region=$R
+gcloud compute instances create actaz --zone=$R-b --machine-type=e2-small \
+  --image-family=debian-13 --image-project=debian-cloud --boot-disk-size=30GB --boot-disk-type=pd-balanced \
+  --subnet=actaz --address=actaz --no-service-account --no-scopes \
+  --metadata=enable-oslogin=TRUE --shielded-secure-boot --deletion-protection
+
+# The bucket for the backup, and an account that may use only its objects.
+B=<backup project>
+gcloud services enable storage.googleapis.com iam.googleapis.com --project=$B
+gcloud storage buckets create gs://<bucket> --project=$B --location=$R --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
+gcloud iam service-accounts create actaz-backup --project=$B
+gcloud storage buckets add-iam-policy-binding gs://<bucket> \
+  --member=serviceAccount:actaz-backup@$B.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud storage hmac create actaz-backup@$B.iam.gserviceaccount.com --project=$B     # shows the secret only once
+```
+
+- **35.235.240.0/20** is Google's sign-in tunnel (IAP). A person needs the roles `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin`, and a second factor on the Google account.
+- **Sign in and copy files** through the tunnel; plain `ssh` and `scp` do not reach the server:
+
+  ```sh
+  gcloud compute ssh actaz --zone=southamerica-east1-b --tunnel-through-iap
+  gcloud compute scp actaz-*.tar.zst actaz-*.tar.zst.sha256 actaz:. --zone=southamerica-east1-b --tunnel-through-iap
+  ```
+
+- **In `backup.env`:** `RESTIC_REPOSITORY=s3:https://storage.googleapis.com/<bucket>`, the access id and the secret of the HMAC key, and `AWS_DEFAULT_REGION=southamerica-east1`.
+
+## A new server
+
+You need a server, a domain that points to it, and a private bucket for the backup, better with another provider or in another project than the server. Unpack a release and run its install script:
+
+```sh
+sudo apt-get install -y zstd
+sha256sum -c actaz-<version>.tar.zst.sha256
+tar --zstd -xf actaz-<version>.tar.zst
+sudo actaz-<version>/deploy/server/install.sh
+```
+
+The script can run again and keeps keys, settings, data and hosts. After an interrupted deploy, rollback or restore it refuses until `sudo actaz recover`. It sets up:
+
+- the system user `actaz`, the folders, and the two environment files with a new `APP_KEY` and a new backup password;
+- PostgreSQL 18 with pgvector, reached only through its Unix socket. The role `actaz` belongs to the system user `actaz`, so there is no database password, and it has no special rights ([Database role](#database-role));
+- the systemd services with memory limits. They start again by themselves after an error and after a restart of the server;
+- Caddy, which gets and renews the certificates;
+- the firewall: only SSH, 80 and 443 are open. Your SSH port is opened first. **A firewall of the cloud provider is separate:** open 80 and 443 there too (TCP, and UDP 443 for HTTP/3);
+- security updates every night at about 01:50 in São Paulo, with a restart at 02:30 when an update needs one. Both wait for a deploy, a backup or a restore that is running, and those wait for an update;
+- 2 GB of swap, when the server has none. All memory limits together, with PostgreSQL and the largest nightly job, stay below 2 GB of memory plus this swap.
+
+It does not change how SSH works. Allow only keys there, no passwords.
+
+Then fill in both files, copy the keys, and deploy:
+
+```sh
+sudoedit /etc/actaz/actaz.env      # the empty lines at the top
+sudoedit /etc/actaz/backup.env     # the bucket and ALERT_EMAIL
+sudo actaz check-env
+sudo actaz deploy actaz-<version>.tar.zst
+sudo actaz add-host erp.example.com.br        # the host of APP_URL
+sudo actaz backup-init && sudo actaz backup && sudo actaz drill
+```
+
+`backup-init` also turns on the backup every four hours. Until then nothing is saved. On a server that replaces a lost one, do not run it: [restore](#restore) instead.
+
+**Copy `APP_KEY` and `RESTIC_PASSWORD` to your password manager now.** They exist only on this server. Without the first, the Vault and the encrypted columns cannot be read; without the second, no backup can.
+
+## First firm (#486)
+
+The decisions behind this section are in [ADR 0090](adr/0090-first-production-start.md). Point the firm's domain at the server, then:
+
+```sh
+sudo actaz add-host silvasouza.com.br --www
+sudo actaz run firm:create \
+  --name "Silva & Souza Advogados" --slug silva-souza --domain silvasouza.com.br \
+  --admin-name "Marina Souza" --admin-email marina@silvasouza.com.br
+```
+
+The administrator opens the link in the e-mail (`https://<firm domain>/convites/...`) within 7 days, chooses a password and is signed in. Then the firm fills in and turns on [its public website](#the-public-website-of-a-firm-495).
+
+**`firm:create`** creates the firm, its default categories, checklists and rules, and the invitation in one transaction. When a value is wrong, the slug or domain is taken, or the e-mail cannot be sent, it says so and creates nothing. If the e-mail already has an ActaZ account, the person accepts with the password of that account.
+
+`--print-invite-link` prints the link and sends no e-mail. **The link is secret:** whoever opens it first becomes administrator. Do not use the option where the output is recorded.
 
 **`firm:invite`** invites the first administrator again, when the invitation expired or had a wrong address or name:
 
 ```sh
-./target/release/app firm:invite --slug silva-souza
-./target/release/app firm:invite --slug silva-souza \
+sudo actaz run firm:invite --slug silva-souza
+sudo actaz run firm:invite --slug silva-souza \
   --admin-name "Marina Souza" --admin-email marina.souza@silvasouza.com.br
 ```
 
 To correct only the name, give it with the same address. The old link stops working at once. The command follows the rules of `firm:create` for e-mail and `--print-invite-link`, and is refused as soon as somebody has accepted an invitation of the firm. From then on, its administrators invite people under Administração → Usuários & Perfis.
+
+## Deploy
+
+```sh
+sudo actaz deploy actaz-<version>.tar.zst
+```
+
+1. Checks the SHA-256 sums, the content of the archive, the free disk, the environment, and that the program runs here. Until this point the old release serves, and an error changes nothing.
+2. Stops the scheduler and the worker (a running job gets up to 5 minutes), shows visitors a maintenance page, and stops the web server.
+3. Saves the database on the server, runs `migrate --force` and `db:seed --force`, and starts the new release.
+4. Asks `/up` and the login page. When both answer, the release is accepted and visitors can come in again.
+5. Starts the worker and the scheduler, and looks whether they stay up.
+
+**When step 3 or 4 fails, the script goes back by itself:** it puts back the database from step 3 and starts the release from before. Migrations only go forward and may drop columns that the old program reads, so the program alone would not be enough. Nothing is lost, because no visitor could write.
+
+**When step 5 fails, nothing is put back:** the worker may have sent e-mails already, and an older database would send them again. The command says so and ends with an error. ActaZ is open; e-mails, reminders and imports wait. Deploy a corrected release, or go back with `actaz rollback`.
+
+**A lost connection does no harm.** Deploy, rollback, restore and recover run as a service of their own; follow one with `sudo journalctl -fu actaz-task`. If the server itself stops in the middle, visitors keep seeing the maintenance page, the worker stays off, and backup, deploy and restart refuse. `sudo actaz status` says what was interrupted, and `sudo actaz recover` undoes a deploy, or finishes a rollback or a restore. `sudo actaz recover --undo` goes back to the data from before a rollback or a restore instead.
+
+`db:seed --force` is part of every deploy: it grants new permissions to the access profiles and gives existing firms new default categories. It creates no firm and no user in production.
+
+Visitors see the maintenance page for about a minute, longer with a large database. **Do not deploy between 01:00 and 06:30 in São Paulo:** the backup, the updates and the import of publications run then, and a stopped import does not continue by itself.
+
+**An error that shows only later:** `sudo actaz rollback`. When the last deploy had no migration, only the program changes back. Otherwise the command explains what would be lost and asks for `--lose-data`; a corrected release is almost always better. **`--lose-data` can send messages again:** e-mails and WhatsApp messages that waited in the older database go out once more, even if they were sent since.
+
+When a release has other server files, the deploy says so: run its `install.sh` again.
+
+## Environment
+
+[`actaz.env.template`](../deploy/server/actaz.env.template) lists every variable, with what it does. `check-env.sh` runs before each start of the web server, the worker and the scheduler, and at every deploy. ActaZ does not start with a missing or unsafe value. The message names the variable and never shows its value. `sudo actaz check-env` also finds misspelled names. After a change: `sudo actaz restart`.
+
+- `APP_ENV=production`, `APP_DEBUG=false`, a random `APP_KEY`, `APP_URL` with `https`.
+- `CACHE_STORE=database`: the default, `memory`, gives each process its own locks and limits. Redis and SQS are not needed.
+- `INERTIA_SSR=true`: `actaz-ssr` renders the public websites for search engines. If it stops, the pages still work in the browser.
+- **ActaZ marketing host (#210):** set `ACTAZ_MARKETING_HOST` (`actaz.com.br`) and, if it differs from `https://<ACTAZ_MARKETING_HOST>`, `ACTAZ_MARKETING_ORIGIN` without a trailing slash. Search engines may index it unless `ACTAZ_MARKETING_ALLOW_INDEXING=false`. The app itself answers `www.actaz.com.br` with a redirect; `add-host actaz.com.br --www` does the same.
+- **Google Search Console:** use a Domain property with a DNS TXT record, then submit `https://actaz.com.br/sitemap.xml`. Only for a verification by HTML tag, set `ACTAZ_GOOGLE_SITE_VERIFICATION`.
 
 ## The public website of a firm (#495)
 
@@ -60,7 +187,7 @@ An administrator of the firm opens **Identificação pública do site** (`/adm/s
 3. chooses the colours and fonts and uploads a logo and an icon. Without them, the website shows the firm's initials;
 4. turns on **Site público** and checks every page. While it is on, the data of step 1 can be changed but not removed.
 
-Firms that existed before this version keep their website on, but it shows only their name, public identity, logo and colours until they save the content. The demo firm gets its content back from `db:seed`: run it once after `migrate` on an existing demo database.
+Firms that existed before this version keep their website on, but it shows only their name, public identity, logo and colours until they save the content. The demo firm gets its content back from `db:seed`: `actaz deploy` runs it.
 
 ## Demo accounts
 
@@ -71,7 +198,7 @@ Firms that existed before this version keep their website on, but it shows only 
 - When a real person uses one, that person changes its password. The check looks for the demo password only.
 - When a firm has no other administrator, invite one with a real address and wait until the invitation is accepted. The SQL below closes the demo accounts, and no command makes another administrator in a firm that already has members.
 
-Then close the accounts that are left, before or after the update:
+Then close the accounts that are left, before or after the update (`sudo -u postgres psql actaz`):
 
 ```sql
 UPDATE firm_user SET active = false, status = 'suspenso', suspended_at = now()
@@ -84,24 +211,33 @@ This keeps the firm and its records, but it also closes an account whose passwor
 
 ## E-mail delivery
 
-- **`MAIL_MAILER`**: the default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log. In production ActaZ then logs a warning and refuses invitations of members and logins to the client portal. Set a real mailer and its secrets.
+- **`MAIL_MAILER`** is `resend`, with `RESEND_API_KEY` from [Resend](https://resend.com). ActaZ has no other mailer: SMTP does not exist in laravel-rust, and `ses` is AWS, which ActaZ does not use. The default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log, so `check-env.sh` refuses it.
 - **`MAIL_FROM_ADDRESS`** and **`MAIL_FROM_NAME`**: the sender. The default address is `hello@example.com`, which mail services refuse. Use an address of a domain that your mail service has verified.
 - Links in e-mails and the webhook address for the payment provider use the domain of the firm, or `APP_URL` for a firm without a domain. In production they are always `https`, with the port of an `https` `APP_URL`. **A test server with a copy of the production database** would therefore send people to the production server: change `firms.domain` in the copy before the first start, and use the log mailer there.
 
 ## Proxy and hosts
 
-- **`TRUSTED_PROXIES`**: the IP addresses and networks (CIDR) of the proxies in front of ActaZ, separated by commas. For a proxy on the same machine: `127.0.0.1,::1`. Default: empty, nobody is trusted, and a production web server logs a warning. List every proxy of the chain. Without it, all visitors have the address of the proxy: one person's wrong passwords lock the login for everybody, the audit records are useless, and ActaZ does not see `https`.
-- **Refused values:** an entry that is no address stops the program, and so does an IPv4 address in IPv6 form (`::ffff:10.0.0.1`; write `10.0.0.1`). In production, `*`, IPv4 networks larger than `/8` and IPv6 networks larger than `/16` stop the web server.
-- **With Cloudflare in front:** add the address ranges that Cloudflare publishes to `TRUSTED_PROXIES`, next to the local proxy, and keep them up to date. The local proxy must hand on the `X-Forwarded-For` that it gets and append the address of its sender. If it replaces the header, every visitor has an address of Cloudflare.
-- **The proxy must** keep the `Host` header, append the client's address to `X-Forwarded-For`, and set `X-Forwarded-Proto`. A request whose `X-Forwarded-Host` is not equal to `Host` gets 400.
-- **Hosts:** ActaZ answers for the host of `APP_URL` and its subdomains, the marketing host, and the domain of every firm. Any other host gets 400, except for `/up`, so a monitor can ask `http://127.0.0.1:<port>/up`. The domains are kept in memory for a minute: a new firm works at once or a second later, and a domain that a firm gives up is served for up to a minute. `www.<firm domain>` is not served: redirect it in the proxy.
+Caddy is the only way in. `sudo actaz add-host <host>` serves a host name and gets its certificate; the name must already point to the server. `--www` also takes `www.<host>` and sends its visitors to `<host>`, because ActaZ does not serve `www.` itself. `sudo actaz hosts` lists the names. Caddy takes orders only through a socket that root and Caddy can open. Global options of Caddy, such as another certificate authority for a test, go into `/etc/caddy/actaz-options.d/*.caddy`; `install.sh` overwrites the `Caddyfile`.
+
+- **`TRUSTED_PROXIES=127.0.0.1,::1`** trusts only this Caddy. Without it, all visitors have the address of the proxy: one person's wrong passwords lock the login for everybody, the audit records are useless, and ActaZ does not see `https`.
+- **Refused values:** an entry that is no address stops the program, and so does an IPv4 address in IPv6 form (`::ffff:10.0.0.1`; write `10.0.0.1`). `*`, IPv4 networks larger than `/8` and IPv6 networks larger than `/16` stop the web server.
+- **With Cloudflare or another proxy in front,** every visitor has an address of that proxy until both sides know it: add its published networks to `TRUSTED_PROXIES`, and let Caddy trust them (`servers { trusted_proxies static <networks> }` in `actaz-options.d`). Keep both lists up to date.
+- **What ActaZ expects from a proxy,** and Caddy does: it keeps the `Host` header, adds the client's address to `X-Forwarded-For`, and sets `X-Forwarded-Proto`. A request whose `X-Forwarded-Host` is not equal to `Host` gets 400.
+- **Hosts:** ActaZ answers for the host of `APP_URL` and its subdomains, the marketing host, and the domain of every firm. Any other host gets 400, except for `/up`. The domains are kept in memory for a minute: a new firm works at once or a second later, and a domain that a firm gives up is served for up to a minute.
 - **`APP_URL`** must be `https`. The session cookies are `Secure` because of it, not because of the proxy headers.
+- Caddy keeps no list of visits, and addresses of pages are removed from its error log, because they can hold secret links.
+
+## Load balancer / idle timeout
+
+`laravel-rust` closes a connection that sends no request for **75 seconds** ([ADR 0074](adr/0074-laravel-rust-0-3-0-upgrade.md)). A proxy in front must close its idle connections earlier, or visitors get occasional 502 errors. The `Caddyfile` sets 60 seconds; the default of Caddy, 2 minutes, would be wrong. Leave `SERVER_IDLE_TIMEOUT` unset.
+
+**Slow uploads:** a request body that arrives slower than 16 KB per 60 seconds gets a 408 (`SERVER_BODY_TIMEOUT`, in seconds; `0` turns it off). Keep the default.
 
 ## Old servers that do not answer (#491)
 
 ActaZ offers a post-quantum key exchange to every server it calls. Its first message is about 1.2 kB longer, and some old servers and firewalls, for example of a court or a city, drop it. **Sign:** a timeout or a reset for this one server, not a certificate error, while other servers answer.
 
-- **`TLS_CLASSICAL_KEY_EXCHANGE`**: default `false`; leave it unset. With `true`, ActaZ offers the older key exchange only, to all servers. Restart every ActaZ process afterwards: web server, workers and scheduler. Certificates are checked as before. Connections to object storage and SQS do not follow it.
+- **`TLS_CLASSICAL_KEY_EXCHANGE`**: default `false`; leave it unset. With `true`, ActaZ offers the older key exchange only, to all servers. Run `sudo actaz restart` afterwards, because every process reads it when it starts. Certificates are checked as before. Connections to object storage and SQS do not follow it.
 - While it is on, production logs a warning at each start. A value other than `true` or `false` stops the start.
 - Background: [ADR 0093](adr/0093-aws-lc-rs.md).
 
@@ -115,41 +251,16 @@ Invoices and drafts are drawn by the `actaz-pdf` Cloudflare Worker (`deploy/clou
 
 The Worker draws with [blood-pdf](https://github.com/luisfelipeluis49/blood-pdf). The Workers Free plan allows 10 ms of CPU per request. Documents of up to about ten pages stay under it. Longer ones go over it; all were answered in the tests on Cloudflare, but the plan does not promise that ([ADR 0088 section 9](adr/0088-pdf-engine.md)). When a new version of the app changes what it sends to the Worker, deploy the Worker first.
 
-Set on the web server:
+Set in `actaz.env`:
 
 - `PDF_SERVICE_URL`: the Worker address, without a path. It must be `https`; `http` is accepted only for this machine.
 - `PDF_SERVICE_TOKEN`: the same value stored in the renderer's token secret.
 
 Without them the app runs, and asking for a PDF answers 503 and logs which setting is wrong.
 
-## CRM consent migration
-
-Schedule downtime for the release containing `2026_12_04_000500_create_contact_consents`. Stop the old web server,
-workers, and scheduler before running the new binary's migration command. Seed after the migration completes, then
-start the new web server, workers, and scheduler. Use a deployment with no rolling overlap. The migration renames
-the privacy acknowledgment column and converts existing triage text to ciphertext in place.
-
-## 2027 tax rules migrations (#473)
-
-Schedule downtime for the release containing `2026_12_23_004950_add_tax_rules_from_2027` and
-`2026_12_23_004960_estimate_taxes_from_2027`. These migrations drop columns read by the previous binary
-(`invoices.csrf_cumulative_cents`, `firms.iss_retention_bps`, `firm_nfse_settings.iss_rate_bps`,
-`firm_tax_profiles.iss_mode`, `firm_tax_profiles.iss_rate_bps`, `firm_tax_profiles.pis_bps`,
-`firm_tax_profiles.cofins_bps`, and `firm_tax_profiles.withholding_defaults`), so old and new binaries must **not**
-serve traffic simultaneously (no rolling overlap). Stop the old web server, queue workers, and scheduler before running
-`./target/release/app migrate --force` and `./target/release/app db:seed --force`, then start the new binary.
-
-## CRM follow-ups job
-
-The release with `2026_12_04_000800_create_follow_ups` adds the hourly `follow_ups.sweep` job (`SweepFollowUps`, [ADR 0024](adr/0024-crm-follow-ups.md)). It needs the scheduler and a queue worker. No flag or secret is needed. The job is idempotent and only updates `follow_ups` rows. It sends nothing to leads. The migration doesn't backfill: only leads created after the deploy get follow-ups.
-
-## Assistant panel API and stalled-run sweep (#393)
-
-The release with `2026_12_21_004550_add_contact_and_run_control_to_agents` and `2026_12_21_004600_add_office_agents_and_actions` adds the every-minute `agent_runtime.sweep_stalled` job (`SweepStalledAgentRuns`, [ADR 0083](adr/0083-agent-panel-api-and-run-control.md)) to fail runs stuck in `running` past the job lifetime. It needs the scheduler and a queue worker. No new environment variables or flags are required; the panel API uses the existing Gemini and per-firm "IA no ERP" configuration.
-
 ## Database role
 
-`DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. The web server waits up to 30 seconds for the database and then refuses to start, so the service manager should start it again. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).
+`DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. `install.sh` creates such a role. The web server waits up to 30 seconds for the database and then refuses to start, so the service manager should start it again. See [ADR 0076](adr/0076-database-role-least-privilege.md).
 
 ## Sessions (#472)
 
@@ -161,98 +272,69 @@ Set nothing: sessions live in the `sessions` table, with their content encrypted
 - **Session limits (#476):** an idle limit or a maximum session age in `/adm/seguranca` also ends "remember me" for the members of the firm. They type the password after `SESSION_LIFETIME` without a request, even when the limit is longer. There is no migration. A login that waits for its 2FA code during the deploy starts again.
 - Leave `SESSION_ENCRYPT` unset. `false` stores the session content as readable text.
 
-## Required Laravel Cloud Resources
-
-1. **Database:** Serverless PostgreSQL (`database-postgres` feature enabled in `Cargo.toml`). Future `pgvector` extension for RAG.
-2. **Cache:** Valkey / Redis (`redis` feature enabled in `Cargo.toml`; set `CACHE_STORE=redis` in production).
-3. **Queue:** Laravel Cloud Managed Queue / SQS (`sqs` feature enabled in `Cargo.toml`; set `QUEUE_CONNECTION=sqs` in production).
-4. **Object Storage:** private S3-compatible buckets for the Vault (`vault`), firm logos and favicons (`public_site_assets`), filing proofs (`filing_proofs`), and case expense receipts (`case_expense_receipts`). See [Object storage](#object-storage) below.
-5. **Inertia SSR:** Enable the **Inertia SSR** toggle (`INERTIA_SSR=true`) so public website pages render server-side for SEO.
-6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks, CRM follow-ups).
-7. **Custom Domain:** Attach the firm's institutional domain (e.g., `silvasouza.com.br`) and store its lowercase hostname in `firms.domain`. `firm:create` stores it for a new firm. Unknown hosts get 400 ([Proxy and hosts](#proxy-and-hosts)); public pages and intake return 404 on a served host that belongs to no firm. The `/up` health check answers on every host.
-
 ## Object storage
 
-Container disks on Laravel Cloud are wiped on each deploy, so the `vault`, `public_site_assets`, `filing_proofs`, and `case_expense_receipts` disks must not stay local there. **In production the web server refuses to start while any of them is on a local disk.**
+**The files are on the disk of the server** (`DURABLE_FILES_ON_LOCAL_DISK=accepted`) and in its backup. Without that value the web server refuses to start while a disk is local. Every production process logs a warning with the names of the disks; on this server it is expected.
 
-On a server whose disk survives a deploy, `DURABLE_FILES_ON_LOCAL_DISK=accepted` allows it. Every production process then logs a warning with the names of the disks: those files are lost with the disk, so [back them up](#backups-and-restore).
+Object storage is possible instead, for each disk. **Those files are then not in the backup:** give the bucket a soft delete of at least 30 days. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
 
-Otherwise pick one option per disk:
+| Disk | Folder on the server | Driver variable | Bucket variable |
+| --- | --- | --- | --- |
+| `vault` ([ADR 0047](adr/0047-vault.md)) | `storage/app/private/vault` | `VAULT_STORAGE_DRIVER=s3` | `VAULT_S3_BUCKET` |
+| `public_site_assets` ([ADR 0059](adr/0059-multi-tenant-website-theming.md)) | `storage/app/public/site-assets` | `PUBLIC_SITE_ASSETS_STORAGE_DRIVER=s3` | `PUBLIC_SITE_ASSETS_S3_BUCKET` |
+| `filing_proofs` ([ADR 0015](adr/0015-filing-proofs-and-segregation.md)) | `storage/app/filing-proofs` | `FILING_PROOFS_STORAGE_DRIVER=s3` | `FILING_PROOFS_S3_BUCKET` |
+| `case_expense_receipts` | `storage/app/private/case-expense-receipts` | `CASE_EXPENSE_RECEIPTS_STORAGE_DRIVER=s3` | `CASE_EXPENSE_RECEIPTS_S3_BUCKET` |
 
-- **Laravel Cloud bucket:** attach a bucket and name its disk `vault`, `public_site_assets`, `filing_proofs`, or `case_expense_receipts`. It takes priority over the variables below.
-- **Another S3-compatible store:** set the variables below. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
-
-| Disk | Driver variable | Bucket variable |
-| --- | --- | --- |
-| `vault` ([ADR 0047](adr/0047-vault.md)) | `VAULT_STORAGE_DRIVER=s3` | `VAULT_S3_BUCKET` |
-| `public_site_assets` ([ADR 0059](adr/0059-multi-tenant-website-theming.md)) | `PUBLIC_SITE_ASSETS_STORAGE_DRIVER=s3` | `PUBLIC_SITE_ASSETS_S3_BUCKET` |
-| `filing_proofs` ([ADR 0015](adr/0015-filing-proofs-and-segregation.md)) | `FILING_PROOFS_STORAGE_DRIVER=s3` | `FILING_PROOFS_S3_BUCKET` |
-| `case_expense_receipts` | `CASE_EXPENSE_RECEIPTS_STORAGE_DRIVER=s3` | `CASE_EXPENSE_RECEIPTS_S3_BUCKET` |
-
-All four S3 disks share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and the optional `AWS_ENDPOINT` and `AWS_USE_PATH_STYLE_ENDPOINT`. Any value other than `s3` for a driver keeps the local disk.
-
-**Region and address.** `AWS_DEFAULT_REGION` is required when a driver is `s3`: an empty value gives an empty region. Use the region name and the `AWS_ENDPOINT` address that the store documents.
-
-**All four buckets stay private:** `vault`, `filing_proofs`, and `case_expense_receipts` hold confidential legal evidence and encrypted client files served only through authorised handlers; for `public_site_assets`, the app streams each logo and favicon itself, so no public-read policy or public URL is needed (the database stores only the relative key `firms/{firm_id}/{logo|favicon}-{uuid}.png`).
-
-**`FILESYSTEM_DISK`.** It only sets the default disk. None of the dedicated disks (`vault`, `public_site_assets`, `filing_proofs`, `case_expense_receipts`) follow it, so `FILESYSTEM_DISK=s3` does not move them; configure each one with a Laravel Cloud bucket or its `*_STORAGE_DRIVER=s3` and `*_S3_BUCKET` variables above.
-
-### Copying existing local site assets to the bucket
-
-Do this once, after the bucket exists and before pointing production at it. Copy the contents of `storage/app/public/site-assets/` to the bucket root, keeping the `firms/{firm_id}/...` keys:
-
-Run the command on a machine that still holds the old files. A Laravel Cloud container disk is wiped on each deploy, so copy before the next deploy; if nothing remains there, there is nothing to copy. First preview with `--dryrun`, then run it for real. The sync never deletes (no `--delete`), so it is safe to rerun.
-
-```sh
-aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --endpoint-url <store-address> --region <region> --dryrun
-aws s3 sync storage/app/public/site-assets/ s3://<public-site-assets-bucket>/ --endpoint-url <store-address> --region <region>
-```
-
-The database paths need no change. Then set the two `PUBLIC_SITE_ASSETS_*` variables, redeploy, and open a firm's public site and ADM site settings to check the logo and favicon load.
-
-## Production Environment Checklist
-
-- `APP_ENV=production`, `APP_DEBUG=false`, strong `APP_KEY`. Only `local`, `testing` and `staging` leave the rules of production. Any other name, such as `prod`, keeps them and logs a warning.
-- `APP_URL` with `https`, and `TRUSTED_PROXIES` when a proxy is in front ([Proxy and hosts](#proxy-and-hosts))
-- `MAIL_MAILER` and `MAIL_FROM_ADDRESS` set ([E-mail delivery](#e-mail-delivery))
-- `INERTIA_SSR=true`
-- Serve the ERP over HTTPS so Inertia can encrypt its history with Web Crypto.
-- `LLM_PROVIDER` and `WHATSAPP_PROVIDER` configured with production secrets in Laravel Cloud environment variables (never in git). With `WHATSAPP_PROVIDER=fake`, the app starts and logs a warning that WhatsApp delivers nothing.
-- **ActaZ marketing host (#210):** set `ACTAZ_MARKETING_HOST` (e.g., `actaz.com.br`) and, if different from `https://<ACTAZ_MARKETING_HOST>`, `ACTAZ_MARKETING_ORIGIN` (no trailing slash). `ACTAZ_MARKETING_ALLOW_INDEXING` defaults to `true` only when `APP_ENV=production` and `false` otherwise (adding `X-Robots-Tag: noindex, nofollow` and `Disallow: /` in `robots.txt` on non-production hosts). Keep `INERTIA_SSR=true` so `Marketing/*` pages render server-side for SEO and social-sharing crawlers.
-- **Marketing SEO and Google Search Console:** production values are `ACTAZ_MARKETING_HOST=actaz.com.br`, `ACTAZ_MARKETING_ORIGIN=https://actaz.com.br` and `APP_ENV=production` (indexing on). `www.actaz.com.br` is routed to the app and answers with a 301 to the canonical origin (path and query kept), so point both names at it and issue a certificate for both. The host also serves `/sitemap.xml`, `/robots.txt` and `/llms.txt` (llmstxt.org; `noindex` when indexing is off). The recommended Search Console setup is a **Domain property verified by a DNS TXT record**, then submit `https://actaz.com.br/sitemap.xml`. Only if an HTML-tag verification is needed, set `ACTAZ_GOOGLE_SITE_VERIFICATION` to the token and the marketing pages emit `<meta name="google-site-verification">`. The sitemap has no `<lastmod>`, because no truthful per-page date exists to derive.
+All four share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT` and the optional `AWS_USE_PATH_STYLE_ENDPOINT`, with the values that the store documents. All four buckets stay private: the app itself delivers every file, also logos. To move existing files, stop ActaZ, copy the content of the folder to the root of the bucket with the same keys, set the variables, and run `sudo actaz restart`. `FILESYSTEM_DISK` moves none of them.
 
 ## Backups and restore
 
-A backup is only useful together with the key material that opens it. Back up all of the following (ADR [0015](adr/0015-filing-proofs-and-segregation.md), [0047](adr/0047-vault.md)):
+Every four hours (01:00, 05:00, 09:00 and so on in São Paulo), [restic](https://restic.net) sends an encrypted copy to a private S3-compatible bucket:
 
-| What | Where it lives | Notes |
-| --- | --- | --- |
-| PostgreSQL database | Laravel Cloud Serverless PostgreSQL | Includes pgvector data. Many columns are encrypted with `APP_KEY`. |
-| Vault objects | Private `vault` bucket (locally `storage/app/private/vault`) | Ciphertext only (AES-256-GCM). Filing proofs live here too once migrated. |
-| Legacy filing proofs | Private `filing_proofs` bucket (locally `storage/app/filing-proofs`) | Only proofs not yet moved by `vault:migrate-filing-proofs`. |
-| Case-expense receipts and site assets | `case_expense_receipts` and `public_site_assets` disks | Receipts are encrypted; site assets are public logos and favicons. |
-| Key material | `APP_KEY` and `APP_PREVIOUS_KEYS` | Without them the database columns and every Vault file key are unreadable. |
+| What | Notes |
+| --- | --- |
+| The database | One dump of one moment, with the number of rows of every table |
+| `/var/lib/actaz/storage/app` | All four [disks](#object-storage). The Vault files are encrypted by ActaZ and by the backup |
+| **Not** `APP_KEY`, `APP_PREVIOUS_KEYS`, `RESTIC_PASSWORD` | The environment files are never part of the backup |
 
-**Encryption.** Database backups are encrypted at rest by the managed platform. Any copy taken by hand (`pg_dump`) must be encrypted before it leaves the machine, for example with `age` or `gpg`, and handled as client data. Vault objects are already encrypted by the application, so a bucket copy exposes no content, but it is still access-controlled.
+**Keys are stored apart from the backups.** Keep `APP_KEY`, `APP_PREVIOUS_KEYS` and `RESTIC_PASSWORD` in a password manager of the owner, never in the bucket, its account, or git. A backup is only useful together with them.
 
-**Keys are stored apart from the backups.** Keep `APP_KEY` and `APP_PREVIOUS_KEYS` in the platform's secret store and in an offline copy held by the owner (a password manager or sealed record). Never put them in the same bucket, account or archive as the database dump or the Vault copy, and never in git.
+**How long:** all backups of the last two days, then one of each of the last 30 days and of each of the last 6 months (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_MONTHLY`). Data that ActaZ erased for the LGPD stays in the backups for that long, and up to 30 days more in the soft delete of the bucket.
 
-**`APP_KEY` rotation order.** Set the new `APP_KEY`, move the old key into `APP_PREVIOUS_KEYS`, and run `./target/release/app sealed:rotate-keys` **before serving traffic** under the new key. `sealed:rotate-keys` re-encrypts ciphertexts still under a previous key and recomputes every blind index — including `contact_match_keys` and WhatsApp `phone_hash` (required for capture, WhatsApp, and portal lookups under the new key). Keep the old key in `APP_PREVIOUS_KEYS` until every backup that needs it has expired.
+**When it fails,** `ALERT_EMAIL` gets a message through Resend. A dead server cannot write, so also set `HEARTBEAT_URL` to a monitoring service that complains when no call came for six hours, and let a second one ask `https://<host>/up`. The backup also fails, after it was made, when the disk is 85% full.
+
+**The bucket:** private, in Brazil, in another account or project than the server, with a key that may use only this bucket. The server must be able to delete old backups, so somebody who takes over the server could delete all. Against that, turn on **soft delete for at least 30 days**: the key of the server cannot shorten it or empty it. Deleted backups stay readable for those 30 days, for whoever has the bucket and the password. **Turn off versions:** the same key can delete old versions, so they protect nothing, and they would keep erased personal data without end.
+
+**Pre-deploy dumps** are in `/var/lib/actaz/predeploy`, not encrypted, readable only by root: the last three, at most 30 days. Any other copy taken by hand must be encrypted before it leaves the server, for example with `age`.
 
 ### Targets
 
 | Target | Value | Basis |
 | --- | --- | --- |
-| RPO (maximum data loss) | 24 hours for the first release; 15 minutes once point-in-time recovery is confirmed | Daily snapshot is the floor. Deadlines, filing proofs and consent records make a day of loss costly, so aim for point-in-time recovery. |
-| RTO (time to serve again) | 4 hours | Restore the database, reattach the Vault bucket, set the key material, run `migrate --force` and `db:seed --force`, check `/up`. |
+| RPO (maximum data loss) | 4 hours | One backup every four hours. restic sends only what changed. |
+| RTO (time to serve again) | 4 hours | New server, `install.sh`, the keys, a deploy, `actaz restore`, and the DNS names. |
 
-Both are targets, not measured platform guarantees. The local drill below proves the procedure and gives a lower bound on restore time for a small database; it says nothing about production size.
+### Restore
 
-**To verify once a Laravel Cloud environment exists** (Shippo): automated backup schedule and retention for Serverless PostgreSQL, whether point-in-time recovery is available and its window, how a restore is started (in place or into a new database), whether the object storage buckets have versioning or backup, and where the platform keeps its backup encryption keys. Record the answers here and update the RPO and RTO above.
+```sh
+sudo actaz backups
+sudo actaz restore latest --replace-everything      # or the id of a backup
+```
+
+The command replaces the database and the files, runs the migrations, and opens ActaZ after the same checks as a deploy. It refuses when the release on the server is older than the backup. If it is interrupted, visitors keep seeing the maintenance page; run it again, or `sudo actaz recover`. **Messages that waited at the time of the backup are sent again,** even if they were sent since: tell the firms. It deletes nothing: at the end it names the database and the folder with the data from before. Remove them when nobody needs them (`sudo -u postgres dropdb <name>`, `sudo rm -r <folder>`).
+
+**On a new server,** after the old one is lost:
+
+1. `install.sh`, then put the **old** `APP_KEY` (and `APP_PREVIOUS_KEYS`) into `actaz.env`, and the old `RESTIC_PASSWORD` and the bucket into `backup.env`. A new `APP_KEY` cannot read the old data.
+2. `sudo actaz deploy` with the release of the backup or a newer one.
+3. `sudo actaz backups`, choose the newest one from before the loss, and `sudo actaz restore <id> --replace-everything`. Not `backup-init`: the restore turns on the backups. Until then the new server saves nothing, so it cannot push its empty database into the bucket.
+4. `sudo actaz add-host` for every host, and point the DNS names to the new address.
 
 ### Restore drill
 
-Run `scripts/restore-drill.sh` monthly and after any change to backups, storage or encryption, and log the result in [docs/ops/restore-drills.md](ops/restore-drills.md).
+`actaz drill` runs by itself on the first Sunday of each month and by hand after any change to backups, storage or encryption. Its result goes into [docs/ops/restore-drills.md](ops/restore-drills.md). It checks the store, reads the newest backup into a scratch database, and starts `scripts/restore-drill.sh`: the number of rows in every table is the one from the backup, no migration is pending, one Vault object opens with `APP_KEY` (size and SHA-256), and no row links to a record of another firm. A failed drill sends the same message as a failed backup. When the newest backup is older than the last deploy, the drill makes a new one first.
+
+The same script runs on a developer's computer, against a seeded `actaz_wt_<n>` database, never `actaz`:
 
 ```sh
 APP_KEY=<key that sealed the source> APP_BIN=./target/debug/app \
@@ -260,16 +342,20 @@ APP_KEY=<key that sealed the source> APP_BIN=./target/debug/app \
   scripts/restore-drill.sh 'postgres://user@host/actaz_wt_<n>?host=/var/run/postgresql' actaz_wt_<n>_restore
 ```
 
-The script dumps the source with `pg_dump -Fc`, restores it into a new scratch database, and checks that row counts match in every public table, that no migration is pending, that one Vault object decrypts with the key material (checking its size and SHA-256), and that no row links to a record of another firm. It holds no secrets: the connection comes from the source URL and the key from the environment. It refuses the `actaz` database as a target, refuses a target that exists, and drops the target after a pass (`KEEP_TARGET=1` keeps it). The source of a drill is a seeded `actaz_wt_<n>` database, never `actaz`. The Vault check needs `python3` with the `cryptography` package and at least one uploaded Vault document in the source.
+It refuses the `actaz` database as a target, refuses a target that exists, and drops the target after a pass (`KEEP_TARGET=1` keeps it). The Vault check needs `python3` with the `cryptography` package and at least one uploaded Vault document in the source.
 
-## Load balancer / idle timeout
+### Change of APP_KEY
 
-`laravel-rust` closes a connection that sends no request for **75 seconds** (the `SERVER_IDLE_TIMEOUT` environment variable, in seconds; `0` disables it). Active requests, event streams and WebSocket upgrades stay open. See [ADR 0074](adr/0074-laravel-rust-0-3-0-upgrade.md).
+1. `sudo actaz backup`.
+2. In `actaz.env`, move the old key to `APP_PREVIOUS_KEYS` and set the new `APP_KEY`.
+3. `sudo systemctl stop actaz.target`, `sudo actaz run sealed:rotate-keys`, `sudo actaz restart`. The command encrypts everything again and recomputes every blind index, among them `contact_match_keys` and the WhatsApp `phone_hash`. Visitors must not come in before it is done.
+4. Keep the old key in `APP_PREVIOUS_KEYS` and in the password manager until every backup that needs it has expired: 6 months.
 
-Any proxy or load balancer in front of `serve` must use an **upstream idle timeout (or keep-alive timeout) below 75 seconds**. Otherwise the proxy can reuse a connection the server is already closing and return intermittent 502 errors. Leave `SERVER_IDLE_TIMEOUT` at its default of 75 unless the proxy's value cannot be lowered. In that case raise `SERVER_IDLE_TIMEOUT` above the proxy value.
+## Older databases
 
-On Laravel Cloud, check in the environment's networking or load balancer settings (or with Laravel Cloud support) that the upstream keep-alive/idle timeout is below 75 seconds, and that `SERVER_IDLE_TIMEOUT` is not set to a lower value in the environment variables. Laravel Cloud's own timeout is not documented here: **verify it before the first deploy** and write the confirmed value in this section.
+A new server needs none of this. For a database from before December 2026, after the deploy:
 
-**Slow uploads (since 0.4.0):** a request body that arrives slower than 16 KB per 60 seconds gets a 408 (`SERVER_BODY_TIMEOUT`, in seconds; `0` turns it off). Keep the default.
+- `sudo actaz run contacts:backfill-match-keys` (#174) and `sudo actaz run whatsapp:recompute-phone-hashes` (#228), once. Both can run again without harm. Capture, WhatsApp and the client portal find people only through these values.
+- Each existing firm must complete [the website intake](#required-setup-for-website-intake-115).
 
-**First deploy with `laravel-rust` 0.5.0:** "remember me" cookies from before stop working, so these people sign in once more. See [ADR 0092](adr/0092-laravel-rust-0-5-0-upgrade.md).
+Migrations that need downtime, such as the consents of #112 and the 2027 tax rules (#473), need no special care: every deploy stops the old release before it migrates.

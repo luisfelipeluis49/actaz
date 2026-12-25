@@ -1,0 +1,49 @@
+[Unit]
+Description=ActaZ queue worker
+After=network-online.target postgresql.service
+Wants=network-online.target
+PartOf=actaz.target
+ConditionPathExists=/opt/actaz/current/bin/app
+# Stays off while a deploy or a restore is not finished, also after a restart of the server in the middle of one.
+ConditionPathExists=!/var/lib/actaz/public/closed
+# Never give up: a database that is away for an hour must not leave ActaZ stopped.
+StartLimitIntervalSec=0
+
+[Service]
+User=actaz
+Group=actaz
+WorkingDirectory=/opt/actaz/current
+EnvironmentFile=/etc/actaz/actaz.env
+ExecStartPre=/opt/actaz/server/check-env.sh
+ExecStart=/opt/actaz/current/bin/app queue:work --concurrency=4
+Restart=always
+RestartSec=5
+TimeoutStopSec=300
+# install.sh raises the limits on a server with more memory (memory.conf).
+MemoryHigh=440M
+MemoryMax=512M
+UMask=0027
+ReadWritePaths=/var/lib/actaz/storage
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=actaz.target
