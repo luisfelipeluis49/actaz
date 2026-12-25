@@ -16,6 +16,7 @@ Leads and contact interactions arrive from five channels already tracked in `crm
 All five channels call `channel_capture::capture(firm_id, channel, sender, payload) -> CaptureOutcome`:
 - `CaptureOutcome` returns `{ entry_id, contact_id, interaction_id, created_contact, matched_by, potential_duplicate, duplicate_candidate_ids, consent_state }`.
 - `src/services/agents/` remains untouched (2 files); no LLM call is added.
+- A capture from the website (`website_form`, `website_chatbot`) notifies the members of the contact's open matter, or those who manage the firm when nobody is responsible (#519). The text is fixed and names nobody; a failure is logged and never loses the lead.
 
 ### 2. Identity Matching Order, Verified vs Unverified, & Ambiguity
 

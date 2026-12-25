@@ -47,7 +47,7 @@ Draft generation and approval fail closed unless all of the following hold insid
 - The case exists in the firm (uniform `404` across firms).
 - The case is **released to its client** (`LegalCase::is_released_to_client`, ADR 0058): `portal_enabled`, not sealed, not `strict_seal`, not `sigiloso`.
 - The case has a linked `contact_id` whose `Contact` exists in the firm and is active (`anonymized_at IS NULL`).
-- **`confidencial` cases (#519):** no text leaves the system (`eligibility::text_may_leave`). The draft is the static template of the act, which no model sees, and the approval offers the portal only; `send_whatsapp` is refused.
+- **`confidencial` cases (#519):** this module sends no text to a model or to WhatsApp (`eligibility::text_may_leave`). The draft is the static template of the act, and the approval offers the portal only; `send_whatsapp` is refused. An explanation of a publication that a lawyer publishes in the portal becomes one of the released items of the case. If the client then asks the WhatsApp assistant (ADR 0060) about their case, the assistant may use those released items, as for every released case.
 - **No historical backfill:** automatic/batch hooks call `skip_if_initial_backfill(is_initial_backfill)` so the initial history sync of a `ProcessMonitor` (`first_sync = true`, imported as `lida`) never creates drafts or notifies clients.
 - **Immediate resealing revocation:** when a case is sealed or becomes `sigiloso` (`LegalCase::follow_sealing`), all `case_act_explanations` for that case immediately have `portal_visible = false` and non-rejected rows are marked `rejected`.
 
