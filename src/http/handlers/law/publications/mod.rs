@@ -30,7 +30,7 @@ const PER_PAGE: u64 = 25;
 #[derive(Serialize)]
 pub struct PublicationFilters {
     #[default = "pending".to_string()]
-    #[validate(one_of("pending", "new", "matched", "unmatched", "dismissed", "processed", "all"))]
+    #[validate(one_of(["pending", "new", "matched", "unmatched", "dismissed", "processed", "all"]))]
     pub status: String,
     #[default = 1]
     #[validate(min_value(1))]

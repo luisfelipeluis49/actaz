@@ -1,8 +1,7 @@
-use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::http::middleware::secure_upload_csrf;
+use crate::http::middleware::{limit_secure_upload, secure_upload_csrf};
 use crate::models::{EXPECTED_KINDS, expected_kind_label_pt};
 
 mod documents;
@@ -27,7 +26,7 @@ pub fn routes(route: &mut Router) {
             "/erp/juridico/processos/{case_id}/documentos-exigidos/{id}/upload",
             upload,
         )
-        .middleware(LimitUploads::megabytes(11))
+        .middleware(limit_secure_upload(11))
         .middleware(secure_upload_csrf);
     route.post(
         "/erp/juridico/processos/{case_id}/documentos-exigidos/{id}/vincular",

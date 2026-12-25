@@ -29,7 +29,7 @@ pub struct AssignCaptureInput {
 #[validate(authenticated)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateCaptureStatusInput {
-    #[validate(one_of("pending", "handled").message("Selecione um status válido."))]
+    #[validate(one_of(["pending", "handled"]).message("Selecione um status válido."))]
     pub status: String,
     pub expected_revision: i64,
 }

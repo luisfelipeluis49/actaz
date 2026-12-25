@@ -21,7 +21,7 @@ pub struct HearingForm {
     pub legal_case_id: i64,
     #[validate(
         required.message("Selecione o tipo de audiência."),
-        one_of("conciliation", "instruction", "oral_argument", "other").message("Selecione um tipo de audiência válido.")
+        one_of(["conciliation", "instruction", "oral_argument", "other"]).message("Selecione um tipo de audiência válido.")
     )]
     pub hearing_type: String,
     #[validate(
@@ -33,7 +33,7 @@ pub struct HearingForm {
     pub ends_at: Option<String>,
     #[validate(
         required.message("Selecione a modalidade."),
-        one_of("in_person", "virtual", "hybrid").message("Selecione uma modalidade válida.")
+        one_of(["in_person", "virtual", "hybrid"]).message("Selecione uma modalidade válida.")
     )]
     pub mode: String,
     #[validate(max_length(500).message("Use no máximo :max caracteres."))]
@@ -45,7 +45,7 @@ pub struct HearingForm {
     pub link: Option<String>,
     #[validate(
         required.message("Selecione a situação."),
-        one_of("scheduled", "held", "postponed", "cancelled").message("Selecione uma situação válida.")
+        one_of(["scheduled", "held", "postponed", "cancelled"]).message("Selecione uma situação válida.")
     )]
     pub status: String,
     pub responsible_user_id: Option<i64>,

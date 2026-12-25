@@ -42,7 +42,7 @@ pub struct ContactFilters {
     #[validate(max_length(120))]
     pub q: Option<String>,
     #[serde(rename = "type")]
-    #[validate(one_of("lead", "client"))]
+    #[validate(one_of(["lead", "client"]))]
     pub contact_type: Option<String>,
     #[validate(max_length(64))]
     pub status: Option<String>,
@@ -64,7 +64,7 @@ pub struct StoreContactInput {
     pub subject: Option<String>,
     #[validate(max_length(5000).message("Use até :max caracteres."))]
     pub description: Option<String>,
-    #[validate(one_of("telefone", "presencial").message("Selecione telefone ou presencial."))]
+    #[validate(one_of(["telefone", "presencial"]).message("Selecione telefone ou presencial."))]
     pub channel: Option<String>,
     #[serde(default)]
     pub service_sensitive_data: bool,

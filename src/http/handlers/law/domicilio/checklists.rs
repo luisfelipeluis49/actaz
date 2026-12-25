@@ -17,7 +17,7 @@ use crate::models::domicilio::{DomicilioClient, DomicilioPolicy};
 #[validate(authenticated)]
 pub struct ChecklistInput {
     /// `representation`, `authorization` or `dpa`.
-    #[validate(required, one_of("representation", "authorization", "dpa").message("Item inválido."))]
+    #[validate(required, one_of(["representation", "authorization", "dpa"]).message("Item inválido."))]
     pub item: String,
     /// Empty clears the item.
     #[validate(date.message("Informe uma data válida."))]

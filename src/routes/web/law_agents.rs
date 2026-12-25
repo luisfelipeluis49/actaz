@@ -1,10 +1,9 @@
 //! The assistant (#52, #53, #393). The whole group is wrapped in `private_no_store` (ADR 0083).
 
-use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
 use crate::http::handlers::law;
-use crate::http::middleware::secure_upload_csrf;
+use crate::http::middleware::{limit_secure_upload, secure_upload_csrf};
 
 pub(super) fn routes(route: &mut Router) {
     sessions_and_runs(route);
@@ -19,12 +18,12 @@ fn sessions_and_runs(route: &mut Router) {
     route.get("/erp/juridico/agentes/runs/{run_id}", law::agents::show_run);
     route
         .post("/erp/juridico/agentes", law::agents::store)
-        .middleware(LimitUploads::megabytes(18))
+        .middleware(limit_secure_upload(18))
         .middleware(secure_upload_csrf);
     route.get("/erp/juridico/agentes/{id}", law::agents::show);
     route
         .post("/erp/juridico/agentes/{id}/runs", law::agents::store_run)
-        .middleware(LimitUploads::megabytes(18))
+        .middleware(limit_secure_upload(18))
         .middleware(secure_upload_csrf);
 }
 

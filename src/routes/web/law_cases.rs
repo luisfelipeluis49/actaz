@@ -1,7 +1,8 @@
-use laravel::http::middleware::{LimitUploads, Throttle};
+use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
 use crate::http::handlers::{deadline_completions, deadline_previews, deadlines, law};
+use crate::http::middleware::limit_secure_upload;
 
 pub(super) fn routes(route: &mut Router) {
     case_registry(route);
@@ -61,7 +62,7 @@ fn deadline_work_workflow(route: &mut Router) {
     route.post("/erp/juridico/prazos/{id}/inicio", law::deadline_starts::store);
     route
         .post("/erp/juridico/prazos/{id}/protocolo", law::deadline_filings::store)
-        .middleware(LimitUploads::megabytes(6))
+        .middleware(limit_secure_upload(6))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route.post("/erp/juridico/prazos/{id}/conclusao", deadline_completions::store);
     route.post("/erp/juridico/prazos/{id}/devolucao", law::deadline_returns::store);
@@ -101,7 +102,7 @@ fn assisted_filing_routes(route: &mut Router) {
             "/erp/juridico/peticionamento/{id}/protocolar",
             law::filing_packages::submit,
         )
-        .middleware(LimitUploads::megabytes(6))
+        .middleware(limit_secure_upload(6))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route.post(
         "/erp/juridico/peticionamento/{id}/cancelar",
@@ -138,12 +139,12 @@ fn certificate_vault_routes(route: &mut Router) {
             law::filing_credentials::inspect_a1,
         )
         .middleware(Throttle::per_minute(20).bucket("certificate-inspect"))
-        .middleware(LimitUploads::megabytes(1))
+        .middleware(limit_secure_upload(1))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route
         .post("/erp/juridico/certificados/a1", law::filing_credentials::enroll_a1)
         .middleware(Throttle::per_minute(10).bucket("certificate-enroll"))
-        .middleware(LimitUploads::megabytes(1))
+        .middleware(limit_secure_upload(1))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route.post(
         "/erp/juridico/certificados/{id}/revogar",

@@ -102,6 +102,13 @@ async fn claim_due_schedules(now: Timestamp) -> laravel::Result<Vec<ClaimedSched
 
 async fn execute_schedule(schedule: &ClaimedSchedule, run_for_date: Date) -> laravel::Result<(u64, u64)> {
     let Some(run_id) = claim_daily_run(schedule, run_for_date).await? else {
+        // Usual after a change of the schedule on the same day. After a lost connection, the row can also be our own,
+        // sent twice, and then nobody sends this report (ADR 0092).
+        tracing::warn!(
+            schedule_id = schedule.id,
+            %run_for_date,
+            "scheduled report not sent: this day already has a run; check that its e-mails exist"
+        );
         return Ok((0, 0));
     };
 

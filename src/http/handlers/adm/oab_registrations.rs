@@ -24,16 +24,16 @@ pub struct StoreOabRegistrationInput {
     pub number: String,
     #[validate(
         required.message("Selecione a seccional."),
-        one_of(
+        one_of([
             "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI",
             "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"
-        )
+        ])
         .message("Selecione uma das 27 seccionais da OAB.")
     )]
     pub state: String,
     #[validate(
         required.message("Selecione o tipo de inscrição."),
-        one_of("principal", "supplementary").message("Selecione um tipo de inscrição válido.")
+        one_of(["principal", "supplementary"]).message("Selecione um tipo de inscrição válido.")
     )]
     pub kind: String,
 }

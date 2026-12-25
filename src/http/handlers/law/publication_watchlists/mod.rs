@@ -34,14 +34,14 @@ const LINKED_HITS_DELETE_MSG: &str =
 #[derive(Serialize)]
 pub struct WatchlistFilters {
     #[default = "pending_review".to_string()]
-    #[validate(one_of("pending_review", "linked", "dismissed", "all"))]
+    #[validate(one_of(["pending_review", "linked", "dismissed", "all"]))]
     pub status: String,
 }
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreWatchlistInput {
-    #[validate(required, one_of("contact", "custom_term"))]
+    #[validate(required, one_of(["contact", "custom_term"]))]
     pub kind: String,
     pub contact_id: Option<i64>,
     #[validate(max_length(200))]
