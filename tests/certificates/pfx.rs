@@ -304,13 +304,16 @@ async fn mutual_tls_identity_authenticates_against_local_rustls_server() {
 }
 
 async fn spawn_mtls_echo_server(ca_der: &[u8], ca_key_pem: &str) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(ca_der.to_vec())).expect("add root");
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
         .build()
         .expect("verifier");
     let (server_cert_der, server_key_der) = generate_localhost_server_cert(ca_key_pem);
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![CertificateDer::from(server_cert_der)],
