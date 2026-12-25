@@ -47,7 +47,7 @@ await test('the form option names the article of the chosen court, or none', asy
     assert.match(await radios('5.02'), /Processual \(dias úteis, Art\. 775 CLT\)/);
     assert.match(await radios('8.26'), /Processual \(dias úteis, Art\. 219 CPC\)/);
     const unknown = await radios(null);
-    assert.match(unknown, /Processual \(dias úteis\)Material/);
+    assert.match(unknown, /Processual \(dias úteis\)Processual penal \(dias corridos, Art\. 798 CPP\)Material/);
     assert.doesNotMatch(unknown, /CPC|CLT/);
 });
 

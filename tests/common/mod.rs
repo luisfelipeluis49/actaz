@@ -12,5 +12,6 @@ pub mod parse;
 pub mod pdf;
 pub mod pii_fixture;
 pub mod pii_support;
+pub mod second_connection;
 pub mod site_identity;
 pub mod uploads;

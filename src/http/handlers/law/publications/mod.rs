@@ -22,8 +22,8 @@ use crate::models::{
 };
 use crate::services::publications::html_to_text;
 use crate::services::publications::inbox::{FILTERS, scope};
-use crate::support::deadlines::CourtRef;
 use crate::support::oab::{normalize_number, normalize_section};
+use crate::support::tribunals::publishing_court;
 
 const PER_PAGE: u64 = 25;
 #[laravel::query]
@@ -99,6 +99,8 @@ struct LawyerView {
 
 #[derive(Serialize)]
 pub struct CaseSummary {
+    /// Its deadlines start with the criminal count (#519).
+    pub criminal: bool,
     pub id: i64,
     pub title: String,
     pub case_number: Option<String>,
@@ -303,6 +305,7 @@ pub async fn find_visible_publication(user: &User, firm_id: i64, id: i64) -> lar
 fn case_summary(legal_case: &LegalCase) -> CaseSummary {
     let text = legal_case.text();
     CaseSummary {
+        criminal: legal_case.is_criminal(),
         id: legal_case.id,
         title: text.title,
         case_number: text.case_number,
@@ -340,11 +343,7 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
     let lawyers = lawyers_of(&content.raw_payload);
 
     PublicationView {
-        court_ref: content
-            .case_number
-            .as_deref()
-            .and_then(CourtRef::parse)
-            .and_then(|c| c.code()),
+        court_ref: publishing_court(&publication.tribunal, content.case_number.as_deref()).code(),
         cancelled: publication.is_cancelled(),
         // Scrubbed by the retention job (#105, ADR 0019): say why the text is gone.
         text: visible_text(&publication, &content.raw_text),

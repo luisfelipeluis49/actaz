@@ -7,7 +7,10 @@ use laravel::model::update;
 use laravel::time::{ToSpan, civil::Date};
 use serde_json::json;
 
-use crate::models::deadline::{calculate_or_invalid, court_calendar, court_for, kind_name, request_for};
+use crate::models::case_court::court_for;
+use crate::models::deadline::{calculate_or_invalid, court_calendar, kind_name, kind_of, request_for};
+use crate::models::deadline_acts::acts_of;
+use crate::models::deadline_kind_check::warn_kind_against_area;
 use crate::models::deadline_review::supersede_pending;
 use crate::models::deadline_workflow::{FIRM_TIMEZONE, invalid};
 use crate::models::{
@@ -43,7 +46,9 @@ pub async fn correct(
     correction: Correction,
     reason: &str,
 ) -> laravel::Result<Deadline> {
-    let calculation = calculate_or_invalid(legal_case.firm_id, &correction.request).await?;
+    let mut calculation = calculate_or_invalid(legal_case.firm_id, &correction.request).await?;
+    let acts = acts_of(legal_case.firm_id, seen.deadline_id).await?;
+    warn_kind_against_area(&mut calculation, &correction.request, legal_case, &acts);
     if calculation.fatal_date != correction.confirmed_fatal_deadline {
         return Err(invalid(
             "confirmed_fatal_deadline",
@@ -89,6 +94,7 @@ async fn apply_correction(
         court_ref: request.court.code(),
         alternate_trigger_kind: request.alternate_trigger.map(|a| a.kind),
         alternate_trigger_date: request.alternate_trigger.map(|a| a.date),
+        recess_rule: request.recess_answer(),
         soft_offset_days: i32::try_from(request.soft_offset_days).unwrap_or(0),
         availability_date: availability,
         publication_date: calculation.publication_date,
@@ -143,14 +149,15 @@ pub async fn hand_calculation(
     hand: HandDate,
 ) -> laravel::Result<Calculation> {
     hand_date_allowed(deadline, hand)?;
-    let court = court_for(deadline.court_ref.as_deref(), legal_case);
+    let court = court_for(deadline.court_ref.as_deref(), legal_case).await?;
     let from = hand.fatal.checked_sub(HAND_MARGIN_DAYS.days()).unwrap_or(hand.fatal);
     let calendar = court_calendar(deadline.firm_id, &court, from).await?;
     let counted = deadline
         .calculation
         .clone()
         .and_then(|stored| serde_json::from_value::<Calculation>(stored).ok());
-    set_by_hand(counted, hand, &court, &calendar)
+    let kind = kind_of(deadline).unwrap_or(DeadlineKind::Procedural);
+    set_by_hand(counted, hand, (kind, &court), &calendar)
         .map_err(|error: DeadlineError| invalid("fatal_deadline", &error.to_string()))
 }
 
@@ -168,10 +175,10 @@ fn hand_date_allowed(deadline: &Deadline, hand: HandDate) -> laravel::Result<()>
             "Confira o ano: a data está a mais de 5 anos.",
         ));
     }
-    if deadline.kind == kind_name(DeadlineKind::Substantive) && !hand.basis.applies_to(DeadlineKind::Substantive) {
+    if kind_of(deadline).is_some_and(|kind| !hand.basis.applies_to(kind)) {
         return Err(invalid(
             "basis",
-            "Este fundamento vale só para prazos processuais. Para um prazo material, escolha outro fundamento e \
+            "Este fundamento é do processo civil e não vale para este tipo de prazo. Escolha outro fundamento e \
              explique no motivo.",
         ));
     }

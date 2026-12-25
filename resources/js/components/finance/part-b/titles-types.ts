@@ -61,7 +61,10 @@ export type Settlement = {
     principal_cents: string;
     acrescimo_cents: string;
     desconto_cents: string;
+    /** The day it is booked. */
     paid_on: string;
+    /** The day the client paid, when that month was closed. */
+    provider_paid_on?: string | null;
     reversed: boolean;
 };
 export type TitleKind = 'pagar' | 'receber';

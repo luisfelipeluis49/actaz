@@ -45,6 +45,7 @@ export const clientPoloOptions = (polos: readonly string[], labels = clientPoloL
 
 export const deadlineKindLabels: Record<string, string> = {
     procedural: 'Processual',
+    criminal: 'Processual penal',
     substantive: 'Material',
 };
 
@@ -75,6 +76,7 @@ export const caseConflictText = {
 export const activityLabels: Record<string, string> = {
     'legal_case.created': 'Caso cadastrado',
     'legal_case.updated': 'Caso atualizado',
+    'legal_case.calendar_chosen': 'Comarca do calendário de prazos alterada',
     'legal_case.status_changed': 'Situação alterada',
     // #519
     'legal_case.handed_over': 'Trabalho transferido na saída de um membro',
@@ -124,6 +126,7 @@ export const sealedViewLabels: Record<string, string> = {
     crm_conflicts: 'Verificação de conflitos',
     timesheet: 'Horas',
     vault_document: 'Documento do cofre',
+    search: 'Título de documento na busca',
     case_expense_receipt: 'Comprovante de despesa',
     invoice_queue: 'Fila de faturamento',
     invoice_draft_item: 'Item de fatura',

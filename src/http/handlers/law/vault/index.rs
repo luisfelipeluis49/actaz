@@ -244,21 +244,21 @@ struct RowContext<'a> {
 }
 
 #[derive(Default)]
-pub(super) struct Disclosures {
+struct Disclosures {
     documents: Vec<i64>,
     sealed_cases: HashSet<i64>,
 }
 
 impl Disclosures {
     /// Notes that the document, and the sealed case it belongs to, was shown.
-    pub(super) fn add(&mut self, document_id: i64, legal_case: Option<&LegalCase>) {
+    fn add(&mut self, document_id: i64, legal_case: Option<&LegalCase>) {
         self.documents.push(document_id);
         if let Some(legal_case) = legal_case.filter(|c| c.is_sealed) {
             self.sealed_cases.insert(legal_case.id);
         }
     }
 
-    pub(super) async fn record(self, firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    async fn record(self, firm_id: i64, user_id: i64) -> laravel::Result<()> {
         for document_id in self.documents {
             VaultAccessLog::record(firm_id, document_id, user_id, "view").await?;
         }

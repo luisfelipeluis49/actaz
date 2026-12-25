@@ -24,6 +24,8 @@ mod error_pages;
 mod ged_lifecycle;
 #[path = "../global_search/mod.rs"]
 mod global_search;
+#[path = "../key_rotation/mod.rs"]
+mod key_rotation;
 #[path = "../lgpd_requests/mod.rs"]
 mod lgpd_requests;
 #[path = "../member_handover/mod.rs"]
@@ -62,6 +64,8 @@ mod signatures;
 mod tenancy_and_rbac;
 #[path = "../two_factor_reset.rs"]
 mod two_factor_reset;
+#[path = "../unreadable_key_rotation.rs"]
+mod unreadable_key_rotation;
 #[path = "../user_lifecycle/mod.rs"]
 mod user_lifecycle;
 #[path = "../vault/mod.rs"]

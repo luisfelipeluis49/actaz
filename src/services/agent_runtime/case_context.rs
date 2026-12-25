@@ -4,12 +4,15 @@
 //! (`is_sealed = true`) never expose their text, linked deadlines, publications,
 //! financial records, or vault documents to the LLM or stored agent transcripts.
 
+use std::collections::HashSet;
+
 use laravel::auth::Authorizable;
 use serde::Serialize;
 
 use crate::models::{
     Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, PortalAccess, Publication, User, expected_kind_label_pt,
 };
+use crate::services::criminal_recount;
 
 pub const SEALED_PLACEHOLDER: &str = "Processo restrito";
 
@@ -76,6 +79,16 @@ impl CasePickerItem {
             is_sealed: true,
         }
     }
+}
+
+/// The deadlines among these that count business days in a criminal case (#519): the list of the Prazos page.
+pub async fn civil_counts_in_criminal_cases(
+    user: &User,
+    firm_id: i64,
+    deadlines: &[Deadline],
+) -> laravel::Result<HashSet<i64>> {
+    let ids = deadlines.iter().map(|deadline| deadline.id).collect();
+    criminal_recount::among_civil_counts_in_criminal_cases(user.id, firm_id, ids).await
 }
 
 pub async fn can_view_cases(user: &User, firm_id: i64) -> bool {

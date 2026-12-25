@@ -12,6 +12,7 @@
 //! - [`DomicilioApi::whoami`]: the connection test, which also returns the institution's `tenantId`.
 
 pub mod client;
+pub mod counting;
 pub mod evaluation;
 pub mod fake;
 pub mod keys;

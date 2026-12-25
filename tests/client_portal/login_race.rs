@@ -3,11 +3,9 @@
 //! Every task of a test shares one connection, which never waits for itself. Here the fixtures are committed and a
 //! second connection changes the access, so the other side really waits for its lock (as in `nfse_issuance::lock_order`).
 
-use std::time::Duration;
-
 use app::models::{DocumentRequirement, PortalAccess};
 use app::services::portal::{self, RequestNotice};
-use laravel::db::{self, Connection};
+use laravel::db;
 use laravel::mail;
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -17,37 +15,9 @@ use super::{
     deliver_outbox, extract_magic_token_from_body, invite_contact, login_mail_bodies, release_case, request_document,
     setup_fixture,
 };
+use crate::common::second_connection::{commit, own_pid, second, until_it_waits};
 
 const EMAIL: &str = "ana@cliente.com.br";
-/// Frees the locks and shows the rows to other connections. The savepoint is the one the framework expects.
-const COMMIT: &str = "COMMIT AND CHAIN; SAVEPOINT laravel_checkout";
-/// Longer than any wait here needs, so a login that never waits fails the test instead of blocking it.
-const PATIENCE: Duration = Duration::from_secs(30);
-
-/// The second connection.
-fn staff() -> laravel::Result<Connection> {
-    Ok(db::default_connection()?.outside_transaction())
-}
-
-/// Returns once Postgres reports that the connection of the test waits for a lock of the second connection.
-async fn until_it_waits(pid: i32) -> laravel::Result<()> {
-    let waits = async {
-        loop {
-            let blocked = staff()?
-                .query("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))")
-                .bind(pid)
-                .scalar::<bool>()
-                .await?;
-            if blocked == Some(true) {
-                return laravel::Result::Ok(());
-            }
-            tokio::task::yield_now().await;
-        }
-    };
-    tokio::time::timeout(PATIENCE, waits)
-        .await
-        .expect("it must wait for the change of the access")
-}
 
 /// The login has read an access that works, and waits for its lock while the change of `status` is saved.
 async fn assert_login_refused_after(app: &Application, status: &'static str) -> laravel::Result<()> {
@@ -57,13 +27,10 @@ async fn assert_login_refused_after(app: &Application, status: &'static str) -> 
     app.post("/portal/entrar").form([("email", EMAIL)]).await;
     deliver_outbox().await?;
     let token = extract_magic_token_from_body(login_mail_bodies(&mail).last().expect("login mail"));
-    let login_pid = db::query!("SELECT pg_backend_pid()")
-        .scalar::<i32>()
-        .await?
-        .expect("pid");
-    db::default_connection()?.query(COMMIT).unprepared().await?;
+    let login_pid = own_pid().await?;
+    commit(db::default_connection()?).await?;
 
-    staff()?
+    second()?
         .query("UPDATE portal_accesses SET status = $1 WHERE contact_id = $2")
         .bind(status)
         .bind(ana.id)
@@ -71,7 +38,7 @@ async fn assert_login_refused_after(app: &Application, status: &'static str) -> 
         .await?;
     let login = laravel::task::spawn(async move { portal::verify_magic_token(&firm, &token, None, None).await });
     until_it_waits(login_pid).await?;
-    staff()?.query(COMMIT).unprepared().await?;
+    commit(second()?).await?;
 
     let session = login.await.expect("login task")?;
     assert!(session.is_none(), "the access was taken away before the login ended");
@@ -107,13 +74,10 @@ async fn a_suspension_at_the_same_moment_stops_the_notice(app: Application) -> l
     db::query!("UPDATE document_requirements SET portal_notified_at = NULL WHERE id = {requirement_id}")
         .update()
         .await?;
-    let pid = db::query!("SELECT pg_backend_pid()")
-        .scalar::<i32>()
-        .await?
-        .expect("pid");
-    db::default_connection()?.query(COMMIT).unprepared().await?;
+    let pid = own_pid().await?;
+    commit(db::default_connection()?).await?;
 
-    staff()?
+    second()?
         .query("UPDATE portal_accesses SET status = 'suspenso' WHERE contact_id = $1")
         .bind(ana.id)
         .update()
@@ -121,7 +85,7 @@ async fn a_suspension_at_the_same_moment_stops_the_notice(app: Application) -> l
     let notice =
         laravel::task::spawn(async move { portal::notify_open_requests(&firm, ana.id, "https://firma.test").await });
     until_it_waits(pid).await?;
-    staff()?.query(COMMIT).unprepared().await?;
+    commit(second()?).await?;
 
     assert_eq!(notice.await.expect("notice task")?, RequestNotice::None);
     app.assert_database_missing("mail_outbox", json!({ "contact_id": ana.id }))

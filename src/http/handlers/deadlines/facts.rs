@@ -4,9 +4,9 @@ use laravel::time::civil;
 use laravel::validation::InvalidInput;
 
 use crate::models::LegalCase;
-use crate::models::deadline::court_for;
+use crate::models::case_court::court_of_form;
 use crate::support::deadlines::{
-    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, STF_SEGMENT,
+    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, RecessRule, STF_SEGMENT,
     SubstantiveNature, TriggerKind,
 };
 
@@ -40,6 +40,11 @@ pub struct StoreDeadlineInput {
     /// The portal intimation of the same act (#103, F3): both or neither.
     pub alternate_trigger_kind: Option<TriggerKind>,
     pub alternate_trigger_date: Option<civil::Date>,
+    /// Where the case runs (`J.TR/unit`), asked once and kept on the case (#519).
+    #[validate(max_length(40).message("Use no máximo :max caracteres."))]
+    pub case_place: Option<String>,
+    /// Criminal deadlines only (#519): whether an exception of CPP Art. 798-A applies.
+    pub recess_rule: Option<RecessRule>,
     /// STF only (#104, H2): the party has the prerogative of personal intimation (Res. STF 700/2020, art. 3º).
     pub personal_intimation: Option<bool>,
     pub assignee_id: Option<i64>,
@@ -72,7 +77,7 @@ pub async fn deadline_request(input: &StoreDeadlineInput, legal_case: &LegalCase
 
     let alternate_trigger = alternate_trigger(input.alternate_trigger_kind, input.alternate_trigger_date)
         .map_err(|(field, message)| field_invalid(field, message))?;
-    let court = court_for(explicit_court, legal_case);
+    let court = court_of_form(explicit_court, input.case_place.as_deref(), legal_case).await?;
     if let Some(message) = stf_channel_error(
         &court,
         input.trigger_kind,
@@ -94,6 +99,7 @@ pub async fn deadline_request(input: &StoreDeadlineInput, legal_case: &LegalCase
         court,
         soft_offset_days: input.soft_offset_days,
         alternate_trigger,
+        recess: input.recess_rule.filter(|_| input.kind == DeadlineKind::Criminal),
     })
 }
 
@@ -110,7 +116,9 @@ pub fn alternate_trigger(
 ) -> Result<Option<AlternateTrigger>, (&'static str, &'static str)> {
     match (kind, date) {
         (None, None) => Ok(None),
-        (Some(kind), Some(date)) if kind.is_portal() => Ok(Some(AlternateTrigger { kind, date })),
+        (Some(kind), Some(date)) if kind.is_portal() || kind == TriggerKind::Manual => {
+            Ok(Some(AlternateTrigger { kind, date }))
+        }
         (Some(_), Some(_)) => Err((
             "alternate_trigger_kind",
             "Escolha uma intimação pelo portal: consulta, intimação tácita ou citação eletrônica confirmada.",

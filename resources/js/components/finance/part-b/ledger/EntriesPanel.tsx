@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 
+import { closingText } from '../../../../i18n/month-closing';
 import {
     Badge,
     Button,
@@ -82,6 +83,7 @@ function Name({ entry, reversed }: { entry: LedgerEntry; reversed: boolean }) {
                 </span>
                 {reversed && <Badge>Estornado</Badge>}
                 {entry.reverses_entry_id !== null && <Badge>Estorno</Badge>}
+                {entry.corrects_month && <Badge>{closingText.correctsNote(entry.corrects_month)}</Badge>}
             </p>
             <p className="mt-0.5 truncate text-xs text-foreground-muted">
                 {entry.category_name}

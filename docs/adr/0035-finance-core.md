@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Issue:** #51
 - **Legal decisions:** [Finance legal rules](../domain/finance-legal-rules.md), rules 8, 20 (schema), 21 and 22.
+- **Related:** [ADR 0100](0100-closing-a-month.md) (a closed month is read-only)
 
 ## Context
 

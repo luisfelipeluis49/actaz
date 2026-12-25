@@ -5,7 +5,7 @@
 //! a staff member confirms (`validado` or `recusado`).
 
 use base64::Engine;
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;

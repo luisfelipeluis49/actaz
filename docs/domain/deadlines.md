@@ -196,6 +196,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-22.1` | Two warnings about city holidays: no court unit was chosen while the court has unit calendars, or the chosen unit has none on file for a year of the window (#430). Dates unchanged. |
 | `2026-12-25.1` | Labour courts cite CLT arts. 775 and 775-A first, the CPC as support (#429, §2c). Dates unchanged. |
 | `2026-12-25.2` | A date set by hand enters the trail with its ground and article, and the former due date is marked as replaced (#519, [ADR 0097](../adr/0097-changing-a-deadline.md)). Counted dates unchanged. |
+| `2026-12-25.3` | New kind `criminal`: calendar days, CPP arts. 798 and 798-A, and the day of the notice (`manual`) as a second date next to the gazette (#519, §2d, [ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). Civil and substantive dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -624,3 +625,91 @@ If the source later cancels or changes that publication, each open deadline crea
 15. **Labour courts (#429, §2c):** whether CPC art. 231 IX and Res. CNJ 455/2022 art. 20 apply to a confirmed electronic
     citation against CLT art. 774; juntada triggers against art. 774; CPC art. 224 §1º against CLT art. 775 §1º; CPC arts. 183 and 229 doubling (OJ 310 SBDI-1,
     Decreto-lei 779/1969 art. 1º II–III); Súmula 262 of the TST for Saturdays and the TST's collective vacations.
+
+## 2d. Criminal procedure (#519, rule `2026-12-25.3`)
+
+Decided in [ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md). `kind = criminal`, unit `days`. The
+texts are quoted in [legal-references.md](legal-references.md#criminal-deadlines-519).
+
+| Step | Rule | Article cited |
+| --- | --- | --- |
+| Day of the notice | Gazette: the first working day after availability. Portal: the consultation, or the 10th day after sending. Otherwise the day of the notice, hearing or knowledge, typed by hand | Lei 11.419 arts. 4 §3 and 5; CPP art. 798 §5 |
+| Start | The day of the notice is left out. The first counted day is the first working day after it | CPP art. 798 §1; Lei 11.419 art. 4 §4; Súmula 310 STF |
+| Count | Every calendar day, weekends and holidays included | CPP art. 798 caput |
+| 20/12 to 20/01 | Not counted only when the person answered that no exception applies | CPP art. 798-A |
+| End | A last day without court work moves to the next working day | CPP art. 798 §3; Lei 1.408/1951 art. 3 |
+| Unavailable system on the last day | Moves to the next working day | Lei 11.419 art. 10 §2 |
+| Doubling | Public defender only | LC 80/1994 arts. 44 I, 89 I, 128 I |
+
+**Refused:** business days; the doublings of CPC arts. 180, 183 and 229; the confirmed electronic citation (Lei 11.419 art. 6
+excepts criminal procedure); counting back from a hearing.
+
+**The second date next to the gazette** may be an intimation in a portal or the day of the notice (`manual`). A citation confirmed
+in the Domicílio is that day (`AlternateTrigger::for_kind`). Civil deadlines have no `manual` second date.
+
+**`recess_rule`:** `suspended`, `custody` (art. 798-A, I), `maria_da_penha` (II), `urgent` (III, which needs a reasoned
+order: warning). NULL means nobody answered, and then the earlier date is used.
+
+The forms (new deadline, correction, publication) do not save while the answer is missing and the days matter. The review of a
+changed publication and a proposal of the calendar have no question: they keep the answer the deadline has. If it has none and the
+new days meet 20/12 to 20/01, they use the earlier date, and the deadline shows `criminal_recess_unanswered` until somebody answers
+in "Corrigir" (`tests/deadline_changes/criminal_reviews.rs`).
+
+**Open questions, `TODO(legal)`.** Each one keeps the earlier date and shows a warning:
+
+1. `criminal_end_meets_suspension`: the last day is a day without court work just before 20/12 (such as Saturday 19/12), and
+   the time is suspended. Does it end on the next working day inside the suspension, or after 20/01? Until this is clear it ends on
+   the next weekday that is no holiday, Mon 21/12, also when the calendar of the court has a recess from 20/12 to 06/01.
+2. `criminal_end_not_moved`: the last day falls in the recess of the court while the time runs (an exception applies), or on a
+   day with reduced hours. Does CPC art. 224 §1 apply through CPP art. 3?
+3. `criminal_court_suspension`: does an act of the court that suspends deadlines reach the criminal ones?
+4. `criminal_defender_doubling`: does an appointed lawyer (*defensor dativo*) or a law school office have doubled time in
+   criminal procedure?
+5. The procedures of the ECA count calendar days too, with no doubling for the Fazenda Pública and the Ministério Público (Lei
+   8.069/1990 art. 152 §2). ActaZ has no area and no count for them. In an ECA case the civil count is too late.
+   Until this is answered, `kind_against_area` warns when an organ or a court of the case or of the act names "infância".
+6. Substantive criminal periods, such as the six months of the *queixa*, include the start day (CP art. 10). ActaZ does not
+   count them: the substantive kind leaves the start day out and warns in a criminal case.
+
+### Worked examples (`tests/deadline_engine/criminal.rs`, `tests/criminal_deadlines/`)
+
+| Facts | Count | Fatal |
+| --- | --- | --- |
+| Published Mon 01/02/2027, 10 days | 02 to 11/02, Carnival inside | Thu **11/02/2027** (civil count: 17/02) |
+| Published Mon 14/12/2026, 10 days, accused in custody | 15 to 24/12 | Thu **24/12/2026** |
+| The same, no exception | 15 to 19/12 (5), 21 to 25/01 (10) | Mon **25/01/2027** |
+| Available Thu 10/12/2026, 5 days | published Fri 11/12; 14 to 18/12 | Fri **18/12/2026** |
+| Published Mon 14/12/2026, 5 days, no exception, TJSP | 15 to Sat 19/12; the next working day is in the suspension (question 1) | Mon **21/12/2026** |
+| Sent to the portal Wed 03/03/2027, 5 days | tacit on Sat 13/03; Mon 15 to 19/03 | Fri **19/03/2027** |
+| Published Mon 05/07/2027, 4 days, TJSP | 06 to 09/07, a holiday of the state | Mon **12/07/2027** |
+| Published Wed 07/07/2027, 2 days, at the STJ with a number of the TJSP | 08 and 09/07 | Fri **09/07/2027** |
+| Published Thu 21/01/2027, 5 days, on appeal in a case from Santos | 22 to 26/01; the holiday of Santos does not count | Tue **26/01/2027** |
+| Citation confirmed in the Domicílio Mon 01/03/2027, 10 days | 02 to 11/03 | Thu **11/03/2027** |
+| Available Fri 05/03/2027, 5 days, and a citation confirmed Sat 06/03 | from the citation, 08 to 12/03; from the gazette 15/03 | Fri **12/03/2027** |
+
+`tests/criminal_deadlines/examples.rs` has the 17 examples of the review of #519, each counted by hand.
+
+**Kind against the area** (`models::deadline_kind_check`). The warning `kind_against_area` depends on the case: a criminal case
+with a civil or a substantive count, a case without an area with a civil count, and a criminal count in a case of another
+area. A civil count also has it when an organ or a court of the case or of the act names "infância" (question 5). The warning is worked
+out again whenever a deadline is counted again. It says that the right date may be earlier only where that is true: not for a count back from a hearing.
+
+## 2e. Templates (#519)
+
+"Modelo" in "Novo prazo" fills in kind, length and title; it never picks a date. Each article was read on 2026-12-25.
+
+| Template | Length | Article |
+| --- | --- | --- |
+| Contestação | 15 business days | CPC art. 335 |
+| Réplica | 15 business days | CPC arts. 350 and 351 |
+| Apelação; agravo de instrumento | 15 business days | CPC art. 1.003 §5 |
+| Contrarrazões de apelação | 15 business days | CPC art. 1.010 §1 |
+| Embargos de declaração | 5 business days | CPC art. 1.023 |
+| Resposta à acusação | 10 days | CPP art. 396 |
+| Apelação (criminal) | 5 days; reasons in 8, or 3 for a contravenção (art. 600) | CPP art. 593 |
+| Embargos de declaração (criminal) | 2 days | CPP arts. 382 and 619 |
+
+The civil ones are not offered in a labour court, whose appeals are in the CLT. In the Juizado Especial Criminal an appeal has
+10 days and embargos 5 (Lei 9.099/1995 arts. 82 §1 and 83 §1). In the Juizado Especial Cível the recurso inominado and its answer
+have 10 business days (arts. 12-A, 42 and 42 §2). The hints of the templates say so. "Resposta à acusação" starts from the
+citation (`manual`), never from the gazette.

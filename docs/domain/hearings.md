@@ -103,7 +103,7 @@ Every case-linked check goes through `court_events.rs`: `can_see_case` is `Legal
 
 ## 5. Derived deadlines (Art. 465 §1º and Art. 477 §1º CPC)
 
-A derived deadline is always an explicit user action ("Criar prazo" on an examination). The `DerivedDeadlineRule` in `src/models/expert_examination.rs` fixes:
+A derived deadline is always an explicit user action ("Criar prazo" on an examination). In a criminal case it is refused, also from a hearing: these are rules of the CPC, so the page leads to "Novo prazo", where the person chooses the kind of count (#519, [ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). The `DerivedDeadlineRule` in `src/models/expert_examination.rs` fixes:
 
 | Rule code | Citation | Length | Kind | Default title |
 | --- | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ A derived deadline is always an explicit user action ("Criar prazo" on an examin
 The user confirms the rest:
 - the **trigger kind and date**: the intimation of the appointment order (465 §1º), or the intimation about the report (477 §1º);
 - the doubling reason (Arts. 180/183/186/229, never inferred);
-- the court (`J.TR`; blank uses the case's CNJ number);
+- the court (`J.TR`; blank uses the calendar of the case, ADR 0098);
 - the assignee, by the one rule for deadlines ([ADR 0097](../adr/0097-changing-a-deadline.md)), and the internal-target offset.
 
 The trigger date is **never prefilled** from `appointment_order_date` or from the report filing date. Neither date is the legal trigger, and using either would make the deadline wrong. The dialog shows the engine's live calculation trail, using the existing `GET /erp/juridico/prazos/calculo` preview.

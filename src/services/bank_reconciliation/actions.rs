@@ -117,10 +117,12 @@ async fn create_entry_for_line_tx(
         .2
         .checked_abs()
         .ok_or_else(|| invalid("amount", "O valor da linha é inválido."))?;
-    let competence_month = format!("{}-01", &line.1[..7]);
+    // A line of a closed month is booked today, in the open month, and refers to the closed one.
+    let occurred_on = finance::booking_day_tx(tx, firm_id, &line.1).await?;
+    let corrects = (occurred_on != line.1).then(|| finance::first_of_month(&line.1));
     let description = line.3.as_str().to_owned();
     finance::ensure_manual_entry_allowed(tx, firm_id, category.id, (direction, category.income_refund)).await?;
-    finance::create_entry_tx(
+    finance::post_entry_tx(
         tx,
         firm_id,
         NewEntry {
@@ -128,16 +130,45 @@ async fn create_entry_for_line_tx(
             category_id: category.id,
             amount_cents,
             direction,
-            occurred_on: &line.1,
-            competence_month: &competence_month,
+            occurred_on: &occurred_on,
+            competence_month: &finance::first_of_month(&occurred_on),
             description: &description,
             contact_id: None,
             legal_case_id: None,
             created_by,
             audit_user_id,
         },
+        corrects.as_deref(),
     )
     .await
+}
+
+/// What is ignored or reconciled in a closed month stays. Only the match with an entry that is itself in an open month
+/// can be undone: it changes no figure of the closed one.
+async fn ensure_line_month_open_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    line_id: i64,
+    entry_id: Option<i64>,
+) -> laravel::Result<()> {
+    let posted_on = tx
+        .query(
+            "SELECT posted_on::text FROM bank_statement_lines l WHERE firm_id = $1 AND id = $2
+             AND NOT EXISTS (SELECT 1 FROM finance_entries e
+                 WHERE e.firm_id = l.firm_id AND e.id = $3 AND NOT finance_month_is_closed(e.firm_id, e.occurred_on))",
+        )
+        .bind(firm_id)
+        .bind(line_id)
+        .bind(entry_id)
+        .scalar::<String>()
+        .await?;
+    let Some(posted_on) = posted_on else { return Ok(()) };
+    let way_out = if entry_id.is_some() {
+        "Estorne o lançamento em um mês aberto ou peça a um administrador para reabrir o mês."
+    } else {
+        finance::ASK_ADMINISTRATOR
+    };
+    finance::ensure_open_or_tx(tx, firm_id, ("line_id", &posted_on), way_out).await
 }
 
 pub async fn ignore_line(
@@ -167,6 +198,7 @@ async fn ignore_line_tx(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let (new_status, new_reason) = ignore_transition(&status, ignored, reason)?;
+    ensure_line_month_open_tx(tx, firm_id, line_id, None).await?;
     tx.query("UPDATE bank_statement_lines SET status = $1, ignored_reason = $2 WHERE firm_id = $3 AND id = $4")
         .bind(new_status)
         .bind(new_reason)
@@ -248,6 +280,7 @@ pub async fn unmatch(firm_id: i64, line_id: i64, unmatched_by: i64, audit_user_i
         tx.query("SELECT id FROM finance_accounts WHERE firm_id = $1 AND id = $2 FOR SHARE").bind(firm_id).bind(current).select_as::<(i64,)>().await?;
         tx.query("SELECT id FROM finance_entries WHERE firm_id = $1 AND id = $2 FOR UPDATE").bind(firm_id).bind(target.0).select_as::<(i64,)>().await?;
         tx.query("SELECT id FROM bank_statement_lines WHERE firm_id = $1 AND id = $2 FOR UPDATE").bind(firm_id).bind(line_id).select_as::<(i64,)>().await?;
+        ensure_line_month_open_tx(tx, firm_id, line_id, Some(target.0)).await?;
         let match_id = tx.query("SELECT id FROM bank_reconciliation_matches WHERE firm_id = $1 AND line_id = $2 AND unmatched_at IS NULL FOR UPDATE")
             .bind(firm_id).bind(line_id).scalar::<i64>().await?.ok_or_else(|| invalid("line_id", "Esta conciliação já foi desfeita."))?;
         tx.query("UPDATE bank_reconciliation_matches SET unmatched_by = $1, unmatched_at = now() WHERE firm_id = $2 AND id = $3")

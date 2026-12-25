@@ -1,7 +1,7 @@
 //! Whoever does the double check hears that the date itself is in question, on the page and in a notice (#519, ADR
 //! 0097). The filer never hears it as a checker.
 
-use app::models::deadline::{PortalDate, add_alternate_trigger};
+use app::models::deadline_portal::{PortalDate, add_alternate_trigger};
 use app::models::{Deadline, FilingProof, User};
 use app::services::deadline_workflow;
 use app::services::notifications::events::notify_portal_date_kept;

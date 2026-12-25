@@ -36,6 +36,19 @@ pub fn djen_acronym(court: &CourtRef) -> Option<String> {
     })
 }
 
+/// The court that published an act. A superior court is named by its acronym: a case keeps the CNJ number of the
+/// tribunal it came from (Res. CNJ 65/2008), whose local holidays do not count there (#519).
+pub fn publishing_court(acronym: &str, case_number: Option<&str>) -> CourtRef {
+    let superior = match acronym.trim() {
+        "STJ" => Some("3.00"),
+        "TST" => Some("5.00"),
+        "TSE" => Some("6.00"),
+        "STM" => Some("7.00"),
+        _ => None,
+    };
+    superior.or(case_number).and_then(CourtRef::parse).unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,6 +66,17 @@ mod tests {
         assert_eq!(acronym("8.26").as_deref(), Some("TJSP"));
         assert_eq!(acronym("8.27").as_deref(), Some("TJTO"));
         assert_eq!(acronym("8.28"), None);
+    }
+
+    #[test]
+    fn a_superior_court_wins_over_the_number_of_the_case() {
+        let number = Some("0001234-03.2026.8.26.0100");
+        for (named, code) in [("STJ", "3.00"), ("TST", "5.00"), ("TSE", "6.00"), ("STM", "7.00")] {
+            assert_eq!(publishing_court(named, number), CourtRef::parse(code).expect("J.TR"));
+            assert_eq!(acronym(code).as_deref(), Some(named));
+        }
+        assert_eq!(publishing_court("TJSP", number).code().as_deref(), Some("8.26"));
+        assert_eq!(publishing_court("TJSP", None), CourtRef::default());
     }
 
     #[test]

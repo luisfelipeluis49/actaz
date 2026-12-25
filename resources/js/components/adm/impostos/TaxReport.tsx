@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 
 import { formatFinanceCents } from '../../../i18n/finance-money';
 import { formatPpm, impostosPtBR as t, periodLabel, shortDate } from '../../../i18n/impostos';
+import { closingText } from '../../../i18n/month-closing';
 import {
     Button,
     buttonClasses,
@@ -376,10 +377,12 @@ export type ConfirmProps = {
     canConfirm: boolean;
     /** The live month has no estimate, so there is nothing to confirm or to compare. */
     notCalculated: boolean;
+    monthClosed: boolean;
 };
 
 function ConfirmAction(p: ConfirmProps) {
     if (!p.canManage || p.viewingSnapshot) return null;
+    if (p.monthClosed) return <p className={mutedText}>{closingText.confirmedByClosing}</p>;
     if (p.canConfirm && p.computedSha256 && p.profileRevision !== null) {
         return <ConfirmForm month={p.month} profileRevision={p.profileRevision} sha256={p.computedSha256} />;
     }

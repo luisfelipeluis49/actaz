@@ -4,9 +4,11 @@ use serde::Serialize;
 
 use crate::services::retention;
 
+pub mod duties;
 mod execute;
+mod partial;
 
-pub use execute::execute_deletion_decision;
+pub use execute::{DecisionTexts, execute_deletion_decision};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct DeletionCategoryItem {

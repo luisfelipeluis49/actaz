@@ -52,6 +52,7 @@ async fn cancel_invoice_tx(
 ) -> laravel::Result<()> {
     lock_firm(tx, firm_id).await?;
     let (receivable, expense_receivable) = emitted_invoice_titles(tx, firm_id, invoice_id).await?;
+    ensure_months_open_tx(tx, firm_id, invoice_id).await?;
     crate::services::nfse::ensure_invoice_cancellable_tx(tx, firm_id, invoice_id).await?;
     tx.query("SELECT set_config('actaz.invoice_cancel','on',true)")
         .statement()
@@ -66,6 +67,21 @@ async fn cancel_invoice_tx(
     )
     .await?;
     mark_invoice_cancelled_tx(tx, firm_id, invoice_id, encrypted_reason, audit_user_id).await
+}
+
+/// The fee is in the month of the competence, and the withheld taxes are in the month of the issue.
+async fn ensure_months_open_tx(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
+    let (competence, issued) = tx
+        .query("SELECT competence_month::text,issued_on::text FROM invoices WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(invoice_id)
+        .select_one_as::<(String, Option<String>)>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    for day in [Some(competence), issued].into_iter().flatten() {
+        finance::ensure_open_or_tx(tx, firm_id, ("reason", &day), finance::ASK_ADMINISTRATOR).await?;
+    }
+    Ok(())
 }
 
 async fn mark_invoice_cancelled_tx(

@@ -47,12 +47,20 @@ export interface LgpdRequestDetail {
     response_templates: Record<string, string> | null;
     response_sent_at: number | null;
     response_channel: string | null;
+    /** The last answer sent while the request waited for its decision. */
+    interim_text: string | null;
+    interim_sent_at: number | null;
+    interim_template: string;
     export_status: string | null;
     export_expires_at: number | null;
     export_error_code: string | null;
     correction_task_id: number | null;
     revision: number;
     can_decide_deletion: boolean;
+    /** This person registered the request, and nobody else in the firm may decide it. */
+    decides_alone: boolean;
+    /** Decided, but the final answer was not sent: the legal term goes on. */
+    awaits_answer: boolean;
 }
 
 /** Records under restricted access that the data copy leaves out. Sealed records are never counted. */

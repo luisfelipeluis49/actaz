@@ -10,6 +10,7 @@ import { vaultPtBR } from '../../i18n/vault';
 import { documentTemplatesPtBR } from '../../i18n/document-templates';
 import { signaturesPtBR } from '../../i18n/signatures';
 import { impostosPtBR, TAX_SETTINGS } from '../../i18n/impostos';
+import { CLOSING_PAGE, closingText } from '../../i18n/month-closing';
 import { memoryPtBR } from '../../i18n/memory';
 import { connectorsPtBR } from '../../i18n/connectors';
 import { publicApiText } from '../../i18n/publicApi';
@@ -299,6 +300,7 @@ const FINANCE: NavSection = {
                     href: '/erp/financeiro/livros-e-relatorios',
                     permission: 'finance.view',
                 },
+                { label: closingText.title, href: CLOSING_PAGE, permission: 'finance.view' },
                 { label: 'Exportação contábil', href: '/erp/financeiro/exportacao', administratorOnly: true },
                 { label: impostosPtBR.pageTitle, href: '/erp/adm/impostos', permission: 'impostos.ver' },
                 {
