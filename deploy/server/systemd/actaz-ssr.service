@@ -1,0 +1,42 @@
+[Unit]
+Description=ActaZ page renderer for the public websites
+PartOf=actaz.target
+ConditionPathExists=/opt/actaz/current/bin/node
+StartLimitIntervalSec=0
+
+[Service]
+# It gets only public pages: no environment file, no files of ActaZ, no database, no network beyond this machine.
+DynamicUser=yes
+WorkingDirectory=/opt/actaz/current
+Environment=NODE_ENV=production
+ExecStart=/opt/actaz/current/bin/node --max-old-space-size=160 bootstrap/ssr/app.js
+Restart=always
+RestartSec=5
+MemoryHigh=224M
+MemoryMax=256M
+InaccessiblePaths=/etc/actaz /var/lib/actaz
+IPAddressDeny=any
+IPAddressAllow=localhost
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=actaz.target

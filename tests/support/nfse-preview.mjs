@@ -19,6 +19,8 @@ export const PREVIEW = {
     provider_lines: [],
     client_details: null,
     client_questions: { address: false, personal_use: false, public_body: false, purchase: false },
+    note_questions: { service_date: null, fixed_iss: null, late_notice: null },
+    answers: { service_date: null, fixed_iss_form: null },
     blocking_issues: [],
     can_issue: true,
 };

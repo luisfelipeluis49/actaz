@@ -29,6 +29,10 @@ pub struct Deployment {
     trusted_proxies: Option<TrustedProxies>,
     #[env("DURABLE_FILES_ON_LOCAL_DISK")]
     durable_files_on_local_disk: Option<String>,
+    /// Offer only classical key exchange to other servers. `main` applies it before this section exists
+    /// (`tls_key_exchange`, ADR 0093); here it stops the start on a wrong value.
+    #[env("TLS_CLASSICAL_KEY_EXCHANGE", default = false)]
+    pub tls_classical_key_exchange: bool,
 }
 
 impl Deployment {
@@ -98,7 +102,7 @@ mod tests {
     fn trusting(list: &str) -> Deployment {
         Deployment {
             trusted_proxies: Some(list.parse().expect("valid list")),
-            durable_files_on_local_disk: None,
+            ..Deployment::default()
         }
     }
 
@@ -172,8 +176,8 @@ mod tests {
     #[test]
     fn only_the_exact_word_accepts_local_files() {
         let with = |value: &str| Deployment {
-            trusted_proxies: None,
             durable_files_on_local_disk: Some(value.to_owned()),
+            ..Deployment::default()
         };
         assert!(with("accepted").accepts_durable_files_on_local_disk());
         for value in ["", "true", "1", "yes", "Accepted"] {

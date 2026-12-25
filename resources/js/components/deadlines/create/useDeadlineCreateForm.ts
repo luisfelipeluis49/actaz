@@ -94,6 +94,7 @@ export function useDeadlineCreateForm(cases: CaseOption[]) {
         choosePreset: presetChooser(setPreset, setData),
         setKind: kindSetter(setPreset, setData),
         selectedCase,
+        court: effectiveCourt,
         stf,
         triggers: triggerOptions(stf, data.personal_intimation),
         offersPortal,
