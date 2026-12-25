@@ -57,7 +57,7 @@ is closed, the tax page and its CSV show this stored estimate, so a new rate or 
 | Invoice | Issue, and an invoice that is stored as issued at once: refused when the competence or the issue date is in a closed month. Cancellation: the same two months, because the fee is in the first and the withheld taxes are in the second. A draft is in no figure. The number of an NFS-e may still be recorded. |
 | Case expense | A change that needs another entry in a closed month is refused at the date of payment. Cancelling reverses the entry today, with the reference. |
 | Clients' money | Receipt, statement and reversal dated in a closed month are refused at the date. The real day goes to the description, the reference of the proof or the reason. What the opponent pays back is refused at its date too. |
-| Bank reconciliation | A pending line may still be matched, which changes no figure. What was reconciled, ignored or restored stays. Only the match with an entry of an open month, or with a late correction, can be undone, because it changes no figure of the closed month. An import that spans a closed month keeps all its lines. |
+| Bank reconciliation | A pending line may still be matched, which changes no figure. What was reconciled, ignored or restored stays. Only the match with an entry that is itself in an open month can be undone, because it changes no figure of the closed month. An import that spans a closed month keeps all its lines. |
 | Bank account | An opening balance dated in a closed month is refused. |
 
 ### Late corrections

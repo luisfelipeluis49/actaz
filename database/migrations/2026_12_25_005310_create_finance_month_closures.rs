@@ -163,7 +163,7 @@ const LEDGER: [&str; 10] = [
 ];
 
 /// A pending line may still be matched, which changes no figure. What is reconciled or ignored stays, except for the
-/// match with an entry of an open month or with a late correction, so that a wrong match can be undone.
+/// match with an entry of an open month, so that a wrong match can be undone.
 const BANK: [&str; 5] = [
     // Replaces the function of 2026_12_01_001420: a match that a closed month keeps does not stop the reversal of its entry.
     "CREATE OR REPLACE FUNCTION bank_reconciliation_block_matched_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -182,7 +182,7 @@ const BANK: [&str; 5] = [
     "CREATE FUNCTION guard_closed_month_unmatch() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (SELECT 1 FROM finance_entries WHERE firm_id = NEW.firm_id AND id = NEW.entry_id
-                           AND (corrects_month IS NOT NULL OR NOT finance_month_is_closed(firm_id, occurred_on))) THEN
+                           AND NOT finance_month_is_closed(firm_id, occurred_on)) THEN
                 PERFORM refuse_closed_month(NEW.firm_id, (SELECT posted_on FROM bank_statement_lines
                     WHERE firm_id = NEW.firm_id AND id = NEW.line_id));
             END IF;

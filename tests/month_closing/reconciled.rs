@@ -3,10 +3,11 @@
 
 use super::records::{case_of_a_client, costs};
 use super::refusals::statement_line;
-use super::{Office, office};
-use app::services::{bank_reconciliation, case_expenses, client_funds, finance};
+use super::{Office, assert_closed, office};
+use app::services::{bank_reconciliation, case_expenses, client_funds, finance, month_closing};
 use laravel::db::{self, query};
 use laravel::testing::prelude::*;
+use laravel::time::civil::Date;
 use laravel::validation::InvalidInput;
 
 const DAY: &str = "2027-06-15";
@@ -181,5 +182,31 @@ async fn a_line_of_a_closed_month_finds_the_money_that_was_booked_later(app: App
     bank_reconciliation::unmatch(firm, line, member, admin).await?;
     reconcile(&office, line, correction).await?;
     assert_eq!(office.books("2027-06").await?.1, "0");
+    Ok(())
+}
+
+/// A correction of May that is itself in June is a figure of June: once June is closed, its match stays like the others.
+#[laravel::test]
+async fn a_match_with_a_correction_inside_the_closed_month_stays(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let (firm, member, admin) = (office.firm.id, office.member, office.admin.id);
+    let may = Date::new(2027, 5, 1).expect("a date");
+    let review = month_closing::review(firm, may).await?;
+    month_closing::close(firm, admin, may, &review.digest).await?;
+    let correction = office.rent_with(5_000, DAY, JUNE, Some("2027-05-01")).await?;
+    let line = statement_line(&office, "a", -5_000).await?;
+    reconcile(&office, line, correction).await?;
+    office.close_june().await?;
+
+    let undone = bank_reconciliation::unmatch(firm, line, member, admin).await;
+    assert_closed("undoing the match", "line_id", undone);
+    let written = db::transaction(async |_| {
+        query!("UPDATE bank_reconciliation_matches SET unmatched_at=now(),unmatched_by={member} WHERE firm_id={firm} AND line_id={line}")
+            .update()
+            .await
+    })
+    .await;
+    let said = written.expect_err("the database says the same").to_string();
+    assert!(said.contains("closed"), "{said}");
     Ok(())
 }
