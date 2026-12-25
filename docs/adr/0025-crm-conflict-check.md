@@ -62,8 +62,9 @@ Screening pages through candidates by ID. The guard of daily work is the time: f
 (`CRM_CONFLICT_TIME_LIMIT_MS`), because other intakes of the firm wait for the lock. The other limits only stop a firm of a
 size that nobody planned for: 200,000 rows for each source (`CRM_CONFLICT_MAX_ROWS`), 20 million pairs of names, 200,000
 documents and 10,000 matches. Before, one limit of 10,000 rows was shared by all eight sources, so an ordinary firm never
-got an answer. A firm with 10,000 cases, 5,000 clients and 5,000 leads has about 45,000 names. Optimized code compares them
-in 0.2 seconds on a development machine; the server is smaller, which is why the limit is well above that.
+got an answer. A firm with 10,000 cases, 5,000 clients and 5,000 leads has about 45,000 names. The whole check took 2.6
+to 3.5 seconds with the program that CI builds, which is not optimized, on a busy development machine, and at most 15 MB of
+memory. Optimized code compares the names in 0.2 seconds. The production server is small, so the limit leaves room.
 
 An incomplete check returns no partial results or clearance token and blocks winning with “Verificação de conflitos não
 concluída.” Any error during the check has the same outcome, and the log gets the IDs and the error code of the database
@@ -88,7 +89,8 @@ The `conflict_clearances` table stores the firm, opportunity, actor, timestamp, 
 
 Registering a case runs the same check on its client and its opposing party, and so does an edit that changes one of the
 two. The edit reads the case again under the lock, so two edits at once leave the status of the parties that stay. Merging
-two contacts does not check their cases again: it is one person. The case is always saved. The outcome is in
+two contacts does not check their cases again: it is one person. The client of the moved cases is then another contact, so
+the next check asks for a new reason where one was given before. The case is always saved. The outcome is in
 `legal_cases.conflict_status`:
 
 | Value | Meaning | Dossier |
