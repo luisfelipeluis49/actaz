@@ -234,7 +234,8 @@ async fn load_events_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, boo
 }
 
 /// Fees kept from the client's money without a title. The month or instalment that a person named says of which case
-/// they are. Without an answer it is the case of the receipts, or every case with a fee that this client agreed.
+/// they are. Without an answer it is the case that the agreement or the authorization is for, or else the case of the
+/// receipts and every case with a fee that this client agreed.
 async fn load_statements_tx(
     tx: &mut Transaction<'_>,
     (firm_id, case_id): Scope,
@@ -244,7 +245,11 @@ async fn load_statements_tx(
         .query(
             "SELECT a.legal_case_id,s.transferred_on,s.fees_cents,f.fee_target,f.fee_month,part.id
              FROM client_fund_statements s
-             JOIN LATERAL (SELECT max(i.legal_case_id) AS legal_case_id FROM client_fund_statement_items i
+             JOIN LATERAL (SELECT max(i.legal_case_id) AS legal_case_id,
+                 CASE WHEN max(i.case_fee_agreement_id) IS NULL THEN max(basis.legal_case_id)
+                      ELSE max(i.legal_case_id) END AS only_case_id
+               FROM client_fund_statement_items i
+               LEFT JOIN fee_retention_authorizations basis ON basis.firm_id=i.firm_id AND basis.id=i.authorization_id
                WHERE i.firm_id=s.firm_id AND i.statement_id=s.id AND i.fee_entry_id IS NOT NULL
                HAVING count(*)>0) own ON true
              LEFT JOIN client_fund_statement_fees f ON f.firm_id=s.firm_id AND f.statement_id=s.id
@@ -254,8 +259,8 @@ async fn load_statements_tx(
                JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
                WHERE a.firm_id=s.firm_id AND a.fee_kind<>'exito' AND CASE
                  WHEN f.statement_id IS NOT NULL THEN a.legal_case_id=f.legal_case_id
-                 WHEN own.legal_case_id IS NOT NULL THEN a.legal_case_id=own.legal_case_id
-                 ELSE COALESCE(a.client_contact_id,lc.contact_id)=s.contact_id END) a ON true
+                 WHEN own.only_case_id IS NOT NULL THEN a.legal_case_id=own.only_case_id
+                 ELSE a.legal_case_id=own.legal_case_id OR COALESCE(a.client_contact_id,lc.contact_id)=s.contact_id END) a ON true
              WHERE s.firm_id=$1 AND ($2::bigint IS NULL OR a.legal_case_id=$2) AND s.fees_cents>0
                AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals r
                               WHERE r.firm_id=s.firm_id AND r.statement_id=s.id)

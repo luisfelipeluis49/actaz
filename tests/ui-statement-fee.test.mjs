@@ -62,7 +62,10 @@ const funds = {
     receipts: [receipt(7, 4), receipt(8, null)],
     balances: [],
     statements: [],
-    authorizations: [],
+    authorizations: [
+        { id: 21, contact_id: 2, legal_case_id: 4, kind: 'autorizacao_especial', document_reference: 'Do processo' },
+        { id: 22, contact_id: 2, legal_case_id: null, kind: 'autorizacao_especial', document_reference: 'Do cliente' },
+    ],
     retention_agreements: [],
     fee_titles: [],
     fee_choices: [choice(4, 'CN-4'), choice(5, 'CN-5')],
@@ -81,10 +84,11 @@ async function builder(position) {
     return section;
 }
 
-await test('a fee without a title asks for the month of the case of the money', async () => {
+await test('an authorization for one case asks for the month of this case', async () => {
     const section = await builder(0);
     assert.equal(field(section, QUESTION), undefined, 'no fee, no question');
     await change(field(section, 'Honorários retidos'), '2.000,00');
+    await change(field(section, 'Autorização registrada'), '21');
     const question = field(section, QUESTION);
     assert.equal(question.required, true);
     assert.deepEqual(options(question), [
@@ -97,6 +101,19 @@ await test('a fee without a title asks for the month of the case of the money', 
     const [[, url, data]] = calls();
     assert.deepEqual([url, data.fee_case_id, data.fee_target], [`${FUNDS}/prestacoes`, 4, 'mes:2027-03']);
     assert.equal('fee_answer' in data, false);
+});
+
+await test('an authorization for the whole client offers the months of its other cases', async () => {
+    const section = await builder(0);
+    await change(field(section, 'Honorários retidos'), '2.000,00');
+    await change(field(section, 'Autorização registrada'), '22');
+    const question = field(section, QUESTION);
+    assert.match(options(question)[1], /03\/2027 · CN-4/);
+    assert.match(options(question)[2], /03\/2027 · CN-5/);
+    await change(question, '5|mes:2027-03');
+    await send(section.querySelector('form'));
+    const data = calls().at(-1)[2];
+    assert.deepEqual([data.authorization_id, data.fee_case_id, data.fee_target], [22, 5, 'mes:2027-03']);
 });
 
 await test('money of no case offers the months of every case of the client, by name', async () => {

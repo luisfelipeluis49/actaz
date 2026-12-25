@@ -26,26 +26,29 @@ async fn funds(app: &Application) -> laravel::Result<Funds> {
     s.save(plan).await?;
     let holding = account(&s, "transitoria_terceiros").await?;
     let office = account(&s, "banco").await?;
-    let (firm, admin) = (s.firm.id, s.admin.id);
-    let (kind, signed_on) = ("autorizacao_especial", Some("2027-01-05"));
-    let authorization = client_funds::create_fee_authorization(
-        firm,
-        s.client.id,
-        None,
-        kind,
-        "Termo",
-        None,
-        signed_on,
-        s.member,
-        admin,
-    )
-    .await?;
+    let authorization = authorization(&s, None).await?;
     Ok(Funds {
         s,
         holding,
         office,
         authorization,
     })
+}
+
+/// For one case, or for every case of the client.
+async fn authorization(s: &Scene, case_id: Option<i64>) -> laravel::Result<i64> {
+    client_funds::create_fee_authorization(
+        s.firm.id,
+        s.client.id,
+        case_id,
+        "autorizacao_especial",
+        "Termo",
+        None,
+        Some("2027-01-05"),
+        s.member,
+        s.admin.id,
+    )
+    .await
 }
 
 async fn account(s: &Scene, kind: &str) -> laravel::Result<i64> {
@@ -187,6 +190,42 @@ async fn a_kept_fee_can_pay_an_instalment(app: Application) -> laravel::Result<(
         .update()
         .await;
     assert!(removed.is_err(), "the statement charges it");
+    Ok(())
+}
+
+/// The money comes from a lawsuit without a monthly fee and pays the retainer of another case of the same client.
+#[laravel::test]
+async fn money_of_one_case_can_pay_the_month_of_another(app: Application) -> laravel::Result<()> {
+    let f = funds(&app).await?;
+    let (firm, client, retainer) = (f.s.firm.id, f.s.client.id, f.s.case.id);
+    let lawsuit = create!(LegalCase::factory() { firm_id: firm, contact_id: Some(client) }).await?;
+    let own = Some(lawsuit.id);
+    let error = f.keep(own, 200_000, None).await.expect_err("nobody said what it is");
+    assert!(format!("{error:?}").contains("Diga a que mês"), "{error:?}");
+    assert!(f.keep(own, 200_000, is("mes:2027-03")).await.is_err(), "of which case?");
+    let march = FeeFor {
+        case_id: Some(retainer),
+        target: "mes:2027-03",
+    };
+    let kept = f.keep(own, 200_000, Some(march)).await?;
+    assert_eq!(codes(&f.s.due().await?), [f.s.month("2027-01"), f.s.month("2027-02")]);
+
+    // An old one has no answer: the months of the retainer say so, and its page asks.
+    query!("DELETE FROM client_fund_statement_fees WHERE statement_id={kept}")
+        .delete()
+        .await?;
+    assert_unanswered(&f.s).await?;
+    assert_eq!(question(&app, &f, kept).await, (Value::Null, json!("mes:2027-03")));
+    f.reverse(kept).await?;
+
+    // An authorization for the lawsuit alone cannot pay the retainer, so there is nothing to ask or to mark.
+    let only = Funds {
+        authorization: authorization(&f.s, own).await?,
+        ..f
+    };
+    only.keep(own, 200_000, None).await?;
+    let rows = invoicing::agreed_fees(firm).await?.due;
+    assert!(rows.len() == 3 && rows.iter().all(|row| row.notes.is_empty()));
     Ok(())
 }
 

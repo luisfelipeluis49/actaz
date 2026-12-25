@@ -7,7 +7,7 @@ use crate::services::invoicing::case_visible_to_tx;
 /// What a person answered.
 #[derive(Debug, Clone, Copy)]
 pub struct FeeFor<'a> {
-    /// The case of the month or instalment. Not needed when the receipts are of a case.
+    /// The case of the month or instalment. Not needed when it is the case of the receipts.
     pub case_id: Option<i64>,
     /// See [`EventTarget::code`].
     pub target: &'a str,
@@ -42,6 +42,9 @@ pub async fn fee_choices(firm_id: i64) -> laravel::Result<Vec<FeeChoice>> {
 struct Kept {
     /// Of the receipts.
     case_id: Option<i64>,
+    /// The only case that the money can pay for: the agreement or the authorization is of this one. Any other
+    /// authorization is for every case of the client, so money of one case can pay the fee of another.
+    only_case_id: Option<i64>,
     contact_id: i64,
     fee_cents: i64,
     /// Who answers.
@@ -68,7 +71,7 @@ async fn answer_tx(
     if EventTarget::parse(answer.target) == Some(EventTarget::Apart) {
         return Ok(Some((None, EventTarget::Apart)));
     }
-    let case_id = kept.case_id.or(answer.case_id);
+    let case_id = answer.case_id.or(kept.case_id);
     let case_id = case_id.filter(|id| cases.contains(id)).ok_or_else(|| {
         field_error(
             "fee_target",
@@ -86,13 +89,14 @@ async fn asked_cases_tx(tx: &mut Transaction<'_>, firm_id: i64, kept: &Kept) -> 
             "SELECT DISTINCT a.legal_case_id FROM case_fee_agreements a
              JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
              WHERE a.firm_id=$1 AND a.fee_kind IN ('contratual_fixo','contratual_mensal')
-               AND CASE WHEN $2::bigint IS NULL THEN $3 IN (a.client_contact_id,lc.contact_id)
+               AND CASE WHEN $2::bigint IS NULL THEN a.legal_case_id=$4 OR $3 IN (a.client_contact_id,lc.contact_id)
                         ELSE a.legal_case_id=$2 END
              ORDER BY 1",
         )
         .bind(firm_id)
-        .bind(kept.case_id)
+        .bind(kept.only_case_id)
         .bind(kept.contact_id)
+        .bind(kept.case_id)
         .select_as::<(i64,)>()
         .await?;
     let mut cases = Vec::new();
@@ -117,11 +121,30 @@ impl Statement<'_> {
         }
         let kept = Kept {
             case_id: receipts[0].legal_case_id,
+            only_case_id: self.only_case_tx(tx, receipts).await?,
             contact_id: receipts[0].contact_id,
             fee_cents: self.input.fee_cents,
             user_id: self.input.audit_user_id,
         };
         answer_tx(tx, self.firm_id, &kept, self.input.fee_for).await
+    }
+
+    /// See [`Kept::only_case_id`].
+    async fn only_case_tx(
+        &self,
+        tx: &mut Transaction<'_>,
+        receipts: &[ReceiptSnapshot],
+    ) -> laravel::Result<Option<i64>> {
+        if self.retention_agreement_id.is_some() {
+            return Ok(receipts[0].legal_case_id);
+        }
+        let case_id = tx
+            .query("SELECT legal_case_id FROM fee_retention_authorizations WHERE firm_id=$1 AND id=$2")
+            .bind(self.firm_id)
+            .bind(self.input.authorization_id)
+            .scalar::<Option<i64>>()
+            .await?;
+        Ok(case_id.flatten())
     }
 
     pub(super) async fn store_answer_tx(
@@ -201,8 +224,11 @@ async fn kept_fee_tx(
 ) -> laravel::Result<Kept> {
     let row = tx
         .query(
-            "SELECT s.contact_id,max(i.legal_case_id),s.fees_cents FROM client_fund_statements s
+            "SELECT s.contact_id,max(i.legal_case_id),s.fees_cents,
+               CASE WHEN max(i.case_fee_agreement_id) IS NULL THEN max(basis.legal_case_id) ELSE max(i.legal_case_id) END
+             FROM client_fund_statements s
              JOIN client_fund_statement_items i ON i.firm_id=s.firm_id AND i.statement_id=s.id
+             LEFT JOIN fee_retention_authorizations basis ON basis.firm_id=i.firm_id AND basis.id=i.authorization_id
              WHERE s.firm_id=$1 AND s.id=$2 AND s.fees_cents>0 AND i.fee_entry_id IS NOT NULL
                AND NOT EXISTS(SELECT 1 FROM client_fund_statement_reversals r
                               WHERE r.firm_id=s.firm_id AND r.statement_id=s.id)
@@ -210,11 +236,12 @@ async fn kept_fee_tx(
         )
         .bind(firm_id)
         .bind(statement_id)
-        .select_one_as::<(i64, Option<i64>, i64)>()
+        .select_one_as::<(i64, Option<i64>, i64, Option<i64>)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     Ok(Kept {
         case_id: row.1,
+        only_case_id: row.3,
         contact_id: row.0,
         fee_cents: row.2,
         user_id,
@@ -227,6 +254,9 @@ pub struct StatementFee {
     /// Of the receipts.
     #[serde(skip)]
     pub case_id: Option<i64>,
+    /// The only case that the money can pay for; `None` for every case of the client.
+    #[serde(skip)]
+    pub only_case_id: Option<i64>,
     #[serde(skip)]
     pub contact_id: i64,
     /// "Mês 03/2027"; `None` when nobody answered.
@@ -258,6 +288,7 @@ pub async fn statement_fee(firm_id: i64, statement_id: i64, user_id: i64) -> lar
     let (said, said_case_id) = said.map_or((None, None), |(said, case)| (Some(said), case));
     Ok(Some(StatementFee {
         case_id: kept.case_id,
+        only_case_id: kept.only_case_id,
         contact_id: kept.contact_id,
         said,
         said_case_id,

@@ -53,9 +53,9 @@ pub(super) async fn statement_question(
         return Ok(None);
     };
     let mut choices = client_funds::fee_choices(ctx.firm.id).await?;
-    choices.retain(|choice| match kept.case_id {
+    choices.retain(|choice| match kept.only_case_id {
         Some(case_id) => choice.case_id == case_id,
-        None => choice.contact_ids.contains(&kept.contact_id),
+        None => Some(choice.case_id) == kept.case_id || choice.contact_ids.contains(&kept.contact_id),
     });
     let choices = visible_fee_choices(user, ctx, choices).await?;
     if choices.is_empty() && kept.said.is_none() {
@@ -67,10 +67,10 @@ pub(super) async fn statement_question(
     }))
 }
 
-/// Names the case too when the money was of none.
+/// Names the case too when it is not the case of the money.
 fn said(kept: client_funds::StatementFee, choices: &[FeeChoiceView]) -> Option<String> {
     let said = kept.said?;
-    let Some(case_id) = kept.said_case_id.filter(|_| kept.case_id.is_none()) else {
+    let Some(case_id) = kept.said_case_id.filter(|_| kept.said_case_id != kept.case_id) else {
         return Some(said);
     };
     let case = choices.iter().find(|choice| choice.case_id == case_id);

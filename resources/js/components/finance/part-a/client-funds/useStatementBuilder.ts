@@ -95,7 +95,7 @@ function useStatementMoney(
 }
 
 /** Retention bases (authorizations, case fee agreements, fee titles) valid for the picked receipts. */
-function useRetentionOptions(props: ClientFundsProps, picked: ReturnType<typeof usePicked>) {
+function useRetentionOptions(props: ClientFundsProps, form: StatementForm, picked: ReturnType<typeof usePicked>) {
     const { pickedClient, pickedCaseId, pickedSameCase } = picked;
     const authorizationsForClient = props.authorizations.filter(
         (authorization) => authorization.contact_id === pickedClient && !authorization.revoked,
@@ -109,10 +109,14 @@ function useRetentionOptions(props: ClientFundsProps, picked: ReturnType<typeof 
             title.contact_id === pickedClient &&
             title.legal_case_id === picked.picked[0]?.legal_case_id,
     );
+    // An authorization without a case is for every case of the client: money of one can pay the fee of another.
+    const authorization = authorizationsForClient.find(({ id }) => id === Number(form.data.authorization_id));
+    const onlyCaseId = form.data.case_fee_agreement_id ? pickedCaseId : (authorization?.legal_case_id ?? null);
     const feeChoices = props.fee_choices.filter((choice) =>
-        pickedCaseId === null
-            ? pickedSameCase && pickedClient !== null && choice.contact_ids.includes(pickedClient)
-            : choice.case_id === pickedCaseId,
+        onlyCaseId === null
+            ? pickedSameCase &&
+              (choice.case_id === pickedCaseId || (pickedClient !== null && choice.contact_ids.includes(pickedClient)))
+            : choice.case_id === onlyCaseId,
     );
     return { authorizationsForClient, retentionAgreementsForSelection, feeTitlesForSelection, feeChoices };
 }
@@ -213,7 +217,7 @@ export function useStatementBuilder(props: ClientFundsProps) {
     const statementForm = useStatementForm();
     const picked = usePicked(props, selectedReceipts);
     const money = useStatementMoney(props, statementForm, selectedExpenses, picked);
-    const options = useRetentionOptions(props, picked);
+    const options = useRetentionOptions(props, statementForm, picked);
     const selection = { selectedReceipts, setSelectedReceipts, selectedExpenses, setSelectedExpenses };
     const actions = useStatementActions(props, statementForm, selection);
     return {
