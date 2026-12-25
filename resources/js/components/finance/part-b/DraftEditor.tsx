@@ -156,7 +156,7 @@ function ManualItemForm({ invoiceId }: { invoiceId: number }) {
     return (
         <form className="grid gap-2 border-t border-border pt-3" onSubmit={submit}>
             <h4 className="font-semibold text-foreground">{text.manualItem}</h4>
-            <FormField label={text.description}>
+            <FormField label={text.description} error={manual.errors.description}>
                 <Input
                     maxLength={140}
                     required
@@ -164,7 +164,7 @@ function ManualItemForm({ invoiceId }: { invoiceId: number }) {
                     onChange={(event) => manual.setData('description', event.target.value)}
                 />
             </FormField>
-            <FormField label={text.amountBrl} aside={<AgreedFeeInfo />}>
+            <FormField label={text.amountBrl} aside={<AgreedFeeInfo />} error={manual.errors.amount_brl}>
                 <Input
                     inputMode="decimal"
                     placeholder={text.amountPlaceholder}

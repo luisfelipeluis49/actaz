@@ -313,3 +313,33 @@ async fn finance_authorization_hides_routes_and_limits_mutations_to_managers_and
         .assert_status(403);
     Ok(())
 }
+
+/// A dot groups thousands and the comma starts the cents. "500.00" was once read as R$ 50.000,00.
+#[laravel::test]
+async fn a_manual_item_takes_only_a_clear_amount_in_reais(app: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
+    let entry = approved_entry(firm.id, admin.id, case.id, 50_000).await?;
+    let draft =
+        invoicing::create_draft(firm.id, client.id, &[entry], "2027-03-01", false, None, None, admin.id).await?;
+
+    for unclear in ["500.00", "1.5", "1.50,00", "10,005", "-10,00", "0,00", "abc"] {
+        app.post(format!("/erp/financeiro/faturamento/{draft}/itens/manuais"))
+            .acting_as(&admin)
+            .json(json!({"description": "Consultoria", "amount_brl": unclear}))
+            .await
+            .assert_invalid_messages(&[("amount_brl", "Informe um valor em reais, como 1.500,00.")]);
+    }
+    for clear in ["500,00", "1.500", "1.250,5"] {
+        app.post(format!("/erp/financeiro/faturamento/{draft}/itens/manuais"))
+            .acting_as(&admin)
+            .json(json!({"description": "Consultoria", "amount_brl": clear}))
+            .await
+            .assert_redirect();
+    }
+    let amounts =
+        db::query!("SELECT amount_cents FROM invoice_items WHERE invoice_id = {draft} AND kind = 'manual' ORDER BY id")
+            .select_as::<(i64,)>()
+            .await?;
+    assert_eq!(amounts, [(50_000,), (150_000,), (125_050,)]);
+    Ok(())
+}

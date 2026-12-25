@@ -3,6 +3,7 @@ use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::{audit_tx, field_error, lock_firm};
+use crate::services::finance::parse_brl_cents;
 
 pub async fn add_time_entry(
     firm_id: i64,
@@ -161,10 +162,14 @@ pub async fn add_manual_item(
     amount_brl: &str,
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
-    let cents =
-        parse_brl_cents(amount_brl).ok_or_else(|| field_error("amount_brl", "Informe um valor em reais válido."))?;
-    if description.trim().is_empty() || description.chars().count() > 140 || cents <= 0 {
-        return Err(field_error("description", "Informe uma descrição e um valor positivo."));
+    let cents = parse_brl_cents(amount_brl)
+        .filter(|cents| *cents > 0)
+        .ok_or_else(|| field_error("amount_brl", "Informe um valor em reais, como 1.500,00."))?;
+    if description.trim().is_empty() || description.chars().count() > 140 {
+        return Err(field_error(
+            "description",
+            "Informe uma descrição de até 140 caracteres.",
+        ));
     }
     let encrypted = crypt::encrypt_string(description.trim())?;
     db::transaction(async |tx|{
@@ -227,27 +232,4 @@ pub(super) async fn case_visible_to_tx(
             WHERE fu.firm_id=lc.firm_id AND fu.user_id=$2 AND fu.active AND p.key='law.cases.sealed.manage'))
         FROM legal_cases lc WHERE lc.firm_id=$1 AND lc.id=$3")
         .bind(firm_id).bind(user_id).bind(case_id).scalar::<bool>().await?.unwrap_or(false))
-}
-
-fn parse_brl_cents(value: &str) -> Option<i64> {
-    let value = value.trim().replace('.', "").replace(',', ".");
-    if value.is_empty() || value.starts_with('-') {
-        return None;
-    }
-    let (whole, fraction) = value.split_once('.').unwrap_or((&value, "0"));
-    if whole.is_empty()
-        || !whole.bytes().all(|b| b.is_ascii_digit())
-        || fraction.is_empty()
-        || fraction.len() > 2
-        || !fraction.bytes().all(|b| b.is_ascii_digit())
-    {
-        return None;
-    }
-    let units = whole.parse::<i64>().ok()?.checked_mul(100)?;
-    let sub = if fraction.len() == 1 {
-        fraction.parse::<i64>().ok()?.checked_mul(10)?
-    } else {
-        fraction.parse::<i64>().ok()?
-    };
-    units.checked_add(sub)
 }
