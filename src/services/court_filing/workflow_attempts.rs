@@ -6,6 +6,7 @@ use laravel::time::Timestamp;
 
 use crate::models::{FilingAttempt, FilingPackage};
 use crate::services::court_filing::workflow_helpers::normalized_protocol_key;
+use crate::services::court_filing::workflow_protocol::validate_filed_at;
 
 /// The numbers are encrypted here, so a caller cannot store one as plain text.
 #[derive(Default)]
@@ -81,8 +82,13 @@ pub fn other_court_numbers(package: &FilingPackage, attempts: &[FilingAttempt]) 
 }
 
 /// When the court received the petition that has this number, as the court itself said. The package keeps the time of a
-/// number that was saved before its attempt ended; every other answer has it on the attempt.
+/// number that was saved before its attempt ended; every other answer has it on the attempt. A court whose clock is ahead
+/// gives a time in the future: no filing can be registered with it, so it is not offered until it has passed.
 pub fn court_time_of(package: &FilingPackage, attempts: &[FilingAttempt], number: &str) -> Option<Timestamp> {
+    said_by_court(package, attempts, number).filter(|time| validate_filed_at(*time).is_ok())
+}
+
+fn said_by_court(package: &FilingPackage, attempts: &[FilingAttempt], number: &str) -> Option<Timestamp> {
     let wanted = normalized_protocol_key(number);
     let is_wanted = |answered: Option<&str>| answered.is_some_and(|n| normalized_protocol_key(n) == wanted);
     if is_wanted(package.protocol_number_encrypted.as_ref().map(|n| n.as_str()))

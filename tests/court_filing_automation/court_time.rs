@@ -39,7 +39,10 @@ async fn send_to(
 }
 
 /// The court accepted the petition and gave its time, but the receipt was missing.
-async fn package_without_receipt(number: &str) -> laravel::Result<(AutoFilingFixture, FilingPackage)> {
+async fn package_without_receipt(
+    number: &str,
+    court_time: Timestamp,
+) -> laravel::Result<(AutoFilingFixture, FilingPackage)> {
     let (fx, a1) = fixture_with_a1().await?;
     let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Last minutes").await?;
     let answer = MniTransportError::HandoffWithProtocol {
@@ -48,13 +51,13 @@ async fn package_without_receipt(number: &str) -> laravel::Result<(AutoFilingFix
         protocol_unconfirmed: false,
         secondary_protocol: None,
         court_message: None,
-        filed_at: Some(ten_to_midnight()),
+        filed_at: Some(court_time),
     };
     let outcome = send_to(&fx, a1.id, &pkg, FakeMniTransport::fail(answer)).await?;
     let SubmitOutcome::HandoffRequired { package, attempt, .. } = outcome else {
         panic!("a person must add the receipt");
     };
-    assert_eq!(attempt.court_filed_at, Some(ten_to_midnight()));
+    assert_eq!(attempt.court_filed_at, Some(court_time));
     Ok((fx, package))
 }
 
@@ -80,7 +83,7 @@ async fn register_by_hand(
 
 #[laravel::test]
 async fn a_blank_date_uses_the_time_the_court_gave(app: Application) -> laravel::Result<()> {
-    let (fx, pkg) = package_without_receipt("PROT-2350").await?;
+    let (fx, pkg) = package_without_receipt("PROT-2350", ten_to_midnight()).await?;
     let page = app
         .get(format!("/erp/juridico/peticionamento/{}", pkg.id))
         .acting_as(&fx.lawyer)
@@ -100,6 +103,19 @@ async fn a_blank_date_uses_the_time_the_court_gave(app: Application) -> laravel:
 
     let filed = register_by_hand(&app, &fx, &pkg, "prot-2350").await?;
     assert_eq!(filed.filed_at, Some(ten_to_midnight()));
+    Ok(())
+}
+
+/// No filing can be registered with a time in the future, so a blank date must not take one from a court whose clock is
+/// ahead.
+#[laravel::test]
+async fn a_court_time_in_the_future_is_not_used(app: Application) -> laravel::Result<()> {
+    // Whole seconds: the database keeps no nanoseconds.
+    let ahead = Timestamp::from_second(laravel::now().timestamp().as_second() + 1_800).expect("date");
+    let (fx, pkg) = package_without_receipt("PROT-AHEAD-1", ahead).await?;
+    let filed = register_by_hand(&app, &fx, &pkg, "PROT-AHEAD-1").await?;
+    let filed_at = filed.filed_at.expect("date");
+    assert!(filed_at < ahead, "{filed_at} is the time of the court");
     Ok(())
 }
 

@@ -219,7 +219,8 @@ export const filingText = {
                 : `Em tentativas anteriores, o tribunal respondeu com os números ${numbers.join(', ')}. Este pacote não tem número registrado. Confira esses números nos autos antes de enviar ou registrar o protocolo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
-        filedAtHint: 'Horário de Brasília, como consta no comprovante. Em branco, usa a data e a hora de agora.',
+        filedAtHint:
+            'Horário de Brasília, como consta no comprovante. Em branco, usa o horário que o tribunal informou para este número ou, se não houver, o de agora.',
         filedAtCourtHint: 'Horário de Brasília, informado pelo tribunal na resposta ao envio.',
         file: 'Comprovante de protocolo',
         fileHint: 'PDF, JPG ou PNG, até 5 MB.',

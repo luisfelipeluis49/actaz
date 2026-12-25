@@ -67,7 +67,7 @@ async fn refuse_certificate_of_another(firm_id: i64, member_id: i64, cpf: &str) 
         if holder_cpf_of_stored(credential).await?.as_deref() != Some(cpf) {
             return Err(invalid(
                 "cpf",
-                "Este membro tem um certificado A1 ativo que não corresponde a este CPF. Revogue o certificado antes de registrar o CPF.",
+                "Este membro tem um certificado A1 ativo que não corresponde a este CPF, está vencido ou não pôde ser lido. Revogue o certificado antes de registrar o CPF.",
             ));
         }
     }

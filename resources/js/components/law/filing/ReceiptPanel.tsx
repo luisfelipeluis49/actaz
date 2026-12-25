@@ -205,7 +205,10 @@ export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; acce
             ) : (
                 <Pending pkg={pkg} access={access} hasReceiptForm={hasReceiptForm} />
             )}
-            {hasReceiptForm && <ReceiptUploadForm pkg={pkg} />}
+            {/* The answer to a send can bring the number and its time while the empty form is already on the screen. */}
+            {hasReceiptForm && (
+                <ReceiptUploadForm key={`${pkg.protocol_number ?? ''}|${pkg.court_filed_at ?? ''}`} pkg={pkg} />
+            )}
         </SectionCard>
     );
 }

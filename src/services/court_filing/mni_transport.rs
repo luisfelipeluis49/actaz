@@ -317,15 +317,12 @@ async fn read_reply_body(
     max_bytes: usize,
 ) -> Result<Vec<u8>, MniTransportError> {
     let gzip = is_gzip_encoded(response.header("content-encoding"));
-    match read_capped_body(response, max_bytes).await {
-        Ok(raw) if gzip => decompress_gzip_reply(content_type, &raw, max_bytes),
-        Ok(raw) => Ok(raw),
-        Err((err, partial)) => {
-            let readable = if gzip {
-                gunzip_capped(&partial, max_bytes).0
-            } else {
-                partial
-            };
+    let mut raw = Vec::new();
+    match read_capped_body(response, max_bytes, &mut raw).await {
+        Ok(()) if gzip => decompress_gzip_reply(content_type, &raw, max_bytes),
+        Ok(()) => Ok(raw),
+        Err(err) => {
+            let readable = if gzip { gunzip_capped(&raw, max_bytes).0 } else { raw };
             let code = read_error_code(&err);
             Err(salvage_from_http_bytes_or(content_type, &readable, code, err))
         }
@@ -374,28 +371,26 @@ fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: 
     }
 }
 
+/// Reads the reply into `body`. After an error `body` keeps what had arrived, because a protocol number may be in it.
 async fn read_capped_body(
     response: StreamedResponse,
     max_bytes: usize,
-) -> Result<Vec<u8>, (MniTransportError, Vec<u8>)> {
+    body: &mut Vec<u8>,
+) -> Result<(), MniTransportError> {
     let mut chunks = response.chunks();
-    let mut out = Vec::new();
-    loop {
-        match chunks.try_next().await {
-            Ok(Some(chunk)) => append_capped_chunk(&mut out, &chunk, max_bytes)?,
-            Ok(None) => return Ok(out),
-            Err(err) => return Err((map_body_http_error(err), out)),
-        }
+    while let Some(chunk) = chunks.try_next().await.map_err(map_body_http_error)? {
+        append_capped_chunk(body, &chunk, max_bytes)?;
     }
+    Ok(())
 }
 
-fn append_capped_chunk(out: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> Result<(), (MniTransportError, Vec<u8>)> {
-    if out.len().saturating_add(chunk.len()) > max_bytes {
-        let take = max_bytes.saturating_sub(out.len());
-        out.extend_from_slice(&chunk[..take]);
-        return Err((MniTransportError::ResponseTooLarge, std::mem::take(out)));
+fn append_capped_chunk(body: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> Result<(), MniTransportError> {
+    let space = max_bytes.saturating_sub(body.len());
+    if chunk.len() > space {
+        body.extend_from_slice(&chunk[..space]);
+        return Err(MniTransportError::ResponseTooLarge);
     }
-    out.extend_from_slice(chunk);
+    body.extend_from_slice(chunk);
     Ok(())
 }
 
