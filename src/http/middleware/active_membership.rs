@@ -9,7 +9,7 @@ use crate::services::security_hardening::{outlived_its_remember_token, requires_
 
 /// The page of a password link: it needs no session, and the person may have come here because theirs ended. A redirect
 /// would lose the link and the password they typed.
-const RESET_PAGE: &str = "/redefinir-senha";
+pub(super) const RESET_PAGE: &str = "/redefinir-senha";
 
 /// Per-request defence-in-depth check across all authenticated staff surfaces (including `/erp/*`,
 /// `/adm/*`, `/seguranca/*`, uploads, and JSON routes): rejects suspended, removed, or invited-only
