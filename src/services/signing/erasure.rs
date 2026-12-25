@@ -1,8 +1,8 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, Transaction, query};
 use serde::Serialize;
 
 use super::{ExportRow, SCRUBBED};
+use crate::support::key_rotation::rewrap;
 
 /// Member removal (ADR 0067 pattern): actor references become pseudonyms in the trail. Runs inside `with_erasure`.
 pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
@@ -112,19 +112,11 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
         let mut changed = 0_u64;
         let rows = tx
             .query("SELECT firm_id, id, name_encrypted, email_encrypted FROM signature_signers ORDER BY firm_id, id FOR UPDATE")
-            .select_as::<(i64, i64, Encrypted<String>, Encrypted<String>)>()
+            .select_as::<(i64, i64, String, String)>()
             .await?;
         for (firm_id, id, name, email) in rows {
-            let name_new = if name.uses_previous_key() {
-                Some(laravel::crypt::encrypt_string(name.as_str())?)
-            } else {
-                None
-            };
-            let email_new = if email.uses_previous_key() {
-                Some(laravel::crypt::encrypt_string(email.as_str())?)
-            } else {
-                None
-            };
+            let name_new = rewrap("signature_signers", id, Some(&name))?;
+            let email_new = rewrap("signature_signers", id, Some(&email))?;
             if name_new.is_none() && email_new.is_none() {
                 continue;
             }

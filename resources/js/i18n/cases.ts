@@ -126,6 +126,7 @@ export const sealedViewLabels: Record<string, string> = {
     crm_conflicts: 'Verificação de conflitos',
     timesheet: 'Horas',
     vault_document: 'Documento do cofre',
+    search: 'Título de documento na busca',
     case_expense_receipt: 'Comprovante de despesa',
     invoice_queue: 'Fila de faturamento',
     invoice_draft_item: 'Item de fatura',

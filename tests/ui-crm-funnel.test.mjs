@@ -225,3 +225,18 @@ await test('Funnel: a win stopped by a conflict brings the card back and opens t
     assert.equal(dialog.querySelector('h2').textContent, 'Inventário');
     assert.ok(dialog.querySelector('[role="alert"]').textContent.includes('Mercado Lima'));
 });
+
+await test('Funnel: the filter by person also offers who left but still has a closed card', async () => {
+    const former = { responsible_member_id: 9, responsible_name: 'Usuário removido (3f2a)' };
+    await renderFunnel({
+        members: [{ id: 7, name: 'Ana Souza' }],
+        opportunities: [
+            card(7, 'Inventário', 4, former),
+            card(8, 'Divórcio', 2, { responsible_member_id: 7, responsible_name: 'Ana Souza' }),
+        ],
+    });
+    const people = [...document.querySelector('select[name="responsavel"]').options].map(
+        (option) => option.textContent,
+    );
+    assert.deepEqual(people.slice(1, 3), ['Ana Souza', 'Usuário removido (3f2a)']);
+});

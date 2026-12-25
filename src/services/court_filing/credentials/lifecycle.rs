@@ -1,10 +1,10 @@
 //! Key rotation and member-removal lifecycle hooks for `filing_credentials` and `certificate_usage_logs` (#359).
 
-use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 
 use crate::models::filing_credential::STATUS_REVOKED;
-use crate::services::court_filing::credentials::crypto::{unwrap_dek, wrap_dek};
+use crate::services::court_filing::credentials::crypto::rewrap_dek;
+use crate::support::key_rotation::rewrap;
 
 #[derive(db::FromRow)]
 struct CredentialRotationRow {
@@ -12,7 +12,7 @@ struct CredentialRotationRow {
     firm_id: i64,
     user_id: i64,
     wrapped_dek: Option<String>,
-    cloud_credential_ref_encrypted: Option<Encrypted<String>>,
+    cloud_credential_ref_encrypted: Option<String>,
 }
 
 /// Re-wraps unpurged `filing_credentials.wrapped_dek` and `cloud_credential_ref_encrypted` under the current `APP_KEY`.
@@ -48,18 +48,15 @@ async fn rotate_credentials_tx(tx: &mut Transaction<'_>) -> laravel::Result<u64>
 }
 
 async fn rotate_credential_row(tx: &mut Transaction<'_>, row: CredentialRotationRow) -> laravel::Result<bool> {
-    let mut new_wrapped: Option<String> = None;
-    if let Some(wrapped) = row.wrapped_dek.as_deref() {
-        let (dek, used_previous) = unwrap_dek(row.firm_id, row.id, row.user_id, wrapped)?;
-        if used_previous {
-            new_wrapped = Some(wrap_dek(row.firm_id, row.id, row.user_id, &dek)?);
-        }
-    }
-    let new_cloud_ref = row
-        .cloud_credential_ref_encrypted
-        .filter(Encrypted::uses_previous_key)
-        .map(|val| crypt::encrypt_string(val.as_str()))
-        .transpose()?;
+    let new_wrapped = match row.wrapped_dek.as_deref() {
+        Some(wrapped) => rewrap_dek(row.firm_id, row.id, row.user_id, wrapped)?,
+        None => None,
+    };
+    let new_cloud_ref = rewrap(
+        "filing_credentials",
+        row.id,
+        row.cloud_credential_ref_encrypted.as_deref(),
+    )?;
     if new_wrapped.is_none() && new_cloud_ref.is_none() {
         return Ok(false);
     }

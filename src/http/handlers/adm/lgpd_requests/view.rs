@@ -1,7 +1,10 @@
 //! The data of one request on its page.
 
+use laravel::time::civil::Date;
+
 use crate::models::DataSubjectRequest;
 use crate::services::lgpd_requests::deletion::DeletionPreview;
+use crate::services::lgpd_requests::deletion::duties::Decider;
 use crate::services::lgpd_requests::export::{self, RestrictedCount};
 use crate::services::lgpd_requests::{self};
 
@@ -9,8 +12,8 @@ use crate::services::lgpd_requests::{self};
 pub(super) fn request_view(
     req: &DataSubjectRequest,
     preview: Option<&DeletionPreview>,
-    is_overdue: bool,
-    can_decide_deletion: bool,
+    today: Date,
+    decider: Decider,
 ) -> serde_json::Value {
     let reason = req.decision_reason_encrypted.as_ref().map(|r| r.as_str().to_string());
     let (response_text, response_saved) = response_text(req, reason.as_deref());
@@ -24,7 +27,8 @@ pub(super) fn request_view(
         "due_on": req.due_on,
         "simplified_replied_at": req.simplified_replied_at.map(|t| t.as_second()),
         "status": req.status,
-        "is_overdue": is_overdue,
+        "is_overdue": req.due_on < today && (req.is_open() || req.awaits_answer()),
+        "awaits_answer": req.awaits_answer(),
         "identity_verified_at": req.identity_verified_at.map(|t| t.as_second()),
         "identity_verification_method": req.identity_verification_method_encrypted.as_ref().map(|m| m.as_str().to_string()),
         "decision_reason": reason,
@@ -33,12 +37,16 @@ pub(super) fn request_view(
         "response_templates": templates,
         "response_sent_at": req.response_sent_at.map(|t| t.as_second()),
         "response_channel": req.response_channel,
+        "interim_text": req.interim_response_encrypted.as_ref().map(|text| text.as_str().to_string()),
+        "interim_sent_at": req.interim_response_sent_at.map(|t| t.as_second()),
+        "interim_template": lgpd_requests::interim_template(req.due_on, today),
         "export_status": req.export_status,
         "export_expires_at": req.export_expires_at.map(|t| t.as_second()),
         "export_error_code": req.export_error_code,
         "correction_task_id": req.correction_task_id,
         "revision": req.revision,
-        "can_decide_deletion": can_decide_deletion,
+        "can_decide_deletion": decider != Decider::Registrant,
+        "decides_alone": decider == Decider::Alone && req.is_open(),
     })
 }
 

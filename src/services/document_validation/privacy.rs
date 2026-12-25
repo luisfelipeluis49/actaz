@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::key_rotation::rewrap;
 
 /// Rotates encrypted fields in `document_requirements` and `document_validation_results` (`sealed:rotate-keys`).
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
@@ -11,14 +12,6 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     })
     .await?;
     Ok(requirements + results)
-}
-
-/// Re-encrypts `value` with the current key when it still uses the previous one.
-fn reencrypt_if_stale(value: Option<&Encrypted<String>>) -> laravel::Result<Option<String>> {
-    match value {
-        Some(v) if v.uses_previous_key() => Ok(Some(crypt::encrypt_string(v.as_str())?)),
-        _ => Ok(None),
-    }
 }
 
 async fn rotate_requirements(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
@@ -48,8 +41,8 @@ async fn rotate_requirements(tx: &mut db::Transaction<'_>) -> laravel::Result<u6
 }
 
 async fn rotate_requirement_row(tx: &mut db::Transaction<'_>, row: &ReqEncryptedRow) -> laravel::Result<bool> {
-    let new_label = reencrypt_if_stale(Some(&row.label_encrypted))?;
-    let new_notes = reencrypt_if_stale(row.review_notes_encrypted.as_ref())?;
+    let new_label = rewrap("document_requirements", row.id, Some(&row.label_encrypted))?;
+    let new_notes = rewrap("document_requirements", row.id, row.review_notes_encrypted.as_deref())?;
     if new_label.is_none() && new_notes.is_none() {
         return Ok(false);
     }
@@ -95,8 +88,8 @@ async fn rotate_results(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
 }
 
 async fn rotate_result_row(tx: &mut db::Transaction<'_>, row: &ResEncryptedRow) -> laravel::Result<bool> {
-    let new_issues = reencrypt_if_stale(Some(&row.issues_json_encrypted))?;
-    let new_summary = reencrypt_if_stale(row.summary_encrypted.as_ref())?;
+    let new_issues = rewrap("document_validation_results", row.id, Some(&row.issues_json_encrypted))?;
+    let new_summary = rewrap("document_validation_results", row.id, row.summary_encrypted.as_deref())?;
     if new_issues.is_none() && new_summary.is_none() {
         return Ok(false);
     }
@@ -119,16 +112,16 @@ async fn rotate_result_row(tx: &mut db::Transaction<'_>, row: &ResEncryptedRow) 
 struct ReqEncryptedRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
-    pub(super) label_encrypted: Encrypted<String>,
-    pub(super) review_notes_encrypted: Option<Encrypted<String>>,
+    pub(super) label_encrypted: String,
+    pub(super) review_notes_encrypted: Option<String>,
 }
 
 #[derive(db::FromRow)]
 struct ResEncryptedRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
-    pub(super) issues_json_encrypted: Encrypted<String>,
-    pub(super) summary_encrypted: Option<Encrypted<String>>,
+    pub(super) issues_json_encrypted: String,
+    pub(super) summary_encrypted: Option<String>,
 }
 
 /// Scrubs encrypted requirements and validation results for a case (on case sealing or case erasure).

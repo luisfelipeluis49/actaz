@@ -6,6 +6,7 @@ use crate::common::crm::stage;
 
 mod board;
 mod case;
+mod closed_person;
 mod distribution;
 mod intake;
 mod reopen;

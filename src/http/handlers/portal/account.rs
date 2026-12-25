@@ -46,6 +46,8 @@ struct PortalLgpdRequestView {
     status: String,
     response_text: Option<String>,
     response_sent_at: Option<i64>,
+    /// What the firm answered while the request still waits, until the final answer is there.
+    interim_text: Option<String>,
     export_status: Option<String>,
     export_expires_at: Option<i64>,
     can_download_export: bool,
@@ -60,6 +62,11 @@ fn lgpd_request_view(r: crate::models::DataSubjectRequest, now: Timestamp) -> Po
     } else {
         None
     };
+    let interim_text = r
+        .interim_response_encrypted
+        .as_ref()
+        .filter(|_| r.channel == "client_portal" && r.response_sent_at.is_none())
+        .map(|text| text.as_str().to_string());
     PortalLgpdRequestView {
         id: r.id,
         request_type: r.request_type,
@@ -68,6 +75,7 @@ fn lgpd_request_view(r: crate::models::DataSubjectRequest, now: Timestamp) -> Po
         status: r.status,
         response_text,
         response_sent_at: r.response_sent_at.map(|t| t.as_second()),
+        interim_text,
         export_status: r.export_status,
         export_expires_at: r.export_expires_at.map(|t| t.as_second()),
         can_download_export: can_download,

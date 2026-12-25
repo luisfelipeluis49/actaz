@@ -1,4 +1,5 @@
 use super::same_number::UnconfirmedNumber;
+use super::stale::ensure_current;
 use super::*;
 use crate::models::case_court::place_facts;
 use crate::services::member_handover::RESPONSIBLE_CHANGED;
@@ -185,6 +186,8 @@ pub async fn update(
     let firm_id = ctx.firm.id;
     db::transaction(async |tx| {
         let legal_case = lock_case(tx, &user, firm_id, case_id).await?;
+        // On the locked row: no other save can end between this check and the commit.
+        ensure_current(&legal_case, input.updated_at.as_deref())?;
         Box::pin(save_update(tx, &user, legal_case, input)).await
     })
     .await?;

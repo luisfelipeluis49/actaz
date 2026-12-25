@@ -197,12 +197,19 @@ struct Receipt<'a> {
 }
 
 impl Receipt<'_> {
-    fn provider_settlement<'b>(&'b self, hook: &'b Hook<'_>, charge: &Charge) -> finance::ProviderSettlement<'b> {
+    /// `booked_on` is the day of the payment, or a later one when that month is closed.
+    fn provider_settlement<'b>(
+        &'b self,
+        hook: &'b Hook<'_>,
+        charge: &Charge,
+        booked_on: &str,
+    ) -> finance::ProviderSettlement<'b> {
         finance::ProviderSettlement {
             provider: &hook.provider_name,
             provider_payment_id: self.payment_id,
             charge_id: charge.id,
             net_cents: self.net_cents,
+            paid_on: (booked_on != self.paid_on).then_some(self.paid_on),
         }
     }
 }
@@ -247,25 +254,25 @@ async fn settle_received(
 ) -> Result<(), String> {
     let receipt = receipt_fields(checked, connection)?;
     let (created_by, user_id) = connection_creator(hook).await?;
-    let settlement = finance::NewSettlement {
-        account_id: receipt.account_id,
-        principal_cents: charge.amount_cents,
-        acrescimo_cents: paid_gross_cents - charge.amount_cents,
-        desconto_cents: 0,
-        paid_on: receipt.paid_on,
-        created_by,
-        audit_user_id: user_id,
-    };
-    let provider_settlement = receipt.provider_settlement(hook, charge);
     db::transaction(async |tx| {
         lock_firm_update_tx(tx, hook.firm_id).await?;
         require_webhook_claim_tx(tx, hook.inbox_id, hook.claim_token).await?;
+        let booked_on = finance::booking_day_tx(tx, hook.firm_id, receipt.paid_on).await?;
+        let settlement = finance::NewSettlement {
+            account_id: receipt.account_id,
+            principal_cents: charge.amount_cents,
+            acrescimo_cents: paid_gross_cents - charge.amount_cents,
+            desconto_cents: 0,
+            paid_on: &booked_on,
+            created_by,
+            audit_user_id: user_id,
+        };
         let outcome = finance::settle_provider_charge_in_transaction(
             tx,
             hook.firm_id,
             charge.title_id,
             settlement,
-            provider_settlement,
+            receipt.provider_settlement(hook, charge, &booked_on),
         )
         .await?;
         finish_settlement_tx(tx, hook, charge, outcome, receipt.payment_id, provider_charge_id).await

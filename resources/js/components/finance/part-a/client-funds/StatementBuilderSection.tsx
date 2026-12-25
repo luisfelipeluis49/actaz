@@ -2,7 +2,7 @@ import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { Button, Card, cn, FormField, Input, Select } from '../../../ui';
 import { checkboxClass, MutedText, SectionTitle } from '../shared';
-import { AccountSelect, SelectField } from './FundsFields';
+import { AccountSelect, Refusals, SelectField } from './FundsFields';
 import { authorizationKindLabel, type ClientFundsProps } from './funds-types';
 import { amountId, type StatementBuilder } from './useStatementBuilder';
 
@@ -152,7 +152,7 @@ function TransferDateProofFields({ builder }: { builder: StatementBuilder }) {
     const { statementForm: form } = builder;
     return (
         <>
-            <FormField label={text.transferDate}>
+            <FormField label={text.transferDate} error={form.errors.transferred_on}>
                 <Input
                     type="date"
                     required
@@ -160,7 +160,7 @@ function TransferDateProofFields({ builder }: { builder: StatementBuilder }) {
                     onChange={(event) => form.setData('transferred_on', event.target.value)}
                 />
             </FormField>
-            <FormField label={text.proofReference}>
+            <FormField label={text.proofReference} error={form.errors.proof_reference}>
                 <Input
                     maxLength={120}
                     required
@@ -233,6 +233,9 @@ function StatementSummary({ builder }: { builder: StatementBuilder }) {
     );
 }
 
+/** Refusals of these show at their field. */
+const SHOWN = ['fee_brl', 'fee_cents', 'tax_brl', 'tax_cents', 'transferred_on', 'proof_reference'];
+
 /** "Prestação de contas" builder: pick receipts and expenses, set retentions, issue the statement. */
 export function StatementBuilderSection({ props, builder }: Props) {
     const { statementForm, picked, net } = builder;
@@ -248,6 +251,7 @@ export function StatementBuilderSection({ props, builder }: Props) {
                 <MoneyFields builder={builder} />
                 <TransferFields props={props} builder={builder} />
                 <StatementSummary builder={builder} />
+                <Refusals errors={statementForm.errors} shown={SHOWN} />
                 <Button
                     type="submit"
                     disabled={

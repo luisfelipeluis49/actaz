@@ -164,5 +164,5 @@ Until now a removed member stayed responsible for their cases, deadlines and tas
     refusal by the database would lose the whole item for whoever creates it, and every way to create one would have to ask first. The row of point 12
     shows this work and hands it over instead.
 
-*Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. *Still open:*
-won or lost opportunities, which still lose their person by the trigger `clear_ineligible_opportunity_assignments`.
+*Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. (Won and lost
+opportunities used to lose their person here; since migration `2026_12_25_005600` they keep it, see ADR 0023.)

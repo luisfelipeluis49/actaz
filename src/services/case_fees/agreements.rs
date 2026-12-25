@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::key_rotation::{rewrap, rotate_column};
 use laravel::time::civil::Date;
 
 /// The terms in force for a case: its latest version already effective.
@@ -78,12 +79,14 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 async fn rotate_agreements_and_events(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
     let mut changed = rotate_two_columns(
         tx,
+        "case_fee_agreements",
         "SELECT id,firm_id,contract_reference_encrypted,retention_clause_encrypted FROM case_fee_agreements ORDER BY id FOR UPDATE",
         "UPDATE case_fee_agreements SET contract_reference_encrypted=COALESCE($1,contract_reference_encrypted),retention_clause_encrypted=COALESCE($2,retention_clause_encrypted) WHERE firm_id=$3 AND id=$4",
     )
     .await?;
     changed += rotate_two_columns(
         tx,
+        "case_fee_events",
         "SELECT id,firm_id,evidence_reference_encrypted,cancel_reason_encrypted FROM case_fee_events ORDER BY id FOR UPDATE",
         "UPDATE case_fee_events SET evidence_reference_encrypted=COALESCE($1,evidence_reference_encrypted),cancel_reason_encrypted=COALESCE($2,cancel_reason_encrypted) WHERE firm_id=$3 AND id=$4",
     )
@@ -93,26 +96,30 @@ async fn rotate_agreements_and_events(tx: &mut Transaction<'_>) -> laravel::Resu
 
 /// Rotates the transition evidence, split signatures, reciprocal evidence and destaque lifting references.
 async fn rotate_event_side_tables(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
-    let mut changed = rotate_single_column(
+    let mut changed = rotate_column(
         tx,
+        "case_fee_event_transitions",
         "SELECT id,firm_id,evidence_reference_encrypted FROM case_fee_event_transitions ORDER BY id FOR UPDATE",
         "UPDATE case_fee_event_transitions SET evidence_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     )
     .await?;
-    changed += rotate_single_column(
+    changed += rotate_column(
         tx,
+        "sucumbencia_split_agreements",
         "SELECT id,firm_id,signed_reference_encrypted FROM sucumbencia_split_agreements ORDER BY id FOR UPDATE",
         "UPDATE sucumbencia_split_agreements SET signed_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     )
     .await?;
-    changed += rotate_single_column(
+    changed += rotate_column(
         tx,
+        "case_fee_reciprocal_obligations",
         "SELECT id,firm_id,evidence_reference_encrypted FROM case_fee_reciprocal_obligations ORDER BY id FOR UPDATE",
         "UPDATE case_fee_reciprocal_obligations SET evidence_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     )
     .await?;
-    changed += rotate_single_column(
+    changed += rotate_column(
         tx,
+        "case_fee_destaque_requests",
         "SELECT id,firm_id,lifting_reference_encrypted FROM case_fee_destaque_requests ORDER BY id FOR UPDATE",
         "UPDATE case_fee_destaque_requests SET lifting_reference_encrypted=$1 WHERE firm_id=$2 AND id=$3",
     )
@@ -120,45 +127,21 @@ async fn rotate_event_side_tables(tx: &mut Transaction<'_>) -> laravel::Result<u
     Ok(changed)
 }
 
-/// Re-encrypts one nullable column selected as `(id, firm_id, value)`; returns how many values changed.
-async fn rotate_single_column(
-    tx: &mut Transaction<'_>,
-    select: &'static str,
-    update: &'static str,
-) -> laravel::Result<u64> {
-    let rows = tx
-        .query(select)
-        .select_as::<(i64, i64, Option<Encrypted<String>>)>()
-        .await?;
-    let mut changed = 0;
-    for (id, firm_id, value) in rows {
-        if let Some(value) = value.filter(|value| value.uses_previous_key()) {
-            tx.query(update)
-                .bind(crypt::encrypt_string(value.as_str())?)
-                .bind(firm_id)
-                .bind(id)
-                .update()
-                .await?;
-            changed += 1;
-        }
-    }
-    Ok(changed)
-}
-
 /// Re-encrypts two nullable columns selected as `(id, firm_id, first, second)`; a row is updated only when one changed.
 async fn rotate_two_columns(
     tx: &mut Transaction<'_>,
+    table: &'static str,
     select: &'static str,
     update: &'static str,
 ) -> laravel::Result<u64> {
     let rows = tx
         .query(select)
-        .select_as::<(i64, i64, Option<Encrypted<String>>, Option<Encrypted<String>>)>()
+        .select_as::<(i64, i64, Option<String>, Option<String>)>()
         .await?;
     let mut changed = 0;
     for (id, firm_id, first, second) in rows {
-        let first = reencrypt_if_stale(first)?;
-        let second = reencrypt_if_stale(second)?;
+        let first = rewrap(table, id, first.as_deref())?;
+        let second = rewrap(table, id, second.as_deref())?;
         if first.is_some() || second.is_some() {
             changed += u64::from(first.is_some()) + u64::from(second.is_some());
             tx.query(update)
@@ -171,14 +154,6 @@ async fn rotate_two_columns(
         }
     }
     Ok(changed)
-}
-
-/// Returns the value re-encrypted under the current key when it still uses the previous one.
-fn reencrypt_if_stale(value: Option<Encrypted<String>>) -> laravel::Result<Option<String>> {
-    value
-        .filter(|value| value.uses_previous_key())
-        .map(|value| crypt::encrypt_string(value.as_str()))
-        .transpose()
 }
 
 pub async fn create_agreement(firm_id: i64, input: NewAgreement<'_>) -> laravel::Result<i64> {

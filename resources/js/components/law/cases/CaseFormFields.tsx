@@ -26,6 +26,7 @@ export interface CaseView {
     contact_id: number | null;
     responsible_user_id: number | null;
     is_sealed: boolean;
+    updated_at: string;
 }
 
 /** What the won opportunity that a new case comes from already tells. Nothing is saved before the person saves. */

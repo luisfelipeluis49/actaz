@@ -2,15 +2,10 @@
 
 pub mod entries;
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, query};
 
-#[derive(db::FromRow)]
-pub struct EncryptedEntryDescription {
-    pub id: i64,
-    pub firm_id: i64,
-    pub description: Encrypted<String>,
-}
+use crate::support::key_rotation::rotate_column_in_batches;
 
 fn all_digits(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_digit())
@@ -85,33 +80,14 @@ pub async fn rotate_descriptions() -> laravel::Result<u64> {
         tx.query("SET LOCAL actaz.timesheets_key_rotation = 'on'")
             .statement()
             .await?;
-        let mut after_id = 0;
-        let mut rotated = 0;
-        loop {
-            let rows = tx
-                .query(
-                    "SELECT id, firm_id, description FROM time_entries WHERE id > $1
-                     ORDER BY id LIMIT 100 FOR UPDATE",
-                )
-                .bind(after_id)
-                .select_as::<EncryptedEntryDescription>()
-                .await?;
-            let Some(last_id) = rows.last().map(|row| row.id) else {
-                return Ok(rotated);
-            };
-            for row in rows.into_iter().filter(|row| row.description.uses_previous_key()) {
-                let plaintext = row.description.as_str().to_string();
-                let ciphertext = encrypt_description(&plaintext)?;
-                tx.query("UPDATE time_entries SET description = $1 WHERE firm_id = $2 AND id = $3")
-                    .bind(ciphertext)
-                    .bind(row.firm_id)
-                    .bind(row.id)
-                    .update()
-                    .await?;
-                rotated += 1;
-            }
-            after_id = last_id;
-        }
+        rotate_column_in_batches(
+            tx,
+            "time_entries",
+            "SELECT id, firm_id, description FROM time_entries WHERE id > $1
+             ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE time_entries SET description = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
     })
     .await
 }

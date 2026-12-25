@@ -29,7 +29,18 @@ export function countOlder(older: OlderOutcomes[], values: Record<string, string
     return counts;
 }
 
-type BarProps = { filters: Filters; members: { id: number; name: string }[]; found: number };
+type Person = { id: number; name: string };
+
+/** The members who may be chosen, and whoever else a won or lost card still names: they left, or changed profile. */
+export function peopleOnBoard(members: Person[], cards: FunnelCard[]): Person[] {
+    const people = new Map(members.map((member) => [member.id, member]));
+    for (const { responsible_member_id: id, responsible_name: name } of cards) {
+        if (id && name && !people.has(id)) people.set(id, { id, name });
+    }
+    return [...people.values()];
+}
+
+type BarProps = { filters: Filters; members: Person[]; found: number };
 
 export function FunnelFilterBar({ filters, members, found }: BarProps) {
     const people = members.map(({ id, name }) => ({ value: String(id), label: name }));

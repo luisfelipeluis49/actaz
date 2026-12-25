@@ -167,6 +167,21 @@ await test('reconciliation: a line the books do not have becomes an entry, with 
     await dismissToasts();
 });
 
+await test('reconciliation: the dialog of a new entry warns when the money is in the books already', async () => {
+    const later = entry(13, '2027-02-10', 54);
+    const paid = entry(14, '2027-02-10', 0, { paid_on: '2027-01-20', description: 'PIX do cliente' });
+    const { container } = await open({ pending_lines: [{ ...GUIDE, suggestions: [later, paid] }, FEE] });
+    await press('Ações de GUIA DE CUSTAS', container);
+    await press('Criar lançamento');
+    const said = plain(dialog());
+    assert.match(said, /Já existem lançamentos com este valor\..*Um novo lançamento contaria o valor duas vezes\./);
+    assert.match(said, /Custas 13 · 54 dias depois, em 10\/02\/2027/);
+    assert.match(said, /PIX do cliente · Pago em 20\/01\/2027, registrado em 10\/02/);
+    await press('Cancelar', dialog());
+    await press('Lançar TARIFA', container);
+    assert.doesNotMatch(plain(dialog()), /Já existe/);
+});
+
 await test('reconciliation: money that left on an income category asks whether it is a refund', async () => {
     const { container } = await open();
     await press('Lançar TARIFA', container);
