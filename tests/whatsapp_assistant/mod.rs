@@ -7,6 +7,7 @@ mod kept_apart;
 mod known_clients;
 mod operations;
 mod portal_access;
+mod registration;
 mod security_hardening;
 mod templates_media;
 mod turn_limits;

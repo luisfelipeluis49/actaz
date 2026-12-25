@@ -196,14 +196,14 @@ The data stay when Meta refuses. The page says why, as one of the reasons of `Ch
 | --- | --- |
 | Add and confirm the number; it must not be in use in the app; adding it does not register it | [D/…/phone-numbers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers) |
 | System user with the app, the WhatsApp account **and** the Messaging account; token and permissions | [D/…/get-started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started), [D/…/access-tokens](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens) |
-| Register the number, only by API | [D/…/registration](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/registration) |
+| Register the number, only by API: a step of the page, after the data are saved | [D/…/registration](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/registration) |
 | Callback address, verify token, field `messages` | [D/…/create-webhook-endpoint](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint) |
 | App in Live mode | [D/…/webhooks/overview](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview), [D/…/app-modes](https://developers.facebook.com/documentation/development/build-and-test/app-modes) |
 | Payment method | [D/…/pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing) |
 | Test number: comes registered; recipients are added in API Setup (error `131030`); the token of API Setup is temporary | [D/…/phone-numbers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers), [D/…/get-started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started), [D/…/error-codes](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes) |
 | A registered number stops working in the WhatsApp app | [D/…/phone-numbers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers) |
 
-**Not built: registration.** `POST /<Phone number ID>/register` sets or must match the two-step PIN and Meta allows 10 requests per number in 72 hours. ActaZ does not make it; a number in status `PENDING` that Meta does not show as hosted on the Cloud API (`host_platform`, asked only then) is reported as not registered, and the person who runs the installation registers it. A test number comes registered. Whether ActaZ should ask for the PIN and register is open.
+**Registration** is a step of the page since later the same day: see the amendment below. A test number comes registered.
 
 ### Graph API v25.0
 
@@ -237,3 +237,33 @@ The dates are also in `deploy/server/check-env.sh`, which warns from 60 days bef
 Sources: [D/…/whatsapp-business-accounts](https://developers.facebook.com/documentation/business-messaging/whatsapp/whatsapp-business-accounts) (sharing), [D/…/get-started-for-tech-providers](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/get-started-for-tech-providers), [D/…/app-review](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/app-review), [D/…/embedded-signup](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/overview), [D/…/hosted-es](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/hosted-es), [D/…/onboarding-customers-as-a-tech-provider](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-customers-as-a-tech-provider). No page read names a fee for verification or review; that there is none is **not confirmed**.
 
 **Recommendation: B, started before the second firm is promised.** It is the way Meta describes for software that serves other businesses, each firm keeps its own token and pays Meta itself, and A needs the same verification and review and ends with one token for every firm. Order: (1) verify ActaZ's business portfolio; (2) with the first firm connected, record the two videos and ask for Advanced access; (3) with access granted, a second firm can already connect with today's manual steps and a token of a system user **of its own portfolio**, once it can add ActaZ's app there (how an app is shared with another portfolio is **not confirmed**, so try it before building); (4) build Hosted Embedded Signup. This needs the owner's decision, because it changes decision 1 (Embedded Signup was deferred).
+
+## Amendment (2026-12-25, #519): ActaZ registers the number
+
+The owner decided that ActaZ makes the call itself. When the check says `number_not_registered`, `/adm/whatsapp` asks for a PIN of 6 digits, warns, asks for a confirmation and sends `POST /<Phone number ID>/register` once. Everything below was read in Meta's documentation on 2026-12-25; no call was made to Meta.
+
+**The request** ([D/…/registration](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/registration), updated 2026-10-27): `{"messaging_product": "whatsapp", "pin": "<6 digits>"}` with the firm's token. When two-step verification is already on, the PIN must be the existing one; otherwise it becomes the PIN of the number. Meta answers `{"success": true}` ([D/…/registering-phone-numbers](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/registering-phone-numbers)); any other `2xx` counts as unconfirmed.
+
+**The PIN is kept nowhere.** It arrives as `Password` (no debug output, no old input; `pin` is also in `DONT_FLASH`), becomes a type without `Debug` or `Serialize`, and is written into the body of that one request. The database, the log, the audit entry (`whatsapp.number.registration` with one word for the result), the error texts and the props never hold it. Meta's own words are dropped too, because they could repeat it. The person sees the digits while typing, since nobody can read them later.
+
+**Who and when.** Only `FirmPolicy::manage_site_identity`, and only while the saved reason is `number_not_registered` and the revision is the one on the screen: otherwise the PIN could go to a number that another tab has saved. A lock lets one request of a firm run at a time. A second click or a retry on a registered number sends nothing. The route may take 60 seconds instead of the usual 30, so that a slow answer of Meta does not end it between the registration and the check.
+
+**Afterwards** the check of the connection runs by itself. If Meta accepted the registration but still shows the number as `PENDING`, the reason is `registration_pending` and the page says to check again later. After a timeout or a failure of Meta the outcome is unknown: ActaZ looks the number up, and if it is not connected, the page says to use the same PIN again. After a clear refusal nothing is asked again.
+
+| Answer of Meta ([D/…/error-codes](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes), updated 2026-12-18) | What the page says |
+| --- | --- |
+| `133005` wrong PIN | use the existing PIN, or change it in the WhatsApp Manager ([D/…/two-step-verification](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/two-step-verification)) |
+| `131031` account restricted, **or** the PIN does not match | names both causes, because Meta does not say which |
+| `133008`, `133009` too many or too fast PIN attempts | how long to wait. Meta says it only in `error_data.details` and does not document the words: ActaZ takes a number followed by a unit of time from it, otherwise it says that Meta gave no time |
+| `133016` 10 requests for a number in 72 hours | wait 72 hours |
+| `133006` number not verified | where to verify it in the WhatsApp Manager |
+| `133015` number deleted recently | wait 5 minutes |
+| `133000` an earlier deregistration failed | it has to be repeated first; ActaZ does not make that call |
+| `0`, `190` token; `3`, `10`, `200`–`299` permission | save a new token, with the names of the permissions |
+| `133004`, `5xx`, no answer in time | unknown outcome, as above |
+| no connection | Meta was not reached; the PIN was not sent |
+| anything else | not recognised; look in the WhatsApp Manager |
+
+**Already registered.** Meta documents no error code for it: registering again is allowed ([D/…/account-model-evolution](https://developers.facebook.com/documentation/business-messaging/whatsapp/account-model-evolution)). ActaZ therefore guesses none and lets the check decide. `133010` ("not registered") in the check now also gives `number_not_registered`.
+
+**Not confirmed.** (1) That page says that a repeated registration may leave the old PIN in place and that the answer shows it, but not how; ActaZ cannot tell the person. (2) Meta is retiring the PIN for some numbers: it then ignores the value but still wants 6 digits, so the page asks for them from everybody. (3) How soon a registered number stops being `PENDING`.

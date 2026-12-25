@@ -9,6 +9,7 @@ import {
     ConnectionStatus,
     showStatus,
 } from '../../../components/adm/whatsapp/ConnectionStatus';
+import { RegisterNumber } from '../../../components/adm/whatsapp/RegisterNumber';
 import { SetupSteps, TestNumberSteps, WebhookAddress } from '../../../components/adm/whatsapp/SetupSteps';
 import { Button, FormField, Input, Section } from '../../../components/ui';
 import { whatsappText } from '../../../i18n/whatsapp';
@@ -168,6 +169,9 @@ function Connection({ firmId, connection, asksMeta }: { firmId: number } & Statu
             className="max-w-3xl"
         >
             <ConnectionStatus connection={connection} asksMeta={asksMeta} />
+            {asksMeta && connection?.status === 'error' && connection.last_error_code === 'number_not_registered' && (
+                <RegisterNumber firmId={firmId} connection={connection} />
+            )}
             <ConnectionFormView firmId={firmId} connection={connection} />
         </Section>
     );

@@ -96,3 +96,57 @@ await test('without the Meta provider there is nothing to check', async () => {
     assert.ok(view.container.textContent.includes('Não se aplica (modo simulado)'));
     assert.equal(button(view, 'Verificar de novo'), undefined);
 });
+
+const waiting = {
+    ...refused,
+    last_error_code: 'number_not_registered',
+    number_verified_at: 1798200000,
+    meta_display_phone: '+55 11 3333-0000',
+};
+const pinField = (view) => view.container.querySelector('input#pin');
+
+async function typePin(view, value) {
+    const field = pinField(view);
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value');
+    await act(() => {
+        setter.set.call(field, value);
+        field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+}
+
+await test('the PIN is asked for only while the number is not registered', async () => {
+    assert.ok(pinField(await render(waiting)));
+    for (const [connection, asksMeta] of [
+        [refused, true],
+        [{ ...waiting, status: 'connected', last_error_code: null }, true],
+        [{ ...waiting, last_error_code: 'registration_pending' }, true],
+        [waiting, false],
+        [null, true],
+    ]) {
+        assert.equal(pinField(await render(connection, asksMeta)), null);
+    }
+});
+
+await test('the field takes digits only, stays readable and warns before it sends', async () => {
+    const view = await render(waiting);
+    const form = pinField(view).closest('form');
+    assert.equal(pinField(view).type, 'text');
+    assert.equal(pinField(view).getAttribute('autocomplete'), 'off');
+    assert.match(form.textContent, /deixa de funcionar no aplicativo/);
+    assert.match(form.textContent, /ninguém consegue lê-lo depois/);
+    assert.match(form.textContent, /digite o PIN que já existe/);
+    await typePin(view, '04a82 13');
+    assert.equal(pinField(view).value, '048213');
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const dialog = document.querySelector('dialog[open]');
+    assert.match(dialog.textContent, /\+55 11 3333-0000 deixa de funcionar/);
+    assert.ok(!dialog.textContent.includes('048213'));
+    assert.deepEqual(sent(), [], 'nothing leaves before the yes');
+    const yes = [...dialog.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Registrar número');
+    await act(async () => yes.click());
+    const [method, url, data] = sent()[0];
+    assert.deepEqual(
+        [method, url, data],
+        ['post', '/adm/whatsapp/7/register', { pin: '048213', expected_revision: 2 }],
+    );
+});
