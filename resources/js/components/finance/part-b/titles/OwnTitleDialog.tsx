@@ -38,8 +38,8 @@ export function OwnTitleDialog({ title, task, own, onClose }: OwnTitleDialogProp
             footer={footer}
         >
             <Notice tone="warning" title={text.reason[task]}>
-                <p className="mt-1">{text.rule}</p>
-                {own.nobody_else && <p className="mt-1">{text.nobodyElse}</p>}
+                <p className="mt-1">{text.rule[task]}</p>
+                {own.alone_ids.includes(title.id) && <p className="mt-1">{text.nobodyElse}</p>}
                 <p className="mt-1">{isAdministrator ? text.administratorWay : text.askAdministrator}</p>
             </Notice>
         </Dialog>

@@ -133,6 +133,9 @@ Actions: `deadline.assigned`, `deadline.started`, `deadline.filed`, `deadline.do
 `previous_assignee_id`, `filing_proof_id`, `filed_by_id`, `after_fatal_deadline`. Never the protocol number, the return
 reason, file names or contents, or case text.
 
+`deadline.handed_over` (`from_user_id`, `to_user_id`, `legal_case_id`) is written when the assignee is removed from the firm and somebody else takes the
+deadline over (#519, ADR 0019). The state does not change. A trigger refuses a removed member as the assignee.
+
 ## 6. UI
 
 - **Prazos** (`/erp/juridico/prazos`): new "Etapa" column and filter (`?workflow_status=`). The deadline title links to

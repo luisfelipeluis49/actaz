@@ -1,9 +1,5 @@
 export const assistenteText = {
     title: 'Assistente',
-    notConfiguredTitle: 'Assistente não configurado',
-    notConfiguredBody:
-        'A IA no ERP está desativada para este escritório ou o provedor não está configurado na hospedagem. Um administrador pode ativá-la em Identificação pública do site (IA no ERP).',
-    configureLink: 'Configurar IA no ERP',
     recordingUnsupported: 'Gravação de áudio não disponível neste navegador.',
     recordingDenied: 'Não foi possível acessar o microfone.',
     linkedCase: 'Processo vinculado #',
@@ -21,7 +17,7 @@ export const assistenteText = {
         cancelled: 'Cancelado',
     },
     runErrors: {
-        ai_disabled: 'A IA no ERP foi desativada ou não está configurada para este escritório.',
+        ai_disabled: 'A tarefa não foi executada porque a IA no ERP não está disponível.',
         time_budget_exceeded: 'O tempo limite da execução foi atingido antes da conclusão.',
         timeout: 'A tarefa parou de responder e foi encerrada. Faça o pedido de novo.',
         token_budget_exceeded: 'O orçamento de tokens desta execução foi atingido.',
@@ -176,7 +172,7 @@ export const assistantText = {
         trouble: {
             offline: 'Não foi possível carregar as tarefas.',
             expired: 'Sua sessão expirou.',
-            denied: 'O assistente não está disponível para o seu perfil.',
+            denied: 'O assistente não está disponível para o seu perfil. Peça acesso a um administrador do escritório.',
         },
     },
     errors: {

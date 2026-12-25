@@ -7,14 +7,31 @@ export const financeText = {
             settle: 'Outra pessoa precisa registrar esta baixa',
             cancel: 'Outra pessoa precisa cancelar este título',
         },
-        rule: 'Este título foi cadastrado por você, direto ou pela emissão de uma fatura. Pela segregação de funções, quem cadastra não dá baixa nem cancela.',
-        nobodyElse: 'Hoje ninguém mais no escritório tem permissão para isso.',
+        rule: {
+            settle: 'Este título foi cadastrado por você, direto ou pela emissão de uma fatura. Pela segregação de funções, quem cadastra não dá baixa.',
+            cancel: 'Este título foi cadastrado por você. Pela segregação de funções, quem cadastra não cancela.',
+        },
+        nobodyElse: 'Hoje ninguém mais no escritório pode fazer isso.',
         administratorWay:
             'Como administrador, você pode flexibilizar a regra em Usuários & Perfis, na parte Segregação de Funções. O motivo fica registrado.',
         askAdministrator:
             'Fale com um administrador: ele pode fazer isso ou flexibilizar a regra em Usuários & Perfis, na parte Segregação de Funções.',
         openRules: 'Abrir Usuários & Perfis',
         understood: 'Entendi',
+    },
+    /** Titles that something else made: only that cancels them, whoever asks. */
+    linkedTitle: {
+        fatura: {
+            title: 'Cancele pela fatura',
+            text: 'Este título veio de uma fatura. Ao cancelar a fatura, o título é cancelado junto.',
+            open: 'Abrir a fatura',
+        },
+        honorario: {
+            title: 'Cancele pelo evento de honorários',
+            text: 'Este título veio de um evento de honorários do processo. Ao cancelar o evento, o título é cancelado junto.',
+            open: 'Abrir honorários do processo',
+        },
+        noAccess: 'Quem tem acesso ao processo pode fazer isso.',
     },
     accounts: 'Contas financeiras',
     categories: 'Categorias do livro',
@@ -195,7 +212,7 @@ export const financeTitleText = {
         'Parcelas mensais seguem o art. 132, § 3º, do Código Civil; eventual centavo restante fica na primeira parcela. Acréscimos e descontos são informados na baixa, sem cálculo automático.',
     titles: 'Títulos',
     titlesTable: 'Tabela de títulos financeiros',
-    titlesCaption: 'Títulos, valores em centavos e histórico de baixas',
+    titlesCaption: 'Títulos, valores e histórico de baixas',
     title: 'Título',
     dueDate: 'Vencimento',
     categoryContact: 'Categoria / contato',

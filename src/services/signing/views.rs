@@ -6,6 +6,7 @@ use crate::services::vault;
 
 use super::locks::case_is_sealed;
 use super::{EventRow, EventView, PDF_MIME, SignerRow, SignerView};
+use crate::support::pseudonym::readable_name;
 
 /// Read model for the Assinaturas page: the request, its signers (decrypted for members with the permission only)
 /// and its title when the document still exists and the viewer may see it.
@@ -91,7 +92,7 @@ pub async fn events_for(firm_id: i64, request_id: i64) -> laravel::Result<Vec<Ev
             action: row.action,
             from_status: row.from_status,
             to_status: row.to_status,
-            actor: row.actor,
+            actor: row.actor.as_deref().map(readable_name),
             created_at: row.created_at,
         })
         .collect())

@@ -1,5 +1,6 @@
 use super::same_number::UnconfirmedNumber;
 use super::*;
+use crate::services::member_handover::RESPONSIBLE_CHANGED;
 
 pub async fn create(
     Authenticated(user): Authenticated<User>,
@@ -384,7 +385,7 @@ async fn record_responsible_change(user_id: i64, before: &LegalCase, legal_case:
     record_activity(
         Some(legal_case.firm_id),
         Some(user_id),
-        "legal_case.responsible_changed",
+        RESPONSIBLE_CHANGED,
         Some(SUBJECT_TYPE),
         Some(legal_case.id),
         json!({ "from": before.responsible_user_id, "to": legal_case.responsible_user_id }),

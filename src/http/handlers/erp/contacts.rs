@@ -14,11 +14,12 @@ use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
 use crate::models::{Contact, ContactPolicy, LegalCasePolicy, User, record_activity};
-use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
+use crate::services::channel_capture::{self, CapturePayload, CaptureSender, TypedCapture};
 use crate::services::contact_intake::{self, ConsentChoices};
 
 mod client_cases;
 mod edit;
+mod known;
 mod make_client;
 mod merge;
 
@@ -77,6 +78,10 @@ pub struct StoreContactInput {
     pub newsletter: bool,
     #[validate(max_length(32))]
     pub consent_text_version: Option<String>,
+    /// The answers to "is it this person?" (#519): add the matter to this contact, or save another person.
+    pub existing_contact_id: Option<i64>,
+    #[serde(default)]
+    pub another_person: bool,
 }
 
 #[derive(db::FromRow, Serialize)]
@@ -187,43 +192,55 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<StoreContactInput>,
+    Valid(mut input): Valid<StoreContactInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(ContactPolicy::create, ctx.firm.id).await?;
     let legal_triage = can_perform_legal_triage(&ctx).await?;
+    let can_view = ContactPolicy::view_any(&user, ctx.firm.id).await;
+    // Who may not read contacts gets no list to choose from, and must not learn by trying which contact has a phone.
+    input.existing_contact_id = input.existing_contact_id.filter(|_| can_view);
+    let (chosen, another_person) = (input.existing_contact_id, input.another_person);
+    let (sender, payload) = triage_capture(input, user.id, legal_triage)?;
+    match channel_capture::capture_typed(ctx.firm.id, sender, payload, another_person).await? {
+        TypedCapture::Undecided(known) => Err(known::question(ctx.firm.id, &known, can_view).await?),
+        TypedCapture::Saved(outcome) if chosen.is_some() => {
+            Ok(Redirect::to(format!("/erp/crm/contacts/{}", outcome.contact_id)))
+        }
+        TypedCapture::Saved(_) => Ok(Redirect::to("/erp/crm/contacts")),
+    }
+}
+
+/// What a member typed, for the capture. Only who does legal triage records the matter and the consents.
+fn triage_capture(
+    input: StoreContactInput,
+    user_id: i64,
+    legal_triage: bool,
+) -> laravel::Result<(CaptureSender, CapturePayload)> {
     let consents = ConsentChoices {
         sensitive_data: legal_triage && input.service_sensitive_data,
         newsletter: legal_triage && input.newsletter,
         text_version: input.consent_text_version,
     };
     check_consent_evidence(&consents, input.channel.is_some(), input.email.is_some())?;
-    let consent_channel = input.channel.unwrap_or_else(|| "staff".to_owned());
-    channel_capture::capture(
-        ctx.firm.id,
-        CaptureChannel::Manual,
-        CaptureSender {
-            name: Some(input.name),
-            email: input.email,
-            email_verified: true,
-            phone: input.phone,
-            phone_verified: true,
-            ..Default::default()
-        },
-        CapturePayload {
-            entry_point: Some("staff_triage".to_owned()),
-            practice_area: input.practice_area,
-            subject: input.subject.filter(|_| legal_triage),
-            description: input.description.filter(|_| legal_triage),
-            consent_channel: Some(consent_channel),
-            actor_user_id: Some(user.id),
-            consents,
-            ..Default::default()
-        },
-    )
-    .await?;
-
-    Ok(Redirect::to("/erp/crm/contacts"))
+    let sender = CaptureSender {
+        name: Some(input.name),
+        email: input.email,
+        phone: input.phone,
+        ..Default::default()
+    };
+    let payload = CapturePayload {
+        entry_point: Some("staff_triage".to_owned()),
+        practice_area: input.practice_area,
+        subject: input.subject.filter(|_| legal_triage),
+        description: input.description.filter(|_| legal_triage),
+        consent_channel: Some(input.channel.unwrap_or_else(|| "staff".to_owned())),
+        actor_user_id: Some(user_id),
+        existing_contact_id: input.existing_contact_id,
+        consents,
+        ..Default::default()
+    };
+    Ok((sender, payload))
 }
 
 /// Consents that need evidence are refused without it: a channel for any consent, an e-mail for newsletters.

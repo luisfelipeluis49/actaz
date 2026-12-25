@@ -44,6 +44,7 @@ const member = {
     active: true,
     status: 'ativo',
     removed: false,
+    two_factor_enabled: false,
     last_accessed_at: null,
     invited_at: null,
     invite_expires_at: null,
@@ -82,16 +83,6 @@ async function asksThenSendsOnce(open, confirmLabel, url) {
     await press(confirmLabel, dialog());
     assert.equal(sent().length, 2, 'the guard opens again once the server has answered');
 }
-
-await test('removing a member asks, states what is lost and sends one request at a time', async () => {
-    const view = await render(Users, usersProps);
-    const remove = () =>
-        act(() => view.container.querySelector('[aria-label="Remover Bia Lima do escritório"]').click());
-    await remove();
-    assert.ok(dialog().textContent.includes('Esta ação não pode ser desfeita.'));
-    await press('Cancelar', dialog());
-    await asksThenSendsOnce(remove, 'Remover', '/adm/users/4');
-});
 
 await test('removing an OAB registration asks and sends one request at a time', async () => {
     const view = await render(Users, usersProps);

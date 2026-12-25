@@ -79,8 +79,15 @@ export type TitleTotals = { open_cents: string; overdue_cents: string; paid_peri
 /** Titles that this person created and somebody else has to settle or cancel. */
 export type OwnTitles = {
     title_ids: number[];
-    /** Nobody else in the firm may do it either. */
-    nobody_else: boolean;
+    /** Those of them that nobody else in the firm may settle or cancel either. */
+    alone_ids: number[];
+};
+/** An open title that an invoice or a fee event made: only that cancels it. */
+export type LinkedTitle = {
+    title_id: number;
+    source: 'fatura' | 'honorario';
+    /** Where to cancel it; empty when this person may not open the case. */
+    href: string | null;
 };
 /** What the server sends to the page of titles. */
 export type TitlesPage = {
@@ -94,6 +101,7 @@ export type TitlesPage = {
     titles: FinanceTitle[];
     settlements: Settlement[];
     own_titles: OwnTitles;
+    linked_titles: LinkedTitle[];
     charge_settings: ChargeConfig[];
     reminders: Reminder[];
     collection_reminders_auto_send: boolean;

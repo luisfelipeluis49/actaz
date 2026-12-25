@@ -1,4 +1,4 @@
-import { Form, Head, usePage } from '@inertiajs/react';
+import { Form, Head, Link, usePage } from '@inertiajs/react';
 
 import { AuthCard } from '../../components/erp/StandaloneShell';
 import { Button, FormField, Input } from '../../components/ui';
@@ -64,6 +64,11 @@ export default function Login({ has_portal: hasPortal = false }: { has_portal?: 
                     </>
                 )}
             </Form>
+            <p className="mt-4 text-center text-sm">
+                <Link href="/esqueci-senha" className="ax-focus-ring rounded-control font-medium underline">
+                    {ptBR.auth.forgotPassword}
+                </Link>
+            </p>
             {hasPortal && <ClientPortalLink />}
         </AuthCard>
     );

@@ -43,6 +43,7 @@ await test('invoicing: work of a contact who is not a client is shown, with the 
     const card = blockedCard(container);
     assert.equal(card.querySelectorAll('li').length, 1, 'one contact, one thing to solve');
     assert.match(plain(card), /2 atividades \(.*\) e 1 despesa · R\$ 1\.240,00/);
+    assert.equal(control('Abrir contato', card).getAttribute('href'), '/erp/crm/contacts/7');
     await press('Tornar cliente: Mário Prado', card);
     assert.deepEqual(takeCalls(), [], 'it asks first');
     await press('Tornar cliente', dialog());
@@ -61,7 +62,7 @@ await test('invoicing: each other thing that is missing says where it is solved'
     });
     const card = blockedCard(container);
     assert.equal(isThere(control('Tornar cliente: Mário Prado', card)), false);
-    assert.match(plain(card), /Peça a quem cuida dos contatos/);
+    assert.match(plain(card), /Peça a um administrador para torná-lo cliente/);
     assert.equal(control('Abrir cadastro do processo', card).getAttribute('href'), '/erp/juridico/cases/4/editar');
     assert.equal(control('Abrir despesas do processo', card).getAttribute('href'), '/erp/juridico/cases/4/despesas');
     assert.match(plain(card), /Processo restrito · 2 itens · R\$ 50,00/);

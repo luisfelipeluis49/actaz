@@ -7,7 +7,9 @@ pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
     let rows = db::query!(
         "SELECT te.id AS time_entry_id, c.id AS client_id, c.name AS client_name, lc.id AS legal_case_id,
            COALESCE(lc.case_number, lc.title) AS case_label,
-           lc.is_sealed, te.minutes, te.band_code_snapshot AS band_code,
+           lc.is_sealed, te.minutes,
+           COALESCE((SELECT rb.name FROM rate_bands rb WHERE rb.firm_id=te.firm_id AND rb.code=te.band_code_snapshot),
+             te.band_code_snapshot) AS band_code,
            trunc((te.rate_cents_snapshot::numeric * te.minutes + 30) / 60)::bigint::text AS amount_cents
          FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
          JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id

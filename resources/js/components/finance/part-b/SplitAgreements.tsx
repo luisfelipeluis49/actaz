@@ -1,4 +1,5 @@
 import { Form } from '@inertiajs/react';
+import { codeWords } from '../../../i18n/codes';
 
 import {
     Button,
@@ -50,7 +51,7 @@ function MemberForm({ member }: { member: SplitMember }) {
                     <p className="font-medium text-foreground">
                         {member.name}
                         <span className="ml-2 text-sm font-normal text-foreground-muted">
-                            {vinculoLabels[member.vinculo]}
+                            {codeWords(vinculoLabels, member.vinculo)}
                         </span>
                     </p>
                     <FormField label="Atualizar vínculo">
@@ -130,7 +131,7 @@ function AgreementFields({ members }: { members: SplitMember[] }) {
                         .filter((member) => ['empregado', 'associado'].includes(member.vinculo))
                         .map((member) => (
                             <option key={member.id} value={member.id}>
-                                {member.name} — {vinculoLabels[member.vinculo]}
+                                {member.name} — {codeWords(vinculoLabels, member.vinculo)}
                             </option>
                         ))}
                 </Select>
