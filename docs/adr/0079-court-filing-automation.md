@@ -1,7 +1,7 @@
 # ADR 0079: Court Filing Automation
 
 - **Status:** Accepted (Partially Implemented — see Implementation Status below)
-- **Date:** 2026-12-19 (status updated 2026-12-22 for #436)
+- **Date:** 2026-12-19 (status updated 2026-12-25 for #457)
 - **Issue:** [#211](https://github.com/luisfelipeluis49/actaz/issues/211)
 - **Owner Decision:** [2026-12-10 — Court filing bots](../owner-decisions.md)
 - **Spike:** [Spike 0211](../spikes/0211-court-filing-automation.md)
@@ -96,8 +96,8 @@ Every table introduced by court-filing automation (`filing_credentials`, `filing
 | **Member removal (`member_removal.rs`)** | Immediately revoke and purge the departed member's personal A1 credentials; nullify actor FKs and pseudonymize user references in `filing_attempts` and `certificate_usage_logs` while preserving immutable audit history. |
 | **Case erasure (`retention.md`)** | Filing proofs follow ADR 0015/ADR 0047 case retention (5 years after final archiving); `filing_attempts` linked to the case are purged or tombstoned on case erasure; `certificate_usage_logs` are retained for 5 years after the linked case's final archiving (or 5 years after the operation for non-case events), then purged under `actaz.erasure = 'on'` (`TODO(legal)` in `#81`). |
 | **Contact erasure / merge** | No-op on credential/attempt tables if they carry no `contact_id`; any contact-linked metadata follows standard scrub/merge rules. |
-| **LGPD export (ADR 0063/0064)** | Non-sealed filing metadata (date, status, protocol number) may be included in case exports; sealed cases, credentials, PINs, and internal audit logs are excluded. |
-| **`sealed:rotate-keys`** | Re-wraps all active `filing_credentials` DEKs and re-encrypts any `APP_KEY`-encrypted fields on `filing_attempts`. |
+| **LGPD export (ADR 0063/0064)** | A filed petition, or one whose doubtful send was discarded, of a case that is not sealed is in the client's copy: court, kind, status, date, protocol number, date of the court check and the reason written then (2026-12-25, #457; `TODO(legal)`). Sealed and confidential cases, packages that were never sent, titles, notes, unconfirmed numbers, credentials, PINs, and internal audit logs are excluded. |
+| **`sealed:rotate-keys`** | Re-wraps all active `filing_credentials` DEKs and re-encrypts the `APP_KEY`-encrypted fields of `filing_packages`, `filing_attempts`, and `filing_member_cpfs`. |
 | **Tests (`tests/contact_consent_migration.rs`)** | Any new personal-data table is added to the drop/lifecycle test coverage. |
 
 ---
@@ -112,7 +112,7 @@ Every table introduced by court-filing automation (`filing_credentials`, `filing
 
 ---
 
-## Implementation Status (2026-12-22, #436)
+## Implementation Status (2026-12-22, #436; amended 2026-12-25, #457)
 
 | Component | Status | Notes |
 | --- | --- | --- |
@@ -130,14 +130,53 @@ Every table introduced by court-filing automation (`filing_credentials`, `filing
 
 ### A1 Certificate Inspection & Pre-Change Credentials
 
-- **Enrollment inspection:** Before any `.pfx`/`.p12` archive is stored, ActaZ opens it in memory via `src/services/certificates` (`LoadedA1Certificate::open_async`), enforces a single `MAX_PFX_BYTES` (64 KB) cap shared between enrollment and send, and extracts the holder's common name (with any embedded CPF digits stripped), masked CPF (`***.***.***-XX`), issuer, serial, validity dates, and SHA-256 fingerprint for lawyer confirmation. Enrollment refuses company certificates (e-CNPJ), expired or not-yet-valid certificates, wrong passwords, unreadable archives, and CPF mismatches against the member's `domicilio_representatives` profile when present. Passwords, raw CPFs, and uploaded filenames are never logged or echoed back.
+- **Enrollment inspection:** Before any `.pfx`/`.p12` archive is stored, ActaZ opens it in memory via `src/services/certificates` (`LoadedA1Certificate::open_async`), enforces a single `MAX_PFX_BYTES` (64 KB) cap shared between enrollment and send, and extracts the holder's common name (with any embedded CPF digits stripped), masked CPF (`***.***.***-XX`), issuer, serial, validity dates, and SHA-256 fingerprint for lawyer confirmation. Enrollment refuses company certificates (e-CNPJ), expired or not-yet-valid certificates, wrong passwords, unreadable archives, and any CPF that is not the one recorded for the member (see "Whose certificate" below). Passwords, raw CPFs, and uploaded filenames are never logged or echoed back.
 - **Credentials stored before this change:** Existing A1 rows stored prior to enrollment inspection are **not** retroactively broken on read, because `IcpBrasilA1CertificateProvider::sign_documents` already opens and strictly validates the stored `.pfx`/`.p12` via `LoadedA1Certificate::open_async` on every send attempt (rejecting e-CNPJ, expired/not-yet-valid certificates, wrong PIN, unreadable archives, archives without a MAC, with several private keys or with PBES2 and 3DES (#455), or `> 64 KB` payloads *before* any network byte leaves, with a clear pt-BR message). Lawyers with a valid personal e-CPF continue smoothly; invalid legacy uploads fail safely pre-send and instruct re-enrollment.
 
-### Official CNJ MNI 2.2.2 Sources, Licence Decision, and CI Contract Validation
+### Official CNJ MNI 2.2.2 Sources, Licence Decision, and Validation
 
-- **Primary official source (accessed 2026-12-23):** Conselho Nacional de Justiça (CNJ), *Modelo de Interoperabilidade de Dados do Poder Judiciário — Versão 2.2.2* (Julho/2014), published at `https://www.cnj.jus.br/wp-content/uploads/2015/05/interoperabilidade_2.2.2.pdf` (defining `servico-intercomunicacao-2.2.2.wsdl`, `tipos-servico-intercomunicacao-2.2.2.xsd`, `intercomunicacao-2.2.2.xsd`, operation `entregarManifestacaoProcessual`, `tipoDocumento`, `tipoAssinatura`, authentication §5.2, and secrecy levels `0..=5` §5.3).
-- **Redistribution & licence decision:** CNJ's public MNI 2.2.2 PDF and historical `.xsd`/`.wsdl` artifacts carry no explicit open-source redistribution licence (and historical CNJ direct XSD links return HTTP 404). Accordingly, ActaZ does **not** commit third-party CNJ `.xsd` files into this public repository. Instead, `src/services/court_filing/mni_contract.rs` implements a first-party structural validator run in CI (`cargo test`) on every PR to enforce exact SOAP 1.1 / MNI 2.2.2 namespaces, XSD element sequence order, required/optional attributes, `hash` (64 lowercase hex), `assinatura` attributes, PEM `cadeiaCertificado` newline preservation (`&#10;`), `tipoDataHora` (`AAAAMMDDHHMMSS`), `nivelSigilo` (`0..=5`), and valid `base64Binary` payloads.
-- **Authentication mode (§5.2) & TPU document codes (§3.2.6) — no guesses:**
-  - CNJ MNI 2.2.2 §5.2 establishes ICP-Brasil mTLS client certificates as the preferred client authentication mechanism (with the service extracting the lawyer's CPF directly from the certificate without login/password), falling back to `idManifestante`/`senhaManifestante` over HTTPS where a tribunal cannot use mTLS alone. Whether a specific PJe tribunal accepts mTLS alone or also requires `idManifestante`/`senhaManifestante` is **not guessed**: it remains a mandatory per-court homologation check (`docs/domain/pje-mni-homologation.md` §2 #3, `TODO(legal)` in #81), and every court remains off until homologated.
-  - CNJ MNI 2.2.2 §3.2.6 mandates national TPU `tipoDocumento` codes (CNJ Res. 46/2007) with optional tribunal-local `tipoDocumentoLocal`. ActaZ maps standard roles (`13` Petição, `31` Procuração, `70` Guia, `63` Documento de Comprovação), and per-court acceptance of `tipoDocumento` / `tipoDocumentoLocal` remains a mandatory per-court homologation check (`docs/domain/pje-mni-homologation.md` §2 #5, `TODO(legal)` in #81).
+All sources were read on **2026-12-25** on the public site of the CNJ. No court was contacted.
+
+- **MNI 2.2.2 (07/07/2014):** the page `https://www.cnj.jus.br/versao-2-2-2-07-07-2014/` links the specification (`https://www.cnj.jus.br/wp-content/uploads/2015/05/interoperabilidade_2.2.2.pdf`) and the schemas (`https://www.cnj.jus.br/wp-content/uploads/2019/10/intercomunicacao-2.2.2.zip`, SHA-256 `929b39b92521d78dc16fb7abf19990063f3ad095c4f46305f6898321a6ea630a`, with the WSDL and three `.xsd` files). An earlier version of this ADR said that the schema links return HTTP 404; the links on this page work.
+- **Licence decision:** neither the page nor the files carry a licence, so they are **not** committed to this public repository. CI therefore checks our request in two steps that share one file:
+  1. `cargo test` proves that `tests/fixtures/mni/entregar-manifestacao-2.2.2.xml` is byte for byte what the product builds, and runs the first-party contract (`mni_contract.rs`) on it.
+  2. `scripts/mni-xsd-check.py <archive>` validates that same file against the official schemas. A person runs it with a copy of the archive; it checks the SHA-256 above and makes no request.
+- **What the official schema proves:** the namespaces, the qualified elements, the SOAPAction, the order `idManifestante?`, `senhaManifestante?`, `numeroProcesso`, `documento+`, `dataEnvio`, `parametros*`, the attributes of `tipoDocumento` and `tipoAssinatura`, and their types.
+- **One difference we do not resolve:** inside `tipoDocumento` the schema has an open element (`<any namespace="##other">`) without `minOccurs="0"`, so read literally every document needs exactly one element of some other namespace. The schema describes it only as an extension point and says nowhere what to put in it. We send none; the script reports this difference and then makes only that one particle optional. Each court's homologation shows whether it matters.
+- **`algoritmoHash`** is the digest algorithm ("algoritmo de resumo matemático utilizado para criar a assinatura. Recomenda-se o tipo SHA-256"), so we write `SHA-256`, not the name of the signature algorithm.
+- **`hash`** is the SHA-256 of the document. The schema does not say whether as hexadecimal or as Base64; we send hexadecimal, and it stays a homologation check.
+- **Authentication:** `idManifestante` and `senhaManifestante` are optional in the schema, and the specification prefers the ICP-Brasil client certificate. Whether a given court accepts the certificate alone is **not guessed**: it stays a homologation check.
+- **Document types:** the national table "Documentos processuais" (TPU, CNJ Res. 46/2007), version of 05/11/2026 (`https://www.cnj.jus.br/sgt/versoes.php?tipo_tabela=D`, file `https://www.cnj.jus.br/sgt/versoes_tabelas/planilhas/85_Tabela_Documentos_Processuais.xls`, SHA-256 `9fdfbea50852d5bcc78f3eb860eb159bd06be083090861f0cf0dbff30949b13e`) gives `37` Petição, `99` Instrumento de Procuração, `94` Guia, `14519` Documento de Comprovação, and `106` Outros Documentos. The codes used before (`13`, `31`, `63`, `70`) mean other documents in that table. Which of them a court accepts, and any `tipoDocumentoLocal`, stays a homologation check.
 - **Homologation isolation:** Homologation endpoints (`PJE_MNI_HOMOLOGATION_ENDPOINTS`) and their toggle (`PJE_MNI_HOMOLOGATION_ENABLED`, off by default) are strictly separated from production endpoints (`PJE_MNI_ENDPOINTS` / `PJE_MNI_ENABLED`), with mutual URL exclusion enforced in `LiveMniTransport`. Homologation probes synthesize invented CNJs and PDFs and never read or mutate real `legal_cases`, `filing_packages`, `deadlines`, or `filing_proofs`.
+
+### Whose Certificate (2026-12-25, #457)
+
+- A member stores a certificate only after an **administrator recorded the member's CPF** (`filing_member_cpfs`, encrypted, shown as `***.***.***-NN`). Without it the file is not even opened. A member who is not an administrator cannot type it, because a person could otherwise declare the CPF of the certificate they hold. **An administrator can record their own CPF**, and in a firm of one lawyer it is always self-declared: there the rule is a declaration with a name and a date in the activity log, not a proof. Whether that is enough is open (`TODO(legal)`). A CPF in the Domicílio list can contradict a certificate but does not replace the record, because that list has other editors.
+- The CPF is compared once when the file is read and again in the transaction that stores it. It cannot change while the member has an active A1 certificate.
+- The CPF is deleted when the member is removed.
+- **Certificates stored before the rule** stay active, so the CPF inside the certificate is compared with the recorded one again at the last check of every send, and before a test send. When they differ, or when no CPF is recorded, nothing is sent.
+- When an administrator records the first CPF of a member who already has an active A1 certificate, ActaZ opens that certificate only to read its CPF. When it is another one, or the file cannot be opened any more, the certificate has to be revoked first.
+
+### The Moment the Request Leaves (2026-12-25, #457)
+
+One attempt has two parts, and `Departure` marks the line between them:
+
+1. **Before it leaves** (at most 120 s): reading and signing the documents, waiting for a place for large sends, waiting for the certificate reader, and preparing the connection. Then, last: the package still belongs to this attempt, the certificate is not revoked, the firm still allows A1 custody, the certificate has the CPF recorded for the member, and the secrecy of the case and of every document is still the one the lawyer confirmed (`mni_last_check.rs`). A case that is sealed in the meantime is therefore never sent as a public one. Any problem or delay up to here is a plain "nothing was sent".
+2. **After it left** (90 s for the answer): anything unclear is "check the court".
+
+- Opening the TCP connection and the TLS handshake (at most 10 s) come after the last check, because the handshake already uses the certificate.
+- **TLS 1.3:** the client may finish its side of the handshake and send the petition before it hears that the court refused its certificate. That case is therefore "check the court", never "nothing was sent".
+- **Queue of the certificate reader:** one file is opened at a time and 64 may wait; a send opens the certificate twice (to sign and to connect). Measured on 2026-12-25 on a developer computer, in the unoptimized development build (`tests/certificates/pfx_queue.rs`): a full queue of 64 ordinary files (2,048 iterations) takes 4.2 s, so a send that meets a full queue twice waits about 8 s of its 120 s. One file with the most work we accept (600,000 iterations in all) takes 6.2 s there, so a queue made only of such files would not fit in 120 s; the sends at its end stop with "nothing was sent". A release build on the production server was not measured.
+- **Large sends:** four places for the whole server and at most two for one firm; who gets none in 5 s is told that nothing was sent.
+
+### Nothing a Court Answers Is Lost (2026-12-25, #457)
+
+- Every number a court gives is kept, encrypted, on the attempt that received it. A number that is not the package's own is shown on the package page with a warning that the petition may have been filed twice.
+- **The court's date and time** stay with the number, on the attempt and, for a confirmed number, on the package (`court_filed_at`). They are on the page, they fill in the date when the filing is registered by hand, and a blank date uses them when the number is the same. Otherwise a petition received at 23:50 on the last day and registered the next morning would look late.
+- When the database refuses to record an answer, the lawyer still gets a page with the number, the court's date and time, the court's message, and whether the petition may have left. The session is in the database too and is saved after the handler, so a normal page would be lost with it. This page therefore leaves outside the session (`deliver_last_word`), and has only its own data: no menu, no shared props, no server rendering. A test makes every write fail and reads the number from the answer. The page cannot arrive when the browser has lost its connection or the process stops; then only the file below has the number. A number is also written to one encrypted file on the Vault's disk (`court-filing/unsaved-answers/`); the every-minute sweep records it once and deletes the file. The server log says only that it happened. The file has the numbers, the court's date and time and the SHA-256 of the receipt. A number that cannot be encrypted when it is recorded stays in the file for the next run. The receipt itself and the court's message are not in it: after both writes failed, the message is only on the page and the receipt has to be fetched from the court. When the disk refuses the file too, the page says that it is the only place with the number. An answer without a number is not written to disk: the package stays in `submitting`, and the sweep turns it into "check the court".
+- A package that was filed by hand in the meantime stays filed with its own number, and the waiting numbers go to the attempt. A cancelled package goes back to "check the court", because the petition may have been filed.
+- The reason written when a doubtful send is discarded is on the package page and in the client's LGPD copy (not for sealed or confidential cases). The form says so to the lawyer.
+
+### Limits of the Test Probe (2026-12-25, #457)
+
+A probe uses the administrator's real certificate. At most 10 leave per firm, court and day, and 50 per court and day over all firms (Brasília time). The place is taken in `certificate_usage_logs`, with the action `homologation_test`, before the request leaves; the answer is in the activity log.

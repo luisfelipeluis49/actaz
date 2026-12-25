@@ -116,6 +116,7 @@ fn assert_unconfirmed_proto(xml: &str, expected_code: &'static str, expected_pro
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 }

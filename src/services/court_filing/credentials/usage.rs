@@ -105,7 +105,7 @@ pub async fn append_usage_log(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn append_usage_log_tx(
+pub(in crate::services::court_filing) async fn append_usage_log_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     credential_id: Option<i64>,

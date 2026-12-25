@@ -23,6 +23,13 @@ export interface CredentialView {
     created_at: string;
 }
 
+/** A member of the firm and the CPF an administrator recorded, always masked. */
+export interface MemberCpfView {
+    user_id: number;
+    name: string;
+    cpf_masked: string | null;
+}
+
 export interface UsageLogView {
     id: number;
     credential_id: number | null;

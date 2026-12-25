@@ -16,7 +16,9 @@ use laravel::validation::InvalidInput;
 use super::pfx_fixtures::{data_ci, der_seq, key_bag, pfx_of, pfx_with_pbes2_3des, wrap_pfx_raw_safe};
 use super::pfx_selection::rsa_keys;
 use crate::common::certs::generate_ecnpj_pfx;
-use crate::court_filing_automation::{multipart_a1_body, multipart_a1_inspect_body, setup_fixture};
+use crate::court_filing_automation::{
+    TEST_A1_CPF, multipart_a1_body, multipart_a1_inspect_body, put_cpf_on_file, setup_fixture,
+};
 
 const PIN: &str = "PinSigiloso#455";
 const BOUNDARY: &str = "refused-pfx-boundary";
@@ -71,6 +73,7 @@ async fn post_pfx(app: &Application, user: &app::models::User, path: &str, body:
 async fn the_firm_screen_and_the_lawyer_dialog_say_how_to_export_again(app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
     let _: Firm = set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    put_cpf_on_file(fx.firm.id, fx.lawyer.id, TEST_A1_CPF).await?;
     for refused in refused_files() {
         let body = multipart_a1_body(BOUNDARY, "true", &refused.file, PIN, None);
         let firm_screen = post_pfx(&app, &fx.admin, "/erp/financeiro/faturamento/nfse/certificado", body).await;
