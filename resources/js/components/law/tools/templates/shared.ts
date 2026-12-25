@@ -32,6 +32,17 @@ export interface TemplateRow {
     starter: boolean;
 }
 
+/** The case or the client whose page the person came from, carried to the page that fills the template in. */
+export function subjectOf(url: string): string {
+    const asked = new URL(url, 'http://actaz.invalid').searchParams;
+    const kept = new URLSearchParams();
+    for (const name of ['legal_case_id', 'contact_id']) {
+        const id = asked.get(name);
+        if (id && /^\d+$/.test(id)) kept.set(name, id);
+    }
+    return kept.size > 0 ? `?${kept}` : '';
+}
+
 export function xsrfToken() {
     const cookie = document.cookie.split('; ').find((item) => item.startsWith('XSRF-TOKEN='));
     return cookie ? decodeURIComponent(cookie.slice('XSRF-TOKEN='.length)) : '';

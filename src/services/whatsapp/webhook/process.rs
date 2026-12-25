@@ -388,6 +388,10 @@ async fn record_inbound(
 ) -> laravel::Result<()> {
     let new_window_exp =
         Timestamp::from_second(parsed.timestamp + WINDOW_SECONDS).unwrap_or_else(|_| laravel::now().timestamp());
+    // A message after the window closed opens a new one, which may get its own fixed answer (#519).
+    if thread.window_expires_at.is_some_and(|expires| expires < event_ts) {
+        assistant::release_window_answer(firm_id, thread.id).await?;
+    }
     let best_window = later(thread.window_expires_at, new_window_exp);
     let (best_inbound, best_msg) = (
         later(thread.last_inbound_at, event_ts),

@@ -4,7 +4,12 @@ import { documentTemplatesPtBR as t } from '../../../../i18n/document-templates'
 import { Badge, Button, buttonClasses, Card, FormField, Textarea, useConfirm } from '../../../ui';
 import { send, type TemplateRow } from './shared';
 
-export type TemplatePerms = { canManage: boolean; canGenerate: boolean };
+export type TemplatePerms = {
+    canManage: boolean;
+    canGenerate: boolean;
+    /** `?legal_case_id=` or `?contact_id=` of the record the document is for. */
+    subject?: string;
+};
 
 function TemplateHeader({ template, live }: { template: TemplateRow; live: boolean }) {
     return (
@@ -35,7 +40,10 @@ function TemplateActions({ template, live, perms }: { template: TemplateRow; liv
     return (
         <div className="mt-3 flex flex-wrap gap-2">
             {perms.canGenerate && live && (
-                <a className={buttonClasses('primary', 'md')} href={`/erp/juridico/modelos/${template.id}/gerar`}>
+                <a
+                    className={buttonClasses('primary', 'md')}
+                    href={`/erp/juridico/modelos/${template.id}/gerar${perms.subject ?? ''}`}
+                >
                     {t.templateGenerate}
                 </a>
             )}

@@ -5,7 +5,7 @@
 
 use crate::services::court_filing::mni_mtom::{decode_bytes_lenient, decode_http_bytes_lenient};
 use crate::services::court_filing::mni_schema::strip_invalid_xml_chars;
-use crate::services::court_filing::pje_mni::MniTransportError;
+use crate::services::court_filing::mni_send::MniTransportError;
 
 pub(super) const MAX_XML_DEPTH: usize = 64;
 pub const MAX_COURT_MESSAGE_CHARS: usize = 300;
@@ -87,6 +87,7 @@ pub(super) fn unconfirmed_handoff_or(
             protocol_unconfirmed: true,
             secondary_protocol,
             court_message,
+            filed_at: None,
         },
         None => fallback,
     }
@@ -120,6 +121,7 @@ pub(super) fn salvage_unconfirmed_from_xml(xml: &str, code: &'static str) -> Opt
         protocol_unconfirmed: true,
         secondary_protocol: second,
         court_message: None,
+        filed_at: None,
     })
 }
 

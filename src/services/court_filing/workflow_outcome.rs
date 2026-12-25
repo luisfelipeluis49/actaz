@@ -1,6 +1,7 @@
 //! How a filing attempt ended (#212, #457).
 
 use crate::models::{FilingAttempt, FilingPackage};
+use crate::services::court_filing::workflow_unsaved::UnsavedAnswer;
 
 pub enum SubmitOutcome {
     Filed {
@@ -22,15 +23,17 @@ pub enum SubmitOutcome {
         attempt: FilingAttempt,
         error_code: String,
         matches_existing: bool,
+        /// The number of this late answer when it is not the one on the package.
+        other_protocol: Option<String>,
     },
     Failed {
         package: FilingPackage,
         attempt: FilingAttempt,
         error_code: String,
     },
-    /// The court answered with this number and the database refused it twice (#457). An outcome and not
-    /// an error: the framework replaces the text of an error page, and the lawyer must see the number.
-    ProtocolNotSaved { protocol_number: String },
+    /// The attempt ended and the database refused to record it (#457). An outcome and not an error: the framework
+    /// replaces the text of an error page, and the lawyer must see what the court answered.
+    AnswerNotSaved(UnsavedAnswer),
     /// The sending task ended without an answer, so nobody knows whether the court received the petition.
     Interrupted,
 }

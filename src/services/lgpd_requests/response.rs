@@ -1,6 +1,7 @@
 use laravel::crypt;
 use laravel::db::{self, Transaction};
 
+use super::export::RESTRICTED_RECORDS_NOTICE;
 use super::{RequestAction, find_for_firm, record_event_in, revision_conflict};
 use crate::models::DataSubjectRequest;
 
@@ -124,9 +125,12 @@ pub fn default_response_template(request_type: &str, status: &str, reason: Optio
 
     match (request_type, status) {
         ("acesso" | "portabilidade", _) => format!(
-            "Em atendimento à sua solicitação com base no art. 18 da LGPD, disponibilizamos o pacote com os dados pessoais tratados pelo escritório, excluídos conteúdos sob segredo de justiça, credenciais e documentos protegidos por sigilo profissional.{reason_note}"
+            "Em atendimento à sua solicitação com base no art. 18 da LGPD, disponibilizamos o pacote com os dados pessoais tratados pelo escritório, excluídos conteúdos sob segredo de justiça, credenciais e documentos protegidos por sigilo profissional. {RESTRICTED_RECORDS_NOTICE}{reason_note}"
         ),
-        ("eliminacao" | "anonimizacao_bloqueio_eliminacao", "negada_parcial" | "negada") => format!(
+        ("eliminacao" | "anonimizacao_bloqueio_eliminacao", "negada") => format!(
+            "Analisamos sua solicitação de eliminação/anonimização (art. 18, IV e VI, da LGPD). A solicitação não foi atendida e os dados permanecem conservados pelo escritório.{reason_note}"
+        ),
+        ("eliminacao" | "anonimizacao_bloqueio_eliminacao", "negada_parcial") => format!(
             "Analisamos sua solicitação de eliminação/anonimização (art. 18, IV e VI, da LGPD). Os dados desnecessários foram eliminados ou anonimizados; os registros vinculados a processos, contratos em curso ou obrigações legais/fiscais permanecem conservados nos termos dos arts. 7º, VI, e 16, I, da LGPD.{reason_note}"
         ),
         ("eliminacao" | "anonimizacao_bloqueio_eliminacao", _) => format!(
@@ -145,4 +149,24 @@ pub fn default_response_template(request_type: &str, status: &str, reason: Optio
             "Sua solicitação prevista no art. 18 da LGPD foi analisada e respondida pelo escritório.{reason_note}"
         ),
     }
+}
+
+/// The ready answers of an open deletion request, one per decision of the form. Executing the erasure and keeping
+/// records under retention end the same way: what the data allows. So both say that, and only a refusal differs.
+pub fn deletion_response_templates(
+    request_type: &str,
+    can_erase_completely: bool,
+    reason: Option<&str>,
+) -> serde_json::Value {
+    let outcome = if can_erase_completely {
+        "atendida"
+    } else {
+        "negada_parcial"
+    };
+    let executed = default_response_template(request_type, outcome, reason);
+    serde_json::json!({
+        "atendida": executed,
+        "negada_parcial": executed,
+        "negada": default_response_template(request_type, "negada", reason),
+    })
 }

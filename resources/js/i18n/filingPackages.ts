@@ -169,6 +169,7 @@ export const filingText = {
         targetInstance: 'Instância',
         courtCheckedBy: 'Conferência no tribunal por',
         courtCheckedAt: 'Conferido em',
+        courtCheckReason: 'Justificativa do descarte',
         caseUnresolvedHandoff:
             'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal. Confira no tribunal antes de protocolar de novo e regularize o pacote anterior antes de confirmar.',
         openUnresolvedPackage: 'Abrir pacote pendente',
@@ -185,7 +186,6 @@ export const filingText = {
     },
     receipt: {
         fileRequired: 'Anexe o comprovante de protocolo.',
-        fileTooLarge: 'O comprovante deve ter no máximo 5 MB.',
         title: 'Protocolo e comprovante',
         description:
             'Protocole a petição no portal do tribunal e registre aqui o número e o comprovante. O arquivo vai para o Cofre.',
@@ -208,9 +208,20 @@ export const filingText = {
                 ? `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos: se houve protocolo, informe o número efetivo encontrado no tribunal e anexe o comprovante abaixo; se não constar, registre a conferência no tribunal com justificativa.`
                 : `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos antes de protocolar de novo.`;
         },
+        otherNumbersNotice: (numbers: string[]) =>
+            numbers.length === 1
+                ? `O tribunal também respondeu com o número ${numbers[0]}, diferente do registrado neste pacote. Confira nos autos se a petição foi protocolada mais de uma vez.`
+                : `O tribunal também respondeu com os números ${numbers.join(', ')}, diferentes do registrado neste pacote. Confira nos autos se a petição foi protocolada mais de uma vez.`,
+        /** No number is registered: the lawyer checked the court and discarded that attempt. */
+        discardedNumbersNotice: (numbers: string[]) =>
+            numbers.length === 1
+                ? `Em uma tentativa anterior, o tribunal respondeu com o número ${numbers[0]}. Este pacote não tem número registrado. Confira esse número nos autos antes de enviar ou registrar o protocolo.`
+                : `Em tentativas anteriores, o tribunal respondeu com os números ${numbers.join(', ')}. Este pacote não tem número registrado. Confira esses números nos autos antes de enviar ou registrar o protocolo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
-        filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',
+        filedAtHint:
+            'Horário de Brasília, como consta no comprovante. Em branco, usa o horário que o tribunal informou para este número ou, se não houver, o de agora.',
+        filedAtCourtHint: 'Horário de Brasília, informado pelo tribunal na resposta ao envio.',
         file: 'Comprovante de protocolo',
         fileHint: 'PDF, JPG ou PNG, até 5 MB.',
         submit: 'Registrar protocolo',
@@ -228,6 +239,8 @@ export const filingText = {
         actor: 'Responsável',
         status: 'Resultado',
         error: 'Código de erro',
+        courtNumbers: 'Número dado pelo tribunal',
+        courtTime: (when: string) => `Recebido pelo tribunal em ${when}`,
         receipt: 'Comprovante (SHA-256)',
         empty: 'Nenhuma tentativa de protocolo registrada.',
         manual: 'Manual (portal do tribunal)',
@@ -272,6 +285,12 @@ export function statusTone(status: string): BadgeTone {
 }
 
 /** Timestamp in pt-BR, America/Sao_Paulo: `dd/MM/yyyy HH:mm`. */
+/** An instant as the value of a `datetime-local` field, in the time of Brasília. */
+export function toBrasiliaInput(value: string | null | undefined): string {
+    const match = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2})$/.exec(formatDateTime(value));
+    return match ? `${match[3]}-${match[2]}-${match[1]}T${match[4]}` : '';
+}
+
 export function formatDateTime(value: string | null | undefined): string {
     if (!value) return filingText.unknown;
     const date = new Date(value);
@@ -334,6 +353,10 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     receipt_storage_failed_after_submit: 'Protocolo recebido, mas falhou ao salvar o comprovante',
     finalize_filed_failed_after_submit: 'Protocolo recebido, mas falhou ao concluir o registro',
     late_reply_after_sweep: 'Resposta tardia do tribunal registrada para conferência',
+    answer_recorded_late: 'Resposta do tribunal registrada com atraso, após falha no banco de dados',
+    preparation_timeout: 'Preparação do envio demorou demais; nada foi enviado',
+    claim_lost_before_send: 'Pacote alterado durante a preparação; nada foi enviado',
+    claim_check_failed: 'Estado do pacote não confirmado; nada foi enviado',
     late_reply_on_filed_package: 'Resposta tardia com outro protocolo em pacote já protocolado',
     late_reply_confirmed_filed_protocol: 'Tribunal confirmou tardiamente o protocolo já registrado',
     captcha_or_block: 'Bloqueio ou CAPTCHA no portal do tribunal',
@@ -360,6 +383,10 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     case_on_appeal: 'Processo em grau recursal sem endpoint MNI homologado',
     firm_a1_custody_disabled: 'Custódia de certificado A1 desabilitada para o escritório',
     missing_main_petition: 'Pacote sem petição principal anexada',
+    case_secrecy_changed: 'Sigilo do processo alterado durante a preparação; nada foi enviado',
+    attachment_missing_from_vault: 'Documento do pacote ausente do Cofre; nada foi enviado',
+    certificate_cpf_mismatch: 'Certificado de outro CPF; nada foi enviado',
+    certificate_cpf_not_recorded: 'CPF do titular não registrado no escritório; nada foi enviado',
     attachment_secrecy_changed: 'Nível de sigilo de anexo alterado após a confirmação',
     missing_receipt: 'Comprovante de protocolo ausente',
     invalid_protocol_number: 'Número de protocolo inválido',
@@ -396,11 +423,35 @@ export function channelLabel(channel: string): string {
     return channel;
 }
 
-/** Shown when the court answered and the number could not be saved (#457). */
-export const protocolNotSavedText = {
-    title: 'Anote o número do protocolo',
-    lead: 'O tribunal respondeu com este número, mas o ActaZ não conseguiu salvá-lo. Ele aparece só nesta página.',
-    numberLabel: 'Número informado pelo tribunal',
-    next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente; se ela constar, registre este número e o comprovante no pacote.',
-    open: 'Já anotei, abrir o pacote',
+/** Shown when an attempt ended and the database refused to record how (#457). */
+export const answerNotSavedText = {
+    withNumber: {
+        title: 'Anote o número do protocolo',
+        lead: 'O tribunal respondeu com um número, mas o ActaZ não conseguiu salvá-lo agora. Anote-o antes de sair desta página.',
+        next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente. O ActaZ tenta registrar o número no pacote nos próximos minutos; se ele não aparecer lá, registre o número e o comprovante manualmente.',
+        open: 'Já anotei, abrir o pacote',
+    },
+    onlyHere: {
+        title: 'Anote o número do protocolo',
+        lead: 'O tribunal respondeu com um número, mas o ActaZ não conseguiu salvá-lo. Ele aparece só nesta página: anote-o antes de sair.',
+        next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente. Se ela constar, registre o número e o comprovante no pacote.',
+        open: 'Já anotei, abrir o pacote',
+    },
+    withoutNumber: {
+        title: 'Confira o envio no tribunal',
+        lead: 'O envio terminou sem um número de protocolo, e o ActaZ não conseguiu registrar o resultado.',
+        next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente.',
+        open: 'Abrir o pacote',
+    },
+    notSent: {
+        title: 'Nada foi enviado ao tribunal',
+        lead: 'O envio parou antes de sair do ActaZ, e o resultado não pôde ser registrado.',
+        next: 'O pacote pode aparecer como envio em andamento por alguns minutos e depois pedir conferência no tribunal. Nesta tentativa, nada foi enviado.',
+        open: 'Abrir o pacote',
+    },
+    acceptedLabel: 'Protocolo informado pelo tribunal',
+    numberLabel: 'Número citado pelo tribunal em uma resposta inconclusiva',
+    courtTimeLabel: 'Data e hora informadas pelo tribunal (horário de Brasília)',
+    secondLabel: 'Outro número citado na mesma resposta',
+    courtMessage: (message: string) => `Mensagem do tribunal: “${message}”`,
 } as const;

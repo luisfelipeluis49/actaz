@@ -23,6 +23,12 @@ fn case_registry(route: &mut Router) {
     route.get("/erp/juridico/processos", law::cases::index);
     route.get("/erp/juridico/processos/novo", law::cases::create);
     route.post("/erp/juridico/processos", law::cases::store);
+    route.post("/erp/juridico/processos/mesmo-numero", law::cases::same_number);
+    route.get(
+        "/erp/juridico/processos/sem-encerramento",
+        law::cases::missing_closing_dates,
+    );
+    route.put("/erp/juridico/cases/{id}/encerramento", law::cases::set_closing_date);
     route.get("/erp/juridico/cases/{id}", law::cases::show);
     law::case_fees::routes(route);
     route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
@@ -129,6 +135,7 @@ fn certificate_vault_routes(route: &mut Router) {
         "/erp/juridico/certificados/a1-opt-in",
         law::filing_credentials::update_a1_opt_in,
     );
+    route.post("/erp/juridico/certificados/cpf", law::filing_member_cpfs::store);
     route.post(
         "/erp/juridico/certificados/cloud-a3",
         law::filing_credentials::enroll_cloud_a3,

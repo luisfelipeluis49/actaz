@@ -76,17 +76,18 @@ export default function Privacy({
                             {siteIdentityText.assistantPrivacy.disclosureLead}{' '}
                             {siteIdentityText.assistantPrivacy.content} {siteIdentityText.assistantPrivacy.processor}{' '}
                             {siteIdentityText.assistantPrivacy.destination}{' '}
-                            {assistantTransfer?.destination_countries
-                                ? siteIdentityText.assistantPrivacy.destinationConfigured +
-                                  ' ' +
-                                  assistantTransfer.destination_countries +
-                                  '.'
-                                : siteIdentityText.assistantPrivacy.destinationMissing}{' '}
-                            {assistantTransfer?.mechanism
-                                ? siteIdentityText.assistantPrivacy.transfer +
-                                  ' ' +
-                                  siteIdentityText.assistantSettings.mechanismOption
-                                : siteIdentityText.assistantPrivacy.transferMissing}{' '}
+                            {assistantTransfer?.destination_countries && (
+                                <>
+                                    {siteIdentityText.assistantPrivacy.destinationConfigured}{' '}
+                                    {assistantTransfer.destination_countries}.{' '}
+                                </>
+                            )}
+                            {assistantTransfer?.mechanism && (
+                                <>
+                                    {siteIdentityText.assistantPrivacy.transfer}{' '}
+                                    {siteIdentityText.assistantSettings.mechanismOption}.{' '}
+                                </>
+                            )}
                             {siteIdentityText.assistantPrivacy.audit} {siteIdentityText.assistantPrivacy.warning}
                         </p>
                         <p className="mt-4 text-sm">

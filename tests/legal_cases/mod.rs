@@ -2,7 +2,7 @@
 //! permissions, and tenant isolation.
 
 use app::models::{ActivityLog, Contact, Deadline, Firm, FirmUser, LegalCase, Profile, Task, User};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 struct Fixture {
@@ -78,6 +78,19 @@ async fn member_without_permissions(firm: &Firm) -> laravel::Result<User> {
     Ok(user)
 }
 
+/// An editor who sees only their own confidential cases.
+async fn lawyer(firm: &Firm) -> laravel::Result<User> {
+    let user = User::factory().create().await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: user.id,
+        profile_id: profile("AutonomousLawyer").await?.id,
+        active: true,
+    })
+    .await?;
+    Ok(user)
+}
+
 fn judicial_form(title: &str) -> Vec<(&'static str, String)> {
     vec![
         ("case_type", "judicial".into()),
@@ -104,6 +117,14 @@ fn with(mut form: Vec<(&'static str, String)>, key: &'static str, value: &str) -
     form
 }
 
+/// The day in the time zone of the firm.
+fn today() -> laravel::Result<laravel::time::civil::Date> {
+    Ok(laravel::now().timestamp().in_tz("America/Sao_Paulo")?.date())
+}
+
+mod client_page;
+mod closing_dates;
 mod polo;
 mod reads;
+mod same_number;
 mod writes;

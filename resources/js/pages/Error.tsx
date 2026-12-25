@@ -1,30 +1,46 @@
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 
-import { StandaloneShell } from '../components/erp/StandaloneShell';
+import { AuthCard } from '../components/erp/StandaloneShell';
+import { Button, buttonClasses } from '../components/ui';
 import { ptBR } from '../i18n/pt-BR';
-import { errorMessage } from '../lib/error-message.js';
+import { areaOf, errorWords, type ServerError, statusOf } from '../lib/error-page';
 
-interface Props {
-    error: {
-        status: number;
-        message: string;
-    };
+/** Statuses that another try of the same page can mend. */
+const WORTH_RELOADING = new Set([409, 419, 500, 503]);
+
+function Ways({ status }: { status: number }) {
+    const { url } = usePage();
+    const text = ptBR.errorActions;
+    const home = text.home[areaOf(url)];
+    const canGoBack = typeof window !== 'undefined' && window.history.length > 1;
+    return (
+        <div className="mt-6 flex flex-wrap gap-3">
+            <a href={home.href} className={buttonClasses()}>
+                {home.label}
+            </a>
+            {WORTH_RELOADING.has(status) && (
+                <Button variant="secondary" onClick={() => window.location.reload()}>
+                    {text.reload}
+                </Button>
+            )}
+            {canGoBack && (
+                <Button variant="ghost" onClick={() => window.history.back()}>
+                    {text.back}
+                </Button>
+            )}
+        </div>
+    );
 }
 
-export default function Error({ error }: Props) {
-    const message = errorMessage(error, ptBR.errors);
-
+export default function Error({ error }: { error: ServerError }) {
+    const status = statusOf(error);
+    const { title, detail, reason } = errorWords(error, ptBR.errors);
     return (
-        <>
-            <Head title={`${error.status} · ${message}`} />
-            <StandaloneShell className="flex items-center justify-center px-6">
-                <main className="flex items-center gap-4 text-foreground-muted">
-                    <span className="border-r border-border pr-4 font-serif text-2xl text-foreground tabular-nums">
-                        {error.status}
-                    </span>
-                    <p className="text-sm">{message}</p>
-                </main>
-            </StandaloneShell>
-        </>
+        <AuthCard title={title} subtitle={`Erro ${status}`}>
+            <Head title={`${status} · ${title}`} />
+            {reason && <p className="mt-4 text-sm font-medium text-foreground">{reason}</p>}
+            <p className="mt-3 text-sm text-foreground-muted">{detail}</p>
+            <Ways status={status} />
+        </AuthCard>
     );
 }

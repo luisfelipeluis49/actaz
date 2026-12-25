@@ -27,6 +27,7 @@ interface Props {
     kinds: string[];
     lifecycle_states: string[];
     selected_lifecycle_state: string | null;
+    selected_document: number | null;
     can_manage: boolean;
     can_manage_lifecycle: boolean;
     can_dispose: boolean;
@@ -47,6 +48,18 @@ function VaultNotices() {
                 </Notice>
             )}
         </>
+    );
+}
+
+/** The page as the search opens it: one document, and the way to the whole list. */
+function OneDocument() {
+    return (
+        <Notice tone="info" className="mb-4">
+            {t.oneDocument}{' '}
+            <Link href="/erp/juridico/documentos" className="ax-focus-ring rounded-control font-medium underline">
+                {t.allDocuments}
+            </Link>
+        </Notice>
     );
 }
 
@@ -109,6 +122,7 @@ export default function Vault(props: Props) {
             {can_manage && (
                 <VaultUploadForm options={{ kinds: props.kinds, cases: props.cases, contacts: props.contacts }} />
             )}
+            {props.selected_document ? <OneDocument /> : null}
             <LifecycleFilter filters={filters} states={props.lifecycle_states} />
             <DocumentList documents={props.documents} filters={filters} perms={perms} />
         </ErpLayout>

@@ -27,6 +27,8 @@ pub enum NotificationCategory {
     DeadlineReminder,
     CalendarProposal,
     Hearing,
+    /// Someone outside the firm waits for an answer. It has no preference switch: nobody else would see it.
+    InboxMessage,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -84,6 +86,7 @@ impl EffectivePreferences {
             NotificationCategory::DeadlineReminder => self.notify_deadline_reminders,
             NotificationCategory::CalendarProposal => self.notify_calendar_proposals,
             NotificationCategory::Hearing => self.notify_hearings,
+            NotificationCategory::InboxMessage => true,
         }
     }
 }
