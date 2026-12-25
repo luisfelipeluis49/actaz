@@ -141,7 +141,7 @@ pub async fn store(
         json!({ "legal_case_id": legal_case.id, "previous_legal_case_id": linked.previous_case_id }),
     )
     .await?;
-    tell_left_behind(publication.id, &linked.left_behind, user.id).await?;
+    tell_left_behind(publication.id, &linked.left_behind, Some(user.id)).await?;
 
     Ok(Redirect::to(show_path(publication.id)).with("status", "Publicação vinculada ao processo."))
 }

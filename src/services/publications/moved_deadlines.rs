@@ -4,6 +4,7 @@
 //! back.
 
 use laravel::db;
+use laravel::model::create;
 use laravel::time::civil::Date;
 use serde::Serialize;
 use serde_json::json;
@@ -98,6 +99,31 @@ async fn case_of(deadline: &Deadline) -> laravel::Result<Option<LegalCase>> {
         .await
 }
 
+/// Writes the link of a deadline just made from the publication, under the publication's lock, and says whether the
+/// publication had gone to another case since it was read (#519). The link is then marked, as a move marks it. Call it
+/// in a transaction, and change only the locked row it returns.
+pub async fn link_deadline(
+    seen: &Publication,
+    deadline: &Deadline,
+    actor_id: Option<i64>,
+) -> laravel::Result<(Publication, bool)> {
+    let publication = Publication::query()
+        .filter(Publication::id.eq(seen.id) & Publication::firm_id.eq(seen.firm_id))
+        .lock_for_update()
+        .first_or_fail()
+        .await?;
+    let moved = publication.legal_case_id != Some(deadline.legal_case_id);
+    create!(PublicationDeadline {
+        firm_id: publication.firm_id,
+        publication_id: publication.id,
+        deadline_id: deadline.id,
+        created_by_id: actor_id,
+        moved_at: moved.then(|| laravel::now().timestamp()),
+    })
+    .await?;
+    Ok((publication, moved))
+}
+
 /// Refuses a move made on a page that did not show every deadline that stays behind. Deadlines of cases the user may
 /// not see are not asked about.
 pub async fn ensure_seen(
@@ -144,12 +170,12 @@ pub async fn follow_case(
 
 /// Tells the responsible person of each deadline left behind, once for this move, and logs it on the deadline. The
 /// other case is in neither.
-pub async fn tell_left_behind(publication_id: i64, left: &[Deadline], actor_id: i64) -> laravel::Result<()> {
+pub async fn tell_left_behind(publication_id: i64, left: &[Deadline], actor_id: Option<i64>) -> laravel::Result<()> {
     for deadline in left {
         let metadata = json!({ "publication_id": publication_id, "legal_case_id": deadline.legal_case_id });
         record_activity(
             Some(deadline.firm_id),
-            Some(actor_id),
+            actor_id,
             "deadline.publication_moved",
             Some("deadline"),
             Some(deadline.id),
@@ -157,7 +183,8 @@ pub async fn tell_left_behind(publication_id: i64, left: &[Deadline], actor_id: 
         )
         .await?;
         if let Some(legal_case) = case_of(deadline).await? {
-            notify_publication_moved(deadline, &legal_case, actor_id).await?;
+            // No actor (the listing job) leaves nobody out: no user has the id 0.
+            notify_publication_moved(deadline, &legal_case, actor_id.unwrap_or(0)).await?;
         }
     }
     Ok(())

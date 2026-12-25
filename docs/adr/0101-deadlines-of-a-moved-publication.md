@@ -35,6 +35,11 @@ was told. The deadline can be on the wrong case (it may even be another person's
    only to who may see the publication's case.
 8. **The publication returns to the inbox** when the new case has no live deadline from it, so the deadline there is not
    forgotten.
+9. **A move that meets the making of a deadline.** A deadline is linked to its publication under the publication's
+   lock, from the form and from the Domicílio. If the publication is on another case by then, the link is marked, the
+   publication keeps the state the move gave it, and the person responsible is told. The person who saved the form is
+   sent to the page of the deadline, which says so without naming the new case. In the opposite order, the move finds
+   a deadline that its page did not list, and is refused.
 
 ## Consequences
 

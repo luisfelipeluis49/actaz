@@ -1,7 +1,5 @@
 //! The DJEN publication of the same act as a Domicílio communication, and the deadline it already has (#103 F3).
 
-use laravel::model::create;
-
 use crate::models::domicilio::DomicilioCommunication;
 use crate::models::{Deadline, LegalCase, Publication, PublicationDeadline};
 
@@ -64,19 +62,4 @@ pub(super) async fn open_deadline_of(publication: &Publication) -> laravel::Resu
         .order_by(Deadline::id.asc())
         .first()
         .await
-}
-
-pub(super) async fn link_publication(
-    publication: &Publication,
-    deadline_id: i64,
-    actor_id: Option<i64>,
-) -> laravel::Result<()> {
-    create!(PublicationDeadline {
-        firm_id: publication.firm_id,
-        publication_id: publication.id,
-        deadline_id: deadline_id,
-        created_by_id: actor_id,
-    })
-    .await?;
-    Ok(())
 }
