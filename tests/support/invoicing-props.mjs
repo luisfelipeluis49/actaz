@@ -1,9 +1,12 @@
 // Invented props of the invoicing page.
 export function invoicingProps(overrides = {}) {
-    const lists = ['queue', 'expense_queue', 'restricted', 'restricted_expenses', 'invoices', 'categories'];
+    const lists = ['blocked', 'queue', 'expense_queue', 'restricted', 'restricted_expenses', 'invoices', 'categories'];
     return {
         ...Object.fromEntries(lists.map((name) => [name, []])),
         drafts: {},
+        pages: { page: 1, per_page: 25, total: (overrides.invoices ?? []).length },
+        restricted_blocked: null,
+        can_make_client: true,
         can_manage: true,
         can_add_manual: true,
         is_admin: true,
@@ -13,7 +16,7 @@ export function invoicingProps(overrides = {}) {
         tax_regime: 'lucro_presumido',
         iss_settings: { iss_rate_bps: null, iss_withheld: false, iss_fixo: false },
         iss_rate_options: [],
-        filters: { status: null, client_id: null, month: null },
+        filters: { status: null, client_id: null, q: null, month: null },
         nfse_settings: {
             firm_id: 1,
             enabled: false,

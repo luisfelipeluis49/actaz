@@ -291,7 +291,7 @@ export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, to
                 value={form.data.category_id}
                 onChange={(value) => form.setData('category_id', value)}
             />
-            <FormField label={text.issueDate}>
+            <FormField label={text.issueDate} error={form.errors.issued_on}>
                 <Input
                     required
                     type="date"
@@ -299,7 +299,7 @@ export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, to
                     onChange={(event) => form.setData('issued_on', event.target.value)}
                 />
             </FormField>
-            <FormField label={text.dueDate}>
+            <FormField label={text.dueDate} error={form.errors.due_on}>
                 <Input
                     required
                     type="date"

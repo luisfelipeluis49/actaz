@@ -8,6 +8,7 @@ mod book;
 mod collection;
 mod entries;
 mod reconciliation;
+mod title_duties;
 mod title_filters;
 mod titles;
 
@@ -16,6 +17,7 @@ pub use book::*;
 use collection::*;
 use entries::*;
 use reconciliation::*;
+use title_duties::*;
 use title_filters::*;
 use titles::*;
 

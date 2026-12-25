@@ -18,14 +18,14 @@ pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
     Ok(rows)
 }
 
-/// [`queue`] summed by case: (case, minutes, cents). Each entry is rounded on its own, as the queue does.
+/// [`queue`] and the hours that [`blocked`](super::blocked) shows, summed by case: (case, minutes, cents). Each entry
+/// is rounded on its own, as the queue does.
 pub async fn unbilled_time_by_case(firm_id: i64) -> laravel::Result<Vec<(i64, i64, i64)>> {
     db::query!(
         "SELECT te.legal_case_id, sum(te.minutes)::bigint,
            sum(trunc((te.rate_cents_snapshot::numeric * te.minutes + 30) / 60))::bigint
-         FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
-         JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
-         WHERE te.firm_id={firm_id} AND te.status='aprovado' AND te.billable AND te.invoice_id IS NULL AND c.contact_type='client'
+         FROM time_entries te
+         WHERE te.firm_id={firm_id} AND te.status='aprovado' AND te.billable AND te.invoice_id IS NULL
          GROUP BY te.legal_case_id"
     )
     .select_as::<(i64, i64, i64)>()
@@ -36,10 +36,11 @@ pub async fn expense_queue(firm_id: i64) -> laravel::Result<Vec<ExpenseQueueRow>
     let clients = db::query!(
         "SELECT DISTINCT lc.contact_id FROM case_expenses e
          JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+         JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id AND c.contact_type='client'
          WHERE e.firm_id={firm_id} AND e.invoice_id IS NULL AND e.status='registrada'
            AND e.funding_state='adiantada_escritorio_pendente' AND e.reimbursable
            AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
-           AND lc.contact_id IS NOT NULL ORDER BY lc.contact_id"
+           ORDER BY lc.contact_id"
     )
     .select_as::<(i64,)>()
     .await?;
@@ -92,6 +93,14 @@ fn compare_expense_rows(left: &ExpenseQueueRow, right: &ExpenseQueueRow) -> std:
 }
 
 pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {
+    invoices_of(firm_id, None).await
+}
+
+/// Every invoice of the firm, or only these.
+pub(super) async fn invoices_of(firm_id: i64, only: Option<Vec<i64>>) -> laravel::Result<Vec<InvoiceRow>> {
+    let all = only.is_none();
+    // `IN ()` is not SQL; no invoice has id 0.
+    let ids = only.filter(|ids| !ids.is_empty()).unwrap_or_else(|| vec![0]);
     db::query!(
         "SELECT i.id,i.client_contact_id,c.name AS client_name,c.is_company AS client_is_company,
          c.is_simples_nacional AS client_is_simples_nacional,i.status,i.invoice_number,i.issued_on::text AS issued_on,
@@ -105,7 +114,7 @@ pub async fn invoices(firm_id: i64) -> laravel::Result<Vec<InvoiceRow>> {
              SELECT 1 FROM invoice_items ii WHERE ii.firm_id=i.firm_id AND ii.invoice_id=i.id AND ii.kind='manual'
            )) AS has_free_text
          FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
-         WHERE i.firm_id={firm_id} ORDER BY i.created_at DESC,i.id DESC"
+         WHERE i.firm_id={firm_id} AND ({all} OR i.id IN ({...ids})) ORDER BY i.created_at DESC,i.id DESC"
     )
     .select_as::<InvoiceRow>()
     .await

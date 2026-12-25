@@ -4,6 +4,7 @@ use app::services::finance;
 use laravel::db::query;
 use laravel::model::create;
 
+mod own_titles;
 mod pages;
 mod privacy;
 mod rules;

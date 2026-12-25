@@ -10,7 +10,6 @@ use super::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
 use crate::services::finance::FinanceTitle;
-use crate::services::sod::{self, SodRule};
 use crate::services::{crm_funnel::field_error, finance, finance_collection};
 
 #[laravel::input]
@@ -60,6 +59,8 @@ struct TitleCancellationInput {
     reason: String,
 }
 
+const COLLECTION_NOTE: &str = "Protesto de faturas, duplicatas e inscrição em cadastros de inadimplentes são vedados (CED arts. 52–54). Antes de cobrança judicial, é necessário renunciar ao mandato.";
+
 pub(super) async fn title_index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
@@ -73,7 +74,7 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
     let reminders = visible_reminders(ctx.firm.id, &titles).await?;
     let charge_previews = title_charge_previews(&ctx, kind, &titles).await?;
     let preview_date = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
-    let (open_total, overdue_total, paid_total) = title_totals(&titles, &settlements)?;
+    let own_titles = own_titles(ctx.firm.id, user.id, kind).await?;
     let collection_reminders_auto_send = ctx.firm.collection_reminders_auto_send;
     Ok(inertia::render(
         "Erp/Finance/Titles",
@@ -84,15 +85,16 @@ pub(super) async fn title_index(Authenticated(user): Authenticated<User>, reques
             case_label => case_label,
             accounts => accounts,
             categories => categories,
+            totals => title_totals(&titles, &settlements)?,
             titles => titles,
             settlements => settlements,
+            own_titles => own_titles,
             charge_settings => charge_settings,
             reminders => reminders,
             collection_reminders_auto_send => collection_reminders_auto_send,
             charge_previews => charge_previews,
             preview_date => preview_date,
-            collection_note => "Protesto de faturas, duplicatas e inscrição em cadastros de inadimplentes são vedados (CED arts. 52–54). Antes de cobrança judicial, é necessário renunciar ao mandato.",
-            totals => json!({"open_cents":open_total,"overdue_cents":overdue_total,"paid_period_cents":paid_total}),
+            collection_note => COLLECTION_NOTE,
         },
     )
     .without_ssr()
@@ -144,10 +146,7 @@ async fn title_charge_previews(
 }
 
 /// Open, overdue and paid-this-period totals in cents, as strings.
-fn title_totals(
-    titles: &[finance::FinanceTitle],
-    settlements: &[finance::TitleSettlement],
-) -> laravel::Result<(String, String, String)> {
+fn title_totals(titles: &[finance::FinanceTitle], settlements: &[finance::TitleSettlement]) -> laravel::Result<Value> {
     let open_total = titles
         .iter()
         .filter(|title| matches!(title.status.as_str(), "aberto" | "parcial"))
@@ -171,7 +170,7 @@ fn title_totals(
         .filter_map(|row| row.entry_amount_cents.parse::<i128>().ok())
         .sum::<i128>()
         .to_string();
-    Ok((open_total, overdue_total, paid_total))
+    Ok(json!({"open_cents":open_total,"overdue_cents":overdue_total,"paid_period_cents":paid_total}))
 }
 
 pub(super) async fn export_titles(
@@ -296,26 +295,6 @@ fn check_title_input(input: &TitleInput) -> laravel::Result<Option<i64>> {
         ));
     }
     Ok(amount)
-}
-
-/// Separation of duties: the user settling or cancelling a title must not be its creator.
-async fn enforce_title_sod(user: &User, ctx: &FirmContext, id: i64) -> laravel::Result<()> {
-    let creator_user_id = db::query!(
-        "SELECT fu.user_id FROM finance_titles t
-         JOIN firm_user fu ON fu.firm_id = t.firm_id AND fu.id = t.created_by
-         WHERE t.firm_id = {ctx.firm.id} AND t.id = {id}"
-    )
-    .scalar::<i64>()
-    .await?;
-    sod::enforce(
-        ctx.firm.id,
-        user.id,
-        creator_user_id,
-        SodRule::FinanceTitleSettle,
-        "FinanceTitle",
-        id,
-    )
-    .await
 }
 
 /// Parses the settlement amounts; principal must be positive, the rest non-negative.

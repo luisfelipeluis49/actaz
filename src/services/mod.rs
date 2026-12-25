@@ -35,6 +35,7 @@ pub mod certificates;
 pub mod channel_capture;
 pub mod client_funds;
 pub mod connectors;
+pub mod contact_conversion;
 pub mod contact_intake;
 pub mod contact_interactions;
 pub mod contact_match_keys;

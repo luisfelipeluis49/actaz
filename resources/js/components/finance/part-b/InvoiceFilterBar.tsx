@@ -8,56 +8,57 @@ import type { InvoicingFilters } from './invoicing-types';
 const PATH = '/erp/financeiro/faturamento';
 const STATUSES = [
     { value: 'rascunho', label: text.draftStatus },
-    { value: 'emitida', label: text.issuedStatus },
+    { value: 'emitida', label: text.issuedAnyStatus },
+    { value: 'aberta', label: text.openStatus },
+    { value: 'parcial', label: text.partlyPaidStatus },
+    { value: 'vencida', label: text.overdueStatus },
+    { value: 'paga', label: text.paidStatus },
     { value: 'cancelada', label: text.canceledStatus },
 ];
 
-export function isFiltered({ status, client_id: client, month }: InvoicingFilters): boolean {
-    return Boolean(status || client || month);
+export function isFiltered({ status, client_id: client, q, month }: InvoicingFilters): boolean {
+    return Boolean(status || client || q || month);
 }
 
-function csvAddress({ status, client_id: client, month }: InvoicingFilters): string {
-    const query = new URLSearchParams({ status: status ?? '', client_id: String(client ?? ''), month: month ?? '' });
-    return `${PATH}.csv?${query}`;
+function chosenOf({ status, client_id: client, q, month }: InvoicingFilters): URLSearchParams {
+    const chosen = { status, client_id: client === null ? null : String(client), q, month };
+    return new URLSearchParams(Object.entries(chosen).flatMap(([name, value]) => (value ? [[name, value]] : [])));
 }
 
-/**
- * The client number asks the server only on Enter (an unknown number answers 404), and a month only
- * once it is complete. Until then what is typed stays on screen.
- */
-function useInvoiceFilters({ status, client_id: client, month }: InvoicingFilters): Filters {
-    const kept = useFilters(PATH, { status, client_id: client, month });
-    const [draft, setDraft] = useState<Filters['values']>({});
-    const forget = (name: string) =>
-        setDraft((now) => Object.fromEntries(Object.entries(now).filter(([key]) => key !== name)));
+/** The address of one page of the list, with its filters. */
+export function pageAddress(filters: InvoicingFilters, page: number): string {
+    const query = chosenOf(filters);
+    query.set('page', String(page));
+    return `${PATH}?${query}`;
+}
+
+/** A month applies once it is complete. Until then what is typed stays on screen. */
+function useInvoiceFilters({ status, client_id: client, q, month }: InvoicingFilters): Filters {
+    const kept = useFilters(PATH, { status, client_id: client, q, month });
+    const [typedMonth, setTypedMonth] = useState<string | null>(null);
     const set = (name: string, value: string) => {
-        if (name === 'month' && value !== '' && !/^\d{4}-\d{2}$/.test(value)) {
-            return setDraft((now) => ({ ...now, month: value }));
-        }
-        forget(name);
+        if (name === 'month' && value !== '' && !/^\d{4}-\d{2}$/.test(value)) return setTypedMonth(value);
+        if (name === 'month') setTypedMonth(null);
         kept.set(name, value);
     };
-    const type = (name: string, value: string) => setDraft((now) => ({ ...now, [name]: value.replace(/\D/g, '') }));
-    const apply = () => {
-        if (draft.client_id !== undefined) set('client_id', draft.client_id);
-    };
     const clear = () => {
-        setDraft({});
+        setTypedMonth(null);
         kept.clear();
     };
-    return { ...kept, values: { ...kept.values, ...draft }, set, type, apply, clear };
+    const values = typedMonth === null ? kept.values : { ...kept.values, month: typedMonth };
+    return { ...kept, values, set, clear };
 }
 
 export function InvoiceFilterBar({ filters }: { filters: InvoicingFilters }) {
     const state = useInvoiceFilters(filters);
     const csv = (
-        <a className={buttonClasses('secondary')} href={csvAddress(filters)}>
+        <a className={buttonClasses('secondary')} href={`${PATH}.csv?${chosenOf(filters)}`}>
             {text.exportCsv}
         </a>
     );
     return (
         <FilterBar label="Filtrar faturas" filters={state} end={csv}>
-            <FilterSearch name="client_id" label={text.clientFilter} placeholder="Nº do cliente (Enter)" />
+            <FilterSearch name="q" label={text.searchFilter} placeholder={text.searchPlaceholder} />
             <FilterGroup>
                 <FilterSelect name="status" label={text.statusFilter} empty={text.allStatuses} options={STATUSES} />
                 <FilterDate name="month" type="month" label={text.competenceFilter} />

@@ -17,6 +17,7 @@ use crate::models::{Contact, ContactPolicy, LegalCasePolicy, User, record_activi
 use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use crate::services::contact_intake::{self, ConsentChoices};
 
+mod make_client;
 mod merge;
 
 pub fn routes(route: &mut Router) {
@@ -32,6 +33,7 @@ pub fn routes(route: &mut Router) {
     route.patch("/erp/crm/oportunidades/{id}/triagem", update_triage);
     route.get("/erp/crm/contatos/{id}/destinos", merge::merge_targets);
     route.post("/erp/crm/contatos/{id}/mesclar", merge::merge);
+    route.post("/erp/crm/contatos/{id}/cliente", make_client::make_client);
     route.post("/erp/crm/contacts/{id}/interactions", contact_interactions::store);
     route.delete("/erp/crm/contacts/{id}/consents/{purpose}", revoke);
 }

@@ -1,5 +1,21 @@
 export const financeText = {
     title: 'Financeiro',
+    ownTitle: {
+        settleTitle: { receber: 'Receber', pagar: 'Pagar' },
+        cancelTitle: 'Cancelar título',
+        reason: {
+            settle: 'Outra pessoa precisa registrar esta baixa',
+            cancel: 'Outra pessoa precisa cancelar este título',
+        },
+        rule: 'Este título foi cadastrado por você, direto ou pela emissão de uma fatura. Pela segregação de funções, quem cadastra não dá baixa nem cancela.',
+        nobodyElse: 'Hoje ninguém mais no escritório tem permissão para isso.',
+        administratorWay:
+            'Como administrador, você pode flexibilizar a regra em Usuários & Perfis, na parte Segregação de Funções. O motivo fica registrado.',
+        askAdministrator:
+            'Fale com um administrador: ele pode fazer isso ou flexibilizar a regra em Usuários & Perfis, na parte Segregação de Funções.',
+        openRules: 'Abrir Usuários & Perfis',
+        understood: 'Entendi',
+    },
     accounts: 'Contas financeiras',
     categories: 'Categorias do livro',
     entries: 'Lançamentos',

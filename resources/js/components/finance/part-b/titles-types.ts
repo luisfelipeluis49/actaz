@@ -76,6 +76,12 @@ export type TitleFilters = {
     forecast: boolean | null;
 };
 export type TitleTotals = { open_cents: string; overdue_cents: string; paid_period_cents: string };
+/** Titles that this person created and somebody else has to settle or cancel. */
+export type OwnTitles = {
+    title_ids: number[];
+    /** Nobody else in the firm may do it either. */
+    nobody_else: boolean;
+};
 /** What the server sends to the page of titles. */
 export type TitlesPage = {
     firm: { name: string };
@@ -87,6 +93,7 @@ export type TitlesPage = {
     categories: TitleCategory[];
     titles: FinanceTitle[];
     settlements: Settlement[];
+    own_titles: OwnTitles;
     charge_settings: ChargeConfig[];
     reminders: Reminder[];
     collection_reminders_auto_send: boolean;
