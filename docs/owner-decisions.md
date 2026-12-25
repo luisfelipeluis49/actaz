@@ -59,3 +59,6 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - **NFS-e:** the owner supplied Gemini's answers on the tax rules for 2026 and 2027. They are implemented in [#459](https://github.com/luisfelipeluis49/actaz/issues/459) after a check against the official documents, which win where they differ.
 - **The agreed fee includes CBS and IBS.** The client pays exactly the agreed fee, and the note splits it instead of adding to it. The screens warn about this where a fee is typed (ADR [0086](adr/0086-nfse-issuance.md)).
 - **Only the tax rules of 2027.** ActaZ does not ship before 2027, so national notes start with services of 2027-03-01, the day set by the Supreme Court agreement of 2026-12-21 (its full court still has to vote, ADR [0086](adr/0086-nfse-issuance.md)), and rules that existed only for 2026 are not kept.
+
+## 2026-12-24 — Session limits end "remember me"
+- A firm's idle limit and maximum session age also end "Manter conectado": the next page asks for the password and the second factor ([#476](https://github.com/luisfelipeluis49/actaz/issues/476), ADR [0062](adr/0062-user-lifecycle-revocation-sod.md)).

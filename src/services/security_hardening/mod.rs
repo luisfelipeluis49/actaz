@@ -5,6 +5,7 @@ use crate::models::FirmSecurityPolicy;
 
 mod key_rotation;
 mod login_lockout;
+mod pending_login;
 mod remembered;
 mod totp;
 
@@ -13,7 +14,10 @@ pub use login_lockout::{
     GLOBAL_SLOWDOWN_SECONDS, GLOBAL_SLOWDOWN_THRESHOLD, TwoFactorVerifyOutcome, check_login_locked,
     clear_login_attempts, email_hash, record_failed_login, verify_two_factor,
 };
-pub use remembered::{REMEMBERED_BY, note_remember_token, outlived_its_remember_token};
+pub use pending_login::{PENDING_PASSWORD, note_password, password_changed_since};
+pub use remembered::{
+    REMEMBERED_BY, a_firm_limits_sessions, is_signed_in, note_remember_token, outlived_its_remember_token,
+};
 pub use totp::{
     compute_totp_code, generate_recovery_codes, generate_totp_secret, hash_recovery_code, totp_uri, verify_totp_code,
 };

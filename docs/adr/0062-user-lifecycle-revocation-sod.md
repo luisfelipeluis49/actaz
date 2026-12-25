@@ -105,6 +105,36 @@ An earlier run counted 4 of 47 for `file`: it checks that the file exists and th
   readable through `APP_PREVIOUS_KEYS` until then.
 - With `redis`, the `DELETE FROM sessions` statements of this ADR and of the 2FA change reach nothing. Removed members are still stopped by the per-request
   check and other devices by a new password, but a 2FA change does not end their open sessions. Use `database`.
-- **Not changed:** "remember me" goes around the idle limit of a firm (`/adm/seguranca`), and by the same code the maximum session age. The session
-  ends, and the next request signs in again with the remember cookie. It was so before; whether these limits should also end
-  "remember me" is a decision for the owner.
+- "Remember me" went around the idle limit and the maximum session age of a firm. Changed on 2026-12-24, see the next amendment.
+
+## Amendment (2026-12-24, #476): limits end "remember me", waiting logins, files without a session
+
+**1. The limits of a firm also end "remember me"** (owner decision). Before, the session ended and the next page signed in again with the
+remember cookie.
+
+- The middleware `refuse_remember_me_under_limits` runs before the first load of the user. When a request has a remember cookie and no
+  signed-in session, and **any** active firm of the person has an idle limit or a maximum session age, the request goes on as a guest and the
+  browser loses the cookie. The person types the password, and the second factor if it is on.
+- Why any limit, and not "longer than the limit": the cookie does not say how long the person was away, and the session row that knew it
+  is deleted after `SESSION_LIFETIME`. Why any firm: the cookie does not say which firm the person worked in.
+- **What people notice:** in a firm with a limit, "Manter conectado" has no effect. After 120 minutes without a request (`SESSION_LIFETIME`) the
+  password is asked, also when the limit is 24 hours or 30 days. `/adm/seguranca` and the login page say so.
+- An open session follows the limits of its current firm, as before. A new or changed limit counts from the times that the session has: its
+  last request, and its start. For a session that a remember cookie opened before there was a limit, the start is that moment and not the last
+  password.
+- The user's remember token is not replaced, because it belongs to all devices. So the refusal does not sign out other devices. Each of them follows
+  the same rule: it stays signed in until it reaches the limit, or until `SESSION_LIFETIME` passes without a request. A copy of the refused cookie is refused as well, for as long as a firm of the person has a limit. When the last limit is
+  removed, a copy that is still in a browser works again.
+- The client portal and the public website go on as for a visitor. The portal has its own session cookie, which this does not touch.
+- An expired session now answers a JSON request with 401; before, it redirected to the login page.
+
+*Not chosen:* a second encrypted cookie, or a table of devices, with the time of the last request. Either would let "remember me" work until the limit
+is really reached, at the price of one more write per request or one more table with personal data. It can be added later without
+changing the rule above for a browser that has no such note.
+
+**2. A login that waits for the 2FA code ends with a password change.** The password step gives the session a new id and stores a SHA-256 of the
+password hash in it. The code step compares it before it checks the code, so a refused login uses up neither a code nor a recovery code. A
+login that was waiting during the deploy has no note and starts again.
+
+**3. `robots.txt`, `sitemap.xml`, `/site-assets/logo` and `/site-assets/favicon`** are outside the `web` group (`routes::site_files`): no session row and
+no cookie. They find the firm by the host, as before. Their 404 is now the plain page of the framework instead of the Inertia error page.

@@ -4,17 +4,21 @@
 
 use std::sync::{Arc, LazyLock, Mutex};
 
-use app::models::User;
+use app::models::{Firm, FirmUser, User};
 use laravel::db;
+use laravel::model::create;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use tokio::sync::Notify;
 
 mod defaults;
 mod late_page;
+mod limits;
 mod logout;
 mod member;
+mod pending_code;
 mod security_settings;
+mod site_files;
 
 const EMAIL: &str = "autonomo@gammarogoncalves.com.br";
 /// A page of the test application that waits in the middle of its work, see [`Pause`].
@@ -68,6 +72,20 @@ async fn sign_in(app: &Application, remember: bool) -> TestResponse {
         .await;
     response.assert_redirect_to("/erp");
     response
+}
+
+/// A second firm for the user, with the profile of the first one. The first one stays the firm they work in.
+async fn join_another_firm(user_id: i64) -> laravel::Result<FirmUser> {
+    let first = FirmUser::active_for_user(user_id).await?.expect("active membership");
+    let firm = create!(Firm::factory() {}).await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id,
+        profile_id: first.profile_id,
+        active: true,
+        status: "ativo".to_string(),
+    })
+    .await
 }
 
 fn session_cookie(app: &Application) -> String {

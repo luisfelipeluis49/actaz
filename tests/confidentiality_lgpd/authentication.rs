@@ -1,7 +1,8 @@
-use app::models::{EXPORT_DATA_PERMISSION, FirmSecurityPolicy, FirmUser, User, UserTwoFactor};
+use app::models::{EXPORT_DATA_PERMISSION, FirmSecurityPolicy, User, UserTwoFactor};
 use app::services::member_removal;
 use app::services::security_hardening::compute_totp_code;
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -45,27 +46,18 @@ async fn enrol_two_factor(app: &Application, user: &User) -> laravel::Result<(Ve
     Ok((recovery_codes, secret))
 }
 
-/// Session state that `/login` leaves behind for a user who still has to pass the 2FA step.
-fn pending_2fa_session(user: &User, firm_id: i64, membership: &FirmUser) -> serde_json::Value {
-    let expires = laravel::now().timestamp().as_second() + 600;
-    json!({
-        "pending_2fa_user_id": user.id,
-        "pending_2fa_firm_id": firm_id,
-        "pending_2fa_membership_id": membership.id,
-        "pending_2fa_remember": false,
-        "pending_2fa_expires_at": expires,
-    })
-}
-
-/// A correct password for a 2FA user only gets as far as the 2FA challenge.
-async fn assert_login_requires_2fa(app: &Application, user: &User) {
-    app.post("/login")
+/// A correct password for a 2FA user only gets as far as the 2FA challenge. Returns that answer, whose cookies hold the
+/// waiting login.
+async fn assert_login_requires_2fa(app: &Application, user: &User) -> TestResponse {
+    let waiting = app
+        .post("/login")
         .form(vec![
             ("email", user.email.clone()),
             ("password", "password".to_string()),
         ])
-        .await
-        .assert_redirect_to("/login/2fa");
+        .await;
+    waiting.assert_redirect_to("/login/2fa");
+    waiting
 }
 
 /// Verifies `sealed:rotate-keys` keeps the TOTP secret decryptable and records the rotation.
@@ -109,21 +101,19 @@ async fn two_factor_enrol_login_recovery_rotation_and_member_removal(app: Applic
 
     // Logout, then login: should redirect to /login/2fa and accept single-use recovery code.
     app.post("/logout").acting_as(&lawyer_1).await.assert_redirect();
-    assert_login_requires_2fa(&app, &lawyer_1).await;
+    let waiting = assert_login_requires_2fa(&app, &lawyer_1).await;
 
-    let membership = find_membership(firm_a.id, &lawyer_1).await?;
-    let pending_session = pending_2fa_session(&lawyer_1, firm_a.id, &membership);
     app.post("/login/2fa")
-        .with_session(pending_session.clone())
+        .with_cookies_from(&waiting)
         .form(vec![("recovery_code", recovery_codes[0].clone())])
         .await
         .assert_redirect_to("/erp");
 
     // Re-using the same recovery code fails!
     app.post("/logout").acting_as(&lawyer_1).await.assert_redirect();
-    assert_login_requires_2fa(&app, &lawyer_1).await;
+    let waiting = assert_login_requires_2fa(&app, &lawyer_1).await;
     app.post("/login/2fa")
-        .with_session(pending_session)
+        .with_cookies_from(&waiting)
         .from("/login/2fa")
         .form(vec![("recovery_code", recovery_codes[0].clone())])
         .await

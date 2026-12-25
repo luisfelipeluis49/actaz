@@ -65,10 +65,6 @@ fn site_routes(route: &mut Router) {
     route.get("/clientes", site::clients);
     route.get("/contato", site::contact);
     route.get("/privacidade", site::privacy);
-    route.get("/site-assets/logo", site::logo);
-    route.get("/site-assets/favicon", site::favicon);
-    route.get("/sitemap.xml", site::sitemap);
-    route.get("/robots.txt", site::robots);
     route
         .post("/contato", site::store_contact)
         .middleware(require_public_intake)
