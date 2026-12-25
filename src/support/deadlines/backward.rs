@@ -8,6 +8,7 @@
 use laravel::time::civil::Date;
 
 use super::calendar::{NonWorkingDays, NonWorkingReason, is_in_recess};
+use super::labour::recess_article;
 use super::{
     Calculation, DeadlineError, DeadlineKind, DeadlineRequest, LengthUnit, MAX_WALK_DAYS, RULE_VERSION, StepKind,
     TrailStep, format_date_br, previous_day, push_warning, soft_target,
@@ -193,7 +194,7 @@ fn finish(
         None,
     ));
 
-    warn_backward_deadline(&mut calculation, event, request.length);
+    warn_backward_deadline(&mut calculation, event, request);
 
     calculation.fatal_date = date;
     calculation.soft_date = soft_date;
@@ -201,16 +202,17 @@ fn finish(
     Ok(calculation)
 }
 
-fn warn_backward_deadline(calculation: &mut Calculation, event: Date, length: u32) {
+fn warn_backward_deadline(calculation: &mut Calculation, event: Date, request: &DeadlineRequest) {
     push_warning(
         calculation,
         "backward_deadline",
         format!(
             "Prazo contado para trás a partir de {} (dia do evento excluído): {} dia(s) útil(eis), pulando fins de \
-             semana, feriados, dias sem expediente, suspensões de prazos e o recesso do Art. 220 CPC. A data nunca é \
-             adiada; se o juízo fixou outra antecedência ou contagem em dias corridos, prevalece o despacho.",
+             semana, feriados, dias sem expediente, suspensões de prazos e o recesso do {}. A data nunca é adiada; se o \
+             juízo fixou outra antecedência ou contagem em dias corridos, prevalece o despacho.",
             format_date_br(event),
-            length
+            request.length,
+            recess_article(&request.court)
         ),
     );
 }

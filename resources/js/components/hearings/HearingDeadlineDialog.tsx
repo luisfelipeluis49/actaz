@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { FormField, Input, Select } from '@/components/ui';
 
 import { formatPlainDate } from '../agenda/dates';
+import { courtArticles } from '../deadlines/courtArticles';
 import { hearingStrings } from '../../i18n/hearings';
 import { PreviewSection, ruleChooser, useDeadlinePreview } from './deadline-preview';
 import { FormDialog, MemberSelectField } from './form-parts';
@@ -118,6 +119,10 @@ function DetailFields({ members, data, errors, setField }: FieldsProps) {
     );
 }
 
+function Intro({ court }: { court: string | null }) {
+    return <p className="text-sm text-foreground">{t.intro(courtArticles(court)?.recess)}</p>;
+}
+
 function useBackwardForm(hearing: HearingView, rules: HearingRule[]) {
     const first = rules[0];
     const form = useForm<BackwardForm>({
@@ -158,7 +163,7 @@ export default function HearingDeadlineDialog({ hearing, rules, members, onClose
             submitLabel={t.save}
             hideSubmit={rules.length === 0}
         >
-            <p className="text-sm text-foreground">{t.intro}</p>
+            <Intro court={data.court_ref || hearing.case_number} />
             {rules.length === 0 ? (
                 <p className="text-sm text-foreground-muted">{t.noRules}</p>
             ) : (

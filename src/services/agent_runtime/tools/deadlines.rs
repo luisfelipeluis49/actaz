@@ -7,6 +7,7 @@ use laravel::time::civil::Date;
 
 use crate::models::{Deadline, DeadlinePolicy, PublicationReview};
 use crate::services::agent_runtime::case_context::{open_case_ids, visible_case_titles};
+use crate::support::legal_notes::shown_citation;
 use crate::support::local_time::local_today;
 
 use super::*;
@@ -212,5 +213,21 @@ fn deadline_entry(deadline: &Deadline) -> Value {
         "completed_at": deadline.completed_at.map(|v| v.to_string()),
         "cancelled_at": deadline.cancelled_at.map(|v| v.to_string()),
         "rule_version": rule_version,
+        "legal_basis": cited_articles(deadline),
     })
+}
+
+/// The articles the stored trail cites, each once, in the words a page shows: the assistant explains the deadline
+/// with these, never with articles of its own (#429).
+fn cited_articles(deadline: &Deadline) -> Vec<String> {
+    let trail = deadline.calculation.as_ref().and_then(|c| c.get("trail"));
+    let steps = trail.and_then(Value::as_array).into_iter().flatten();
+    let mut cited: Vec<String> = Vec::new();
+    for basis in steps.filter_map(|step| step.get("legal_basis").and_then(Value::as_str)) {
+        let shown = shown_citation(basis);
+        if !cited.contains(&shown) {
+            cited.push(shown);
+        }
+    }
+    cited
 }
