@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{User, VaultDisposalRequest, VaultDisposalTerm, VaultDocumentPolicy};
 use crate::services::{ged, retention};
+use crate::support::pseudonym::readable_name;
 
 const PATH: &str = "/adm/eliminacao-documentos";
 
@@ -251,5 +252,5 @@ async fn resolve_actor(
             return Ok(name);
         }
     }
-    Ok(pseudonym)
+    Ok(pseudonym.as_deref().map(readable_name))
 }

@@ -132,3 +132,59 @@ fn sgml_declared_windows_1252_is_decoded() {
     let parsed = reconciliation::parse_statement(&bytes).unwrap();
     assert!(parsed.lines[0].memo.contains("demonstração"));
 }
+
+fn refusal(file: &[u8]) -> String {
+    match reconciliation::parse_statement(file) {
+        Err(reconciliation::StatementError::Csv(faults)) => faults.message(),
+        other => panic!("expected a CSV refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_refused_csv_says_which_lines_and_why_without_their_content() {
+    let message = refusal(
+        "data;descricao;valor\n31/02/2027;Segredo A;1,00\n01/04/2027;Segredo B;1.23\n01/04/2027;Segredo C;0,00\n\n01/04/2027;Segredo D"
+            .as_bytes(),
+    );
+    assert_eq!(
+        message,
+        "Nada foi importado: 5 linhas com problema.\n\
+         Linha 2: data inválida; use dd/mm/aaaa.\n\
+         Linha 3: valor inválido; use reais com vírgula, como -1.234,56.\n\
+         Linha 4: o valor é zero.\n\
+         Linha 5: linha em branco.\n\
+         Linha 6: há 2 colunas, e são 3 (data;descricao;valor), separadas por ponto e vírgula."
+    );
+}
+
+#[test]
+fn only_the_first_ten_faults_are_listed_and_all_are_counted() {
+    let file = format!("\n\ndata;descricao;valor\n{}", "x;y;z\n".repeat(12));
+    let message = refusal(file.as_bytes());
+    assert!(message.starts_with("Nada foi importado: 12 linhas com problema. As 10 primeiras:\nLinha 4:"));
+    assert_eq!(message.lines().count(), 11);
+    assert!(message.ends_with("Linha 13: data inválida; use dd/mm/aaaa."));
+}
+
+#[test]
+fn a_fault_of_the_whole_file_names_its_line() {
+    let separator = refusal(b"data,descricao,valor\n01/04/2027,A,1");
+    assert!(separator.contains("Linha 1: as colunas devem ser separadas por ponto e vírgula"));
+    let missing = refusal(b"data;historico\n01/04/2027;A");
+    assert!(
+        missing.contains("faltam colunas no cabeçalho (descricao, valor)"),
+        "{missing}"
+    );
+    let latin1 = refusal(b"data;descricao;valor\n01/04/2027;Transfer\xeancia;1,00");
+    assert!(latin1.contains("Linha 2: o arquivo não está em UTF-8"), "{latin1}");
+    assert!(refusal(b"").contains("o arquivo está vazio"));
+    assert!(refusal(b"data;descricao;valor\n").contains("só há o cabeçalho"));
+    assert!(refusal(b"data;descricao;valor\n01/04/2027;\"A;1,00").contains("Linha 2: aspas"));
+}
+
+#[test]
+fn a_lone_ampersand_in_a_description_is_kept() {
+    let file = b"data;descricao;valor\n01/04/2027;Silva & Filhos;1,00";
+    let parsed = reconciliation::parse_statement(file).expect("accepted");
+    assert_eq!(parsed.lines[0].memo, "Silva & Filhos");
+}

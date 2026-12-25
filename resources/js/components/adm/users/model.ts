@@ -26,6 +26,7 @@ export interface MemberRow {
     suspended_at: string | null;
     suspension_reason: string | null;
     revision: number;
+    two_factor_enabled: boolean;
     oab_registrations: OabRegistration[];
 }
 
@@ -94,10 +95,6 @@ export function supervisorCandidates(member: MemberRow, team: MemberRow[], profi
 }
 
 const keep = { preserveScroll: true } as const;
-
-export function removeMember(member: MemberRow, done: VisitDone) {
-    router.delete(`/adm/users/${member.id}`, { ...keep, ...done });
-}
 
 export function changeProfile(member: MemberRow, profileId: number) {
     router.patch(`/adm/users/${member.id}`, { profile_id: profileId, revision: member.revision }, keep);

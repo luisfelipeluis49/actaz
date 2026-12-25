@@ -82,7 +82,6 @@ export function BandsTable({ bands, members, onRename }: BandsProps) {
             <TableHead>
                 <tr>
                     <TableHeaderCell>Faixa</TableHeaderCell>
-                    <TableHeaderCell>Código</TableHeaderCell>
                     <TableHeaderCell className="text-right">Pessoas</TableHeaderCell>
                     <ActionsHeader />
                 </tr>
@@ -93,7 +92,6 @@ export function BandsTable({ bands, members, onRename }: BandsProps) {
                         <th scope="row" className={NAME}>
                             {band.name}
                         </th>
-                        <TableCell className="font-mono text-xs text-foreground-muted">{band.code}</TableCell>
                         <TableCell className="text-right tabular-nums">{peopleIn(band)}</TableCell>
                         <TableCell className="py-2 text-right">
                             <Button

@@ -6,6 +6,8 @@ import { FormField, Input, Select } from '@/components/ui';
 import EventCard from './EventCard';
 import { type Agreement, type FeeEvent, kinds, type Member } from './types';
 import { bigControl, FeeLabel, FeeSection, NewRecordForm } from './ui';
+import { codeWords } from '../../../../i18n/codes';
+import { vinculoLabels } from '../../../finance/part-b/SplitAgreements';
 
 interface FormProps {
     caseId: number;
@@ -59,7 +61,7 @@ function ResponsibleAndEvidence({ members }: { members: Member[] }) {
                     <option value="">Sem responsável definido</option>
                     {members.map((member) => (
                         <option key={member.id} value={member.id}>
-                            {member.name} — {member.vinculo}
+                            {member.name} — {codeWords(vinculoLabels, member.vinculo)}
                         </option>
                     ))}
                 </Select>

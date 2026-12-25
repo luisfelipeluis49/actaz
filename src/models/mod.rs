@@ -25,6 +25,7 @@ pub mod document_requirement;
 pub mod expert_examination;
 pub mod federal_norm;
 pub mod filing_credential;
+pub mod filing_member_cpf;
 pub mod filing_package;
 pub mod filing_proof;
 pub mod finance;
@@ -123,6 +124,7 @@ pub use federal_norm::{
     norm_validity_warning_pt,
 };
 pub use filing_credential::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy};
+pub use filing_member_cpf::FilingMemberCpf;
 pub use filing_package::{
     FilingAttempt, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, ResolvedPackageMetadata,
     SealedFilingPackageMetadata,

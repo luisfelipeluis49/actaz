@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import {
@@ -14,6 +14,7 @@ import {
     buttonClasses,
     cn,
     EmptyState,
+    Notice,
     Table,
     TableBody,
     TableCell,
@@ -21,6 +22,7 @@ import {
     TableHeaderCell,
     TableRow,
 } from '../../../../components/ui';
+import type { ErpPageProps } from '../../../../layouts/erp/useShell';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface PublicationRow {
@@ -51,6 +53,8 @@ interface Props {
     counts: { key: string; count: number }[];
     stale_tribunals: StaleTribunal[];
     can_audit: boolean;
+    /** No lawyer of the firm has an OAB number, so publications are found only by case number. */
+    oab_missing: boolean;
 }
 
 const COLUMNS = ['Disponibilização', 'Publicação', 'Tribunal / órgão', 'Processo', 'Tipo', 'Situação'];
@@ -146,7 +150,13 @@ function PublicationRowView({ row }: { row: PublicationRow }) {
 }
 
 function PublicationsTable({ publications, status }: { publications: Props['publications']; status: string }) {
-    if (publications.data.length === 0) return <EmptyState title="Nenhuma publicação neste filtro." />;
+    if (publications.data.length === 0) {
+        return (
+            <EmptyState title="Nenhuma publicação neste filtro.">
+                As intimações chegam do DJEN todos os dias para os processos cadastrados e para as inscrições na OAB.
+            </EmptyState>
+        );
+    }
     return (
         <Table
             caption={`Publicações — ${labelFor(publicationFilterLabels, status)} (${publications.total})`}
@@ -187,7 +197,26 @@ function HeaderActions({ canAudit }: { canAudit: boolean }) {
     );
 }
 
-export default function PublicationsIndex({ firm, publications, filters, counts, stale_tribunals, can_audit }: Props) {
+function OabHint() {
+    const { auth } = usePage<ErpPageProps>().props;
+    const manages = ['adm.users.manage', 'equipe.gerir'].some((key) => auth?.permissions?.includes(key));
+    return (
+        <Notice tone="warning">
+            Nenhum advogado do escritório tem número da OAB cadastrado. Sem ele, as intimações em nome dos advogados não
+            são encontradas.{' '}
+            {manages ? (
+                <Link href="/adm/users" className="ax-focus-ring rounded-control font-medium underline">
+                    Cadastrar em Usuários & Perfis
+                </Link>
+            ) : (
+                'Peça a um administrador para cadastrar.'
+            )}
+        </Notice>
+    );
+}
+
+export default function PublicationsIndex(props: Props) {
+    const { firm, publications, filters, counts, stale_tribunals, can_audit, oab_missing } = props;
     return (
         <ErpLayout
             firmName={firm.name}
@@ -198,6 +227,7 @@ export default function PublicationsIndex({ firm, publications, filters, counts,
             <Head title="Publicações — ActaZ" />
             <div className="space-y-6">
                 <FlashStatus className="" />
+                {oab_missing && <OabHint />}
                 <StaleTribunals tribunals={stale_tribunals} />
                 <FilterPills counts={counts} current={filters.status} />
                 <PublicationsTable publications={publications} status={filters.status} />

@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
+use crate::services::bank_reconciliation::StatementError;
 use crate::services::sod::{self, SodRule};
 use crate::services::{bank_reconciliation, crm_funnel::field_error, finance};
 
@@ -246,8 +247,7 @@ pub(super) async fn import_statement(
     if bank_reconciliation::has_multiple_statement_accounts(&bytes) {
         return Err(field_error("statement", "O arquivo contém mais de uma conta."));
     }
-    let parsed = bank_reconciliation::parse_statement(&bytes)
-        .map_err(|_| field_error("statement", "O arquivo não segue o layout OFX ou CSV esperado."))?;
+    let parsed = bank_reconciliation::parse_statement(&bytes).map_err(refused_statement)?;
     let from = parsed.period_from[..7].to_owned();
     let until = parsed.period_to[..7].to_owned();
     let result =
@@ -399,4 +399,15 @@ async fn statement_line_account(firm_id: i64, line_id: i64) -> laravel::Result<i
         .scalar::<i64>()
         .await?
         .ok_or_else(|| laravel::abort(404))
+}
+
+/// The answer to a file that was not read. It names lines and reasons, never what the lines hold.
+fn refused_statement(error: StatementError) -> laravel::Error {
+    match error {
+        StatementError::Ofx => field_error(
+            "statement",
+            "Nada foi importado: o arquivo não segue o layout OFX esperado.",
+        ),
+        StatementError::Csv(faults) => field_error("statement", &faults.message()),
+    }
 }

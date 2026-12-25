@@ -312,7 +312,12 @@ async fn assert_member_removal_scrubs_tree(firm_id: i64, admin_profile_id: i64) 
     )
     .await?;
 
-    Box::pin(app::services::member_removal::remove(&membership)).await?;
+    Box::pin(app::services::member_removal::remove(
+        membership.user_id,
+        &membership,
+        &Default::default(),
+    ))
+    .await?;
     assert_eq!(
         AgentSession::find_or_fail(member_session.id)
             .await?

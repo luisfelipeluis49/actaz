@@ -26,6 +26,7 @@ Clients are CRM `contacts`, never `users` (firm members). The portal uses an iso
 | --- | --- |
 | **Token / OTP theft** | 15-minute TTL, single-use (`consumed_at`), SHA-256 hash-only storage, constant-time comparison (`subtle::ConstantTimeEq`), 5-attempt OTP lockout. |
 | **Email enumeration** | `POST /portal/entrar` always returns the exact same generic pt-BR message and HTTP status regardless of whether the email exists, has portal access, is suspended, or belongs to another firm. |
+| **One e-mail, several contacts** | *Added 2026-12-25 ([ADR 0096](0096-client-registration-and-document.md)):* the login opens the one contact whose access allows it. With more than one it opens none, answers as above and writes `portal.login.shared_email`. |
 | **Session fixation** | Every successful login mints a fresh random session token and replaces the cookie; old cookies cannot be reused. |
 | **CSRF** | All portal state-changing routes run inside the `web` middleware group (`PreventRequestForgery`). File uploads use `secure_upload_csrf` (header-only `X-CSRF-TOKEN`/`X-XSRF-TOKEN` + `Sec-Fetch-Site`/`Origin` verification). |
 | **IDOR** | Every portal query scopes by `(firm_id, contact_id)`, `portal_enabled = true`, `is_sealed = false`, and `portal_requested = true` (for uploads). Mismatches return `404`. |

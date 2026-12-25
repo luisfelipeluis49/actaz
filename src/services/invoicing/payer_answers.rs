@@ -4,10 +4,12 @@ use laravel::db::{self, Transaction};
 
 use super::drafts::load_client_state_tx;
 use super::{field_error, lock_firm, member_id};
+use crate::services::client_documents::{self, ClientDocument, Writer};
 use crate::services::nfse::{self, ClientDetails};
-use crate::services::payments::{self, PayerDocument};
 
 const STALE: &str = "Os dados deste cliente mudaram depois que você abriu esta página. Recarregue a página, confira o CNPJ e quem paga, e salve de novo.";
+
+const NO_CNPJ: &str = "Informe o CNPJ do cliente. A resposta vale para esse CNPJ.";
 
 pub struct PayerAnswersInput<'a> {
     /// Empty keeps the stored one.
@@ -32,8 +34,8 @@ pub async fn set_payer_answers(
     if details.public_body_level.is_none() {
         return Err(field_error("payer", "Escolha quem paga esta fatura."));
     }
-    let cnpj = input.cnpj.map(str::trim).filter(|cnpj| !cnpj.is_empty());
-    let cnpj = cnpj.map(|cnpj| PayerDocument::parse("cnpj", cnpj)).transpose()?;
+    let typed = input.cnpj.map(str::trim).filter(|cnpj| !cnpj.is_empty());
+    let cnpj = typed.map(|cnpj| ClientDocument::of_kind("cnpj", cnpj)).transpose()?;
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
         let (_, anonymized) = load_client_state_tx(tx, firm_id, client_id).await?;
@@ -42,22 +44,27 @@ pub async fn set_payer_answers(
         }
         let has_cnpj = shown_document_tx(tx, firm_id, client_id, input.revision).await?;
         match &cnpj {
-            Some(cnpj) => {
-                let member = member_id(tx, firm_id, actor_id).await?;
-                payments::save_payer_document_tx(tx, (firm_id, client_id), cnpj, member, actor_id).await?;
-            }
+            Some(cnpj) => save_cnpj_tx(tx, (firm_id, client_id), cnpj, actor_id).await?,
             None if has_cnpj => {}
-            None => {
-                return Err(field_error(
-                    "document",
-                    "Informe o CNPJ do cliente. A resposta vale para esse CNPJ.",
-                ));
-            }
+            None => return Err(field_error("document", NO_CNPJ)),
         }
         nfse::update_client_details_tx(tx, firm_id, client_id, &details).await
     })
     .await?;
     nfse::record_client_update(firm_id, client_id, actor_id, &details).await
+}
+
+async fn save_cnpj_tx(
+    tx: &mut Transaction<'_>,
+    ids: (i64, i64),
+    cnpj: &ClientDocument,
+    actor_id: i64,
+) -> laravel::Result<()> {
+    let writer = Writer {
+        member_id: Some(member_id(tx, ids.0, actor_id).await?),
+        user_id: Some(actor_id),
+    };
+    client_documents::save_tx(tx, ids, cnpj, writer).await
 }
 
 /// Whether the client has a CNPJ. An answer is about the number on the page, so it is refused when somebody has saved

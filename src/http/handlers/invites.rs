@@ -31,7 +31,7 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
     let pending = user_lifecycle::find_pending_invite_by_token(&token).await?;
     let current_user = request.user::<User>().await.ok().flatten();
 
-    let (valid, firm_name, masked_email, is_existing_user, logged_in_as_invitee) = match pending {
+    let (valid, firm_name, masked_email, invitee_name, is_existing_user, logged_in_as_invitee) = match pending {
         Some(membership) => {
             let firm = Firm::find_or_fail(membership.firm_id).await?;
             let user = User::find_or_fail(membership.user_id).await?;
@@ -41,11 +41,13 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
                 true,
                 Some(firm.name),
                 Some(user_lifecycle::mask_email(&user.email)),
+                // The name the invitation was made with, to confirm or correct; never that of an existing account.
+                (!existing).then_some(user.name),
                 existing,
                 is_owner,
             )
         }
-        None => (false, None, None, false, false),
+        None => (false, None, None, None, false, false),
     };
 
     Ok(inertia::render(
@@ -55,6 +57,7 @@ pub async fn show(Params(token): Params<String>, request: Request) -> laravel::R
             valid => valid,
             firm_name => firm_name,
             masked_email => masked_email,
+            invitee_name => invitee_name,
             is_existing_user => is_existing_user,
             logged_in_as_invitee => logged_in_as_invitee,
         },
@@ -84,7 +87,7 @@ async fn accept_as_existing_user(
     let verified = verify_invitee_password(auth, request, invitee).await?;
     user_lifecycle::accept_existing_user_invite(token, verified.id).await?;
     if user_has_enabled_2fa(verified.id).await? {
-        auth_handlers::start_two_factor_challenge(request, &verified, membership, false)?;
+        auth_handlers::start_two_factor_challenge(request, &verified, Some(membership), false)?;
         return Ok(Redirect::to("/login/2fa"));
     }
     auth_handlers::complete_login(auth, request, verified, membership.firm_id, membership.id, false).await

@@ -2,8 +2,13 @@ import type { ComponentType, ReactNode } from 'react';
 
 type Shell = ComponentType<{ children: ReactNode }>;
 
-/** Pages rendered without the shell: printable documents and the public client views. */
-const STANDALONE = new Set(['Erp/Finance/InvoiceClient', 'Erp/Crm/Proposals/Print', 'Erp/Finance/ClientFundPrint']);
+/** Pages rendered without the shell: printable documents, the public client views and one page without shared props. */
+const STANDALONE = new Set([
+    'Erp/Finance/InvoiceClient',
+    'Erp/Crm/Proposals/Print',
+    'Erp/Finance/ClientFundPrint',
+    'Erp/Law/FilingPackages/AnswerNotSaved',
+]);
 
 let shell: Shell | undefined;
 

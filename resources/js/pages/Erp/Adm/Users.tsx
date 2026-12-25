@@ -76,6 +76,7 @@ export default function Users(props: Props) {
                     oabSections={props.oab_sections}
                     canManageDistribution={canManageDistribution}
                     currentUserId={props.current_user_id}
+                    askCode={members.some((m) => m.user_id === props.current_user_id && m.two_factor_enabled)}
                 />
                 <SodRules rules={props.sod_rules} overrides={props.sod_overrides} />
             </div>

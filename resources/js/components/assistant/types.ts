@@ -1,4 +1,5 @@
 /** The assistant's data as the panel endpoints send it (#393, #394). */
+import type { AiOff } from '../../i18n/ai-off';
 import type { AgentTypeOption, PlanStepItem, ProposalItem, RunItem, SubtaskItem } from '../assistente/session-types';
 
 export type { AgentTypeOption, PlanStepItem };
@@ -35,6 +36,7 @@ export type AgentRun = Omit<RunItem, 'subtasks' | 'proposals'> & {
 
 export type AgentPanel = {
     ai_enabled: boolean;
+    ai_off?: AiOff | null;
     counts: { running: number; waiting: number };
     runs: AgentRun[];
     agent_types: AgentTypeOption[];

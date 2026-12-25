@@ -1,9 +1,10 @@
-import { useForm } from '@inertiajs/react';
+import { Link, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { Lively } from '@/components/motion';
 import { Button, Section } from '@/components/ui';
 
+import { type AiOff, aiOffSentence, aiOffText } from '../../i18n/ai-off';
 import { documentValidationPtBR as t } from '../../i18n/documentValidation';
 import FormFromButton, { FormEnd } from './cases/FormFromButton';
 import RequirementCard from './cases/RequirementCard';
@@ -116,12 +117,30 @@ function AddRequirementForm({ caseId, expectedKinds, contacts, clientId, onDone 
     );
 }
 
+/** Why uploads are not checked automatically, with the page to fix it when this person may open it. */
+function AiOffLine() {
+    const off = usePage<{ ai_off?: AiOff | null }>().props.ai_off;
+    return (
+        <>
+            {t.aiDisabledNotice} {aiOffSentence(off)}
+            {off?.href && (
+                <>
+                    {' '}
+                    <Link href={off.href} className="underline">
+                        {aiOffText.link}
+                    </Link>
+                </>
+            )}
+        </>
+    );
+}
+
 /** Documents required from the client on the dossier (#29), with AI pre-validation and a human decision. */
 export default function CaseDocumentRequirements(props: Props) {
     const { caseId, canValidate, aiEnabled, requirements, contacts, expectedKinds, vaultDocuments } = props;
     const options = { expectedKinds, contacts, vaultDocuments };
     return (
-        <Section title={t.sectionTitle} description={!aiEnabled && t.aiDisabledNotice} id="case-document-requirements">
+        <Section title={t.sectionTitle} description={!aiEnabled && <AiOffLine />} id="case-document-requirements">
             {requirements.length > 0 && (
                 <Lively className="-mt-3.5 mb-3 divide-y divide-border border-b border-border">
                     {requirements.map((req) => (

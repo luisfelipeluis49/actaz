@@ -181,6 +181,11 @@ function CourtCheckRecord({ pkg }: { pkg: PackageDetail }) {
         <dl className="grid gap-4 sm:grid-cols-2" data-filing="court-check-record">
             <Detail term={t.confirmation.courtCheckedBy}>{pkg.court_checked_by_name ?? t.unknown}</Detail>
             <Detail term={t.confirmation.courtCheckedAt}>{formatDateTime(pkg.court_checked_at)}</Detail>
+            {pkg.court_check_reason && (
+                <Detail term={t.confirmation.courtCheckReason} wide>
+                    <span className="whitespace-pre-wrap">{pkg.court_check_reason}</span>
+                </Detail>
+            )}
         </dl>
     );
 }

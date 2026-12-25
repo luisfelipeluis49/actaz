@@ -17,8 +17,8 @@ use crate::http::handlers::deadlines::{MemberOption, firm_members};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_PUBLICATION;
 use crate::models::{
-    Deadline, DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, PublicationRevision,
-    SealedCaseView, User,
+    Deadline, DeadlinePolicy, LegalCase, MemberOabRegistration, Publication, PublicationDeadline, PublicationPolicy,
+    PublicationRevision, SealedCaseView, User,
 };
 use crate::services::publications::html_to_text;
 use crate::services::publications::inbox::{FILTERS, scope};
@@ -142,6 +142,7 @@ pub async fn index(
     Ok(inertia::render(
         "Erp/Law/Publications/Index",
         props! {
+            oab_missing => MemberOabRegistration::active_pairs(ctx.firm.id).await?.is_empty(),
             firm => ctx.firm,
             publications => publications,
             filters => filters,

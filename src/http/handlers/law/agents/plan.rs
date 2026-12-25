@@ -251,11 +251,8 @@ async fn approve_plan_inner(
     request: Request,
 ) -> laravel::Result<Response> {
     let (ctx, session) = owned_session(&user, session_id).await?;
-    if !effective_erp_ai_enabled(&gemini, Some(&ctx.firm)) {
-        return Err(invalid_field(
-            "plan",
-            "A IA no ERP não está configurada para este escritório.",
-        ));
+    if let Some(off) = erp_ai_off(&gemini, Some(&ctx.firm)) {
+        return Err(invalid_field("plan", off.refusal()));
     }
 
     let input: PlanDecisionInput = request.validate().await?;
