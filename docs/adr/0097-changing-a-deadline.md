@@ -45,9 +45,17 @@ the old ones, so a second press is refused again until the page is reloaded.
 A correction also carries the new date of the preview (`confirmed_fatal_deadline`). If the engine now gives another one, it is
 refused. The change runs in a transaction that locks the deadline.
 
+A publication review (#91) follows the same rule. "Recalcular" and "Cancelar" carry the revision of the deadline that the
+page showed when it was opened, and are refused if the locked deadline is another one: a judge's date set meanwhile is
+never replaced by an old page. The preview gives the date in force now and whether it was set by hand. "Manter" changes
+nothing and needs no revision. A calendar proposal is counted again when it is accepted, and refused if the count gives
+another date than the proposal: a portal date may have reached the deadline since, without moving it.
+
 The steps of the work (assign, start, file, approve, return) lock the deadline too and check their rule on the locked row.
 A filing can't land on a deadline cancelled a moment before, and "late" is judged by the date in force. The proof is
-uploaded before the lock. If the filing is refused, its file is deleted and no row is written.
+uploaded before the lock. If the filing is refused, its file is deleted and no row is written. Approving and returning carry
+the id of the proof on the screen (`proof_id`). If it is no longer the newest one, both are refused: nobody approves a file they have
+not seen.
 
 ### 3. A date set by hand is not a count
 
@@ -65,6 +73,17 @@ second deadline, because two open deadlines for one act are two chances to work 
 linked to the deadline that exists, the portal date is stored as a fact, the history gets a row, and the people who can decide get a notice with
 the date the portal would give. If the person corrects the deadline later, the portal date is part of the count.
 
+**What the system counts on its own never gives more time.** The date in force can be earlier than any count, for example after
+the lawyer refused a proposal of the calendar. If the count with the portal date is later, the date stays and a person is
+told, in the same way. A portal date moves an open deadline by itself only to an earlier date. It is the only path that
+changes a date without a person: a calendar change and a changed publication only propose.
+
+**The person who checks knows that the date is in question.** After the double check no decision about the date is possible
+any more. So `services::deadline_pending` lists what is still open: a publication review, a calendar proposal, and a
+portal date that counts to an earlier day than the one in force. The page of the deadline and the dialog of the
+check show it. The notices about these three go to everyone who may check a filed deadline too, except the person who
+filed, and the notice of a new filing says when a decision is missing. It does not block the check: the person decides.
+
 ### 4. Nothing is erased
 
 `deadline_changes` holds, for each change, old and new dates, the former count, who and why. The system writes there too:
@@ -81,7 +100,8 @@ deadline is shown as cancelled in the Domicílio and in a filing package, and a 
 ### 5. One rule for the responsible person
 
 `services::deadline_assignees` is the only place that says who may answer for a deadline: an active member with
-`law.cases.view` and `law.cases.manage` who may see the case. The forms (`GET /erp/juridico/prazos/responsaveis`), creation in all
+`law.cases.view` and `law.cases.manage` who may see the case (`LegalCase::lastingly_visible_to`). An emergency access of some hours is not
+enough, because it ends long before the deadline. The forms (`GET /erp/juridico/prazos/responsaveis`), creation in all
 its ways and "Trocar" use it. Hearings and examinations need less: `can_open`, an active member who may see the case.
 
 If the chosen person only lacks access to a case that is not sealed, and the user may change the case, the form offers to

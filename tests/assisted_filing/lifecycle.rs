@@ -169,6 +169,28 @@ async fn a_package_is_not_opened_for_a_cancelled_deadline(app: Application) -> l
     Ok(())
 }
 
+/// Cancelled after the package was opened: the report no longer promises a receipt for it (#519).
+#[laravel::test]
+async fn the_check_of_a_package_says_nothing_of_a_cancelled_deadline(_app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(VALID_TJSP_CNJ, false).await?;
+    let mut deadline = create_in_progress_deadline(fx.firm.id, fx.legal_case.id, fx.admin.id).await?;
+    let mut package = prepare_ready_package(&fx, "Contestação", "contestacao", false).await?;
+    update!(package {
+        deadline_id: Some(deadline.id)
+    })
+    .await?;
+    let promises = |package: &FilingPackage| package.preflight_report.to_string().contains("deadline_linked");
+    assert!(promises(&run_preflight(&package, &fx.admin).await?));
+
+    update!(deadline {
+        cancelled_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+    let checked = run_preflight(&package, &fx.admin).await?;
+    assert!(checked.preflight_passed && !promises(&checked));
+    Ok(())
+}
+
 #[laravel::test]
 async fn unconfirmed_or_modified_package_is_blocked_and_stale_revision_is_409(app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(VALID_TJSP_CNJ, false).await?;

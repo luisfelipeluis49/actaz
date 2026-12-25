@@ -17,6 +17,7 @@ use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
 use crate::models::{Deadline, DeadlinePolicy, FilingProof, LegalCase, SealedCaseView, User};
 use crate::services::deadline_assignees::{Candidates, candidates, needs_new_assignee};
+use crate::services::deadline_pending::pending_decisions;
 use crate::support::deadlines::{CourtRef, DeadlineKind, HAND_BASES, HandBasis, SubstantiveNature};
 use crate::support::legal_notes::shown_calculation;
 
@@ -87,7 +88,6 @@ pub async fn show(
         true => candidates(&user, &legal_case).await?,
         false => Candidates::default(),
     };
-    let changes = change_rows(&deadline, &members).await?;
     let needs_assignee = needs_new_assignee(&deadline).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
     let warning = flashed_warning(&request);
@@ -98,7 +98,8 @@ pub async fn show(
             firm => ctx.firm,
             deadline => deadline_detail(&deadline, &legal_case, &members, needs_assignee)?,
             proofs => proof_rows,
-            changes => changes,
+            changes => change_rows(&deadline, &members).await?,
+            pending => pending_decisions(&deadline).await?,
             hand_bases => hand_bases(&deadline),
             assignable => assignable,
             abilities => abilities,

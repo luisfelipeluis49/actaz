@@ -132,6 +132,11 @@ fn decision_path(review: &PublicationReview) -> String {
     format!("{}/decisao", review_path(review))
 }
 
+/// The revision of the deadline that the page of its review sends back.
+async fn shown_revision(review: &PublicationReview) -> laravel::Result<String> {
+    Ok(Deadline::find_or_fail(review.deadline_id).await?.revision())
+}
+
 async fn actions(subject_id: i64) -> laravel::Result<Vec<String>> {
     Ok(ActivityLog::query()
         .filter(ActivityLog::subject_type.eq("deadline") & ActivityLog::subject_id.eq(subject_id))

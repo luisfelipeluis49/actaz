@@ -2,7 +2,6 @@
 //! deadline again (#519, ADR 0097).
 
 use app::models::deadline_workflow::WorkflowStatus;
-use app::models::filing_proof::NewFilingProof;
 use app::models::{Deadline, FilingProof, Firm, FirmUser, User};
 use app::services::deadline_workflow;
 use laravel::model::create;
@@ -11,18 +10,10 @@ use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
 use laravel::time::civil::date;
 
-use super::support::{cancel, correct, correction, counted, facts, history, new_date, page, set_date, with, world};
+use super::support::{
+    cancel, correct, correction, counted, facts, filed_by, history, new_date, page, proof, set_date, with, world,
+};
 use crate::common::members::seeded_profile;
-
-const PDF: &[u8] = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n";
-
-fn proof(filed_at: &str) -> laravel::Result<NewFilingProof> {
-    Ok(NewFilingProof {
-        bytes: PDF.to_vec(),
-        protocol_number: "PJE-2026-000519".to_string(),
-        filed_at: filed_at.parse::<Timestamp>()?,
-    })
-}
 
 async fn now(deadline: &Deadline) -> laravel::Result<Deadline> {
     Deadline::find_or_fail(deadline.id).await
@@ -220,21 +211,49 @@ async fn another_firm_finds_none_of_the_pages(app: Application) -> laravel::Resu
     Ok(())
 }
 
+async fn newest_proof(deadline: &Deadline) -> laravel::Result<i64> {
+    Ok(FilingProof::latest_for(deadline).await?.expect("a proof").id)
+}
+
+/// The page of a second reviewer still shows the first proof, which was returned; a second one was filed since.
 #[laravel::test]
 async fn a_returned_filing_is_checked_on_its_newest_proof_only(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
     storage::fake(app::config::filesystems::VAULT_DISK)?;
-    let deadline = counted(&app, &w, Some(&w.lawyer)).await?;
-    let working = deadline_workflow::start(deadline.clone(), &w.lawyer).await?;
-    let filed = deadline_workflow::file(working, &w.case, &w.lawyer, proof("2026-09-01T12:00:00Z")?).await?;
-    deadline_workflow::return_to_work(
-        filed.deadline.clone(),
-        &w.admin,
-        "O recibo é de outro processo.".to_string(),
-    )
-    .await?;
-    // The page of a second reviewer still shows the filing that was returned.
-    assert!(deadline_workflow::approve(filed.deadline, &w.admin).await.is_err());
-    assert!(now(&deadline).await?.completed_at.is_none());
+    let filed = filed_by(&w, counted(&app, &w, Some(&w.lawyer)).await?, &w.lawyer).await?;
+    let first = newest_proof(&filed).await?;
+    let reason = || "O recibo é de outro processo.".to_string();
+    let returned = deadline_workflow::return_to_work(filed, &w.admin, Some(first), reason()).await?;
+    let again = deadline_workflow::file(returned, &w.case, &w.lawyer, proof("2026-09-01T13:00:00Z")?).await?;
+    let second = newest_proof(&again.deadline).await?;
+    assert_ne!(first, second);
+
+    let changed = [("workflow", "O comprovante deste prazo mudou")];
+    for old in [Some(first.to_string()), None] {
+        let on_screen = |mut form: Vec<(&'static str, String)>| {
+            form.extend(old.clone().map(|id| ("proof_id", id)));
+            form
+        };
+        for (action, form) in [
+            ("conclusao", on_screen(vec![("proof_matches", "1".to_string())])),
+            ("devolucao", on_screen(vec![("reason", reason())])),
+        ] {
+            app.post(format!("{}/{action}", page(&again.deadline)))
+                .acting_as(&w.admin)
+                .from(&page(&again.deadline))
+                .form(form)
+                .await
+                .assert_invalid_messages(&changed);
+        }
+    }
+    let waiting = now(&again.deadline).await?;
+    assert_eq!(
+        (waiting.workflow(), waiting.completed_at),
+        (WorkflowStatus::Filed, None)
+    );
+    assert_eq!(FilingProof::find_or_fail(second).await?.review_status, None);
+
+    let done = deadline_workflow::approve(waiting, &w.admin, Some(second)).await?;
+    assert!(done.completed_at.is_some());
     Ok(())
 }

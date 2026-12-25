@@ -73,6 +73,20 @@ pub enum ReviewDecision {
     Cancel,
 }
 
+/// The decision as the form sends it.
+pub struct ReviewAnswer {
+    pub decision: ReviewDecision,
+    /// Required to recalculate, like the fatal date the user saw in the preview.
+    pub trigger_date: Option<Date>,
+    pub confirmed_fatal_deadline: Option<Date>,
+    pub court_ref: Option<String>,
+    /// Required to cancel.
+    pub reason: Option<String>,
+    /// [`Deadline::revision`] when the page was opened: a recalculation or a cancellation decides about that deadline,
+    /// not about one that somebody changed meanwhile (#519).
+    pub seen_revision: Option<String>,
+}
+
 pub struct PublicationReviewPolicy;
 
 #[policy]
@@ -151,42 +165,35 @@ impl PublicationReview {
             .ok_or_else(|| laravel::abort(404))
     }
 
-    /// Applies the decision and logs it. `trigger_date` and `confirmed_fatal_deadline` are required to recalculate
-    /// (the fatal date the user saw in the preview); `reason` is required to cancel.
-    pub async fn decide(
-        self,
-        actor: &User,
-        decision: ReviewDecision,
-        trigger_date: Option<Date>,
-        confirmed_fatal_deadline: Option<Date>,
-        court_ref: Option<String>,
-        reason: Option<String>,
-    ) -> laravel::Result<PublicationReview> {
+    /// Applies the decision and logs it.
+    pub async fn decide(self, actor: &User, answer: ReviewAnswer) -> laravel::Result<PublicationReview> {
         if !self.is_pending() {
             return Err(invalid("decision", "Esta revisão já foi decidida."));
         }
-        let reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        let reason = answer.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        let seen = answer.seen_revision.as_deref();
 
-        match decision {
+        match answer.decision {
             ReviewDecision::Keep => db::transaction(async |_| Box::pin(self.keep(actor, reason)).await).await,
             ReviewDecision::Recalculate => {
-                let Some(trigger_date) = trigger_date else {
+                let Some(trigger_date) = answer.trigger_date else {
                     return Err(invalid("trigger_date", "Informe a data do marco inicial."));
                 };
-                let Some(confirmed) = confirmed_fatal_deadline else {
+                let Some(confirmed) = answer.confirmed_fatal_deadline else {
                     return Err(invalid(
                         "trigger_date",
                         "Confira o novo prazo fatal calculado antes de salvar.",
                     ));
                 };
                 let confirmed = (trigger_date, confirmed);
-                db::transaction(async |_| Box::pin(self.recalculate(actor, confirmed, court_ref, reason)).await).await
+                let recalculated = self.recalculate(actor, seen, confirmed, answer.court_ref, reason);
+                db::transaction(async |_| Box::pin(recalculated).await).await
             }
             ReviewDecision::Cancel => {
                 let Some(reason) = reason else {
                     return Err(invalid("reason", "Informe o motivo do cancelamento do prazo."));
                 };
-                db::transaction(async |_| Box::pin(self.cancel(actor, reason)).await).await
+                db::transaction(async |_| Box::pin(self.cancel(actor, seen, reason)).await).await
             }
         }
     }
@@ -216,11 +223,12 @@ impl PublicationReview {
     async fn recalculate(
         mut self,
         actor: &User,
+        seen: Option<&str>,
         (trigger_date, confirmed_fatal_deadline): (Date, Date),
         court_ref: Option<String>,
         reason: Option<String>,
     ) -> laravel::Result<PublicationReview> {
-        let mut deadline = self.open_deadline().await?;
+        let mut deadline = self.open_deadline(seen).await?;
         let changes = (trigger_date, court_ref.as_deref());
         let (request, calculation) =
             confirmed_recalculation(self.firm_id, &deadline, changes, confirmed_fatal_deadline).await?;
@@ -281,8 +289,8 @@ impl PublicationReview {
         Ok(())
     }
 
-    async fn cancel(mut self, actor: &User, reason: String) -> laravel::Result<PublicationReview> {
-        let mut deadline = self.open_deadline().await?;
+    async fn cancel(mut self, actor: &User, seen: Option<&str>, reason: String) -> laravel::Result<PublicationReview> {
+        let mut deadline = self.open_deadline(seen).await?;
         let before = deadline.clone();
 
         update!(deadline {
@@ -333,8 +341,9 @@ impl PublicationReview {
         Ok(deadline)
     }
 
-    /// [`Self::locked_deadline`], if it may still change: one closed in the meantime can only stay as it is.
-    async fn open_deadline(&self) -> laravel::Result<Deadline> {
+    /// [`Self::locked_deadline`], if it may still change and is the one the person saw: one closed in the meantime can
+    /// only stay as it is, and a date set meanwhile is not replaced by an old page.
+    async fn open_deadline(&self, seen: Option<&str>) -> laravel::Result<Deadline> {
         let deadline = self.locked_deadline().await?;
         if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() {
             return Err(invalid(
@@ -342,6 +351,7 @@ impl PublicationReview {
                 "O prazo já foi encerrado; só é possível mantê-lo como está.",
             ));
         }
+        deadline.ensure_seen(seen, "decision")?;
         Ok(deadline)
     }
 

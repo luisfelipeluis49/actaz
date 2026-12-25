@@ -1,8 +1,8 @@
 import { useForm } from '@inertiajs/react';
-import type { FormEvent, ReactNode } from 'react';
+import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { Reveal } from '../../motion';
-import { Button, cn, FormField, Input, Textarea } from '../../ui';
+import { Button, cn, FormField, Input, Notice, Textarea } from '../../ui';
 import { courtUnitStrings } from '../../../i18n/publications';
 import { formatPlainDateBR } from '../CalculationTrail';
 import { CourtUnitField, type CourtUnits } from '../CourtUnitField';
@@ -10,7 +10,12 @@ import { legendClass, PreviewBody } from '../DeadlineFields';
 import { HandDateGivesWay } from '../HandDateGivesWay';
 import { AwaitsCheck } from '../PendingReviews';
 import { choiceClass, InlineError } from '../surface';
-import { previewFatalDate, useCalculationPreview } from '../useCalculationPreview';
+import {
+    type CalculationPreview,
+    type CurrentDeadline,
+    previewFatalDate,
+    useCalculationPreview,
+} from '../useCalculationPreview';
 import { type DeadlineView, type ReviewView, TRIGGER_LABEL } from './types';
 
 type Decision = 'keep' | 'recalculate' | 'cancel';
@@ -31,12 +36,23 @@ function sentCourt(units: CourtUnits['units'], chosen: string, court: string | n
     return units.length === 0 ? '' : chosen || (court ?? '');
 }
 
+const reviewPath = ({ id }: ReviewView) => `/erp/juridico/prazos/revisoes-publicacao/${id}`;
+
+/** The deadline a decision would change now: the preview knows a newer one than the page. */
+function deadlineNow(preview: CalculationPreview, deadline: DeadlineView): CurrentDeadline {
+    if (preview.ready && 'current' in preview && preview.current) return preview.current;
+    const { fatal_deadline, revision, set_by_hand } = deadline;
+    return { fatal_deadline, revision, hand_basis: set_by_hand ? 'set' : null };
+}
+
 function useDecisionForm(
     review: ReviewView,
     deadline: DeadlineView,
     suggestedTriggerDate: string | null,
     courtUnits: CourtUnits,
 ) {
+    // The deadline this page showed when it opened: a refusal brings another one, and the choice was about the first.
+    const seen_revision = useState(deadline.revision)[0];
     // G4/G5 (#107): the form always starts on "keep", so nothing changes unless the lawyer chooses it.
     const form = useForm({
         decision: 'keep' as Decision,
@@ -48,14 +64,9 @@ function useDecisionForm(
     const { decision, trigger_date, court_ref } = form.data;
     const units = unitChoices(courtUnits, savedUnit(deadline));
     const courtRef = sentCourt(units, court_ref, courtUnits.court);
-    const preview = useCalculationPreview(
-        decision !== 'recalculate' || trigger_date === ''
-            ? null
-            : `/erp/juridico/prazos/revisoes-publicacao/${review.id}/calculo?${new URLSearchParams({
-                  trigger_date,
-                  court_ref: courtRef,
-              }).toString()}`,
-    );
+    const asks = decision === 'recalculate' && trigger_date !== '';
+    const count = new URLSearchParams({ trigger_date, court_ref: courtRef }).toString();
+    const preview = useCalculationPreview(asks ? `${reviewPath(review)}/calculo?${count}` : null);
     const previewFatal = previewFatalDate(preview);
 
     const submit = (event: FormEvent) => {
@@ -64,10 +75,13 @@ function useDecisionForm(
             ...current,
             confirmed_fatal_deadline: current.decision === 'recalculate' ? (previewFatal ?? '') : '',
             court_ref: current.decision === 'recalculate' ? courtRef : '',
+            seen_revision,
         }));
-        form.post(`/erp/juridico/prazos/revisoes-publicacao/${review.id}/decisao`, { preserveScroll: true });
+        form.post(`${reviewPath(review)}/decisao`, { preserveScroll: true });
     };
-    return { form, units, preview, previewFatal, submit };
+    const now = deadlineNow(preview, deadline);
+    const outdated = now.revision !== seen_revision || deadline.revision !== seen_revision;
+    return { form, units, preview, previewFatal, now, outdated, submit };
 }
 
 function DecisionOption({
@@ -137,7 +151,17 @@ function DecisionRadios({
 
 type FormState = ReturnType<typeof useDecisionForm>;
 
-function NewCount({ d, deadline }: { d: FormState; deadline: DeadlineView }) {
+/** Someone changed the deadline after this page opened: nothing can be decided from here any more (#519). */
+function Outdated({ now }: { now: CurrentDeadline }) {
+    return (
+        <Notice tone="danger" role="alert" title="Este prazo mudou depois que você abriu esta página">
+            O prazo fatal em vigor é {formatPlainDateBR(now.fatal_deadline)}
+            {now.hand_basis && ', informado manualmente'}. Recarregue a página e confira os dados antes de decidir.
+        </Notice>
+    );
+}
+
+function NewCount({ d }: { d: FormState }) {
     const fatal = d.previewFatal;
     return (
         <section aria-labelledby="preview-title" aria-live="polite">
@@ -146,11 +170,11 @@ function NewCount({ d, deadline }: { d: FormState; deadline: DeadlineView }) {
             </h3>
             {fatal && (
                 <p className="mb-2 text-sm">
-                    Prazo fatal: {formatPlainDateBR(deadline.fatal_deadline)} →{' '}
+                    Prazo fatal: {formatPlainDateBR(d.now.fatal_deadline)} →{' '}
                     <strong className="tabular-nums">{formatPlainDateBR(fatal)}</strong>
                 </p>
             )}
-            {deadline.set_by_hand && <HandDateGivesWay className="mb-2 text-sm font-medium" saving="o novo cálculo" />}
+            {d.now.hand_basis && <HandDateGivesWay className="mb-2 text-sm font-medium" saving="o novo cálculo" />}
             <PreviewBody preview={d.preview} idle="Informe a data para calcular." />
         </section>
     );
@@ -179,7 +203,7 @@ function RecalculateFields({ d, deadline }: { d: FormState; deadline: DeadlineVi
                     onChange={(value) => setData('court_ref', value)}
                 />
             )}
-            <NewCount d={d} deadline={deadline} />
+            <NewCount d={d} />
         </div>
     );
 }
@@ -239,6 +263,7 @@ export function DecisionForm({
                 </Reveal>
             )}
             <ReasonField d={d} />
+            {d.outdated && data.decision !== 'keep' && <Outdated now={d.now} />}
             <Button type="submit" disabled={processing || (data.decision === 'recalculate' && !d.previewFatal)}>
                 {submitLabel(data.decision, d.previewFatal)}
             </Button>

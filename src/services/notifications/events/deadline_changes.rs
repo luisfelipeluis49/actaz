@@ -8,7 +8,7 @@ use crate::services::deadline_assignees::{recipients, who_can_decide};
 use crate::services::notifications::{NotificationCategory, NotifyPayload, notify_users};
 use crate::support::deadlines::format_date_br;
 
-use super::{is_case_sealed, others, safe_case_label, team_managers};
+use super::{is_case_sealed, others, recipients_and_checkers, safe_case_label, team_managers};
 
 /// The date moved, or the deadline was corrected without moving it.
 pub async fn notify_deadline_date_changed(
@@ -97,7 +97,8 @@ fn without_the_case(deadline: &Deadline, kind: &str, once: String) -> NotifyPayl
     }
 }
 
-/// A portal date of the same act arrived for a deadline whose date stays as it is: set by hand, or already filed.
+/// A portal date of the same act arrived for a deadline whose date stays as it is: set by hand, already filed, or
+/// earlier than the new count. Whoever may check a filed one hears it too.
 /// `counted` is the fatal date the engine gives with the portal date.
 pub async fn notify_portal_date_kept(
     deadline: &Deadline,
@@ -105,12 +106,17 @@ pub async fn notify_portal_date_kept(
     communication_id: i64,
     counted: Option<Date>,
 ) -> laravel::Result<u64> {
-    let people = recipients(deadline, legal_case).await?;
+    let people = recipients_and_checkers(deadline, legal_case).await?;
     let fatal = format_date_br(deadline.fatal_deadline);
     let why = if deadline.hand_basis.is_some() {
         format!("A data informada manualmente ({fatal}) foi mantida.")
+    } else if deadline.awaits_double_check() {
+        format!(
+            "O prazo já foi protocolado e a data ({fatal}) foi mantida; se ele for devolvido na conferência, corrija a \
+             data."
+        )
     } else {
-        format!("O prazo já foi protocolado e a data ({fatal}) foi mantida; se ele for devolvido, corrija a data.")
+        format!("A data em vigor ({fatal}) é mais cedo do que a nova contagem e foi mantida.")
     };
     let count = counted
         .filter(|date| *date != deadline.fatal_deadline)

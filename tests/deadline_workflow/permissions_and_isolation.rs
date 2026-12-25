@@ -1,5 +1,6 @@
 use super::support::{
-    PAST, PDF_MARKER, PROTOCOL, SEALED_TITLE_TEXT, World, deadline_in, file_as, filing_form, pdf, status_of, url, world,
+    PAST, PDF_MARKER, PROTOCOL, SEALED_TITLE_TEXT, World, deadline_in, file_as, filing_form, pdf, shown_proof,
+    status_of, url, world,
 };
 use app::config::filesystems::VAULT_DISK;
 use app::models::deadline_workflow::WorkflowStatus;
@@ -268,6 +269,17 @@ async fn the_filer_cannot_return_their_own_filing(app: Application) -> laravel::
     Ok(())
 }
 
+async fn return_what_is_shown(app: &Application, w: &World, deadline_id: i64) {
+    app.post(url(deadline_id, "devolucao"))
+        .acting_as(&w.admin)
+        .form([
+            ("reason", "Recibo ilegível".to_string()),
+            ("proof_id", shown_proof(deadline_id).await),
+        ])
+        .await
+        .assert_redirect();
+}
+
 #[laravel::test]
 async fn sealing_a_case_reencrypts_proof_metadata_without_changing_vault_ciphertext(
     app: Application,
@@ -282,11 +294,7 @@ async fn sealing_a_case_reencrypts_proof_metadata_without_changing_vault_ciphert
     .await?;
     let deadline = deadline_in(w.firm_a.id, case.id, WorkflowStatus::InProgress, Some(w.autonomous.id)).await;
     file_as(&app, &w.autonomous, deadline.id).await;
-    app.post(url(deadline.id, "devolucao"))
-        .acting_as(&w.admin)
-        .form([("reason", "Recibo ilegível")])
-        .await
-        .assert_redirect();
+    return_what_is_shown(&app, &w, deadline.id).await;
     let plain = FilingProof::latest_for(&deadline).await?.expect("proof");
     assert!(!plain.is_encrypted);
     let stored_before = disk.get_with_limit(&plain.storage_path, 1024 * 1024).await?;

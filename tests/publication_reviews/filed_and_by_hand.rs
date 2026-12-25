@@ -16,19 +16,26 @@ async fn put(deadline: &mut Deadline, status: WorkflowStatus) -> laravel::Result
 }
 
 /// The three decisions a person can send.
-async fn decisions(app: &Application, w: &World, review: &PublicationReview) -> Vec<Vec<(&'static str, String)>> {
+async fn decisions(
+    app: &Application,
+    w: &World,
+    review: &PublicationReview,
+) -> laravel::Result<Vec<Vec<(&'static str, String)>>> {
     let fatal = previewed_fatal(app, &w.admin_a, review, NEW_TRIGGER).await;
+    let revision = shown_revision(review).await?;
+    let seen = || ("seen_revision", revision.clone());
     let reason = || ("reason", "Conferido com a certidão do cartório.".to_string());
-    vec![
+    Ok(vec![
         vec![("decision", "keep".to_string()), reason()],
         vec![
             ("decision", "recalculate".to_string()),
             ("trigger_date", NEW_TRIGGER.to_string()),
             ("confirmed_fatal_deadline", fatal),
+            seen(),
             reason(),
         ],
-        vec![("decision", "cancel".to_string()), reason()],
-    ]
+        vec![("decision", "cancel".to_string()), seen(), reason()],
+    ])
 }
 
 #[laravel::test]
@@ -36,7 +43,7 @@ async fn a_review_waits_while_a_filing_is_checked(app: Application) -> laravel::
     let w = world(&app).await?;
     import(w.firm_a.id, vec![changed()]).await?;
     let review = pending(w.deadline.id).await?;
-    let sent = decisions(&app, &w, &review).await;
+    let sent = decisions(&app, &w, &review).await?;
     let mut deadline = Deadline::find_or_fail(w.deadline.id).await?;
     put(&mut deadline, WorkflowStatus::Filed).await?;
 
@@ -88,7 +95,7 @@ async fn a_recalculation_says_that_it_replaces_the_date_set_by_hand(app: Applica
         .assert_inertia()
         .equals("deadline.set_by_hand", true);
 
-    let sent = decisions(&app, &w, &review).await;
+    let sent = decisions(&app, &w, &review).await?;
     let counted = previewed_fatal(&app, &w.admin_a, &review, NEW_TRIGGER).await;
     app.post(decision_path(&review))
         .acting_as(&w.admin_a)

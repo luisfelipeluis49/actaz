@@ -13,6 +13,12 @@ const alias = { '@inertiajs/react': 'tests/support/inertia-visits-stub.mjs' };
 const PARTS = 'resources/js/components/deadlines';
 const { DecisionForm } = await bundle(`${PARTS}/review/DecisionForm.tsx`, 'ui-deadline-reviews-form', alias);
 const { default: PendingReviews } = await bundle(`${PARTS}/PendingReviews.tsx`, 'ui-deadline-reviews-list', alias);
+const { SetDateDialog, CancelDialog } = await bundle(
+    `${PARTS}/show/ChangeDialogs.tsx`,
+    'ui-deadline-reviews-dialogs',
+    alias,
+);
+const { CheckDialog, ReturnDialog } = await bundle(`${PARTS}/show/StepDialogs.tsx`, 'ui-deadline-reviews-steps', alias);
 const { NeedsAssignee } = await bundle(`${PARTS}/NeedsAssignee.tsx`, 'ui-deadline-reviews-waiting', alias);
 const { default: CorrectPage } = await bundle(
     'resources/js/pages/Erp/Law/Deadlines/Correct.tsx',
@@ -49,6 +55,7 @@ const DEADLINE = {
     awaits_check: false,
     court_ref: '8.26',
     calculation: null,
+    revision: 'opened',
 };
 
 const decisionForm = (deadline) =>
@@ -148,4 +155,99 @@ await test('a refused form stays an old form: the second press sends the same re
         calls().map(([, , sent]) => sent.seen_revision),
         ['opened', 'opened'],
     );
+});
+
+const deadlineOf = (revision) => ({ ...DEADLINE, soft_offset_days: 2, revision });
+const proofOf = (id) => ({
+    id,
+    protocol_number: `SP-2026-${id}`,
+    filed_at: '2026-12-10T12:00:00Z',
+    size: 2048,
+    mime: 'application/pdf',
+    uploaded_by_name: 'Rafael Moura',
+    download_url: `/erp/juridico/prazos/1/comprovantes/${id}`,
+});
+
+/** Sends the form twice; between the two, the answer to the refusal brings the page as it is now. */
+async function pressedTwice(opened, afterRefusal) {
+    const { rerender } = await show(opened);
+    const submit = () => act(() => document.querySelector('dialog[open] form').requestSubmit());
+    await submit();
+    await rerender(afterRefusal);
+    await submit();
+    return calls().map(([, , sent]) => sent);
+}
+
+/** The stand-in accepts everything; the dialog stays because this test draws it. */
+const onClose = () => {};
+
+await test('a dialog that was refused still speaks about the deadline it was opened on', async () => {
+    const dialogs = [
+        (revision) => h(SetDateDialog, { deadline: deadlineOf(revision), bases: [], onClose }),
+        (revision) => h(CancelDialog, { deadline: deadlineOf(revision), onClose }),
+    ];
+    for (const dialog of dialogs) {
+        const sent = await pressedTwice(dialog('opened'), dialog('changed-by-someone'));
+        assert.deepEqual(
+            sent.map(({ seen_revision }) => seen_revision),
+            ['opened', 'opened'],
+        );
+    }
+});
+
+await test('a check is about the proof that was on screen when it began', async () => {
+    const shared = { base: '/erp/juridico/prazos/1', onClose };
+    const dialogs = [
+        (id) => h(CheckDialog, { ...shared, changes: [], proof: proofOf(id) }),
+        (id) => h(ReturnDialog, { ...shared, proof: proofOf(id) }),
+    ];
+    for (const dialog of dialogs) {
+        const sent = await pressedTwice(dialog(1), dialog(2));
+        assert.deepEqual(
+            sent.map(({ proof_id }) => proof_id),
+            [1, 1],
+        );
+    }
+});
+
+await test('a review decides about the deadline of its page, and says when that one is gone', async () => {
+    const { container, rerender } = await show(decisionForm({}));
+    await act(() => container.querySelector('input[value="cancel"]').click());
+    assert.equal(container.textContent.includes('mudou depois que você abriu'), false);
+    const submit = () => act(() => container.querySelector('form').requestSubmit());
+    await submit();
+    // Somebody set the date of a judge meanwhile.
+    await rerender(decisionForm({ fatal_deadline: '2027-02-22', set_by_hand: true, revision: 'by-a-judge' }));
+    await submit();
+    assert.deepEqual(
+        calls().map(([, , sent]) => sent.seen_revision),
+        ['opened', 'opened'],
+    );
+    const notice = container.querySelector('[role="alert"]').textContent;
+    assert.match(notice, /mudou depois que você abriu esta página/);
+    assert.match(notice, /22\/02\/2027, informado manualmente/);
+});
+
+await test('the preview of a recalculation shows the date in force now, also one set by hand', async () => {
+    const { container } = await show(decisionForm({}));
+    const answer = {
+        ready: true,
+        current: { fatal_deadline: '2027-02-22', hand_basis: 'judge_extension', revision: 'by-a-judge' },
+        calculation: {
+            fatal_date: '2027-03-01',
+            soft_date: '2027-02-25',
+            start_date: '2027-02-04',
+            publication_date: '2027-02-04',
+            effective_length: 15,
+            trail: [],
+            warnings: [],
+            rule_version: 'test',
+        },
+    };
+    globalThis.fetch = async () => ({ ok: true, json: async () => answer });
+    await recalculate(container);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 340)));
+    assert.match(container.textContent, /Prazo fatal: 22\/02\/2027 →\s*01\/03\/2027/);
+    assert.match(container.textContent, /informada manualmente.*substituída pela data calculada/);
+    assert.match(container.querySelector('[role="alert"]').textContent, /mudou depois que você abriu/);
 });

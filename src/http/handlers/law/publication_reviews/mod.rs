@@ -70,6 +70,8 @@ struct DeadlineView {
     awaits_check: bool,
     court_ref: Option<String>,
     calculation: Option<serde_json::Value>,
+    /// What the decision sends back: it is about this deadline, not about a later one (#519).
+    revision: String,
 }
 
 #[derive(Serialize)]
@@ -330,6 +332,7 @@ async fn deadline_view(deadline: Deadline) -> laravel::Result<DeadlineView> {
     let can_recalculate = crate::models::deadline::request_for(&deadline).is_some();
 
     Ok(DeadlineView {
+        revision: deadline.revision(),
         is_open: !completed && !cancelled,
         set_by_hand: deadline.hand_basis.is_some(),
         awaits_check: deadline.awaits_double_check(),

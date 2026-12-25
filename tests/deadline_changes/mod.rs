@@ -3,8 +3,11 @@
 mod access_lost;
 mod assignees;
 mod cancellations;
+mod checkers;
 mod corrections;
 mod hand_dates;
+mod portal_dates;
+mod publication_decisions;
 mod records;
 mod support;
 mod two_people;

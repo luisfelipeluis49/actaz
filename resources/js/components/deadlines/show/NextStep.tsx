@@ -3,9 +3,11 @@ import { useState } from 'react';
 
 import type { WorkflowStatus } from '../../../i18n/deadlineWorkflow';
 import { Button } from '../../ui';
+import { WIDE } from '../FormDialog';
 import type { ChangeRow } from './changes';
+import { PendingDecisions } from './PendingDecisions';
 import { CheckDialog, FilingDialog, ReturnDialog } from './StepDialogs';
-import { type Abilities, type DeadlineDetail, deadlinePath, type ProofRow } from './types';
+import { type Abilities, type DeadlineDetail, deadlinePath, type PendingDecision, type ProofRow } from './types';
 
 type Action = 'assign' | 'start' | 'file' | 'check';
 
@@ -32,6 +34,7 @@ type NextStepProps = {
     deadline: DeadlineDetail;
     proofs: ProofRow[];
     changes: ChangeRow[];
+    pending: PendingDecision[];
     abilities: Abilities;
     maxProofKilobytes: number;
     /** Assigning happens beside the current name, in the page. */
@@ -58,8 +61,15 @@ export function NextStep({ deadline, abilities, onAssign, ...props }: NextStepPr
                 </Button>
             )}
             {dialog === 'file' && <FilingDialog {...shared} maxProofKilobytes={props.maxProofKilobytes} />}
-            {dialog === 'check' && <CheckDialog {...shared} proof={props.proofs[0]} changes={props.changes} />}
-            {dialog === 'return' && <ReturnDialog {...shared} />}
+            {dialog === 'check' && (
+                <CheckDialog
+                    {...shared}
+                    proof={props.proofs[0]}
+                    changes={props.changes}
+                    notice={<PendingDecisions deadline={deadline} pending={props.pending} className={WIDE} />}
+                />
+            )}
+            {dialog === 'return' && <ReturnDialog {...shared} proof={props.proofs[0]} />}
         </>
     );
 }

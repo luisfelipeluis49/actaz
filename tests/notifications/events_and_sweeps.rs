@@ -110,7 +110,13 @@ async fn deadline_workflow_notifies_assign_file_and_return_without_reason(_app: 
     assert_eq!(count_by_kind(firm.id, admin.id, "deadline_filed").await?, 1);
 
     let secret_reason = "Motivo interno confidencial do protocolo";
-    deadline_workflow::return_to_work(filing.deadline, &admin, secret_reason.to_string()).await?;
+    deadline_workflow::return_to_work(
+        filing.deadline,
+        &admin,
+        Some(filing.proof.id),
+        secret_reason.to_string(),
+    )
+    .await?;
     let returned = InAppNotification::query()
         .filter(InAppNotification::user_id.eq(lawyer.id) & InAppNotification::kind.eq("deadline_returned"))
         .get()

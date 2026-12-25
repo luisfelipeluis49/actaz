@@ -17,6 +17,8 @@ pub struct ReturnInput {
         max_length(1000).message("Use no máximo :max caracteres.")
     )]
     pub reason: String,
+    /// The proof on the screen (#519).
+    pub proof_id: Option<i64>,
 }
 
 pub async fn store(
@@ -29,7 +31,7 @@ pub async fn store(
     user.authorize(DeadlinePolicy::double_check, &deadline).await?;
     let input = request.validate::<ReturnInput>().await?;
 
-    let deadline = return_to_work(deadline, &user, input.reason.trim().to_string()).await?;
+    let deadline = return_to_work(deadline, &user, input.proof_id, input.reason.trim().to_string()).await?;
 
     Ok(Redirect::to(format!("/erp/juridico/prazos/{}", deadline.id))
         .with("status", "Protocolo devolvido para correção."))

@@ -1,6 +1,6 @@
 //! Who may be responsible for a deadline (#519, ADR 0097): one rule for every place that chooses a person, namely an
-//! active member who may work on deadlines (`law.cases.manage`) and may see the case. Anyone else would get a 404 on
-//! the deadline and no notice, and nobody would do the work.
+//! active member who may work on deadlines (`law.cases.manage`) and may see the case, not only by an emergency access.
+//! Anyone else would get a 404 on the deadline and no notice, and nobody would do the work.
 //!
 //! Access can also end after the choice (taken off the team, case made confidential or sealed, another profile). That
 //! is read from the current rules each time, never stored, so no change of access can be missed.
@@ -39,9 +39,14 @@ pub struct Choice {
     pub add_to_team: bool,
 }
 
-/// Whether this member could do the work of a deadline of this case.
+/// Whether this member could do the work of a deadline of this case. An emergency access ends after some hours, long
+/// before the deadline, so it is not enough.
 pub async fn can_take(user_id: i64, firm_id: i64, legal_case_id: i64) -> laravel::Result<bool> {
-    Ok(may_work(user_id, firm_id).await? && LegalCase::can_view_id(user_id, firm_id, Some(legal_case_id)).await?)
+    Ok(may_work(user_id, firm_id).await?
+        && LegalCase::query()
+            .filter(LegalCase::id.eq(legal_case_id) & LegalCase::lastingly_visible_to(user_id, firm_id))
+            .exists()
+            .await?)
 }
 
 async fn may_work(user_id: i64, firm_id: i64) -> laravel::Result<bool> {
@@ -161,7 +166,10 @@ pub async fn stranded(firm_id: i64, scope: Condition) -> laravel::Result<Vec<Dea
     for assignee_id in assignees {
         let mut theirs = waiting.clone() & Deadline::assignee_id.eq(assignee_id);
         if may_work(assignee_id, firm_id).await? {
-            theirs &= Deadline::legal_case_id.is_not_in(LegalCase::visible_ids(assignee_id, firm_id));
+            let theirs_to_see = LegalCase::query()
+                .filter(LegalCase::lastingly_visible_to(assignee_id, firm_id))
+                .select_column(LegalCase::id);
+            theirs &= Deadline::legal_case_id.is_not_in(theirs_to_see);
         }
         found.extend(Deadline::query().filter(theirs).get().await?);
     }

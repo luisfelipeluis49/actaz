@@ -141,9 +141,10 @@ fn validate_filing_time(filed_at: Timestamp) -> laravel::Result<()> {
 }
 
 /// The double-check: a second user confirms the proof matches the deadline. Only now is the deadline cumprido.
-pub async fn approve(deadline: Deadline, actor: &User) -> laravel::Result<Deadline> {
+/// `on_screen` is the id of the proof that the person looked at.
+pub async fn approve(deadline: Deadline, actor: &User, on_screen: Option<i64>) -> laravel::Result<Deadline> {
     transition(&deadline, WorkflowAction::Approve)?;
-    let seen = reviewable_proof(&deadline, actor).await?;
+    let seen = reviewable_proof(&deadline, actor, on_screen).await?;
     db::transaction(async |_| {
         let (deadline, step) = locked_for(&deadline, WorkflowAction::Approve).await?;
         let mut proof = same_proof(&deadline, &seen).await?;
@@ -158,9 +159,14 @@ pub async fn approve(deadline: Deadline, actor: &User) -> laravel::Result<Deadli
 
 /// The reviewer sends the filing back to work with a reason (e.g. wrong document). The reason is stored on the
 /// proof (encrypted for a sealed case), never in the activity log.
-pub async fn return_to_work(deadline: Deadline, actor: &User, reason: String) -> laravel::Result<Deadline> {
+pub async fn return_to_work(
+    deadline: Deadline,
+    actor: &User,
+    on_screen: Option<i64>,
+    reason: String,
+) -> laravel::Result<Deadline> {
     transition(&deadline, WorkflowAction::Return)?;
-    let seen = reviewable_proof(&deadline, actor).await?;
+    let seen = reviewable_proof(&deadline, actor, on_screen).await?;
     let deadline = db::transaction(async |_| {
         let (mut deadline, step) = locked_for(&deadline, WorkflowAction::Return).await?;
         let mut proof = same_proof(&deadline, &seen).await?;
@@ -185,8 +191,9 @@ pub async fn return_to_work(deadline: Deadline, actor: &User, reason: String) ->
     Ok(deadline)
 }
 
-/// The proof this person may review. It stays outside the transaction: a refusal is logged and must stay in the log.
-async fn reviewable_proof(deadline: &Deadline, actor: &User) -> laravel::Result<FilingProof> {
+/// The proof this person may review, if it is the one they looked at: a page opened before a return and a new filing
+/// shows another file. It stays outside the transaction: a refusal is logged and must stay in the log.
+async fn reviewable_proof(deadline: &Deadline, actor: &User, on_screen: Option<i64>) -> laravel::Result<FilingProof> {
     let Some(proof) = FilingProof::latest_for(deadline).await? else {
         return Err(invalid("workflow", "Este prazo não tem comprovante de protocolo."));
     };
@@ -200,6 +207,9 @@ async fn reviewable_proof(deadline: &Deadline, actor: &User) -> laravel::Result<
         "workflow",
     )
     .await?;
+    if on_screen != Some(proof.id) {
+        return Err(proof_changed());
+    }
     Ok(proof)
 }
 
@@ -208,12 +218,14 @@ async fn same_proof(deadline: &Deadline, seen: &FilingProof) -> laravel::Result<
     FilingProof::latest_for(deadline)
         .await?
         .filter(|proof| proof.id == seen.id)
-        .ok_or_else(|| {
-            invalid(
-                "workflow",
-                "O comprovante deste prazo mudou. Recarregue a página e confira de novo.",
-            )
-        })
+        .ok_or_else(proof_changed)
+}
+
+fn proof_changed() -> laravel::Error {
+    invalid(
+        "workflow",
+        "O comprovante deste prazo mudou. Recarregue a página e confira de novo.",
+    )
 }
 
 /// The states before and after an action.

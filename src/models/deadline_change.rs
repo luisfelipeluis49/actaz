@@ -10,6 +10,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::models::Deadline;
+use crate::models::deadline_workflow::invalid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -94,6 +95,18 @@ impl Deadline {
     pub fn revision(&self) -> String {
         let shown = json!([self.fatal_deadline, self.soft_deadline, facts(self)]);
         hex::encode(&Sha256::digest(shown.to_string())[..16])
+    }
+
+    /// Refuses a form opened on another revision of this deadline, with the message on `field`. Call it on the locked
+    /// row.
+    pub fn ensure_seen(&self, revision: Option<&str>, field: &'static str) -> laravel::Result<()> {
+        if revision == Some(self.revision().as_str()) {
+            return Ok(());
+        }
+        Err(invalid(
+            field,
+            "Este prazo mudou enquanto você preenchia. Recarregue a página e confira os dados antes de alterar.",
+        ))
     }
 }
 

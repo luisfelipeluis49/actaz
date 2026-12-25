@@ -36,6 +36,8 @@ export interface DeadlineView {
     awaits_check: boolean;
     court_ref: string | null;
     calculation: Calculation | null;
+    /** Changes with the dates and the facts; the decision sends the one the page was opened on. */
+    revision: string;
 }
 
 export interface PublicationSummary {
@@ -76,6 +78,7 @@ export const TRIGGER_LABEL: Record<string, string> = {
     publication: 'Publicação',
     intimation: 'Intimação',
     tacit_electronic: 'Envio da intimação eletrônica',
+    electronic_citation_confirmed: 'Confirmação da citação eletrônica',
     manual: 'Dia do começo informado',
 };
 
