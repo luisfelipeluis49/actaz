@@ -44,7 +44,7 @@ async fn a_new_password_ends_the_other_devices_and_keeps_this_one(app: Applicati
 }
 
 /// The code that the authenticator app shows now.
-async fn current_code() -> laravel::Result<String> {
+pub(super) async fn current_code() -> laravel::Result<String> {
     let user_id = user().await?.id;
     let row = UserTwoFactor::query()
         .filter(UserTwoFactor::user_id.eq(user_id))
@@ -54,7 +54,7 @@ async fn current_code() -> laravel::Result<String> {
     Ok(compute_totp_code(row.totp_secret_encrypted.as_str(), step).expect("code"))
 }
 
-async fn enable_two_factor(app: &Application, here: &TestResponse) -> laravel::Result<TestResponse> {
+pub(super) async fn enable_two_factor(app: &Application, here: &TestResponse) -> laravel::Result<TestResponse> {
     app.post("/seguranca/2fa/iniciar")
         .with_cookies_from(here)
         .form([("current_password", "password")])
@@ -79,8 +79,8 @@ async fn disable_two_factor(app: &Application, here: &TestResponse) -> TestRespo
     disabled
 }
 
-/// A sign-in with "remember me" on a device of a user who has the second factor on.
-async fn sign_in_with_code(app: &Application) -> laravel::Result<TestResponse> {
+/// The first half of a sign-in with "remember me": the password was right, the code is still missing.
+pub(super) async fn password_step(app: &Application) -> laravel::Result<TestResponse> {
     // Each code works once, and the test turned the second factor on with the code of this half minute.
     let user_id = user().await?.id;
     db::query!("UPDATE user_two_factor SET last_used_step = NULL WHERE user_id = {user_id}")
@@ -91,6 +91,12 @@ async fn sign_in_with_code(app: &Application) -> laravel::Result<TestResponse> {
         .json(json!({ "email": super::EMAIL, "password": "password", "remember": true }))
         .await;
     password.assert_redirect_to("/login/2fa");
+    Ok(password)
+}
+
+/// A sign-in with "remember me" on a device of a user who has the second factor on.
+async fn sign_in_with_code(app: &Application) -> laravel::Result<TestResponse> {
+    let password = password_step(app).await?;
     let signed_in = app
         .post("/login/2fa")
         .with_cookies_from(&password)

@@ -10,8 +10,9 @@ use crate::events::UserLoggedIn;
 use crate::http::handlers::erp;
 use crate::models::{FirmUser, User, record_activity};
 use crate::services::security_hardening::{
-    REMEMBERED_BY, TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts, record_failed_login,
-    requires_two_factor_enrolment, user_has_enabled_2fa, verify_two_factor,
+    PENDING_PASSWORD, REMEMBERED_BY, TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts, note_password,
+    password_changed_since, record_failed_login, requires_two_factor_enrolment, user_has_enabled_2fa,
+    verify_two_factor,
 };
 
 #[laravel::input]
@@ -81,13 +82,8 @@ pub async fn login(auth: Auth<User>, input: ValidRequest<LoginInput>) -> laravel
     };
 
     if user_has_enabled_2fa(user.id).await? {
-        start_two_factor_challenge(
-            input.request(),
-            user.id,
-            membership.firm_id,
-            membership.id,
-            input.remember.unwrap_or(false),
-        );
+        let remember = input.remember.unwrap_or(false);
+        start_two_factor_challenge(input.request(), &user, &membership, remember)?;
         return Ok(Redirect::to("/login/2fa"));
     }
 
@@ -107,22 +103,24 @@ pub(crate) fn request_client_ip(request: &Request) -> String {
     request.ip().to_string()
 }
 
-/// Parks a password-verified user in the session until they pass the 2FA challenge.
+/// Parks a password-verified user in the session until they pass the 2FA challenge. The session gets a new id, so an id
+/// from before the password is worth nothing.
 pub(crate) fn start_two_factor_challenge(
     request: &Request,
-    user_id: i64,
-    firm_id: i64,
-    membership_id: i64,
+    user: &User,
+    membership: &FirmUser,
     remember: bool,
-) {
-    if let Ok(session) = request.session() {
-        let now_secs = laravel::now().timestamp().as_second();
-        session.put("pending_2fa_user_id", user_id);
-        session.put("pending_2fa_firm_id", firm_id);
-        session.put("pending_2fa_membership_id", membership_id);
-        session.put("pending_2fa_remember", remember);
-        session.put("pending_2fa_expires_at", now_secs + 600);
-    }
+) -> laravel::Result<()> {
+    let session = request.session()?;
+    session.regenerate()?;
+    let now_secs = laravel::now().timestamp().as_second();
+    session.put("pending_2fa_user_id", user.id);
+    session.put("pending_2fa_firm_id", membership.firm_id);
+    session.put("pending_2fa_membership_id", membership.id);
+    session.put("pending_2fa_remember", remember);
+    session.put("pending_2fa_expires_at", now_secs + 600);
+    note_password(session, user);
+    Ok(())
 }
 
 pub async fn show_two_factor_challenge(request: Request) -> laravel::Result<Response> {
@@ -169,24 +167,28 @@ pub async fn verify_two_factor_challenge(
     let expires_at = session.get::<i64>("pending_2fa_expires_at").unwrap_or(0);
     if laravel::now().timestamp().as_second() > expires_at {
         clear_pending_2fa(session);
-        invalid!(code => "O desafio de autenticação em duas etapas expirou. Faça login novamente.");
+        // As a status: the page of the code sends a login that no longer waits to `/login`, which would lose an error.
+        return Ok(Redirect::to("/login").with("status", "O tempo para digitar o código acabou. Entre novamente."));
     }
 
     let firm_id = session.get::<i64>("pending_2fa_firm_id").unwrap_or(0);
     let membership_id = session.get::<i64>("pending_2fa_membership_id").unwrap_or(0);
     let remember = session.get::<bool>("pending_2fa_remember").unwrap_or(false);
 
-    check_two_factor_code(user_id, &input).await?;
-
-    clear_pending_2fa(session);
-
-    let Some(user) = User::find(user_id).await? else {
+    let Some(user) = User::find(user_id).await?.filter(|user| user.deleted_at.is_none()) else {
+        clear_pending_2fa(session);
         return Ok(Redirect::to("/login"));
     };
-    if user.deleted_at.is_some() {
-        return Ok(Redirect::to("/login"));
+    // Before the code is checked, so that a refused login does not use up a recovery code.
+    if password_changed_since(session, &user) {
+        clear_pending_2fa(session);
+        return Ok(Redirect::to("/login").with("status", "A senha desta conta foi alterada. Entre novamente."));
     }
 
+    check_two_factor_code(user_id, &input).await?;
+    clear_pending_2fa(session);
+
+    // The same `user` as above: if the password changes from here on, the new session does not match it and ends.
     complete_login(&auth, input.request(), user, firm_id, membership_id, remember).await
 }
 
@@ -235,6 +237,7 @@ fn clear_pending_2fa(session: &laravel::session::Session) {
     session.forget("pending_2fa_membership_id");
     session.forget("pending_2fa_remember");
     session.forget("pending_2fa_expires_at");
+    session.forget(PENDING_PASSWORD);
 }
 
 pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {

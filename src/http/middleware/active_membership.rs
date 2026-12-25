@@ -54,8 +54,9 @@ async fn check_active_membership(request: &Request, path: &str) -> laravel::Resu
         return Err(laravel::abort(403));
     }
 
-    if let Some(response) = end_if_token_replaced(request, &user)? {
-        return Ok(Some(response));
+    // The user logged out or changed the second factor while the page was loading, or on another device.
+    if token_replaced(request, &user) {
+        return expired(request, "Sua sessão foi encerrada. Entre novamente.").map(Some);
     }
     let Some((membership_id, firm_id, last_accessed_at)) = find_membership(request, user.id).await? else {
         end_session(request);
@@ -124,7 +125,8 @@ async fn find_membership(request: &Request, user_id: i64) -> laravel::Result<Opt
     .await
 }
 
-/// Applies the firm's idle and maximum session age limits; an expired session ends with a redirect to the login.
+/// Applies the firm's idle and maximum session age limits. "Remember me" does not go around them, see
+/// `refuse_remember_me_under_limits`.
 async fn enforce_session_limits(request: &Request, firm_id: i64, now_secs: i64) -> laravel::Result<Option<Response>> {
     let Ok(session) = request.session() else {
         return Ok(None);
@@ -143,13 +145,13 @@ async fn enforce_session_limits(request: &Request, firm_id: i64, now_secs: i64) 
             .idle_timeout_minutes
             .is_some_and(|mins| mins > 0 && (now_secs - last_activity_at) > i64::from(mins) * 60);
         if idle {
-            return Ok(Some(expired(request, "Sua sessão expirou por inatividade.")));
+            return expired(request, "Sua sessão expirou por inatividade.").map(Some);
         }
         let too_old = policy
             .max_session_age_hours
             .is_some_and(|hours| hours > 0 && (now_secs - started_at) > i64::from(hours) * 3600);
         if too_old {
-            return Ok(Some(expired(request, "Sua sessão atingiu o tempo máximo permitido.")));
+            return expired(request, "Sua sessão atingiu o tempo máximo permitido.").map(Some);
         }
     }
 
@@ -173,20 +175,11 @@ fn token_replaced(request: &Request, user: &User) -> bool {
         .is_ok_and(|session| outlived_its_remember_token(session, user))
 }
 
-/// Ends a session that a remember cookie opened once that cookie was taken back: the user logged out or changed the
-/// second factor while the page was loading, or on another device.
-fn end_if_token_replaced(request: &Request, user: &User) -> laravel::Result<Option<Response>> {
-    if !token_replaced(request, user) {
-        return Ok(None);
-    }
+/// Ends the session: a page goes to the login, a JSON request gets 401.
+fn expired(request: &Request, message: &'static str) -> laravel::Result<Response> {
+    end_session(request);
     if request.expects_json() {
-        end_session(request);
         return Err(laravel::abort(401));
     }
-    Ok(Some(expired(request, "Sua sessão foi encerrada. Entre novamente.")))
-}
-
-fn expired(request: &Request, message: &'static str) -> Response {
-    end_session(request);
-    Redirect::to("/login").with("status", message).into_response()
+    Ok(Redirect::to("/login").with("status", message).into_response())
 }

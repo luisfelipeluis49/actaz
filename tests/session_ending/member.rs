@@ -1,10 +1,10 @@
-use app::models::{Firm, FirmUser, Profile};
+use app::models::FirmUser;
 use app::services::{member_removal, user_lifecycle};
-use laravel::model::create;
 use laravel::testing::prelude::*;
 
 use super::{
-    assert_signed_in, assert_signed_out, default_sessions, only_remember_cookie, sign_in, stored_sessions, user,
+    assert_signed_in, assert_signed_out, default_sessions, join_another_firm, only_remember_cookie, sign_in,
+    stored_sessions, user,
 };
 
 async fn membership() -> laravel::Result<FirmUser> {
@@ -49,16 +49,7 @@ async fn a_removal_erases_the_account_and_ends_the_session(app: Application) -> 
 async fn losing_the_current_firm_ends_the_session_of_a_member_of_two_firms(app: Application) -> laravel::Result<()> {
     let login = sign_in(&app, false).await;
     let member = membership().await?;
-    let other_firm = create!(Firm::factory() {}).await?;
-    let profile = Profile::find_or_fail(member.profile_id).await?;
-    create!(FirmUser {
-        firm_id: other_firm.id,
-        user_id: member.user_id,
-        profile_id: profile.id,
-        active: true,
-        status: "ativo".to_string(),
-    })
-    .await?;
+    join_another_firm(member.user_id).await?;
     Box::pin(member_removal::remove(&member)).await?;
 
     app.get("/erp").with_cookies_from(&login).await.assert_forbidden();

@@ -57,6 +57,7 @@ pub async fn show_policy(Authenticated(user): Authenticated<User>) -> laravel::R
         props! {
             firm => ctx.firm,
             policy => policy,
+            session_lifetime_minutes => laravel::config().session.lifetime.as_secs() / 60,
         },
     )
     .without_ssr()

@@ -84,3 +84,45 @@ async fn the_rates_of_a_case_are_typed_in_reais(app: Application) -> laravel::Re
     );
     Ok(())
 }
+
+/// A page opened before the rates were typed in reais sends them in cents, under the old names (#485).
+#[laravel::test]
+async fn an_old_page_never_erases_a_stored_rate(app: Application) -> laravel::Result<()> {
+    let f = setup().await?;
+    let membership_id = member(f.firm.id, f.collaborator.id).await?;
+    let band = band_id(f.firm.id, "associado_pleno").await?;
+    let case_path = format!("/erp/horas/processos/{}/configuracao", f.legal_case.id);
+    let post = |path: &str, body: Value| app.post(path).acting_as(&f.admin).json(body);
+    let members = "/erp/horas/tarifas/membros";
+    post(
+        members,
+        json!({"membership_id": membership_id, "rate_band_id": band, "hourly_rate_brl": "350,00"}),
+    )
+    .await
+    .assert_redirect();
+    let config = json!({"billing_mode": "blended", "blended_rate_brl": "1.500,00", "overrides_brl": {band.to_string(): "500,00"}});
+    post(&case_path, config).await.assert_redirect();
+
+    for cents in ["45000", ""] {
+        let old = json!({"membership_id": membership_id, "rate_band_id": band, "hourly_rate_cents": cents});
+        post(members, old).await.assert_invalid(&["hourly_rate_cents"]);
+        let old =
+            json!({"billing_mode": "por_hora", "blended_rate_cents": cents, "overrides": {band.to_string(): cents}});
+        assert_eq!(post(&case_path, old).await.status(), 422);
+    }
+    let old = json!({"billing_mode": "por_hora", "overrides": {band.to_string(): "45000"}});
+    post(&case_path, old).await.assert_invalid(&["overrides"]);
+
+    assert_eq!(stored_rate(membership_id).await?, Some(35_000));
+    let page = app
+        .get(&case_path)
+        .acting_as(&f.admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(page.prop("config.billing_mode").unwrap(), "blended");
+    assert_eq!(page.prop("config.blended_rate_cents").unwrap(), "150000");
+    let rates = json!([{"rate_band_id": band, "rate_cents": "50000"}]);
+    assert_eq!(page.prop("overrides").unwrap(), &rates);
+    Ok(())
+}

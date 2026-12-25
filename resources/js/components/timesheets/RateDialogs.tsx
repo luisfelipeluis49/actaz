@@ -5,7 +5,7 @@ import { FormDialog, WIDE } from '../finance/part-b/forms/FormDialog';
 import { MoreOptions } from '../finance/part-b/forms/MoreOptions';
 import { codeOf } from '../finance/part-b/ledger/CategoryDialogs';
 import { optionsOf } from '../finance/part-b/ledger-types';
-import { centsInput } from '../finance/part-b/money';
+import { groupedCentsInput } from '../finance/part-b/money';
 import { FormField, Input, Select } from '../ui';
 import { RateField } from './RateField';
 import { type Band, type Member, RATES_URL } from './rates';
@@ -89,7 +89,7 @@ function MemberRateDialog({ member, bands, onClose }: MemberRateProps) {
     const form = useForm({
         membership_id: member.id,
         rate_band_id: String(member.rate_band_id),
-        hourly_rate_brl: cents ? centsInput(cents) : '',
+        hourly_rate_brl: cents ? groupedCentsInput(cents) : '',
     });
     const submit = () => {
         form.transform((data) => ({ ...data, rate_band_id: Number(data.rate_band_id) }));
