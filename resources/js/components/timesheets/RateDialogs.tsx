@@ -59,12 +59,7 @@ function RenameBandDialog({ band, onClose }: { band: Band; onClose: () => void }
     return (
         <FormDialog
             title="Renomear faixa"
-            description={
-                <>
-                    O código <span className="font-mono">{band.code}</span> não muda, para preservar o histórico de
-                    aprovações.
-                </>
-            }
+            description="Muda só o nome: as aprovações já feitas continuam ligadas a esta faixa."
             form={form}
             onSubmit={submit}
             onClose={onClose}
