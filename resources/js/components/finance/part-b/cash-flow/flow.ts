@@ -18,6 +18,8 @@ export type FlowPage = {
     firm: { name: string };
     rows: FlowRow[];
     accounts: { id: number; name: string; active: boolean }[];
+    /** A period in which nothing moves has no row that tells it. */
+    starting_balance_cents?: string;
     filters: FlowFilters;
 };
 
@@ -94,11 +96,14 @@ function group(rows: FlowRow[]) {
  * Every period of the range, moved or not, so a chart keeps the distances of the calendar. From today
  * on each one has the balance expected at its end; before today the server has no such balance.
  */
-export function flowOf({ rows, filters }: Pick<FlowPage, 'rows' | 'filters'>, now: string): Flow {
+type FlowSource = Pick<FlowPage, 'rows' | 'filters' | 'starting_balance_cents'>;
+
+export function flowOf({ rows, filters, starting_balance_cents: given }: FlowSource, now: string): Flow {
     const { from, until, grouping } = filters;
     const groups = group(rows);
     const late = groups.get(OVERDUE);
-    const startingBalance = balanceBefore(rows);
+    const startsLater = from > now;
+    const startingBalance = balanceBefore(rows) ?? (startsLater ? (given ?? null) : null);
     const [currentKey, lastKey] = [keyOf(now, grouping), keyOf(until, grouping)];
     let balance = late?.at(-1)?.running_balance_cents ?? startingBalance;
     const periods: Period[] = [];
@@ -118,7 +123,7 @@ export function flowOf({ rows, filters }: Pick<FlowPage, 'rows' | 'filters'>, no
         periods,
         current: periods.findIndex(({ key }) => key === currentKey),
         startingBalance,
-        startsLater: from > now,
+        startsLater,
         overdue: late ? { ...amountsOf(late), balance: late[late.length - 1].running_balance_cents } : null,
     };
 }

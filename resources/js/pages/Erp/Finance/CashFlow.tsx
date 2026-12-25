@@ -36,9 +36,12 @@ function NoMovement({ filters }: { filters: Filters }) {
 }
 
 export default function CashFlow(page: FlowPage) {
-    const { firm, rows, accounts, filters: shown } = page;
+    const { firm, rows, accounts, filters: shown, starting_balance_cents } = page;
     const now = today();
-    const flow = useMemo(() => flowOf({ rows, filters: shown }, now), [rows, shown, now]);
+    const flow = useMemo(
+        () => flowOf({ rows, filters: shown, starting_balance_cents }, now),
+        [rows, shown, starting_balance_cents, now],
+    );
     const choices = useFlowFilters(shown, now);
     const exportButton = (
         <a href={csvAddress(shown)} download className={buttonClasses('secondary')}>
@@ -57,7 +60,7 @@ export default function CashFlow(page: FlowPage) {
                 <LowBalance flow={flow} grouping={shown.grouping} />
                 <FlowFilterBar accounts={accounts} {...choices} />
                 <StartsLater flow={flow} from={shown.from} />
-                {flow.startingBalance === null ? (
+                {rows.length === 0 || flow.startingBalance === null ? (
                     <NoMovement filters={choices.filters} />
                 ) : (
                     <>

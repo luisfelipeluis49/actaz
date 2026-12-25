@@ -90,24 +90,36 @@ pub async fn cash_flow(
     grouping: &str,
     account_id: Option<i64>,
 ) -> laravel::Result<Vec<CashFlowRow>> {
-    let personal_allowed = db::query!("SELECT legal_form='autonomo_pf' FROM firms WHERE id={firm_id}")
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false);
+    let personal_allowed = personal_allowed(firm_id).await?;
     let today = finance::today()?;
     let entries = load_flow_entries(firm_id, from, until, account_id, personal_allowed).await?;
-    let mut start = current_account_balance(firm_id, account_id, today).await?;
-    let first = Date::from_str(from).map_err(|_| laravel::abort(500))?;
-    if first > today {
-        let eve = first.yesterday().map_err(|_| laravel::abort(500))?.to_string();
-        let forecast = Forecast::load(firm_id, today, &today.to_string(), &eve, account_id).await?;
-        start += forecast.net(personal_allowed)?;
-    }
+    let start = starting_balance(firm_id, from, account_id).await?;
     let mut grouped = GroupedFlows::new();
     add_realized_entries(&mut grouped, entries, personal_allowed, grouping)?;
     let forecast = Forecast::load(firm_id, today, from, until, account_id).await?;
     forecast.add_to(&mut grouped, personal_allowed, grouping)?;
     Ok(cash_flow_rows(grouped, start))
+}
+
+/// What the accounts hold today, or are expected to hold when the period starts after today. A period in which nothing
+/// moves has no row, and this is all there is to say about it.
+pub async fn starting_balance(firm_id: i64, from: &str, account_id: Option<i64>) -> laravel::Result<i128> {
+    let today = finance::today()?;
+    let held = current_account_balance(firm_id, account_id, today).await?;
+    let first = Date::from_str(from).map_err(|_| laravel::abort(500))?;
+    if first <= today {
+        return Ok(held);
+    }
+    let eve = first.yesterday().map_err(|_| laravel::abort(500))?.to_string();
+    let forecast = Forecast::load(firm_id, today, &today.to_string(), &eve, account_id).await?;
+    Ok(held + forecast.net(personal_allowed(firm_id).await?)?)
+}
+
+async fn personal_allowed(firm_id: i64) -> laravel::Result<bool> {
+    let allowed = db::query!("SELECT legal_form='autonomo_pf' FROM firms WHERE id={firm_id}")
+        .scalar::<bool>()
+        .await?;
+    Ok(allowed.unwrap_or(false))
 }
 
 /// What is expected between two days: entries booked ahead and open titles.

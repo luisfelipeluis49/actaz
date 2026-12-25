@@ -119,6 +119,16 @@ await test('cash flow: a period that starts after today starts from a forecast, 
     await now();
 });
 
+await test('cash flow: a later period in which nothing moves still says what is expected by then', async () => {
+    const filters = { ...FILTERS, from: '2027-01-04' };
+    const unmount = await open({ rows: [], filters, starting_balance_cents: '70000' });
+    const page = text(document.querySelector('main'));
+    assert.ok(page.includes('R$ 700,00 previstos em caixa no início de 04/01/2027'), page);
+    assert.ok(page.includes('O saldo no início de 04/01/2027 é uma previsão'), page);
+    assert.ok(page.includes('Nada entra nem sai com estes filtros'), page);
+    await unmount();
+});
+
 await test('cash flow: another size of period keeps the dates and the account', async () => {
     const unmount = await open({ filters: { ...FILTERS, account_id: 1 } });
     assert.ok(text(document.querySelector('main header')).includes('R$ 1.000,00 em Conta corrente hoje'));
