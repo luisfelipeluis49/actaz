@@ -81,7 +81,11 @@ async fn assert_blank_polo_normalizes_to_none(app: &Application, f: &Fixture) ->
 
     app.post("/erp/juridico/processos")
         .acting_as(&f.admin_a)
-        .form(with(judicial_form("Sem Polo"), "client_polo", ""))
+        .form(with(
+            with(judicial_form("Sem Polo"), "client_polo", ""),
+            "confirm_same_number",
+            "1",
+        ))
         .await
         .assert_redirect();
     let blank = LegalCase::query()

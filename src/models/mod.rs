@@ -144,7 +144,7 @@ pub use legal_authority::{
     CHANGE_KINDS, COURTS, KINDS, LegalAuthority, LegalAuthorityPolicy, LegalAuthorityRevision, VALIDITY_STATUSES,
     change_kind_label_pt, kind_label_pt, validity_status_label_pt, validity_warning_pt,
 };
-pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
+pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy, VIEW_CASES_PERMISSION};
 pub use marketing_inquiry::MarketingInquiry;
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
 pub use notification::{MailOutbox, MailOutboxPolicy, NotificationPreference, NotificationPreferencePolicy};
