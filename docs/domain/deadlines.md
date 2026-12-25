@@ -21,6 +21,8 @@ Statutory text was checked on **2026-12-02** against planalto.gov.br:
 | Lei 10.259/2001 (Juizados Especiais Federais) | https://www.planalto.gov.br/ccivil_03/leis/leis_2001/l10259.htm |
 | Lei 12.153/2009 (Juizados Especiais da Fazenda Pública) | https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l12153.htm |
 | Lei 12.016/2009 (mandado de segurança) | https://www.planalto.gov.br/ccivil_03/_ato2007-2010/2009/lei/l12016.htm |
+| CLT, Decreto-lei 5.452/1943 (read 2026-12-25) | https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452.htm |
+| Decreto-lei 779/1969 (read 2026-12-25) | https://www.planalto.gov.br/ccivil_03/decreto-lei/del0779.htm |
 
 The #98 additions (Lei 10.259, Lei 12.153, Lei 12.016 and CPC Arts. 183, 224 §1º, 231 and 535) were checked against
 planalto.gov.br on **2026-12-03**. The planalto CPC page could not be read past Art. 742 by our fetcher, so **CPC
@@ -192,6 +194,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-04.6` | STF and STJ warnings: "DJ do dia", personal intimation, férias (#104). Dates unchanged; the férias days come from the court calendar. |
 | `2026-12-04.7` | Lei 5.010/1966 Art. 62 days (Carnaval, Semana Santa, 11/08, 01/11, 02/11, 08/12, 20/12–06/01) also apply at the STF (`J = 1`), per #81 round 2 H4; supersedes the STF exclusion of `2026-12-03.3` (#103/#104). Moves STF deadlines later on those days. |
 | `2026-12-22.1` | Two warnings about city holidays: no court unit was chosen while the court has unit calendars, or the chosen unit has none on file for a year of the window (#430). Dates unchanged. |
+| `2026-12-25.1` | Labour courts cite CLT arts. 775 and 775-A first, the CPC as support (#429, §2c). Dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -482,6 +485,92 @@ Regimento. § 1º Nos casos deste artigo, os prazos começam ou continuam a flui
 | STF, published Fri 18/12/2026, 5 days | recess and January férias → **Fri 05/02/2027** |
 | STJ, published Tue 30/06/2026, 5 days | **Thu 06/08/2026** |
 
+## 2c. Labour courts: the CLT comes first (#429, rule `2026-12-25.1`)
+
+Decided on 2026-12-25: in the Justiça do Trabalho (every labour court and TRT, and the TST) the first source of a
+procedural deadline is the CLT. The CPC supports it, or fills what the CLT does not say, through CLT art. 769 and CPC
+art. 15. **No date changes.** Only the citations of the trail and the texts on screen change.
+
+### Text read on 2026-12-25
+
+From https://www.planalto.gov.br/ccivil_03/decreto-lei/del5452.htm (CLT) and
+https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13105.htm (CPC):
+
+- **CLT art. 769:** "Nos casos omissos, o direito processual comum será fonte subsidiária do direito processual do
+  trabalho, exceto naquilo em que for incompatível com as normas deste Título."
+- **CLT art. 774**, caput (Lei 2.244/1954): "Salvo disposição em contrário, os prazos previstos neste Título contam-se,
+  conforme o caso, a partir da data em que for feita pessoalmente, ou recebida a notificação, daquela em que for
+  publicado o edital no jornal oficial ou no que publicar o expediente da Justiça do Trabalho, ou, ainda, daquela em que
+  for afixado o edital na sede da Junta, Juízo ou Tribunal."
+- **CLT art. 775**, caput (Lei 13.467/2017): "Os prazos estabelecidos neste Título serão contados em dias úteis, com
+  exclusão do dia do começo e inclusão do dia do vencimento." **§1º:** "Os prazos podem ser prorrogados, pelo tempo
+  estritamente necessário, nas seguintes hipóteses: I - quando o juízo entender necessário; II - em virtude de força
+  maior, devidamente comprovada." **§2º:** "Ao juízo incumbe dilatar os prazos processuais e alterar a ordem de
+  produção dos meios de prova […]."
+- **CLT art. 775-A**, caput (Lei 13.545/2017): "Suspende-se o curso do prazo processual nos dias compreendidos entre
+  20 de dezembro e 20 de janeiro, inclusive." §1º keeps the courts working; §2º bars hearings and judgment sessions.
+- **CPC art. 15:** "Na ausência de normas que regulem processos eleitorais, trabalhistas ou administrativos, as
+  disposições deste Código lhes serão aplicadas supletiva e subsidiariamente."
+
+### What the trail cites
+
+The court is known only from its code: CNJ segment `J = 5` of the court code or of the case's CNJ number
+(`CourtRef::is_labour_justice`; `5.00` is the TST). It is never guessed from text, and an unknown court keeps the CPC.
+`src/support/deadlines/labour.rs` rewrites the trail of procedural deadlines, forward and backward:
+
+| Other courts | Labour courts |
+| --- | --- |
+| Art. 219 CPC | Art. 775 CLT; Art. 219 CPC c/c art. 769 CLT |
+| Art. 220 CPC | Art. 775-A CLT; Art. 220 CPC c/c art. 769 CLT |
+| Art. 224, caput, CPC (start day, last day) | Art. 775 CLT; Art. 224, caput, CPC c/c art. 769 CLT |
+| Arts. 216, 224 §§1º–2º and 231 CPC | the same article "c/c art. 769 CLT" |
+| Lei 11.419, Lei 662, Lei 5.010, court calendar acts | unchanged |
+
+Two warnings that name the recess (`court_calendar_missing`, `backward_deadline`) name art. 775-A in a labour court.
+The doubling step keeps its own CPC article, without "c/c art. 769 CLT" (see below). The assistant's tool
+`list_case_deadlines` now returns the distinct citations of the stored trail (`legal_basis`).
+
+### The CLT against the count of the engine
+
+Arts. 775 and 775-A say the same as CPC arts. 219, 220 and 224 caput: business days, first day out, last day in, no
+counting from 20/12 to 20/01. The CLT does not define a business day (CPC art. 216 applies) and has no rule like CPC
+art. 224 §1º (reduced hours, unavailable system), which the engine keeps applying through art. 769.
+
+These cases can give a different day in a labour court. The engine was **not** changed; each one is **TODO(legal)**.
+
+The engine's date can be **later** than the right one (the risky direction):
+
+1. **Art. 774 and the electronic citation.** Art. 774 counts from receipt of the notification. For a confirmed
+   electronic citation the engine applies CPC art. 231 IX (the count starts on the 5th business day after the
+   confirmation). Open: whether art. 231 IX and Res. CNJ 455/2022 art. 20 apply in labour courts.
+2. **Art. 774 and juntada.** CPC art. 231 I–II start the count at the juntada of the AR or mandate. Under art. 774 it
+   is the receipt. A juntada date typed as a `manual` start gives a later date.
+3. **Doubling.** The TST's OJ 310 of the SBDI-1 refuses CPC art. 229 (co-parties) in labour procedure. The engine still
+   doubles when the user picks it. For public bodies, Decreto-lei 779/1969 art. 1º III gives "o prazo em dôbro para
+   recurso"; open: whether CPC art. 183 doubles their other acts in a labour court.
+
+The engine's date can be **earlier** than the right one:
+
+4. **Art. 775 §§1º–2º.** A judge may extend or enlarge a deadline. The engine does not model it.
+5. **Decreto-lei 779/1969 art. 1º II** gives public bodies four times the period of CLT art. 841 before the hearing.
+   There is no such doubling reason in the engine.
+6. **Súmula 262, I, of the TST (notification on a Saturday).** The count starts on the next business day and runs from
+   the one after. A consultation on a Saturday (`intimation`) already gives this; a `manual` or `publication` date on a
+   Saturday counts one business day earlier.
+7. **Súmula 262, II (TST collective vacations).** Appeal deadlines stop during the Justices' vacations. Only the days on
+   the TST calendar are skipped.
+
+OJ 310 and Súmula 262 were read from secondary sources only (the TST's pages did not load). Check the official text
+before building anything on them.
+
+### Stored calculations and the review flow
+
+Stored calculations keep their version and citations. The version bump fills nobody's list: a recalculation is proposed
+only after a court calendar change, only when the **fatal date** differs (`propose` in
+`src/models/deadline_review.rs`); publication reviews start from a changed publication (`content_sha256`). Nothing
+compares rule versions, so no change to the flow was needed
+(`tests/court_calendar/labour.rs`).
+
 ## 3. Persistence, service and UI
 
 - **Migration** `2026_12_03_000300` adds these columns to `deadlines`, all nullable or defaulted: `trigger_kind`, `trigger_date`, `length`, `unit`, `doubled_reason`, `court_ref`, `calculation` (jsonb: trail, warnings, rule_version), and `soft_offset_days` (default 2). Existing columns stay. `availability_date` and `publication_date` are filled from the calculation.
@@ -527,3 +616,6 @@ If the source later cancels or changes that publication, each open deadline crea
 12. **STF and Lei 5.010/1966 Art. 62 (#104):** resolved by #81 round 2 H4 and applied since rule `2026-12-04.7`; the STF 2027 holiday suggestions were removed because code covers them. Open: STF closures outside Art. 62 in 2027 (e.g. Corpus Christi, Dia do Servidor) wait for the STF's 2027 act; without them a date can be one day earlier than the real one (safe direction).
 13. **RISTJ wording (#104):** arts. 81 and 106 were read from secondary sources; the STJ's official text could not be fetched.
 14. **Ação rescisória ending in the férias (#104):** Art. 975 §1º CPC: "Prorroga-se até o primeiro dia útil imediatamente subsequente o prazo a que se refere o caput, quando expirar durante férias forenses, recesso, feriados ou em dia em que não houver expediente forense." The STF/STJ férias are seeded as `deadline_suspension`, which does not extend a substantive deadline, so a rescisória ending in the férias keeps the earlier date. Whether superior-court férias are "férias forenses" for Art. 975 §1º stays open.
+15. **Labour courts (#429, §2c):** whether CPC art. 231 IX and Res. CNJ 455/2022 art. 20 apply to a confirmed electronic
+    citation against CLT art. 774; juntada triggers against art. 774; CPC arts. 183 and 229 doubling (OJ 310 SBDI-1,
+    Decreto-lei 779/1969 art. 1º II–III); Súmula 262 of the TST for Saturdays and the TST's collective vacations.

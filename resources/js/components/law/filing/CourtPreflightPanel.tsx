@@ -8,6 +8,7 @@ import {
     mimeLabel,
 } from '../../../i18n/filingPackages';
 import { Badge, Button } from '../../ui';
+import { courtArticles } from '../../deadlines/courtArticles';
 import { Detail, linkClass, Notice, SectionCard } from '../../deadlines/surface';
 import { CourtBadge } from './badges';
 import type { CourtProfile, LinkedDeadline, PackageDetail, PreflightItem } from './types';
@@ -37,7 +38,7 @@ function CourtDetails({ pkg, profile }: { pkg: PackageDetail; profile: CourtProf
     );
 }
 
-function DeadlineContext({ deadline }: { deadline: LinkedDeadline | null }) {
+function DeadlineContext({ deadline, court }: { deadline: LinkedDeadline | null; court: string }) {
     return (
         <div className="rounded-control border border-border bg-surface-subtle p-4" data-filing="deadline">
             <h3 className="text-sm font-semibold text-foreground">{t.court.deadline}</h3>
@@ -53,7 +54,9 @@ function DeadlineContext({ deadline }: { deadline: LinkedDeadline | null }) {
                         {t.court.fatal}: <strong>{formatCivilDate(deadline.fatal_deadline)}</strong> · {t.court.soft}:{' '}
                         {formatCivilDate(deadline.soft_deadline)}
                     </p>
-                    <p className="mt-1 text-xs text-foreground-muted">{t.court.deadlineNote}</p>
+                    <p className="mt-1 text-xs text-foreground-muted">
+                        {t.court.deadlineNote(courtArticles(court)?.businessDays)}
+                    </p>
                 </>
             ) : (
                 <p className="mt-1 text-sm text-foreground-muted">{t.court.noDeadline}</p>
@@ -118,7 +121,7 @@ export default function CourtPreflightPanel({ pkg, profile, deadline, editable }
                     </ul>
                 </div>
             )}
-            <DeadlineContext deadline={deadline} />
+            <DeadlineContext deadline={deadline} court={pkg.court_code} />
             <div>
                 <h3 className="mb-2 text-sm font-semibold text-foreground">{t.court.checklist}</h3>
                 <Checklist pkg={pkg} />
