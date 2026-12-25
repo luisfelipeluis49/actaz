@@ -175,6 +175,8 @@ see the case again when that changes.
   form has the same rule: the responsible lawyer can't be taken away from a confidential case when nobody active is on its
   team. Suspended people don't count, and neither do administrators. Whoever leaves the team goes back to the list of cases.
 - **Level:** lowering it needs a reason. The activity log stores it as text, so the field asks not to write names.
+  A case released to the client portal stays released when it becomes `confidencial`: the level is about people of the firm,
+  not about the client of the case (ADR 0064). Only sealing ends the release.
 - **Activity log:** `legal_case.member_added` and `legal_case.member_removed` with `user_id`, also for each person who joins when
   a case is created, raised to confidential or sealed; `legal_case.responsible_changed` and `legal_case.confidentiality_changed`
   with `from` and `to`. The log holds ids. The history on the case page, which only people who may see the case can open, shows

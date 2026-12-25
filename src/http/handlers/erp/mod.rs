@@ -55,6 +55,7 @@ pub async fn dashboard(
             first_steps => board.first_steps,
             kpis => board.kpis,
             deadlines => board.deadlines,
+            deadlines_waiting => board.deadlines_waiting,
             publications => board.publications,
             agenda => board.agenda,
             agenda_span => board.agenda_span,

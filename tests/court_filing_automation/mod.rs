@@ -19,6 +19,7 @@ mod court_time;
 mod departure_limits;
 mod homologation_isolation;
 mod last_checks;
+mod late_by_current_date;
 mod member_cpf_rule;
 mod mni_local_tls;
 mod mni_transport;

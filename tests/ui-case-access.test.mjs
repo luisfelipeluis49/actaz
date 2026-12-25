@@ -147,6 +147,15 @@ await test('access: lowering the level asks for the reason, keeping it does not'
     await view.unmount();
 });
 
+await test('access: raising the level says that the client keeps a released case', async () => {
+    const view = await panel({ level: 'normal', people: [], candidates: [] });
+    await click(button('Alterar nível'));
+    assert.doesNotMatch(body(), /continua visível para o cliente/);
+    await click(document.querySelector('input[type=radio][value="confidencial"]'));
+    assert.match(body(), /Um processo liberado no portal continua visível para o cliente dele/);
+    await view.unmount();
+});
+
 await test('access: who may not change it sees the people and no button', async () => {
     const view = await panel({ can_manage: false, candidates: [] });
     assert.match(body(), /Bruno Lima/);

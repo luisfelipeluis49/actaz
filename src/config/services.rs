@@ -235,8 +235,9 @@ pub struct Whatsapp {
     #[env("WHATSAPP_VERIFY_TOKEN")]
     pub verify_token: Option<String>,
 
-    /// Graph API base URL (versioned endpoint).
-    #[env("WHATSAPP_GRAPH_BASE_URL", default = "https://graph.facebook.com/v21.0")]
+    /// Graph API base URL (versioned endpoint). Meta ends every version: when this default changes, change the table of
+    /// end dates in `deploy/server/check-env.sh` and `docs/deploy.md` too.
+    #[env("WHATSAPP_GRAPH_BASE_URL", default = "https://graph.facebook.com/v25.0")]
     pub graph_base_url: String,
 }
 

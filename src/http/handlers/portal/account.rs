@@ -105,8 +105,10 @@ pub async fn store_my_data_request(
     PortalClient(client): PortalClient,
     Valid(input): Valid<PortalDataSubjectRequestInput>,
 ) -> laravel::Result<Redirect> {
-    crate::services::lgpd_requests::create_portal_request(client.firm.id, client.contact.id, &input.request_type)
-        .await?;
+    let data_request =
+        crate::services::lgpd_requests::create_portal_request(client.firm.id, client.contact.id, &input.request_type)
+            .await?;
+    crate::services::notifications::client_activity::notify_lgpd_request(&data_request).await;
 
     Ok(Redirect::to("/portal/meus-dados").with(
         "status",

@@ -13,7 +13,6 @@ use app::services::pii_redaction::factory;
 use app::services::rag::{self, SearchFilters};
 use app::services::site_assistant::{self, Turn};
 use app::services::vault::{self, NewDocument};
-use laravel::crypt;
 use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
@@ -208,7 +207,7 @@ async fn requirement_for(
         firm_id: firm.id,
         legal_case_id: case.id,
         contact_id: contact.id,
-        label_encrypted: crypt::encrypt_string("CNH")?,
+        label_encrypted: "CNH".to_string(),
         expected_kind: "rg_cnh".to_string(),
         status: "pendente".to_string(),
         manual_validation: false,

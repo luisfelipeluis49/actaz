@@ -39,11 +39,12 @@ pub async fn restricted_counts(firm_id: i64, contact_id: i64) -> laravel::Result
         .collect())
 }
 
-/// Records that are confidential because their case is. Sealed cases, and all that hangs from them, are not counted.
+/// Records that are confidential because their case is. Sealed cases, and all that hangs from them, are not counted. An
+/// explanation the client reads in the portal is in the copy (`case_act_explanations::export_for_contact`), so not here.
 async fn case_counts(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<(String, i64)>> {
     db::query!(
         "WITH hidden AS (
-            SELECT id, contact_id FROM legal_cases
+            SELECT id, contact_id, portal_enabled FROM legal_cases
             WHERE firm_id = {firm_id} AND confidentiality_level = 'confidencial'
               AND is_sealed = FALSE AND strict_seal = FALSE
          )
@@ -65,7 +66,8 @@ async fn case_counts(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<(Stri
          SELECT 'case_act_explanations', COUNT(*) FROM case_act_explanations e
          JOIN hidden ON hidden.id = e.legal_case_id
          WHERE e.firm_id = {firm_id} AND e.contact_id = {contact_id}
-           AND e.status IN ('approved', 'sent') AND e.approved_text_encrypted IS NOT NULL"
+           AND e.status IN ('approved', 'sent') AND e.approved_text_encrypted IS NOT NULL
+           AND NOT (e.portal_visible AND hidden.portal_enabled AND hidden.contact_id = e.contact_id)"
     )
     .select_as::<(String, i64)>()
     .await

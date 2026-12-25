@@ -206,19 +206,28 @@ pub(super) async fn validate_create_input(legal_case: &LegalCase, input: &Create
         return Err(invalid("petition_kind", "Selecione um tipo de petição válido."));
     }
     if let Some(deadline_id) = input.deadline_id {
-        let exists = Deadline::query()
+        let deadline = Deadline::query()
             .filter(
                 Deadline::id.eq(deadline_id)
                     & Deadline::firm_id.eq(legal_case.firm_id)
                     & Deadline::legal_case_id.eq(legal_case.id),
             )
-            .exists()
+            .first()
             .await?;
-        if !exists {
-            return Err(invalid(
-                "deadline_id",
-                "O prazo selecionado não pertence a este processo.",
-            ));
+        match deadline {
+            None => {
+                return Err(invalid(
+                    "deadline_id",
+                    "O prazo selecionado não pertence a este processo.",
+                ));
+            }
+            Some(deadline) if deadline.cancelled_at.is_some() => {
+                return Err(invalid(
+                    "deadline_id",
+                    "O prazo selecionado foi cancelado. Escolha outro.",
+                ));
+            }
+            Some(_) => {}
         }
     }
     Ok(())

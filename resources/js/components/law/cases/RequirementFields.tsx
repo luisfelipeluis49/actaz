@@ -11,7 +11,7 @@ export function requirementPayload(data: RequirementData) {
         label: data.label,
         expected_kind: data.expected_kind,
         max_age_days: data.max_age_days ? Number(data.max_age_days) : null,
-        contact_id: Number(data.contact_id),
+        contact_id: data.contact_id ? Number(data.contact_id) : null,
     };
 }
 
@@ -48,6 +48,7 @@ export default function RequirementFields({ idPrefix, data, errors, setField, ex
                 <Select
                     value={data.contact_id}
                     onChange={(e) => setField('contact_id', e.target.value)}
+                    placeholder="Selecione…"
                     options={contacts.map((c) => ({ value: String(c.id), label: c.name }))}
                 />
             </FormField>

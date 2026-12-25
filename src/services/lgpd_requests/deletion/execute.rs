@@ -350,7 +350,7 @@ async fn scrub_law_contact_records_in(tx: &mut Transaction<'_>, firm_id: i64, co
     Ok(())
 }
 
-// Revoke portal sessions & login tokens without wiping audit log history.
+// Revoke portal sessions & login tokens and delete the e-mails to the client, without wiping audit log history.
 async fn scrub_portal_access_in(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -376,6 +376,7 @@ async fn scrub_portal_access_in(
         .bind(contact_id)
         .delete()
         .await?;
+    crate::services::mail_outbox::erase_for_contact(firm_id, contact_id).await?;
     Ok(())
 }
 

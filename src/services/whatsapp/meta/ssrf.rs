@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn meta_media_host_allowlist_accepts_meta_and_graph_base_host() {
-        let graph = "https://graph.facebook.com/v21.0";
+        let graph = "https://graph.facebook.com/v25.0";
         for ok in [
             "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1",
             "https://edge.fbsbx.com/media/1",
@@ -283,7 +283,7 @@ mod tests {
         assert!(validate_meta_media_download_url("https://evil.example.com/steal", graph).is_err());
         assert!(validate_meta_media_download_url("https://fbsbx.com.evil.net/steal", graph).is_err());
         assert!(
-            validate_meta_media_download_url("https://mock.graph.test/media/1", "https://mock.graph.test/v21.0")
+            validate_meta_media_download_url("https://mock.graph.test/media/1", "https://mock.graph.test/v25.0")
                 .is_ok()
         );
     }

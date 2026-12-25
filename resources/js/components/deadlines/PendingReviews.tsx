@@ -17,6 +17,8 @@ export interface DeadlineReviewRow {
     proposed_soft_deadline: string;
     reason: string;
     calculation: Calculation | null;
+    /** The deadline is filed: the decision waits for the double check. */
+    awaits_check: boolean;
 }
 
 /** Asks before either answer: both decide which fatal date counts. */
@@ -49,6 +51,16 @@ function useDecision(review: DeadlineReviewRow) {
     return { accept, dismiss, sending };
 }
 
+/** Said wherever a review of a filed deadline stands: it is not lost, and it can't be decided yet. */
+export function AwaitsCheck() {
+    return (
+        <p className="mt-1 max-w-2xl font-medium text-foreground">
+            O prazo foi protocolado: esta revisão espera a conferência. Se o protocolo for devolvido, ela ainda pode ser
+            aplicada.
+        </p>
+    );
+}
+
 function DateChange({ review }: { review: DeadlineReviewRow }) {
     const earlier = review.proposed_fatal_deadline < review.previous_fatal_deadline;
     return (
@@ -63,6 +75,7 @@ function DateChange({ review }: { review: DeadlineReviewRow }) {
                 {formatPlainDateBR(review.proposed_soft_deadline)}
             </p>
             <p className="mt-1 max-w-2xl leading-relaxed">{review.reason}</p>
+            {review.awaits_check && <AwaitsCheck />}
         </>
     );
 }
@@ -86,7 +99,7 @@ function ReviewItem({ review, canManage }: { review: DeadlineReviewRow; canManag
             detail={<DateChange review={review} />}
             end={
                 <>
-                    {canManage && (
+                    {canManage && !review.awaits_check && (
                         <>
                             <Button variant="ghost" size="sm" loading={sending === 'descarte'} onClick={dismiss}>
                                 Manter prazo atual

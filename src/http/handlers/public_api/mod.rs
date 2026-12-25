@@ -4,7 +4,11 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 
 use crate::models::{Contact, Deadline, Hearing, LegalCase};
+use crate::services::deadline_listing::open_first;
 use crate::services::public_api::{AuthenticatedToken, MCP_READ_SCOPE};
+
+/// The most rows of one answer.
+const LISTED: u64 = 100;
 
 fn auth_token(request: &Request) -> laravel::Result<Arc<AuthenticatedToken>> {
     request
@@ -39,7 +43,7 @@ pub async fn cases_index(request: Request) -> laravel::Result<Json<Value>> {
     let cases = LegalCase::query()
         .filter(LegalCase::is_sealed.eq(false) & LegalCase::visible_to(auth.user_id, auth.firm_id))
         .order_by(LegalCase::id.desc())
-        .limit(100)
+        .limit(LISTED)
         .get()
         .await?;
 
@@ -62,6 +66,8 @@ pub async fn cases_show(Params(id): Params<i64>, request: Request) -> laravel::R
     Ok(Json(json!({ "data": case_payload(&legal_case) })))
 }
 
+/// The open deadlines first, the nearest fatal date on top, then the closed ones, the latest first. `meta` says how many
+/// there are, so nobody takes a cut list for all of them.
 pub async fn deadlines_index(request: Request) -> laravel::Result<Json<Value>> {
     let auth = auth_token(&request)?;
     require_scope(&auth, "deadlines:read")?;
@@ -70,16 +76,12 @@ pub async fn deadlines_index(request: Request) -> laravel::Result<Json<Value>> {
         .filter(LegalCase::is_sealed.eq(false) & LegalCase::visible_to(auth.user_id, auth.firm_id))
         .select_column(LegalCase::id);
 
-    let deadlines = Deadline::query()
-        .filter(Deadline::firm_id.eq(auth.firm_id) & Deadline::legal_case_id.is_in(unsealed_visible_case_ids))
-        .order_by(Deadline::fatal_deadline.asc())
-        .order_by(Deadline::id.asc())
-        .limit(100)
-        .get()
-        .await?;
+    let scope = Deadline::firm_id.eq(auth.firm_id) & Deadline::legal_case_id.is_in(unsealed_visible_case_ids);
+    let listed = open_first(scope, LISTED).await?;
 
-    let data: Vec<Value> = deadlines.iter().map(deadline_payload).collect();
-    Ok(Json(json!({ "data": data })))
+    let data: Vec<Value> = listed.deadlines.iter().map(deadline_payload).collect();
+    let meta = json!({ "total": listed.total, "limit": LISTED, "truncated": listed.truncated() });
+    Ok(Json(json!({ "data": data, "meta": meta })))
 }
 
 pub async fn hearings_index(request: Request) -> laravel::Result<Json<Value>> {
@@ -94,7 +96,7 @@ pub async fn hearings_index(request: Request) -> laravel::Result<Json<Value>> {
         .filter(Hearing::firm_id.eq(auth.firm_id) & Hearing::legal_case_id.is_in(unsealed_visible_case_ids))
         .order_by(Hearing::starts_at.asc())
         .order_by(Hearing::id.asc())
-        .limit(100)
+        .limit(LISTED)
         .get()
         .await?;
 
@@ -109,7 +111,7 @@ pub async fn contacts_index(request: Request) -> laravel::Result<Json<Value>> {
     let contacts = Contact::query()
         .filter(Contact::firm_id.eq(auth.firm_id) & Contact::anonymized_at.is_null())
         .order_by(Contact::id.desc())
-        .limit(100)
+        .limit(LISTED)
         .get()
         .await?;
 

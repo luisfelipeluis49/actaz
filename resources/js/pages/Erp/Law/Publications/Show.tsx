@@ -28,7 +28,6 @@ interface Props {
     cases: CaseSummary[];
     suggested_user: { id: number; name: string } | null;
     deadlines: GeneratedDeadline[];
-    members: { id: number; name: string }[];
     can_manage: boolean;
     can_create_deadline: boolean;
     court_units: PublicationCourt;
@@ -49,7 +48,7 @@ function CancelledNotice({ publication }: { publication: PublicationView }) {
 }
 
 function MainColumn(props: Props) {
-    const { publication, linked_case, members, suggested_user, can_create_deadline, court_units } = props;
+    const { publication, linked_case, suggested_user, can_create_deadline, court_units } = props;
     return (
         <div className="min-w-0 space-y-6 lg:col-span-2">
             <DetailsCard publication={publication} />
@@ -62,7 +61,6 @@ function MainColumn(props: Props) {
                     action={`/erp/juridico/publicacoes/${publication.id}/prazos`}
                     publication={publication}
                     legalCase={linked_case}
-                    members={members}
                     suggestedUserId={suggested_user?.id ?? null}
                 />
             )}

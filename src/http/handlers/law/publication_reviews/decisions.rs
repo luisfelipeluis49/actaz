@@ -4,7 +4,7 @@ use laravel::time::civil;
 
 use super::show_path;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::publication_review::ReviewDecision;
+use crate::models::publication_review::{ReviewAnswer, ReviewDecision};
 use crate::models::{PublicationReview, PublicationReviewPolicy, User};
 
 #[laravel::input]
@@ -20,6 +20,22 @@ pub struct ReviewDecisionInput {
     pub court_ref: Option<String>,
     #[validate(max_length(1000).message("Use no máximo :max caracteres."))]
     pub reason: Option<String>,
+    /// The revision of the deadline when the page was opened; a recalculation or a cancellation needs it (#519).
+    #[validate(max_length(64).message("Recarregue a página e tente de novo."))]
+    pub seen_revision: Option<String>,
+}
+
+impl From<ReviewDecisionInput> for ReviewAnswer {
+    fn from(input: ReviewDecisionInput) -> Self {
+        Self {
+            decision: input.decision,
+            trigger_date: input.trigger_date,
+            confirmed_fatal_deadline: input.confirmed_fatal_deadline,
+            court_ref: input.court_ref,
+            reason: input.reason,
+            seen_revision: input.seen_revision,
+        }
+    }
 }
 
 /// Keeps, recalculates or cancels the flagged deadline. Other firms' reviews and sealed cases outside the user's
@@ -37,18 +53,10 @@ pub async fn store(
     }
     user.authorize(PublicationReviewPolicy::decide, &review).await?;
 
-    let review = review
-        .decide(
-            &user,
-            input.decision,
-            input.trigger_date,
-            input.confirmed_fatal_deadline,
-            input.court_ref,
-            input.reason,
-        )
-        .await?;
+    let decision = input.decision;
+    let review = review.decide(&user, input.into()).await?;
 
-    let message = match input.decision {
+    let message = match decision {
         ReviewDecision::Keep => "Prazo mantido sem alterações.",
         ReviewDecision::Recalculate => "Prazo recalculado com a nova data do marco inicial.",
         ReviewDecision::Cancel => "Prazo cancelado.",

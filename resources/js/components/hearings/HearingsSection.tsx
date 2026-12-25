@@ -13,12 +13,11 @@ import {
 import HearingDeadlineDialog from './HearingDeadlineDialog';
 import HearingDialog from './HearingDialog';
 import SectionCard from './section-card';
-import type { HearingRule, HearingView, MemberOption } from './types';
+import type { HearingRule, HearingView } from './types';
 
 interface Props {
     caseId: number;
     hearings: HearingView[];
-    members: MemberOption[];
     canManage: boolean;
     /** Deadlines counted back from a hearing (#103). Empty or absent: no button. */
     hearingRules?: HearingRule[];
@@ -90,7 +89,6 @@ function HearingRow({ hearing, canManage, canDerive, onDeadline, onEdit }: RowPr
 
 interface DialogsProps {
     caseId: number;
-    members: MemberOption[];
     editing: HearingView | 'new' | null;
     deadlineFor: HearingView | null;
     rulesFor: (hearing: HearingView) => HearingRule[];
@@ -98,14 +96,13 @@ interface DialogsProps {
     closeDeadline: () => void;
 }
 
-function HearingDialogs({ caseId, members, editing, deadlineFor, rulesFor, ...close }: DialogsProps) {
+function HearingDialogs({ caseId, editing, deadlineFor, rulesFor, ...close }: DialogsProps) {
     return (
         <>
             {deadlineFor !== null && (
                 <HearingDeadlineDialog
                     hearing={deadlineFor}
                     rules={rulesFor(deadlineFor)}
-                    members={members}
                     onClose={close.closeDeadline}
                 />
             )}
@@ -113,7 +110,6 @@ function HearingDialogs({ caseId, members, editing, deadlineFor, rulesFor, ...cl
                 <HearingDialog
                     hearing={editing === 'new' ? null : editing}
                     caseId={caseId}
-                    members={members}
                     onClose={close.closeEditing}
                 />
             )}
@@ -123,13 +119,13 @@ function HearingDialogs({ caseId, members, editing, deadlineFor, rulesFor, ...cl
 
 /** "Audiências" section of the case dossier (#30). */
 export default function HearingsSection(props: Props) {
-    const { caseId, hearings, members, canManage, hearingRules = [], canCreateDeadlines = false } = props;
+    const { caseId, hearings, canManage, hearingRules = [], canCreateDeadlines = false } = props;
     const [editing, setEditing] = useState<HearingView | 'new' | null>(null);
     const [deadlineFor, setDeadlineFor] = useState<HearingView | null>(null);
     const rulesFor = (hearing: HearingView) => hearingRules.filter((r) => r.hearing_type === hearing.hearing_type);
     const canDerive = (hearing: HearingView) =>
         canManage && canCreateDeadlines && hearing.status !== 'cancelled' && rulesFor(hearing).length > 0;
-    const dialogState = { caseId, members, editing, deadlineFor, rulesFor };
+    const dialogState = { caseId, editing, deadlineFor, rulesFor };
 
     return (
         <SectionCard

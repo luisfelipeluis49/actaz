@@ -59,31 +59,12 @@ impl FilingProofFiles for FilingProof {
         new: NewFilingProof,
         upload_timeout: Option<Duration>,
     ) -> laravel::Result<FilingProof> {
-        let NewFilingProof {
-            bytes,
-            protocol_number,
-            filed_at,
-        } = new;
-        let row = build_proof_row(&bytes, protocol_number, filed_at, legal_case.is_sealed)?;
-        let document_id = vault::reserve_document_id().await?;
-        let upload = Box::pin(vault::prepare_document(
-            deadline.firm_id,
-            document_id,
-            "Comprovante de protocolo",
-            bytes,
-        ));
-        let prepared = match upload_timeout {
-            Some(limit) => tokio::time::timeout(limit, upload)
-                .await
-                .map_err(|_| laravel::abort_with(504, "Tempo esgotado ao arquivar o comprovante de protocolo."))??,
-            None => upload.await?,
-        };
-        let inserted = Box::pin(insert_proof(deadline, legal_case, actor, &prepared, &row)).await;
+        let uploaded = UploadedProof::upload(deadline, legal_case, new, upload_timeout).await?;
+        let inserted = uploaded.insert(deadline, legal_case, actor).await;
         if inserted.is_err() {
-            let _ = vault::discard_object(&prepared.storage_path).await;
+            uploaded.discard().await;
         }
-        let proof_id = inserted?;
-        FilingProof::find_or_fail(proof_id).await
+        inserted
     }
 
     async fn contents(&self) -> laravel::Result<Vec<u8>> {
@@ -106,6 +87,59 @@ impl FilingProofFiles for FilingProof {
         }
         let encoded = crypt::decrypt_string(std::str::from_utf8(&stored).map_err(|_| laravel::abort(500))?)?;
         hex::decode(encoded).map_err(|_| laravel::abort(500))
+    }
+}
+
+/// A proof whose encrypted file is stored and that has no row yet, so nobody can see it. It lets the row be written in
+/// the transaction that files the deadline, without an upload while the deadline is locked.
+pub struct UploadedProof {
+    prepared: vault::PreparedDocument,
+    row: ProofRow,
+}
+
+impl UploadedProof {
+    pub async fn upload(
+        deadline: &Deadline,
+        legal_case: &LegalCase,
+        new: NewFilingProof,
+        upload_timeout: Option<Duration>,
+    ) -> laravel::Result<UploadedProof> {
+        let NewFilingProof {
+            bytes,
+            protocol_number,
+            filed_at,
+        } = new;
+        let row = build_proof_row(&bytes, protocol_number, filed_at, legal_case.is_sealed)?;
+        let document_id = vault::reserve_document_id().await?;
+        let upload = Box::pin(vault::prepare_document(
+            deadline.firm_id,
+            document_id,
+            "Comprovante de protocolo",
+            bytes,
+        ));
+        let prepared = match upload_timeout {
+            Some(limit) => tokio::time::timeout(limit, upload)
+                .await
+                .map_err(|_| laravel::abort_with(504, "Tempo esgotado ao arquivar o comprovante de protocolo."))??,
+            None => upload.await?,
+        };
+        Ok(UploadedProof { prepared, row })
+    }
+
+    /// Writes the rows. When this or the transaction around it fails, call [`UploadedProof::discard`].
+    pub async fn insert(
+        &self,
+        deadline: &Deadline,
+        legal_case: &LegalCase,
+        actor: &User,
+    ) -> laravel::Result<FilingProof> {
+        let proof_id = Box::pin(insert_proof(deadline, legal_case, actor, &self.prepared, &self.row)).await?;
+        FilingProof::find_or_fail(proof_id).await
+    }
+
+    /// Removes the stored file of a proof that got no row.
+    pub async fn discard(&self) {
+        let _ = vault::discard_object(&self.prepared.storage_path).await;
     }
 }
 

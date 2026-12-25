@@ -20,52 +20,6 @@ pub fn validate_media_id(media_id: &str) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Verifies that `phone_number_id` belongs to `access_token` via Graph API `GET /{phone_number_id}?fields=id`.
-/// Returns `Ok(())` when `NoNetworkWhatsappTransport` is active in tests.
-pub async fn verify_phone_number_ownership(
-    transport: &dyn WhatsappTransport,
-    graph_base_url: &str,
-    phone_number_id: &str,
-    access_token: &str,
-) -> Result<(), WhatsappError> {
-    let base = graph_base_url.trim_end_matches('/');
-    let url = format!("{base}/{phone_number_id}?fields=id");
-    match transport.get_bytes(&url, access_token).await {
-        Ok(resp) if (200..300).contains(&resp.status) => ensure_owned(&resp.body, phone_number_id),
-        Ok(resp) => Err(graph_error(&resp)),
-        Err(err) if matches!(err.kind, WhatsappErrorKind::NetworkDisabled) => Ok(()),
-        Err(err) => Err(err),
-    }
-}
-
-fn ensure_owned(body: &[u8], phone_number_id: &str) -> Result<(), WhatsappError> {
-    if owns_phone_number(body, phone_number_id) {
-        return Ok(());
-    }
-    Err(WhatsappError {
-        kind: WhatsappErrorKind::InvalidToken { code: 190 },
-    })
-}
-
-fn owns_phone_number(body: &[u8], phone_number_id: &str) -> bool {
-    serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|json| json.get("id").and_then(Value::as_str).map(|id| id == phone_number_id))
-        .unwrap_or(false)
-}
-
-fn graph_error(resp: &TransportResponse) -> WhatsappError {
-    let json: Value = serde_json::from_slice(&resp.body).unwrap_or_else(|_| json!({}));
-    let err = json.get("error");
-    let code = err.and_then(|e| e.get("code")).and_then(Value::as_i64);
-    let message = err
-        .and_then(|e| e.get("message"))
-        .and_then(Value::as_str)
-        .unwrap_or("Graph API error")
-        .to_string();
-    WhatsappError::from_graph_error(resp.status, code, message)
-}
-
 #[derive(Clone)]
 pub struct MetaWhatsappClient {
     graph_base_url: String,
@@ -401,7 +355,7 @@ mod tests {
             ok_resp(sample_png()),
         ]));
         let client = MetaWhatsappClient::new(
-            "https://graph.facebook.com/v21.0",
+            "https://graph.facebook.com/v25.0",
             "pn-1",
             "secret-waba-token",
             "v",
@@ -425,14 +379,14 @@ mod tests {
             ok_resp(meta.clone()),
             ok_resp(b"<html>not a png</html>".to_vec()),
         ]));
-        let client = MetaWhatsappClient::new("https://graph.facebook.com/v21.0", "pn-1", "tok", "v", transport);
+        let client = MetaWhatsappClient::new("https://graph.facebook.com/v25.0", "pn-1", "tok", "v", transport);
         assert!(client.download_media("media-2").await.is_err());
 
         let big_transport = Arc::new(RecordingTransport::new(vec![
             ok_resp(meta),
             ok_resp(vec![0u8; MAX_MEDIA_BYTES + 1]),
         ]));
-        let big_client = MetaWhatsappClient::new("https://graph.facebook.com/v21.0", "pn-1", "tok", "v", big_transport);
+        let big_client = MetaWhatsappClient::new("https://graph.facebook.com/v25.0", "pn-1", "tok", "v", big_transport);
         assert!(big_client.download_media("media-3").await.is_err());
     }
 
@@ -444,7 +398,7 @@ mod tests {
             redirect_resp("https://169.254.169.254/latest/meta-data/"),
         ]));
         let client = MetaWhatsappClient::new(
-            "https://graph.facebook.com/v21.0",
+            "https://graph.facebook.com/v25.0",
             "pn-1",
             "tok",
             "v",
@@ -458,7 +412,7 @@ mod tests {
     async fn download_media_rejects_invalid_media_id_and_untrusted_hop0_host() {
         let transport = Arc::new(RecordingTransport::new(vec![]));
         let client = MetaWhatsappClient::new(
-            "https://graph.facebook.com/v21.0",
+            "https://graph.facebook.com/v25.0",
             "pn-1",
             "secret-tok",
             "v",
@@ -474,7 +428,7 @@ mod tests {
         let evil_meta = br#"{"url":"https://evil.example.com/steal-token","mime_type":"image/png"}"#.to_vec();
         let transport = Arc::new(RecordingTransport::new(vec![ok_resp(evil_meta)]));
         let client = MetaWhatsappClient::new(
-            "https://graph.facebook.com/v21.0",
+            "https://graph.facebook.com/v25.0",
             "pn-1",
             "secret-tok",
             "v",

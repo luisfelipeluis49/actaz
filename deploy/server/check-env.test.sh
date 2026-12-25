@@ -20,6 +20,25 @@ passes() {
   fi
 }
 
+# The first argument is a part of the warning, the others are the changes.
+warns() {
+  local text=$1 output; shift
+  count=$((count + 1))
+  if ! output=$(check "$@") || ! grep -qF "$text" <<< "$output"; then
+    echo "FAIL: $* does not warn \"$text\": $output"
+    failed=1
+  fi
+}
+
+silent() {
+  local output
+  count=$((count + 1))
+  if ! output=$(check "$@") || grep -qF "Graph API" <<< "$output"; then
+    echo "FAIL: $* warns about the Graph API or is refused: $output"
+    failed=1
+  fi
+}
+
 # The first argument is the name that the message must hold, the others are the changes.
 refuses() {
   local name=$1 output; shift
@@ -80,6 +99,23 @@ refuses GEMINI_PAID_SERVICES GEMINI_API_KEY=key
 passes GEMINI_API_KEY=key GEMINI_PAID_SERVICES=true
 refuses WHATSAPP_APP_SECRET WHATSAPP_PROVIDER=meta
 refuses WHATSAPP_PROVIDER WHATSAPP_PROVIDER=other
+meta=(WHATSAPP_PROVIDER=meta WHATSAPP_APP_SECRET=secret)
+silent "${meta[@]}" CHECK_ENV_TODAY=2028-05-29
+warns "v25.0 on 2028-07-29, in 60 days" "${meta[@]}" CHECK_ENV_TODAY=2028-05-30
+warns "ended Graph API v25.0" "${meta[@]}" CHECK_ENV_TODAY=2028-07-29
+warns "v21.0 on 2027-01-21, in 27 days" "${meta[@]}" CHECK_ENV_TODAY=2026-12-25 \
+  WHATSAPP_GRAPH_BASE_URL=https://graph.facebook.com/v21.0/
+warns "is not known here" "${meta[@]}" WHATSAPP_GRAPH_BASE_URL=https://graph.facebook.com/v99.0
+silent CHECK_ENV_TODAY=2028-07-29  # without `meta`, ActaZ calls nothing
+
+# The default version is the one of the app, and its end date is known here.
+count=$((count + 1))
+default=$(grep -oE 'WHATSAPP_GRAPH_BASE_URL", default = "[^"]+' ../../src/config/services.rs | sed 's/.*"//')
+if ! grep -qF "WHATSAPP_GRAPH_BASE_URL:-$default}" check-env.sh || ! grep -qF "${default##*/}) end=" check-env.sh; then
+  echo "FAIL: check-env.sh does not know the default Graph API version, $default"
+  failed=1
+fi
+
 refuses DJEN_CADERNO_ENABLED DJEN_CADERNO_ENABLED=true
 refuses PJE_MNI_HOMOLOGATION_ENABLED PJE_MNI_HOMOLOGATION_ENABLED=true
 refuses RESEND_API_KEY RESEND_API_KEY=CHANGE-ME

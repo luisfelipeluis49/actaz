@@ -62,6 +62,10 @@ pub struct VaultDocument {
     pub size_bytes: i64,
     pub sha256: String,
     pub source_filing_proof_id: Option<i64>,
+    /// The request a client answered with this file in the portal. Set only by that upload.
+    #[default]
+    #[serde(skip)]
+    pub portal_requirement_id: Option<i64>,
     #[default]
     #[serde(skip)]
     pub transcript_encrypted: Option<Encrypted<String>>,

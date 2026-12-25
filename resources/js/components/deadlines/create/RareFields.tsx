@@ -3,11 +3,11 @@ import { FormField, Input, Select } from '../../ui';
 import { DOUBLING } from '../DeadlineFields';
 import { MoreOptions, WIDE } from '../FormDialog';
 import { type CourtOption, PORTAL_TRIGGERS } from './options';
-import type { DeadlineCreateForm } from './useDeadlineCreateForm';
+import type { DeadlineFactsForm } from './useDeadlineCreateForm';
 
 /** The fields few deadlines need: the court, doubled time and the portal intimation of the same act. */
 
-type Props = { f: DeadlineCreateForm };
+type Props = { f: DeadlineFactsForm };
 
 const DOUBLING_HINT =
     'Escolha apenas quando a contagem em dobro se aplicar ao caso; o sistema nunca presume. As hipóteses não se acumulam (o prazo é dobrado uma única vez) e não valem nos Juizados Especiais nem quando a lei fixa prazo próprio.';

@@ -39,6 +39,7 @@ mod crm_reports;
 mod crm_retention;
 mod crm_supervision;
 mod db_role_check;
+mod deadline_changes;
 mod deadline_engine;
 mod deadline_engine_corrections;
 mod deadline_engine_round2;

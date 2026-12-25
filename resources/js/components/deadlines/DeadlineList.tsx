@@ -20,6 +20,8 @@ export interface DeadlineRow {
     case_title: string;
     case_number: string | null;
     assignee_name: string | null;
+    /** The responsible person can no longer do the work (#519). */
+    needs_assignee: boolean;
     soft_deadline: string;
     fatal_deadline: string;
     urgency: Urgency;
@@ -126,6 +128,11 @@ function DeadlineItem({ deadline, review }: { deadline: DeadlineRow; review?: Pu
             detail={
                 <>
                     <CaseLine deadline={deadline} />
+                    {deadline.needs_assignee && (
+                        <p className="font-medium text-warning-emphasis">
+                            {deadline.assignee_name ? 'Precisa de novo responsável' : 'Precisa de responsável'}
+                        </p>
+                    )}
                     <PublicationReviewWarning reviewId={review?.id} kind={review?.kind} />
                 </>
             }

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::civil::Date;
 use laravel::time::{Timestamp, ToSpan};
@@ -18,6 +19,7 @@ use crate::models::{
     publication::{PublicationContent, SealedPayload},
     record_activity,
 };
+use crate::services::case_act_explanations::withdraw_moved_publication;
 use crate::services::publication_reviews::flag_derived_deadlines;
 use crate::support::deadlines::{
     CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, NationalCalendar, TriggerKind, is_excluded,
