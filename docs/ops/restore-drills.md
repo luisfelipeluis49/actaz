@@ -20,4 +20,5 @@ Log of backup restore drills (#227). Procedure, targets and the script are in [d
 - `actaz backup` and `actaz drill` of the [server package](../deploy.md#backups-and-restore), with test data and test keys only. The old mode of the script, which makes its own dump, passed on the same machine too.
 - The drill fails, as it must, with another `APP_KEY` and with a damaged file in the bucket. The failure notice was sent to a test server for e-mail.
 - Issue found and fixed: the journal filed the lines of the drill under another service, so the reason of a failure was hard to find.
+- The same day, power was cut at three moments of a restore (between the two renames of the database, between the two moves of the files, before the migrations) and at two moments of a rollback. ActaZ stayed closed after the restart, the backup refused to run, and the same command, or `actaz recover`, finished the work.
 - Not covered: a bucket of a real provider, and a database of real size.
