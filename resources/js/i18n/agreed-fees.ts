@@ -29,7 +29,11 @@ export const agreedFeesText = {
     usedUp: (client: string | null) =>
         `Não falta cobrar nada do novo valor fixo combinado${client ? ` com ${client}` : ''}, porque o que já foi cobrado do anterior conta para ele.`,
     furtherFee:
-        'Se o novo valor é um honorário a mais, como o de um recurso, registre outra versão do acordo com o total dos dois valores e a resposta “Substitui o valor anterior”: a diferença entra na cobrança. Se alguma cobrança está errada, cancele ou corrija a fatura.',
+        'Se o novo valor é um honorário a mais, como o de um recurso, registre outra versão do acordo com o total dos dois valores e a resposta “Substitui o valor anterior”: a diferença entra na cobrança.',
+    /** Of a client who left the case: another version would be agreed by the client of the case now. */
+    furtherFeeOfOther:
+        'Se o novo valor é um honorário a mais, como o de um recurso, acrescente um item manual a uma fatura desse cliente, porque uma nova versão do acordo valeria para o cliente atual do processo.',
+    wrongCharge: 'Se alguma cobrança está errada, cancele ou corrija a fatura.',
     leaveAsIs: 'Se está tudo certo, abra “Alterar cobrança” e salve como está.',
     otherKind: 'O acordo em vigor não é mensal nem fixo. Aqui aparece só o que ficou de um acordo anterior.',
     closedIn: (month: string) => `O processo foi encerrado em ${month}. Este é o último mês cobrado.`,

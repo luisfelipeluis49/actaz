@@ -55,16 +55,31 @@ fn a_fixed_fee_replaced_from_its_beginning_offers_nothing() {
 }
 
 /// R$ 10.000 for the first instance, all billed. The fee for the appeal is typed as if it took its place.
+fn an_appeal(price: i64) -> FeeBook {
+    let mut book = fixed(vec![part(7, 1, "2027-02-10", 1_000_000)]);
+    book.terms[0].amount_cents = 1_000_000;
+    book.billed_instalments.insert(7, 1_000_000);
+    book.terms.push(terms(2, FIXED, price, "2027-04-01"));
+    book
+}
+
+/// The case is of B now. The total of both fees would be a new one of B, so the notice names another way.
+#[test]
+fn the_total_of_both_fees_is_no_way_back_for_another_client() {
+    let mut book = an_appeal(500_000);
+    book.terms.push(Terms {
+        client_id: Some(2),
+        ..terms(3, FIXED, 1_500_000, "2027-04-01")
+    });
+    assert_eq!(book.missing(day("2027-04-05")), [("sem_cobranca", 1_500_000)]);
+}
+
 #[test]
 fn a_further_fee_that_replaces_a_billed_one_is_not_silent() {
     let today = day("2027-04-05");
-    let mut billed = fixed(vec![part(7, 1, "2027-02-10", 1_000_000)]);
-    billed.terms[0].amount_cents = 1_000_000;
-    billed.billed_instalments.insert(7, 1_000_000);
     // As much as the first one, or less.
     for (price, above) in [(500_000, 500_000), (1_000_000, 0)] {
-        let mut book = billed.clone();
-        book.terms.push(terms(2, FIXED, price, "2027-04-01"));
+        let mut book = an_appeal(price);
         let said = |book: &FeeBook| {
             let fixed = book.fixed(today);
             (book.missing(today), fixed.above_price(&fixed.all()[0]))

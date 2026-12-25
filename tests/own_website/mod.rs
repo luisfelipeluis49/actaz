@@ -73,9 +73,32 @@ async fn bare_firm() -> laravel::Result<Firm> {
     .await
 }
 
+/// The words that the text holds. A number counts on its own or inside of a longer number only: a random token, which has
+/// letters too, can hold any five digits.
 fn found<'a>(words: &[&'a str], text: &str) -> Vec<&'a str> {
     let text = text.to_lowercase();
-    words.iter().copied().filter(|word| text.contains(word)).collect()
+    let is_number = |run: &str| run.bytes().all(|byte| byte.is_ascii_digit());
+    let runs = text.split(|c: char| !c.is_ascii_alphanumeric());
+    let numbers: Vec<&str> = runs.filter(|run| is_number(run)).collect();
+    let holds = |word: &str| {
+        if is_number(word) {
+            numbers.iter().any(|number| number.contains(word))
+        } else {
+            text.contains(word)
+        }
+    };
+    words.iter().copied().filter(|word| holds(word)).collect()
+}
+
+#[test]
+fn five_digits_of_a_random_token_are_no_phone() {
+    let words = ["97272", "moura"];
+    assert_eq!(
+        found(&words, "nonce-3f9727240ab; at=18:55:20.972721Z"),
+        Vec::<&str>::new()
+    );
+    assert_eq!(found(&words, "Moura, (11) 97272-8282"), ["97272", "moura"]);
+    assert_eq!(found(&words, "tel:+5511972728282"), ["97272"]);
 }
 
 async fn get(app: &Application, host: &str, path: &str) -> TestResponse {

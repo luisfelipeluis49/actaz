@@ -79,7 +79,7 @@ function AbovePrice({ plan }: { plan: BillingPlan }) {
         BigInt(above) > 0n ? text.abovePrice(money(above), client) : text.usedUp(client);
     return plan.above_price.map((fee) => (
         <WarningNote key={fee.version}>
-            {said(fee)} {text.furtherFee}
+            {said(fee)} {fee.client === null ? text.furtherFee : text.furtherFeeOfOther} {text.wrongCharge}
             {plan.missing.includes('fixo_ja_cobrado') && ` ${text.leaveAsIs}`}
         </WarningNote>
     ));
