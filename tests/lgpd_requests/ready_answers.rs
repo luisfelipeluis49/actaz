@@ -3,6 +3,7 @@
 use app::models::Contact;
 use app::services::lgpd_requests;
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
@@ -108,7 +109,7 @@ async fn an_answer_before_the_decision_leaves_the_deletion_request_open(app: App
 
     send_answer(&app, &f, request_id, &view["revision"])
         .await
-        .assert_session_has_errors(["response_text"]);
+        .assert_invalid(&["response_text"]);
     let open = request_view(&app, &f, request_id).await;
     assert_eq!(open["status"], "recebida");
     assert_eq!(open["revision"], view["revision"]);
