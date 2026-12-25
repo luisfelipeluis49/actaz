@@ -4,6 +4,7 @@ import { type FormEvent, type ReactNode, useState } from 'react';
 import { Reveal, Swap } from '@/components/motion';
 import { Badge, Button, cn, FormField, Notice, Section, Textarea } from '@/components/ui';
 
+import { whatsappLevelNote } from '../../i18n/case-access';
 import { portalStrings } from '../../i18n/portal';
 import CheckLine from './cases/CheckLine';
 import FormFromButton, { FormEnd } from './cases/FormFromButton';
@@ -56,7 +57,11 @@ function PortalFields({ form }: { form: InertiaFormProps<PortalData> }) {
     const { data, setData, errors } = form;
     return (
         <>
-            <CheckLine checked={data.portal_enabled} onChange={(value) => setData('portal_enabled', value)}>
+            <CheckLine
+                checked={data.portal_enabled}
+                onChange={(value) => setData('portal_enabled', value)}
+                hint={whatsappLevelNote}
+            >
                 {t.caseEnabledLabel}
             </CheckLine>
             {errors.portal_enabled && (

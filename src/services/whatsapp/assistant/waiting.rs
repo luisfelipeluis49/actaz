@@ -22,7 +22,7 @@ pub(super) async fn claim_human_attention(firm_id: i64, thread: &mut WhatsappThr
 }
 
 /// Marks the conversation as waiting and, when it was not yet, tells the people who handle the inbox.
-pub(super) async fn mark_waiting(firm_id: i64, thread: &mut WhatsappThread) -> laravel::Result<bool> {
+pub(crate) async fn mark_waiting(firm_id: i64, thread: &mut WhatsappThread) -> laravel::Result<bool> {
     if !claim_human_attention(firm_id, thread).await? {
         return Ok(false);
     }

@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 
 import { checkClass, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
 import { Button, FormField, Input, Select, Textarea } from '../../../components/ui';
+import { whatsappLevelNote } from '../../../i18n/case-access';
 import { securityText } from '../../../i18n/security';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -61,15 +62,17 @@ function LevelField({
     form,
     name,
     label,
+    hint,
     options,
 }: {
     form: PolicyForm;
     name: LevelKey;
     label: string;
+    hint?: string;
     options: typeof CASE_LEVELS;
 }) {
     return (
-        <FormField label={label}>
+        <FormField label={label} hint={hint}>
             <Select
                 value={form.data[name]}
                 onChange={(e) => form.setData(name, e.target.value as Level)}
@@ -186,6 +189,7 @@ function PolicySection({ policy, lifetime }: { policy: Policy; lifetime: number 
                         form={form}
                         name="default_case_confidentiality_level"
                         label="Nível padrão de novos processos"
+                        hint={whatsappLevelNote}
                         options={CASE_LEVELS}
                     />
                     <LevelField

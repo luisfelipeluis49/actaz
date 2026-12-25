@@ -22,6 +22,8 @@ pub enum CheckFailure {
     WrongId,
     NumberNotInAccount,
     NumberNotRegistered,
+    /// Meta accepted the registration but does not show it yet.
+    RegistrationPending,
     NumberUnavailable,
     NumberClaimed,
     AccountRestricted,
@@ -43,6 +45,7 @@ impl CheckFailure {
             Self::WrongId => "wrong_id",
             Self::NumberNotInAccount => "number_not_in_account",
             Self::NumberNotRegistered => "number_not_registered",
+            Self::RegistrationPending => "registration_pending",
             Self::NumberUnavailable => "number_unavailable",
             Self::NumberClaimed => "number_claimed",
             Self::AccountRestricted => "account_restricted",
@@ -67,7 +70,7 @@ pub struct CheckTarget<'a> {
 }
 
 impl CheckTarget<'_> {
-    fn url(&self, path: &str) -> String {
+    pub(super) fn url(&self, path: &str) -> String {
         format!("{}/{path}", self.graph_base_url.trim_end_matches('/'))
     }
 }
@@ -104,7 +107,7 @@ pub struct CheckReport {
 }
 
 /// Both IDs go into the path of a URL, so anything but digits is refused before a request is built.
-fn is_meta_id(id: &str) -> bool {
+pub(super) fn is_meta_id(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
 }
 
@@ -273,11 +276,12 @@ fn answer(result: Result<TransportResponse, WhatsappError>) -> Result<Value, Che
 
 /// Meta's `error.code` decides, because the HTTP status says less.
 /// <https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes>
-fn refusal(response: &TransportResponse) -> CheckFailure {
+pub(super) fn refusal(response: &TransportResponse) -> CheckFailure {
     let body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
     match body["error"]["code"].as_i64() {
-        Some(190) => CheckFailure::TokenInvalid,
+        Some(0 | 190) => CheckFailure::TokenInvalid,
         Some(3 | 10 | 200..=299 | 131005) => CheckFailure::NoAccess,
+        Some(133010) => CheckFailure::NumberNotRegistered,
         Some(33 | 100 | 803) => CheckFailure::WrongId,
         Some(4 | 80007 | 130429) => CheckFailure::RateLimited,
         Some(368 | 131031) => CheckFailure::AccountRestricted,

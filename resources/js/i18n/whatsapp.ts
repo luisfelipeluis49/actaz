@@ -60,7 +60,9 @@ export const whatsappText = {
             number_not_in_account:
                 'Este Phone number ID não está na conta informada. Copie os dois IDs da mesma tela da Meta (WhatsApp > API Setup).',
             number_not_registered:
-                'O número está na conta, mas ainda não foi registrado na Cloud API (a Meta o mostra como PENDING). Faça o registro descrito em “Como conectar o número” e verifique de novo.',
+                'O número está na conta, mas ainda não foi registrado na Cloud API (a Meta o mostra como PENDING). Registre-o abaixo, com um PIN de 6 dígitos.',
+            registration_pending:
+                'A Meta aceitou o registro, mas ainda não mostra o número como conectado. Use “Verificar de novo” daqui a alguns minutos.',
             number_unavailable:
                 'A Meta mostra o número como indisponível (desconectado, banido, excluído ou migrado). Veja a situação dele no WhatsApp Manager.',
             number_claimed: 'Não foi possível confirmar este número para este escritório. Confira o Phone number ID.',
@@ -73,6 +75,21 @@ export const whatsappText = {
             refused:
                 'A Meta recusou o pedido por um motivo que o ActaZ não reconhece. Confira os dados e os passos desta página e verifique de novo.',
         } as Record<string, string>,
+    },
+    /* Compared with Meta's documentation on 25/12/2026; the links are in ADR 0057. */
+    register: {
+        title: 'Registrar o número na Meta',
+        intro: 'O ActaZ pede o registro à Meta e, logo depois, verifica a conexão. O PIN é enviado uma vez e não fica guardado aqui.',
+        warning:
+            'Depois do registro, o número deixa de funcionar no aplicativo do WhatsApp no celular. Anote o PIN antes: ninguém consegue lê-lo depois, nem o ActaZ. A Meta aceita só 10 tentativas de registro em 72 horas.',
+        pin: 'PIN de 6 dígitos',
+        pinHint:
+            'Se o número já tem a confirmação em duas etapas, digite o PIN que já existe. Se não tem, invente um: ele passa a ser o PIN do número. Se você já pediu o registro aqui, use o mesmo PIN. Nos números que a Meta já migrou, ela ignora o PIN, mas exige os 6 dígitos.',
+        submit: 'Registrar número',
+        submitting: 'Registrando…',
+        confirmTitle: 'Registrar este número?',
+        confirmDescription: (number: string) =>
+            `O número ${number} deixa de funcionar no aplicativo do WhatsApp no celular. Confirme só se o PIN já está anotado: ninguém consegue lê-lo depois.`,
     },
     setup: {
         addressTitle: 'Endereço do webhook',
@@ -87,13 +104,13 @@ export const whatsappText = {
             'Falta configurar no servidor o segredo do aplicativo da Meta (App Secret). Até lá as mensagens recebidas são recusadas: avise quem cuida da instalação.',
         testTitle: 'Para começar: o número de teste da Meta',
         testIntro:
-            'A Meta dá um número de teste gratuito, já registrado. Com ele, pule os passos 1 e 5 da lista abaixo; o pagamento (passo 10) pode ficar para depois.',
+            'A Meta dá um número de teste gratuito, já registrado. Com ele, pule os passos 1 e 6 da lista abaixo; o pagamento (passo 10) pode ficar para depois.',
         /* Compared with Meta's documentation on 25/12/2026; the links are in ADR 0057. */
         testSteps: [
             'Em developers.facebook.com/apps, abra o aplicativo e o API Setup. Copie o Phone number ID do número de teste e o Messaging account ID.',
             'No mesmo lugar, em To (para), adicione o número do seu celular e confirme-o. O número de teste só envia para os números dessa lista: fora dela a resposta falha com o erro 131030.',
             'Para uma primeira tentativa, serve o token que o API Setup gera, mas ele vence em cerca de um dia. Para durar mais, use o token de um usuário do sistema (passos 2 e 3), com a conta do WhatsApp e a conta de mensagens de teste.',
-            'Faça os passos 6 a 9. Depois mande uma mensagem do seu celular para o número de teste: o seu celular continua funcionando como sempre.',
+            'Faça os passos 5 e 7 a 9. Depois mande uma mensagem do seu celular para o número de teste: o seu celular continua funcionando como sempre.',
         ],
         stepsTitle: 'Como conectar o número',
         sharedApp:
@@ -104,8 +121,8 @@ export const whatsappText = {
             'Nas configurações do negócio, abra System users (usuários do sistema) e crie um usuário. Em Assign assets (atribuir ativos), dê a ele o aplicativo desta instalação (Manage app), a conta do WhatsApp e a conta de mensagens do escritório, com controle total. O acesso a uma conta não dá acesso à outra.',
             'No mesmo usuário, clique em Generate token (gerar token), escolha o aplicativo e a validade e marque as permissões business_management, whatsapp_business_management e whatsapp_business_messaging. Este é o “Token de acesso”. Quando a validade acabar, o envio para até você salvar um token novo.',
             'Em developers.facebook.com/apps, abra o aplicativo e, em WhatsApp > API Setup (nos aplicativos criados pelo caso de uso “Connect with customers through WhatsApp”: Use cases > Customize > API Setup), copie o Phone number ID (ID do número) e o Messaging account ID (ID da conta de mensagens, também chamado WABA ID).',
-            'Registre o número na Cloud API. A Meta só permite isso pela API: POST /<Phone number ID>/register, com o token e um PIN de 6 dígitos, que passa a ser o da verificação em duas etapas. O ActaZ ainda não faz essa chamada: peça a quem cuida da instalação. Se o WhatsApp Manager já mostra o número como Connected (conectado), pule este passo.',
             'Invente o token de verificação e salve os dados no formulário desta página. Ao salvar, o ActaZ confere o token e o número na Meta e inscreve o aplicativo na conta. Compare o número e o nome que aparecerem.',
+            'Registre o número na Cloud API. Se ele ainda não está registrado, a parte “Status da conexão” desta página pede um PIN de 6 dígitos e faz o registro na Meta. O PIN passa a ser o da confirmação em duas etapas do número; se ela já existe, use o PIN atual (a Meta o ignora nos números que já migrou). Anote-o: o ActaZ não o guarda. Se o WhatsApp Manager já mostra o número como Connected (conectado), não há nada a fazer aqui.',
             'No aplicativo da Meta, abra WhatsApp > Configuration (ou Use cases > Customize > Configuration). Cole o endereço acima em Callback URL, o token de verificação em Verify token e salve. A Meta chama o ActaZ na hora para conferir.',
             'Na lista de campos que aparece, assine o campo messages. É o único que o ActaZ usa.',
             'Publique o aplicativo (modo Live). No modo de desenvolvimento, a Meta deixa de enviar parte dos avisos.',
@@ -182,6 +199,8 @@ export const whatsappText = {
         windowClosed: 'Janela de 24h expirada',
         optedOut: 'Opt-out ativo (não enviar)',
         needsHuman: 'Aguarda resposta',
+        numberLeft: (name: string) =>
+            `Este número não é mais o de ${name}. Quem escreve agora pode ser outra pessoa: o assistente a trata como desconhecida e não fala dos processos. Se o contato ainda usa este número, corrija o telefone no cadastro.`,
         replyPlaceholder: 'Digite sua resposta em português...',
         replyDisabledOptOut: 'Este contato solicitou o cancelamento de mensagens (SAIR/PARAR).',
         replyDisabledWindow: 'A janela de 24 horas expirou. Mensagens livres não podem ser enviadas fora da janela.',
