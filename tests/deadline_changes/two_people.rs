@@ -212,7 +212,7 @@ async fn another_firm_finds_none_of_the_pages(app: Application) -> laravel::Resu
         .from("/erp/juridico/prazos/novo")
         .form(facts(w.case.id))
         .await
-        .assert_invalid(&["legal_case_id"]);
+        .assert_not_found();
     let stored = now(&deadline).await?;
     assert_eq!(stored.revision(), deadline.revision());
     assert!(stored.cancelled_at.is_none());

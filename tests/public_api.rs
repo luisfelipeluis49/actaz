@@ -318,6 +318,6 @@ async fn a_long_list_of_deadlines_is_cut_from_the_closed_end(app: Application) -
         [body["data"][0]["id"].as_i64(), body["data"][1]["id"].as_i64()],
         [Some(open[0]), Some(open[1])]
     );
-    assert!(body["data"][2]["completed_at"].is_string(), "then the closed ones");
+    assert!(body["data"][2]["completed_at"].is_i64(), "then the closed ones");
     Ok(())
 }
