@@ -132,6 +132,7 @@ pub(super) async fn approve_plan(
     app.post(format!("/erp/juridico/agentes/{session_id}/runs/{run_id}/plan/aprovar"))
         .json(json!({ "plan_revision": plan_revision }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .acting_as(actor)
         .await
         .assert_redirect();

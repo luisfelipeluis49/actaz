@@ -61,6 +61,7 @@ async fn start_plan_run(
     app.post("/erp/juridico/agentes")
         .json(json!({ "prompt": "Propor tarefa única", "legal_case_id": case_id }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -86,6 +87,7 @@ async fn approve_plan(app: &Application, admin: &User, session: &AgentSession, r
     ))
     .json(json!({ "plan_revision": 1 }))
     .header("x-inertia", "true")
+    .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
     .acting_as(admin)
     .await
     .assert_redirect();

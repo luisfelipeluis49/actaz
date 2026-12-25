@@ -14,6 +14,7 @@
 //! | Domicílio API credentials (#82, J6) | none: hard delete on revocation and at the end of the contract | `law::domicilio_credentials` |
 //! | Domicílio administrative log (`domicilio.admin.*`, #82, J6) | 5 years after each operation | [`purge`] |
 //! | Signature signer names and e-mails (#67) | 5 years after the request reached a terminal state | [`purge`] |
+//! | IP address and browser name stored with a website consent (#510) | 6 months after the submission | [`purge`] |
 //!
 //! Lei 13.709/2018 (LGPD) Art. 16: "Os dados pessoais serão eliminados após o término de seu tratamento, no âmbito e
 //! nos limites técnicos das atividades, autorizada a conservação para as seguintes finalidades: I - cumprimento de
@@ -31,6 +32,7 @@ use laravel::time::civil;
 use crate::models::LegalCase;
 use crate::support::civil_periods::add_years_cc132;
 
+mod consent_origins;
 mod purge_scope;
 
 use purge_scope::purge_scope;
@@ -116,6 +118,7 @@ pub struct PurgeReport {
     pub vault_documents_erased: u64,
     pub signers_scrubbed: u64,
     pub watchlist_hits_purged: u64,
+    pub consent_origins_erased: u64,
 }
 
 /// Runs `callback` in a transaction where the sealed-case view log accepts its two erasure writes (ADR 0019):
@@ -138,6 +141,7 @@ pub async fn purge(today: civil::Date) -> laravel::Result<PurgeReport> {
     report.watchlist_hits_purged =
         crate::services::publications::watchlist::purge_expired_hits(laravel::now().timestamp()).await?;
     let _ = crate::services::lgpd_requests::purge_expired(today).await?;
+    report.consent_origins_erased = consent_origins::erase(today).await?;
     Ok(report)
 }
 

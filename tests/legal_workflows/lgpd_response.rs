@@ -164,6 +164,7 @@ async fn resposta_lgpd_enforces_permission_firm_isolation_and_citations(app: App
             "workflow_key": "resposta_lgpd"
         }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .acting_as(&admin)
         .await
         .assert_redirect();
