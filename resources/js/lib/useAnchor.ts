@@ -1,3 +1,4 @@
+import { router } from '@inertiajs/react';
 import { useEffect } from 'react';
 
 /**
@@ -30,11 +31,22 @@ function reveal() {
     focusWhenShown(element);
 }
 
-/** Leads to the field that the address names, also when it is inside a closed `<details>`. */
+/**
+ * Leads to the field that the address names, also when it is inside a closed `<details>`. When no element has the whole
+ * address as its id, Inertia scrolls to the top once the page is there, in a timer that it starts before `navigate`. So
+ * this looks again after that timer, once: a later save keeps the place where the person is.
+ */
 export function useAnchor() {
     useEffect(() => {
         reveal();
+        const forget = router.on('navigate', () => {
+            forget();
+            setTimeout(reveal);
+        });
         window.addEventListener('hashchange', reveal);
-        return () => window.removeEventListener('hashchange', reveal);
+        return () => {
+            forget();
+            window.removeEventListener('hashchange', reveal);
+        };
     }, []);
 }
