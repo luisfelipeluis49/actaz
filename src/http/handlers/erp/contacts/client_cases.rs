@@ -1,7 +1,6 @@
 //! The cases of a client on the client's page (#519).
 
 use laravel::inertia::{Props, props};
-use laravel::prelude::*;
 use serde::Serialize;
 
 use crate::models::{Contact, ContactPolicy, DocumentTemplatePolicy, LegalCase, LegalCasePolicy, User};

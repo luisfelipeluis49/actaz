@@ -118,7 +118,10 @@ fn closing_date(
     typed.filter(|date| left_over != Some(*date)).or(Some(today))
 }
 
-fn ensure_closed_after_opened(opened: Option<civil::Date>, closed: Option<civil::Date>) -> laravel::Result<()> {
+pub(super) fn ensure_closed_after_opened(
+    opened: Option<civil::Date>,
+    closed: Option<civil::Date>,
+) -> laravel::Result<()> {
     if let (Some(opened), Some(closed)) = (opened, closed)
         && closed < opened
     {
