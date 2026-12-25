@@ -69,12 +69,12 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
 19. **Withholding when the client is a company.** **[corrected 2026-12-23, #473]**
     - Firm on Lucro Presumido or Real:
       - IRRF 1,5% (waived when ≤ R$ 10,00);
-      - CSLL 1% (waived when ≤ R$ 10,00, each payment alone). PIS and COFINS leave the withholding with the rules of 2027. For invoices from before those rules start, ActaZ calculates none of the three and says so;
+      - CSLL 1% (waived when ≤ R$ 10,00, each payment alone). PIS and COFINS leave the withholding with the rules of 2027. For invoices from before those rules start, ActaZ calculates none of the three and says so. **[2026-12-24, #485]** A person can type the withheld amount on the draft; ActaZ never suggests one;
       - Client company in Simples Nacional: exempt from withholding both IRRF and CSLL (IN RFB 2.356/2026, art. 27; expanding Lei 10.833/2003, art. 30 §2º); ISS is untouched. From the start date onward, emission is BLOCKED when the client's Simples Nacional status is unanswered and would change withholding;
       - ISS not retained by default (configurable, never for ISS fixo), at the city's rate on the service value of the note.
     - Firm on Simples Nacional: no IRRF or CSLL, plus a notice to attach the Simples declaration.
-    - Autonomous lawyer: IRPF table plus INSS 11% (capped at the ceiling), and an RPA.
-    - Public-body payer: WARN to check the withholding of public bodies (IN RFB 2.356/2026).
+    - Autonomous lawyer: IRPF table plus INSS 11% (capped at the ceiling), and an RPA. ActaZ calculates neither; a person can type what a company client withholds.
+    - Public-body payer: WARN to check the withholding of public bodies (IN RFB 2.356/2026). A typed amount replaces the calculated IRRF and CSLL.
     - Examples without retained ISS: R$ 10.000,00 → net R$ 9.750,00; R$ 1.000,00 → R$ 985,00; R$ 500,00 → R$ 500,00.
     - Sources, start date and open questions: ADR [0039](../adr/0039-consolidated-invoicing.md) and [0086](../adr/0086-nfse-issuance.md).
 

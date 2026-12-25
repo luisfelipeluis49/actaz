@@ -150,6 +150,11 @@ function Amount({ title }: { title: FinanceTitle }) {
                     Retenção de PIS/COFINS/CSLL não calculada na fatura
                 </p>
             )}
+            {title.withholding_typed && (
+                <p className="mt-0.5 whitespace-normal text-xs text-foreground-muted">
+                    Já sem a retenção federal digitada à mão na fatura
+                </p>
+            )}
         </TableCell>
     );
 }

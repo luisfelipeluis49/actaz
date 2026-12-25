@@ -5,12 +5,15 @@ export type Withholding = {
     payer_id: number;
     payer_document_masked: string;
     invoice_number: string;
-    irrf_cents: string;
+    /** `null` when a typed amount replaces it. */
+    irrf_cents: string | null;
     /** `null` when it was not calculated. */
     csll_cents: string | null;
     /** PIS, COFINS and CSLL in one amount, only on old invoices. */
     csrf_cents: string;
     iss_cents: string;
+    /** Federal taxes withheld by the client, typed by a person; `null` when nobody typed them. */
+    typed_withheld_cents?: string | null;
     total_cents: string;
 };
 export type WithholdingTotal = {
@@ -19,8 +22,10 @@ export type WithholdingTotal = {
     payer_id: number;
     payer_document_masked: string;
     total_cents: string;
-    /** Invoices whose PIS, COFINS and CSLL were not calculated. */
+    /** Invoices whose PIS, COFINS and CSLL were neither calculated nor typed. */
     not_calculated: number;
+    /** Invoices whose federal withholding was typed. */
+    typed?: number;
 };
 export type Autonomo = { month: string; payer_type: string; direction: string; total_cents: string };
 export type Book = { category_code: string; category_name: string; direction: string; total_cents: string };

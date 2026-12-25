@@ -12,6 +12,37 @@ export const invoicingText = {
             `O ActaZ calcula a retenção de PIS, COFINS e CSLL só nas faturas emitidas a partir de ${date}. Antes disso, se o cliente retiver esses tributos, o valor recebido será menor que o da fatura.`,
         note: 'Estimativa com as regras e a data de hoje; a emissão recalcula na data informada. Confirme com seu contador.',
     },
+    typedWithholding: {
+        formLabel: 'Valor retido digitado',
+        fields: {
+            contribuicoes: {
+                label: 'PIS, COFINS e CSLL que o cliente vai reter (R$)',
+                hint: 'O ActaZ não calcula esta retenção: confirme o valor com o cliente ou com seu contador. Não some o IRRF, que já está calculado na prévia. Deixe em branco se não souber; zero quer dizer que o cliente não retém.',
+            },
+            orgao_publico: {
+                label: 'Tributos federais que o órgão público vai reter (R$)',
+                hint: 'Órgãos públicos têm alíquotas próprias, que o ActaZ não calcula. Digite o total de tributos federais: ele entra no lugar do IRRF e da CSLL calculados nesta fatura. O ISS continua à parte. Deixe em branco se não souber; zero quer dizer que nada é retido.',
+            },
+            recibo: {
+                label: 'IRPF e INSS que o cliente vai reter (R$)',
+                hint: 'O cliente calcula esta retenção: confirme o valor com ele ou com seu contador. Deixe em branco se não souber; zero quer dizer que o cliente não retém.',
+            },
+            nao_se_aplica: {
+                label: 'Valor retido digitado (R$)',
+                hint: 'Este valor não se aplica mais a esta fatura. Apague e salve para poder emitir.',
+            },
+        },
+        save: 'Salvar valor retido',
+        row: 'Tributos federais retidos (valor digitado)',
+        previewNote: 'O valor retido foi digitado por uma pessoa. O ActaZ não o calculou.',
+        previewReplaces: 'Ele está no lugar do IRRF e da CSLL que o ActaZ calcularia.',
+        shortAmount: (amount: string) => `Retenção federal digitada à mão: ${amount}`,
+        contributions:
+            'O valor retido de PIS, COFINS e CSLL foi digitado pelo escritório. Ele não foi calculado pelo sistema.',
+        publicBody:
+            'O valor retido pelo órgão público foi digitado pelo escritório e está no lugar do IRRF e da CSLL. Ele não foi calculado pelo sistema.',
+        receipt: 'O valor retido de IRPF e INSS foi digitado pelo escritório. Ele não foi calculado pelo sistema.',
+    },
     finance: 'Financeiro',
     subtitle: 'Fila de horas e despesas reembolsáveis, rascunhos e faturas emitidas.',
     backToFinance: 'Voltar ao financeiro',
@@ -291,6 +322,7 @@ export const invoicingText = {
             irrf: 'IRRF',
             csll: 'CSLL',
             csrf: 'PIS, COFINS e CSLL',
+            typed: 'Tributos federais (valor digitado)',
             net: 'Líquido',
         },
         fields: {

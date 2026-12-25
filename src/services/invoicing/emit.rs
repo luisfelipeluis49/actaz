@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::{
     TaxedFee, Withholding, audit_tx, case_visible_to_tx, field_error, lock_firm, member_id, month_ref,
-    payer_public_body_tx, valid_date, withholding_for,
+    payer_public_body_tx, valid_dates, withholding_for,
 };
 
 pub async fn emit(
@@ -49,6 +49,7 @@ struct Emission {
     client_contact_id: i64,
     competence_month: String,
     public_body_payer: bool,
+    typed_cents: Option<i64>,
 }
 
 /// Amounts stored on the issued invoice.
@@ -71,16 +72,7 @@ pub async fn emit_in_transaction(
     created_by: i64,
 ) -> laravel::Result<String> {
     lock_firm(tx, firm_id).await?;
-    let invoice = tx.query("SELECT client_contact_id,competence_month::text,public_body_payer FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE")
-            .bind(firm_id).bind(invoice_id).select_one_as::<(i64,String,bool)>().await?.ok_or_else(|| laravel::abort(404))?;
-    let emission = Emission {
-        firm_id,
-        invoice_id,
-        created_by,
-        client_contact_id: invoice.0,
-        competence_month: invoice.1,
-        public_body_payer: invoice.2,
-    };
+    let emission = Emission::lock_draft_tx(tx, (firm_id, invoice_id), created_by).await?;
     emission.lock_rows_tx(tx).await?;
     emission.ensure_visible_tx(tx).await?;
     emission.ensure_emittable_tx(tx).await?;
@@ -102,23 +94,37 @@ pub async fn emit_in_transaction(
     Ok(number)
 }
 
-/// The due date and the issue date (today in Sao Paulo by default); both must be valid.
-fn valid_dates<'a>(due_on: Option<&'a str>, issued_on: Option<&str>) -> laravel::Result<(&'a str, String)> {
-    let due_on = due_on.ok_or_else(|| field_error("due_on", "Informe uma data de vencimento válida."))?;
-    let issued_on = match issued_on {
-        Some(date) => date.to_string(),
-        None => laravel::now().in_tz("America/Sao_Paulo")?.date().to_string(),
-    };
-    if !valid_date(due_on) || !valid_date(&issued_on) {
-        return Err(field_error("due_on", "Informe datas válidas."));
-    }
-    Ok((due_on, issued_on))
-}
-
 /// Fee and expense titles created for the invoice.
 type Titles = (Option<i64>, Option<i64>);
 
 impl Emission {
+    /// The draft as it is stored now, locked until the end of the transaction.
+    async fn lock_draft_tx(
+        tx: &mut Transaction<'_>,
+        (firm_id, invoice_id): (i64, i64),
+        created_by: i64,
+    ) -> laravel::Result<Self> {
+        let (client_contact_id, competence_month, public_body_payer, typed_cents) = tx
+            .query(
+                "SELECT client_contact_id,competence_month::text,public_body_payer,typed_withheld_cents
+                 FROM invoices WHERE firm_id=$1 AND id=$2 AND status='rascunho' FOR UPDATE",
+            )
+            .bind(firm_id)
+            .bind(invoice_id)
+            .select_one_as()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        Ok(Self {
+            firm_id,
+            invoice_id,
+            created_by,
+            client_contact_id,
+            competence_month,
+            public_body_payer,
+            typed_cents,
+        })
+    }
+
     /// Locks the items and what they reserve, in a stable order.
     async fn lock_rows_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<()> {
         let (firm_id, invoice_id) = (self.firm_id, self.invoice_id);
@@ -298,6 +304,7 @@ impl Emission {
             competence_month: &self.competence_month,
             issued_on,
             public_body_payer: self.public_body_payer,
+            typed_cents: self.typed_cents,
         };
         let tax = withholding_for(tx, &fee)
             .await?
@@ -426,10 +433,10 @@ impl Emission {
             .await?;
         tx.query("UPDATE invoices SET status='emitida',invoice_number=$1,issued_on=$2::date,due_on=$3::date,service_description=$4,
                 gross_cents=$5,expense_cents=$6,irrf_cents=$7,csll_cents=$8,iss_cents=$9,net_cents=$10,contributions_calculated=$11,
-                receivable_title_id=$12,expense_receivable_title_id=$13,iss_rate_bps=$16,public_body_payer=$17
+                receivable_title_id=$12,expense_receivable_title_id=$13,iss_rate_bps=$16,public_body_payer=$17,irrf_calculated=$18
                 WHERE firm_id=$14 AND id=$15")
                 .bind(number).bind(issued_on).bind(due_on).bind(enc).bind(amounts.gross).bind(amounts.expense_total).bind(tax.irrf_cents).bind(tax.csll_cents).bind(tax.iss_cents)
-                .bind(amounts.total_due).bind(tax.contributions_calculated).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).bind(tax.iss_rate_bps).bind(amounts.public_body_payer).update().await?;
+                .bind(amounts.total_due).bind(tax.contributions_calculated).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).bind(tax.iss_rate_bps).bind(amounts.public_body_payer).bind(tax.irrf_calculated).update().await?;
         Ok(())
     }
 
@@ -446,7 +453,7 @@ impl Emission {
     }
 
     async fn audit_issued_tx(&self, tx: &mut Transaction<'_>, titles: Titles) -> laravel::Result<()> {
-        let metadata = match titles {
+        let mut metadata = match titles {
             (Some(title_id), None) => json!({"kind":"invoice","title_id":title_id}),
             (Some(fee_title_id), Some(expense_title_id)) => {
                 json!({"kind":"invoice","fee_title_id":fee_title_id,"expense_title_id":expense_title_id})
@@ -454,6 +461,9 @@ impl Emission {
             (None, Some(expense_title_id)) => json!({"kind":"invoice","expense_title_id":expense_title_id}),
             (None, None) => return Err(laravel::abort(500)),
         };
+        if let Some(cents) = self.typed_cents {
+            metadata["typed_withheld_cents"] = json!(cents);
+        }
         audit_tx(
             tx,
             self.firm_id,

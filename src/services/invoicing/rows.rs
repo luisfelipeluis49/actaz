@@ -40,12 +40,15 @@ pub struct InvoiceRow {
     pub competence_month: String,
     pub gross_cents: String,
     pub expense_cents: String,
-    pub irrf_cents: String,
+    /// `None` when a typed amount replaces it.
+    pub irrf_cents: Option<String>,
     /// `None` when it was not calculated.
     pub csll_cents: Option<String>,
     /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub csrf_cents: String,
     pub iss_cents: String,
+    /// Federal taxes withheld by the client, typed by a person; never a calculated tax.
+    pub typed_withheld_cents: Option<String>,
     pub net_cents: String,
     pub nsfe_number: Option<String>,
     pub nsfe_issued_on: Option<String>,

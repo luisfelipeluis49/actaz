@@ -14,7 +14,10 @@ type Invoice = {
     description: string;
     gross_cents: string;
     expense_cents: string;
-    irrf_cents: string;
+    /** `null` when the typed amount replaces it. */
+    irrf_cents: string | null;
+    /** Federal taxes withheld by the client, typed by the firm; `null` when nobody typed them. */
+    typed_withheld_cents?: string | null;
     /** `null` when it was not calculated. */
     csll_cents: string | null;
     csrf_cents: string;
@@ -71,7 +74,17 @@ function InvoiceHeader({ invoice, documentLabel }: { invoice: Invoice; documentL
     );
 }
 
+/** Where the federal withholding came from, when ActaZ did not calculate it. */
+function federalNotice(invoice: Invoice): string | null {
+    const typed = text.typedWithholding;
+    if ((invoice.typed_withheld_cents ?? null) === null)
+        return invoice.csll_cents === null ? text.contributionsNotCalculated : null;
+    if (invoice.irrf_cents !== null) return typed.contributions;
+    return invoice.autonomous ? typed.receipt : typed.publicBody;
+}
+
 function InvoiceNotices({ invoice }: { invoice: Invoice }) {
+    const federal = federalNotice(invoice);
     return (
         <>
             {invoice.public_body_payer && (
@@ -79,9 +92,9 @@ function InvoiceNotices({ invoice }: { invoice: Invoice }) {
                     {invoice.legacy_tax_rules ? text.publicPayerLegacyClientNotice : text.publicPayerClientNotice}
                 </p>
             )}
-            {invoice.csll_cents === null && (
+            {federal !== null && (
                 <p role="status" className={noticeClass}>
-                    {text.contributionsNotCalculated}
+                    {federal}
                 </p>
             )}
             {invoice.autonomous && (
@@ -179,6 +192,7 @@ function ContributionRow({ invoice }: { invoice: Invoice }) {
 }
 
 function TaxSummary({ invoice }: { invoice: Invoice }) {
+    const typed = invoice.typed_withheld_cents ?? null;
     return (
         <section aria-labelledby="tax-summary-title" className="mt-6 ml-auto max-w-[420px]">
             <h2 id="tax-summary-title" className="font-serif text-xl">
@@ -186,8 +200,11 @@ function TaxSummary({ invoice }: { invoice: Invoice }) {
             </h2>
             <dl>
                 <Row label={text.feeGrossAmount} value={money(invoice.gross_cents)} />
-                <Row label={text.irrfWithheld} value={`− ${money(invoice.irrf_cents)}`} />
+                {invoice.irrf_cents !== null && (
+                    <Row label={text.irrfWithheld} value={`− ${money(invoice.irrf_cents)}`} />
+                )}
                 <ContributionRow invoice={invoice} />
+                {typed !== null && <Row label={text.typedWithholding.row} value={`− ${money(typed)}`} />}
                 <Row label={text.issWithheld} value={`− ${money(invoice.iss_cents)}`} />
                 <Row label={text.reimbursementSubtotalAmount} value={money(invoice.expense_cents)} />
                 {invoice.status === 'cancelada' ? (
@@ -245,7 +262,7 @@ function Row({ label, value, strong = false }: { label: string; value: string; s
             className={`flex justify-between gap-4 border-b border-border py-[7px] print:border-black/20 ${strong ? 'font-bold' : 'font-normal'}`}
         >
             <dt>{label}</dt>
-            <dd className="tabular-nums">{value}</dd>
+            <dd className="whitespace-nowrap tabular-nums">{value}</dd>
         </div>
     );
 }

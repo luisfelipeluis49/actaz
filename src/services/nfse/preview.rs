@@ -84,11 +84,12 @@ pub struct PreviewAmounts {
     pub net_cents: String,
     /// `false` when `csll_cents` is zero only because the invoice is older than the rules ActaZ knows.
     pub contributions_calculated: bool,
+    /// Federal taxes that a person typed. The note cannot carry them, so the invoice is refused.
+    pub typed_withheld_cents: Option<String>,
 }
 
 impl From<&InvoiceForNfse> for PreviewAmounts {
     fn from(inv: &InvoiceForNfse) -> Self {
-        let withheld_cents = inv.irrf_cents + inv.csll_cents + inv.csrf_cents + inv.iss_cents;
         Self {
             service_gross_cents: inv.gross_cents.to_string(),
             expense_excluded_cents: inv.expense_cents.to_string(),
@@ -96,8 +97,9 @@ impl From<&InvoiceForNfse> for PreviewAmounts {
             irrf_cents: inv.irrf_cents.to_string(),
             csll_cents: inv.csll_cents.to_string(),
             csrf_cents: inv.csrf_cents.to_string(),
-            net_cents: (inv.gross_cents - withheld_cents).to_string(),
+            net_cents: (inv.gross_cents - inv.withheld_cents()).to_string(),
             contributions_calculated: inv.contributions_calculated,
+            typed_withheld_cents: inv.typed_withheld_cents.map(|cents| cents.to_string()),
         }
     }
 }
@@ -144,6 +146,8 @@ pub(crate) struct InvoiceForNfse {
     pub iss_rate_bps: Option<i32>,
     /// `false` when ActaZ did not calculate the withheld PIS, COFINS and CSLL of this invoice.
     pub contributions_calculated: bool,
+    /// Federal taxes withheld by the client, as a person typed them.
+    pub typed_withheld_cents: Option<i64>,
     pub has_recorded_nsfe: bool,
     pub client_name: String,
     pub client_email: Option<String>,
@@ -151,6 +155,14 @@ pub(crate) struct InvoiceForNfse {
     pub firm_legal_form: String,
     pub firm_tax_regime: String,
     pub firm_iss_fixo: bool,
+}
+
+impl InvoiceForNfse {
+    /// Everything the client withholds from the fee, calculated or typed.
+    pub(super) fn withheld_cents(&self) -> i64 {
+        let calculated = self.irrf_cents + self.csll_cents + self.csrf_cents + self.iss_cents;
+        calculated + self.typed_withheld_cents.unwrap_or(0)
+    }
 }
 
 /// Builds the full tax-field preview shown to a human before issuing an NFS-e.
@@ -322,6 +334,7 @@ pub(super) async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> la
                 i.competence_month::text AS competence_month,
                 i.service_description, i.public_body_payer, i.gross_cents, i.expense_cents,
                 i.irrf_cents, i.csll_cents, i.csrf_cents, i.iss_cents, i.iss_rate_bps, i.contributions_calculated,
+                i.typed_withheld_cents,
                 (i.nsfe_number IS NOT NULL OR i.nsfe_issued_on IS NOT NULL OR i.nsfe_xml_encrypted IS NOT NULL) AS has_recorded_nsfe,
                 c.name AS client_name, c.email AS client_email,
                 f.name AS firm_name, f.legal_form AS firm_legal_form, f.tax_regime AS firm_tax_regime,

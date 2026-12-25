@@ -1,8 +1,11 @@
-use super::{Fixture, account, category, date, fixture, issue_invoice, line, profile_update, set_regime, settle};
-use app::services::finance;
+use super::{
+    Fixture, account, approved_entry, category, date, fixture, issue_invoice, line, profile_update, set_regime, settle,
+};
 use app::services::taxes::{self};
+use app::services::{finance, invoicing};
 use laravel::db::query;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 
 #[laravel::test]
 async fn partial_settlements_carry_a_proportional_share_that_adds_up(app: Application) -> laravel::Result<()> {
@@ -101,4 +104,48 @@ async fn excess_credit_is_shown_but_never_makes_a_tribute_negative(app: Applicat
     assert_eq!(irpj.excess_credit_cents, 15_000);
     assert_eq!(computation.excess_credit_cents, 15_000);
     Ok(())
+}
+
+/// R$ 10.000,00 in January, R$ 150,00 of IRRF and R$ 465,00 typed: R$ 9.385,00 comes in, half of it each month.
+#[laravel::test]
+async fn a_typed_amount_is_revenue_but_never_a_credit(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    app.travel_to("2027-01-20T15:00:00Z".parse::<Timestamp>()?);
+    let entry = approved_entry(f.firm.id, f.admin.id, f.case.id, 1_000_000).await?;
+    let draft = draft_of(&f, entry, "2027-01-01").await?;
+    invoicing::set_typed_withholding(f.firm.id, draft, Some("465,00"), f.admin.id).await?;
+    let fees = category(f.firm.id, "honorarios_contratuais").await?;
+    invoicing::emit(f.firm.id, draft, fees, "2027-12-31", "2027-01-20", f.admin.id).await?;
+    let title = query!("SELECT receivable_title_id FROM invoices WHERE id = {draft}")
+        .scalar::<i64>()
+        .await?
+        .expect("title");
+    app.travel_to("2027-10-10T15:00:00Z".parse::<Timestamp>()?);
+    let bank = account(&f).await?;
+    settle(&f, bank, title, 469_250, "2027-06-15").await?;
+    settle(&f, bank, title, 469_250, "2027-07-10").await?;
+
+    for regime in ["lucro_presumido", "lucro_real"] {
+        set_regime(f.firm.id, regime, "caixa").await?;
+        for month in [6, 7] {
+            let shown = taxes::compute(f.firm.id, date(2027, month, 1)).await?;
+            assert_eq!(shown.gross_revenue_cents, 500_000, "{regime}");
+            let credits = &shown.credits;
+            assert_eq!(
+                (credits.irrf_cents, credits.csll_cents, credits.csrf_cents),
+                (7_500, 0, 0)
+            );
+            assert!(
+                shown.warnings.iter().any(|code| code == "retencao_digitada"),
+                "{regime}"
+            );
+            assert!(!shown.warnings.iter().any(|code| code == "retencao_nao_calculada"));
+        }
+    }
+    Ok(())
+}
+
+async fn draft_of(f: &Fixture, entry: i64, month: &str) -> laravel::Result<i64> {
+    invoicing::create_draft(f.firm.id, f.client.id, &[entry], month, false, None, None, f.admin.id).await
 }

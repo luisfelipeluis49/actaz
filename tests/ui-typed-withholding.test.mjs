@@ -1,0 +1,186 @@
+// The federal tax that a client withholds, typed by a person (#485).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { bundle } from './support/bundle.mjs';
+import { act, installDom, mount } from './support/dom.mjs';
+import { setPage } from './support/inertia-stub.mjs';
+import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
+
+installDom();
+const React = await import('react');
+const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
+const load = async (path) => await bundle(`resources/js/${path}.tsx`, `ui-485-${path.replaceAll('/', '-')}`, alias);
+const Invoicing = (await load('pages/Erp/Finance/Invoicing')).default;
+const InvoiceClient = (await load('pages/Erp/Finance/InvoiceClient')).default;
+const { WithholdingSection, WithholdingTotalsSection } = await load('components/finance/part-a/books/BooksTables');
+const { PreviewAmounts } = await load('components/finance/part-b/NfsePreviewFields');
+
+const calls = () => globalThis.__INERTIA_CALLS__;
+
+async function show(Component, props, errors) {
+    installDom();
+    setPage({ url: '/erp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] } } });
+    globalThis.__INERTIA_ERRORS__ = undefined;
+    globalThis.__INERTIA_FORM_ERRORS__ = errors;
+    return mount(React.createElement(Component, props));
+}
+
+const DRAFT = { ...EMITTED_INVOICE, status: 'rascunho', invoice_number: null, issued_on: null, due_on: null };
+const BEFORE = {
+    gross_cents: '1000000',
+    irrf_cents: '15000',
+    csll_cents: null,
+    iss_cents: '0',
+    net_cents: '985000',
+    missing_answer: null,
+    contributions_from: '2027-03-01',
+    typed_field: 'contribuicoes',
+    typed_withheld_cents: null,
+};
+const TYPED = { ...BEFORE, net_cents: '938500', typed_withheld_cents: '46500' };
+const PUBLIC = { ...TYPED, irrf_cents: null, public_body_payer: true, typed_field: 'orgao_publico' };
+
+const draft = (preview, errors) =>
+    show(
+        Invoicing,
+        {
+            firm: { name: 'Escritório' },
+            ...invoicingProps({ invoices: [DRAFT], drafts: { 42: [] }, withholding_previews: { 42: preview } }),
+        },
+        errors,
+    );
+const formOf = (view) => view.container.querySelector('form[aria-label="Valor retido digitado"]');
+const box = (view) => view.container.querySelector('[aria-label^="Prévia das retenções"]').textContent;
+
+await test('the field starts empty, suggests nothing and sends the text as typed', async () => {
+    const view = await draft(BEFORE);
+    const input = formOf(view).querySelector('input');
+    assert.equal(input.value, '');
+    assert.equal(input.placeholder, '');
+    assert.match(formOf(view).textContent, /PIS, COFINS e CSLL que o cliente vai reter/);
+    assert.doesNotMatch(formOf(view).textContent, /%|4,65|R\$\s*\d/);
+    await act(() => {
+        Reflect.set(window.HTMLInputElement.prototype, 'value', '1.465,00', input);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await act(() => formOf(view).dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const call = calls().at(-1);
+    assert.match(JSON.stringify(call), /faturamento\/42\/retencao-digitada/);
+    assert.match(JSON.stringify(call), /"typed_withheld_brl":"1\.465,00"/);
+    await view.unmount();
+});
+
+await test('a refusal stays beside the field, and nothing to type hides it', async () => {
+    const refused = await draft(BEFORE, { typed_withheld_brl: 'Informe o valor em reais' });
+    assert.match(formOf(refused).textContent, /Informe o valor em reais/);
+    assert.equal(formOf(refused).querySelector('input').getAttribute('aria-invalid'), 'true');
+    await refused.unmount();
+
+    const none = await draft({ ...BEFORE, typed_field: null });
+    assert.equal(formOf(none), null);
+    await none.unmount();
+});
+
+await test('the draft says that a person typed the amount, and what it replaces', async () => {
+    const company = await draft(TYPED);
+    assert.equal(formOf(company).querySelector('input').value, '465,00');
+    assert.match(box(company), /IRRFR\$\s150,00Tributos federais retidos \(valor digitado\)R\$\s465,00/);
+    assert.match(box(company), /R\$\s9\.385,00/);
+    assert.match(box(company), /digitado por uma pessoa/);
+    assert.doesNotMatch(box(company), /Não calculada|CSLL que o ActaZ/);
+    await company.unmount();
+
+    const body = await draft(PUBLIC);
+    assert.match(box(body), /no lugar do IRRF e da CSLL que o ActaZ calcularia/);
+    assert.doesNotMatch(box(body), /IRRFR\$|CSLLR\$|Não calculada/);
+    assert.match(formOf(body).textContent, /entra no lugar do IRRF e da CSLL/);
+    await body.unmount();
+
+    const zero = await draft({ ...TYPED, typed_withheld_cents: '0' });
+    assert.equal(formOf(zero).querySelector('input').value, '0,00');
+    assert.match(box(zero), /valor digitado\)R\$\s0,00/);
+    await zero.unmount();
+});
+
+await test('the invoice list and the client page say that the amount was typed', async () => {
+    const typed = { csll_cents: null, typed_withheld_cents: '46500' };
+    const list = await show(Invoicing, {
+        firm: { name: 'Escritório' },
+        ...invoicingProps({ invoices: [{ ...EMITTED_INVOICE, ...typed }] }),
+    });
+    assert.match(list.container.textContent, /Retenção federal digitada à mão: R\$\s465,00/);
+    assert.doesNotMatch(list.container.textContent, /PIS\/COFINS\/CSLL não calculados/);
+    await list.unmount();
+
+    const client = { ...EMITTED_INVOICE, description: 'Honorários', autonomous: false, simples_nacional: false };
+    const cases = [
+        { fields: { irrf_cents: '15000' }, shown: /PIS, COFINS e CSLL foi digitado/, absent: /não está calculada/ },
+        {
+            fields: { irrf_cents: null, public_body_payer: true },
+            shown: /no lugar do IRRF e da CSLL/,
+            absent: /IRRF retido|CSLL retida/,
+        },
+        { fields: { irrf_cents: null, autonomous: true }, shown: /IRPF e INSS foi digitado/, absent: /IRRF retido/ },
+    ];
+    for (const { fields, shown, absent } of cases) {
+        const view = await show(InvoiceClient, {
+            invoice: { ...client, ...typed, total_minutes: 60, ...fields },
+            items: [],
+        });
+        assert.match(view.container.textContent, shown);
+        assert.match(view.container.textContent, /\(valor digitado\)− R\$\s465,00/);
+        assert.doesNotMatch(view.container.textContent, absent);
+        await view.unmount();
+    }
+});
+
+const BOOK = {
+    month: '2027-01',
+    payer: 'Empresa',
+    payer_id: 7,
+    payer_document_masked: '••••0191',
+    invoice_number: '2027/000001',
+    irrf_cents: '15000',
+    csll_cents: null,
+    csrf_cents: '0',
+    iss_cents: '0',
+    typed_withheld_cents: '46500',
+    total_cents: '61500',
+};
+
+await test('the books keep typed amounts in their own column', async () => {
+    const typed = await show(WithholdingSection, { rows: [BOOK] });
+    assert.match(typed.container.textContent, /Federais \(digitado\)/);
+    assert.match(typed.container.textContent, /R\$\s465,00/);
+    assert.match(typed.container.textContent, /digitados por uma pessoa/);
+    assert.doesNotMatch(typed.container.textContent, /o cliente pode ter retido/);
+    await typed.unmount();
+
+    const empty = await show(WithholdingSection, { rows: [{ ...BOOK, typed_withheld_cents: null }] });
+    assert.doesNotMatch(empty.container.textContent, /digitado/);
+    assert.match(empty.container.textContent, /o cliente pode ter retido/);
+    await empty.unmount();
+
+    const totals = await show(WithholdingTotalsSection, { rows: [{ ...BOOK, not_calculated: 0, typed: 1 }] });
+    assert.match(totals.container.textContent, /inclui valor digitado em 1 nota/);
+    await totals.unmount();
+});
+
+await test('the NFS-e preview does not call the typed amount CSLL', async () => {
+    const preview = {
+        service_gross_cents: '1000000',
+        expense_excluded_cents: '0',
+        iss_cents: '0',
+        irrf_cents: '15000',
+        csll_cents: '0',
+        csrf_cents: '0',
+        net_cents: '938500',
+        contributions_calculated: false,
+        typed_withheld_cents: '46500',
+    };
+    const view = await show(PreviewAmounts, { preview });
+    assert.match(view.container.textContent, /Tributos federais \(valor digitado\)/);
+    assert.doesNotMatch(view.container.textContent, /CSLL/);
+    await view.unmount();
+});

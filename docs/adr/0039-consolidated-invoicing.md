@@ -1,7 +1,7 @@
 # ADR 0039: Consolidated invoicing
 
 - **Status:** Accepted
-- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23)
+- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); withheld amount typed by hand: [#485](https://github.com/luisfelipeluis49/actaz/issues/485) (2026-12-24)
 - **Depends on:** [Finance core (ADR 0035)](0035-finance-core.md), [timesheets (ADR 0036)](0036-timesheets-with-rate-masking.md), [payables and receivables (ADR 0037)](0037-finance-payables-receivables.md)
 - **Legal rules:** 11, 17, 18, 19 and 22 in [finance legal rules](../domain/finance-legal-rules.md)
 
@@ -52,11 +52,34 @@ ActaZ does not ship before 2027, so only the new rules are calculated. Amounts s
 | R$ 10,000.00 | Lucro Presumido / Real | 150.00 | 100.00 | 467.37 | 9,282.63 |
 | R$ 10,000.00 | Simples Nacional (art. 27) | 0.00 | 0.00 | 467.37 | 9,532.63 |
 
-- **Before the start date** (ADR 0086: 2027-03-01) the client still withholds 4.65%, which ActaZ does not calculate. The invoice has no amount for these contributions, `contributions_calculated` is false, and the draft, the invoice list, the client page, the PDF, the receivable title, charges, email reminders, the books and the export mark it as "not calculated". ISS is then taken on the whole fee. There is no field to type a withheld amount.
+- **Before the start date** (ADR 0086: 2027-03-01) the client still withholds 4.65%, which ActaZ does not calculate. The invoice has no amount for these contributions, `contributions_calculated` is false, and the draft, the invoice list, the client page, the PDF, the receivable title, charges, email reminders, the books and the export mark it as "not calculated". ISS is then taken on the whole fee. A person can type the amount, see the next section.
 - **ISS settings.** An administrator answers whether clients withhold ISS (`firms.iss_withheld`) and types the rate once (`firms.iss_rate_bps`, up to 5%). Turning `iss_withheld` off has the same effect as a 0% rate, so non-administrators receive HTTP 403 when attempting to toggle it. Before #473 the invoicing and the NFS-e settings each had a rate. The migration keeps a rate that both agree on, or the only one there is. If they differ, or are too high, it stores no rate, lists the old ones in `firms.iss_rate_options`, and the page asks for the right one. Until then no invoice with ISS withheld and no note can be issued.
 - **Missing answers.** From `tax_start` onward, an invoice for a private company client whose withheld IRRF or CSLL would change requires `contacts.is_simples_nacional` to be answered; an invoice with ISS withheld also needs the rate, the answer about the 30% reduction, and the CBS and IBS rates of its year. Without any required answer it is not issued, and the draft says which one is missing.
 - **Old amounts.** `csrf_cents` stays readable on an invoice, a report or an export that has it. Nothing calculates it any more. `csrf_cumulative_cents` was read by the client page and PDF on `main` to explain the old monthly cumulative threshold and was removed once the per-payment rule replaced the monthly sum. Pre-change historical invoices omit the 2027 `"CSLL retida (1%)"` row and keep `"IN RFB nº 1.234/2012"` in the public-body notice.
-- **Public bodies** have their own withholding (IN RFB 2.356/2026, arts. 13 to 18), which ActaZ does not calculate. One shared helper (`invoicing::is_public_body_payer`) treats a payer as a public body when either the draft checkbox is ticked or `finance_contact_documents.public_body_level` names a government (`1`–`4`); the draft preview, emitted invoice, client page, PDF and NFS-e preview all show the warning consistently.
+- **Public bodies** have their own withholding (IN RFB 2.356/2026, arts. 13 to 18), which ActaZ does not calculate. The invoice has the ordinary rates and a warning until a person types the amount (next section). One shared helper (`invoicing::is_public_body_payer`) treats a payer as a public body when either the draft checkbox is ticked or `finance_contact_documents.public_body_level` names a government (`1`–`4`); the draft preview, emitted invoice, client page, PDF and NFS-e preview all show the warning consistently.
+
+### A withheld amount typed by hand (#485)
+
+ActaZ does not calculate every federal withholding. Without a place to type the missing amount, an invoice asks the client for too much and its receivable never closes. A draft therefore has one optional amount, `invoices.typed_withheld_cents`.
+
+| Who pays, who receives | What the amount stands for | What is still calculated |
+|---|---|---|
+| Company, invoice issued before the start date | PIS, COFINS and CSLL | IRRF, ISS |
+| Public body, any date | all federal taxes | ISS. The typed amount **replaces** the IRRF and the CSLL |
+| Company or public body, autonomous lawyer | IRPF and INSS | nothing |
+| Individual client, or a firm in Simples Nacional | nothing to type | |
+
+- **Never a calculated tax.** The amount has its own column. An issued invoice that has it stores `contributions_calculated = false`, and `irrf_calculated = false` when it replaces the IRRF. Checks in the database enforce both, so no report can show the replaced taxes as calculated or as zero.
+- **Empty and zero.** `NULL` means that nobody typed an amount, and everything says "not calculated" as before. Zero is an answer: the client withholds nothing.
+- **No suggestion.** The field has no example, rate or default, and the 4.65% rule does not come back.
+- **Limits.** The amount is in reais and is not negative. Together with the other withheld taxes it is not higher than the fee; reimbursements do not count. This is checked when it is typed and again when the invoice is issued, because the items may have changed.
+- **Start date.** The amount of an ordinary company is refused on an invoice dated from the start date on, because ActaZ calculates from then. It is never dropped in silence: a person erases it.
+- **After issuing** it is immutable, like the other amounts. A wrong amount is corrected by cancelling the invoice and issuing another. `activity_log` has who typed it, with the previous and the new amount (`finance.invoice.withholding_typed`).
+- **Where it counts.** Net amount, receivable, client page, PDF, invoice list, books and exports use it and say that it was typed. Charges and reminders ask for the receivable, which is already less it, and lose the "not calculated" note.
+- **Taxes module.** It is part of the revenue but not a credit (ADR [0072](0072-taxes.md)).
+- **NFS-e.** An invoice with a typed amount, zero included, cannot become a note in ActaZ (ADR [0086](0086-nfse-issuance.md)). The note is issued at the portal and recorded by hand.
+
+Example: fee R$ 10,000.00, company outside Simples, issued on 2027-01-20, ISS not withheld. IRRF R$ 150.00 is calculated and R$ 465.00 is typed. The client pays R$ 9,385.00.
 
 Open legal questions (`TODO(legal)` in `withholding.rs` and `fee_rules.rs`):
 

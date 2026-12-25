@@ -23,6 +23,8 @@ export type FinanceTitle = {
     contact_phone_available: boolean;
     case_reference: string | null;
     contributions_not_calculated?: boolean;
+    /** The amount is already less the federal withholding that a person typed on the invoice. */
+    withholding_typed?: boolean;
 };
 export type ChargeConfig = {
     title_id: number;

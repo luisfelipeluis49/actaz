@@ -59,3 +59,6 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - **NFS-e:** the owner supplied Gemini's answers on the tax rules for 2026 and 2027. They are implemented in [#459](https://github.com/luisfelipeluis49/actaz/issues/459) after a check against the official documents, which win where they differ.
 - **The agreed fee includes CBS and IBS.** The client pays exactly the agreed fee, and the note splits it instead of adding to it. The screens warn about this where a fee is typed (ADR [0086](adr/0086-nfse-issuance.md)).
 - **Only the tax rules of 2027.** ActaZ does not ship before 2027, so national notes start with services of 2027-03-01, the day set by the Supreme Court agreement of 2026-12-21 (its full court still has to vote, ADR [0086](adr/0086-nfse-issuance.md)), and rules that existed only for 2026 are not kept.
+
+## 2026-12-24 — Withheld tax typed by hand
+- **The 4.65% rule does not come back.** When ActaZ does not calculate a federal withholding, or a public body pays, a person types the amount on the draft invoice. ActaZ never suggests it and never shows it as calculated ([#485](https://github.com/luisfelipeluis49/actaz/issues/485), ADR [0039](adr/0039-consolidated-invoicing.md)).

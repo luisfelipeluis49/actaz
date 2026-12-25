@@ -42,6 +42,7 @@ import {
     type WithholdingPreview,
 } from './invoicing-types';
 import { NfseInvoicePanel } from './NfseInvoicePanel';
+import { TypedWithholdingForm } from './TypedWithholdingForm';
 import { useFocusFallback } from './useFocusFallback';
 
 export type InvoiceListProps = {
@@ -103,6 +104,13 @@ function DraftActions({ invoice, props }: ActionsProps) {
                 <ClientSimplesForm
                     clientId={invoice.client_contact_id}
                     value={invoice.client_is_simples_nacional ?? null}
+                />
+            )}
+            {preview?.typed_field && (
+                <TypedWithholdingForm
+                    invoiceId={invoice.id}
+                    field={preview.typed_field}
+                    cents={preview.typed_withheld_cents ?? null}
                 />
             )}
             <EmitForm
@@ -211,6 +219,17 @@ function InvoiceActions({ invoice, props }: ActionsProps) {
     );
 }
 
+/** A draft still shows its amount before withholding, so its typed amount is in the preview. */
+function FederalNote({ invoice }: { invoice: Invoice }) {
+    const typed = invoice.typed_withheld_cents ?? null;
+    if (invoice.status === 'rascunho' || (typed === null && invoice.csll_cents !== null)) return null;
+    return (
+        <p className="mt-0.5 whitespace-normal text-xs text-warning-emphasis">
+            {typed === null ? text.contributionsNotCalculatedShort : text.typedWithholding.shortAmount(money(typed))}
+        </p>
+    );
+}
+
 function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
     return (
         <TableRow>
@@ -226,11 +245,7 @@ function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListPr
             <TableCell className="whitespace-nowrap tabular-nums">{money(invoice.expense_cents)}</TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">
                 <p>{money(invoice.net_cents)}</p>
-                {invoice.csll_cents === null && (
-                    <p className="mt-0.5 whitespace-normal text-xs text-warning-emphasis">
-                        {text.contributionsNotCalculatedShort}
-                    </p>
-                )}
+                <FederalNote invoice={invoice} />
             </TableCell>
             <TableCell className="min-w-72">
                 <InvoiceActions invoice={invoice} props={props} />

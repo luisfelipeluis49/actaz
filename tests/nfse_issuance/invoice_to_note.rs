@@ -259,6 +259,42 @@ async fn an_invoice_before_the_start_says_what_it_does_not_calculate(app: Applic
     Ok(())
 }
 
+/// A note has a field for each tax, and a typed amount does not say which tax it is. A typed zero is refused too: the
+/// note would state the calculated taxes that it replaced as zero.
+#[laravel::test]
+async fn a_typed_amount_never_reaches_a_note(app: Application) -> laravel::Result<()> {
+    let mut fx = ordinary_firm(&app).await?;
+    // R$ 479,80 of ISS is withheld as well: the CBS and IBS of a sale to a public body are lower.
+    for (typed, net) in [("945,00", "857520"), ("0", "952020")] {
+        fx.invoice_id = company_draft(&fx, 1_000_000, COMPETENCE).await?;
+        db::query!("UPDATE invoices SET public_body_payer = true WHERE id = {fx.invoice_id}")
+            .update()
+            .await?;
+        invoicing::set_typed_withholding(fx.firm.id, fx.invoice_id, Some(typed), fx.admin.id).await?;
+        emit(&fx, fx.invoice_id, "2027-03-05").await?;
+
+        let shown = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
+        let expected = "retidos digitado à mão, e a NFS-e emitida pelo ActaZ só leva o que ele calculou";
+        assert!(
+            shown.blocking_issues[0].contains(expected),
+            "{:?}",
+            shown.blocking_issues
+        );
+        assert!(!shown.can_issue && !shown.blocking_issues.join("").contains("foi emitida antes de"));
+        assert_eq!(shown.amounts.net_cents, net);
+
+        let fake = FakeNfseProvider::new();
+        let confirm = confirm_from_preview(&shown);
+        let refused = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &fake).await;
+        let refused = format!("{:?}", refused.expect_err("refused"));
+        assert!(refused.contains(expected), "{refused}");
+        assert!(fake.recorded_emits().is_empty());
+        let (firm, admin) = (fx.firm.id, fx.admin.id);
+        invoicing::update_nsfe(firm, fx.invoice_id, Some("123"), Some("2027-03-06"), None, admin).await?;
+    }
+    Ok(())
+}
+
 /// The plenary of the Supreme Court may still change the day, so everything has to follow the one value.
 #[laravel::test]
 async fn moving_the_start_date_moves_the_invoice_the_note_and_the_texts(app: Application) -> laravel::Result<()> {

@@ -25,9 +25,9 @@ async fn the_books_say_which_invoices_have_no_calculated_contributions(_: Applic
     let csv = finance_books::accountant_csv(firm.id, admin.id, "withholding", "2026-12", "2027-06").await?;
     let lines: Vec<_> = csv.trim_end().lines().collect();
     assert!(
-        lines[0].ends_with("bruto_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,liquido_centavos")
+        lines[0].ends_with("bruto_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,liquido_centavos,tributos_federais_retidos_digitados_centavos")
     );
-    assert!(lines[1].ends_with(",50000,0,,0,0,50000"), "{csv}");
-    assert!(lines[2].ends_with(",1000000,15000,10000,0,0,975000"), "{csv}");
+    assert!(lines[1].ends_with(",50000,0,,0,0,50000,"), "{csv}");
+    assert!(lines[2].ends_with(",1000000,15000,10000,0,0,975000,"), "{csv}");
     Ok(())
 }

@@ -1,8 +1,8 @@
 //! What a company withholds from the fee it pays (#45, #473, ADR 0039).
 
 use laravel::db::{self, Transaction};
-use serde::Serialize;
 
+use super::typed_withholding::{typed_field, typed_refusal, with_typed_amount};
 use crate::services::nfse::{self, TaxStart, fee_rules::FeeFacts, fee_rules::MissingAnswer};
 
 /// IRRF of professional services: 1.5% (RIR/2018, art. 714; IN RFB 2.356/2026, art. 3).
@@ -28,19 +28,29 @@ pub struct Withholding {
     pub iss_rate_bps: Option<i32>,
     /// `false` when the invoice is older than the new rules, so PIS, COFINS and CSLL were not calculated.
     pub contributions_calculated: bool,
+    /// `false` when the typed amount replaces the IRRF, or when ActaZ has no rule for it.
+    pub irrf_calculated: bool,
+    /// Federal taxes that ActaZ does not calculate, as a person typed them (#485). Never a calculated tax.
+    pub typed_cents: Option<i64>,
 }
 
 impl Withholding {
-    const NONE: Self = Self {
+    pub(super) const NONE: Self = Self {
         irrf_cents: 0,
         csll_cents: 0,
         iss_cents: 0,
         iss_rate_bps: None,
         contributions_calculated: true,
+        irrf_calculated: true,
+        typed_cents: None,
     };
 
     pub const fn total_cents(&self) -> i64 {
-        self.irrf_cents + self.csll_cents + self.iss_cents
+        let typed = match self.typed_cents {
+            Some(cents) => cents,
+            None => 0,
+        };
+        self.irrf_cents + self.csll_cents + self.iss_cents + typed
     }
 }
 
@@ -72,21 +82,22 @@ pub(super) struct TaxedFee<'a> {
     pub(super) competence_month: &'a str,
     pub(super) issued_on: &'a str,
     pub(super) public_body_payer: bool,
+    pub(super) typed_cents: Option<i64>,
 }
 
 #[derive(db::FromRow)]
-struct FirmFiscal {
-    legal_form: String,
-    tax_regime: String,
+pub(super) struct FirmFiscal {
+    pub(super) legal_form: String,
+    pub(super) tax_regime: String,
     iss_withheld: bool,
     iss_fixo: bool,
 }
 
 #[derive(db::FromRow)]
-struct PayerFiscal {
-    is_company: bool,
+pub(super) struct PayerFiscal {
+    pub(super) is_company: bool,
     is_simples_nacional: Option<bool>,
-    public_body_level: Option<String>,
+    pub(super) public_body_level: Option<String>,
 }
 
 /// Withholding of an invoice. Shared with the read-only preview (#72) so the preview can never drift from what `emit`
@@ -96,20 +107,39 @@ pub(super) async fn withholding_for(
     fee: &TaxedFee<'_>,
 ) -> laravel::Result<Result<Withholding, String>> {
     let (firm, payer) = load_parties(tx, fee).await?;
+    let start = nfse::tax_start().await?;
+    let Some(typed_cents) = fee.typed_cents else {
+        return calculated_tx(tx, fee, &firm, payer.as_ref(), start).await;
+    };
+    let field = typed_field(&firm, payer.as_ref(), fee);
+    if let Some(refusal) = typed_refusal(field, fee.issued_on, start) {
+        return Ok(Err(refusal));
+    }
+    let calculated = calculated_tx(tx, fee, &firm, payer.as_ref(), start).await?;
+    Ok(calculated.and_then(|tax| with_typed_amount(tax, field, typed_cents, fee.gross_cents)))
+}
+
+/// What ActaZ calculates on its own, before any typed amount.
+async fn calculated_tx(
+    tx: &mut Transaction<'_>,
+    fee: &TaxedFee<'_>,
+    firm: &FirmFiscal,
+    payer: Option<&PayerFiscal>,
+    start: TaxStart,
+) -> laravel::Result<Result<Withholding, String>> {
     // TODO(#50): autonomous-lawyer IRPF/INSS calculations remain with the tomador and RPA workflow.
     let withholds = fee.gross_cents > 0 && firm.legal_form != "autonomo_pf" && firm.tax_regime != "simples_nacional";
     let Some(payer) = payer.filter(|payer| withholds && payer.is_company) else {
         return Ok(Ok(Withholding::NONE));
     };
-    let start = nfse::tax_start().await?;
-    let mut tax = match federal_for_payer(fee, &payer, start) {
+    let mut tax = match federal_for_payer(fee, payer, start) {
         Ok(tax) => tax,
         Err(missing) => return Ok(Err(missing)),
     };
     if !firm.iss_withheld || firm.iss_fixo {
         return Ok(Ok(tax));
     }
-    withheld_iss_tx(tx, fee, &payer, start, &mut tax).await
+    withheld_iss_tx(tx, fee, payer, start, &mut tax).await
 }
 
 /// Applies IN RFB 2.356/2026 art. 27 when the client's Simples Nacional status changes IRRF or CSLL.
@@ -172,7 +202,7 @@ pub(super) async fn payer_public_body_tx(
     Ok(is_public_body_payer(draft_flag, level.as_deref()))
 }
 
-async fn load_parties(
+pub(super) async fn load_parties(
     tx: &mut Transaction<'_>,
     fee: &TaxedFee<'_>,
 ) -> laravel::Result<(FirmFiscal, Option<PayerFiscal>)> {
@@ -219,45 +249,8 @@ fn missing_text(missing: MissingAnswer, competence_month: &str) -> String {
     }
 }
 
-/// Read-only withholding preview of a draft invoice, as it would be issued today (#72). Changes nothing.
-pub async fn preview_withholding(firm_id: i64, invoice_id: i64) -> laravel::Result<Option<WithholdingPreview>> {
-    let today = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
-    let start = nfse::tax_start().await?;
-    db::transaction(async |tx| {
-        let Some((client_contact_id, competence_month, public_body_payer)) = tx
-            .query(
-                "SELECT client_contact_id,competence_month::text,public_body_payer FROM invoices
-                 WHERE firm_id=$1 AND id=$2 AND status='rascunho'",
-            )
-            .bind(firm_id)
-            .bind(invoice_id)
-            .select_one_as::<(i64, String, bool)>()
-            .await?
-        else {
-            return Ok(None);
-        };
-        let fee = TaxedFee {
-            firm_id,
-            client_contact_id,
-            gross_cents: draft_gross_tx(tx, firm_id, invoice_id).await?,
-            competence_month: &competence_month,
-            issued_on: &today,
-            public_body_payer,
-        };
-        let resolved_public_body = payer_public_body_tx(tx, firm_id, client_contact_id, public_body_payer).await?;
-        let tax = withholding_for(tx, &fee).await?;
-        Ok(Some(WithholdingPreview::new(
-            fee.gross_cents,
-            tax,
-            start,
-            resolved_public_body,
-        )))
-    })
-    .await
-}
-
 /// Same items as emission: manual items and reserved time entries are fees; expense items are reimbursements.
-async fn draft_gross_tx(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<i64> {
+pub(super) async fn draft_gross_tx(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<i64> {
     let gross = tx
         .query(
             "SELECT COALESCE(sum(amount_cents),0)::bigint FROM invoice_items
@@ -268,46 +261,6 @@ async fn draft_gross_tx(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64)
         .scalar::<i64>()
         .await?;
     Ok(gross.unwrap_or(0))
-}
-
-#[derive(Debug, Default, Serialize)]
-pub struct WithholdingPreview {
-    pub gross_cents: String,
-    pub irrf_cents: Option<String>,
-    /// `None` when it is not calculated.
-    pub csll_cents: Option<String>,
-    pub iss_cents: Option<String>,
-    pub net_cents: Option<String>,
-    /// What must be answered before this draft can be issued.
-    pub missing_answer: Option<String>,
-    /// First day from which PIS, COFINS and CSLL are calculated, when that is still to come (`YYYY-MM-DD`).
-    pub contributions_from: Option<String>,
-    /// True when the draft checkbox is ticked or the client's stored `public_body_level` names a government.
-    pub public_body_payer: bool,
-}
-
-impl WithholdingPreview {
-    fn new(gross_cents: i64, tax: Result<Withholding, String>, start: TaxStart, public_body_payer: bool) -> Self {
-        let gross = gross_cents.to_string();
-        match tax {
-            Err(missing) => Self {
-                gross_cents: gross,
-                missing_answer: Some(missing),
-                public_body_payer,
-                ..Self::default()
-            },
-            Ok(tax) => Self {
-                gross_cents: gross,
-                irrf_cents: Some(tax.irrf_cents.to_string()),
-                csll_cents: tax.contributions_calculated.then(|| tax.csll_cents.to_string()),
-                iss_cents: Some(tax.iss_cents.to_string()),
-                net_cents: Some((gross_cents - tax.total_cents()).to_string()),
-                missing_answer: None,
-                contributions_from: (!tax.contributions_calculated).then(|| start.date().to_owned()),
-                public_body_payer,
-            },
-        }
-    }
 }
 
 pub fn round_bps(cents: i64, basis_points: i32) -> i64 {

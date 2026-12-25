@@ -82,7 +82,14 @@ export function CashBookSection({ rows }: { rows: Book[] }) {
     );
 }
 
-function WithholdingRow({ row, withOld }: { row: Withholding; withOld: boolean }) {
+const typedOf = (row: Withholding) => row.typed_withheld_cents ?? null;
+const isMissing = (row: Withholding) => row.csll_cents === null && typedOf(row) === null;
+
+type WithholdingRowProps = { row: Withholding; withOld: boolean; withTyped: boolean };
+
+function WithholdingRow({ row, withOld, withTyped }: WithholdingRowProps) {
+    const typed = typedOf(row);
+    const calculated = (amount: string | null) => (amount === null ? 'Não calculada' : cents(amount));
     return (
         <TableRow>
             <th scope="row" className={rowHeaderClass}>
@@ -92,11 +99,10 @@ function WithholdingRow({ row, withOld }: { row: Withholding; withOld: boolean }
                 {row.payer} · contato {row.payer_id} · {row.payer_document_masked}
             </TableCell>
             <TableCell>{row.invoice_number}</TableCell>
-            <TableCell className="tabular-nums">{cents(row.irrf_cents)}</TableCell>
-            <TableCell className="tabular-nums">
-                {row.csll_cents === null ? 'Não calculada' : cents(row.csll_cents)}
-            </TableCell>
+            <TableCell className="tabular-nums">{calculated(row.irrf_cents)}</TableCell>
+            <TableCell className="tabular-nums">{calculated(row.csll_cents)}</TableCell>
             {withOld && <TableCell className="tabular-nums">{cents(row.csrf_cents)}</TableCell>}
+            {withTyped && <TableCell className="tabular-nums">{typed === null ? '—' : cents(typed)}</TableCell>}
             <TableCell className="tabular-nums">{cents(row.iss_cents)}</TableCell>
             <TableCell className="tabular-nums">{cents(row.total_cents)}</TableCell>
         </TableRow>
@@ -104,10 +110,12 @@ function WithholdingRow({ row, withOld }: { row: Withholding; withOld: boolean }
 }
 
 const OLD_CONTRIBUTIONS = 'PIS/COFINS/CSLL';
+const TYPED = 'Federais (digitado)';
 
 export function WithholdingSection({ rows }: { rows: Withholding[] }) {
     const withOld = rows.some((row) => row.csrf_cents !== '0');
-    const old = withOld ? [OLD_CONTRIBUTIONS] : [];
+    const withTyped = rows.some((row) => typedOf(row) !== null);
+    const extra = [...(withOld ? [OLD_CONTRIBUTIONS] : []), ...(withTyped ? [TYPED] : [])];
     return (
         <section aria-labelledby="withholding-heading" className="space-y-3">
             <SectionTitle id="withholding-heading">Retenções de notas fiscais</SectionTitle>
@@ -117,15 +125,25 @@ export function WithholdingSection({ rows }: { rows: Withholding[] }) {
                 captionHidden={false}
                 minWidth={minWidth}
             >
-                <HeadRow labels={['Mês', 'Pagador', 'Nota', 'IRRF', 'CSLL', ...old, 'ISS', 'Total']} />
+                <HeadRow labels={['Mês', 'Pagador', 'Nota', 'IRRF', 'CSLL', ...extra, 'ISS', 'Total']} />
                 <TableBody>
                     {rows.map((row, index) => (
-                        <WithholdingRow key={`${row.invoice_number}:${index}`} row={row} withOld={withOld} />
+                        <WithholdingRow
+                            key={`${row.invoice_number}:${index}`}
+                            row={row}
+                            withOld={withOld}
+                            withTyped={withTyped}
+                        />
                     ))}
                 </TableBody>
             </FinanceTable>
             {rows.length === 0 && <MutedText>Nenhuma retenção no período.</MutedText>}
-            {rows.some((row) => row.csll_cents === null) && (
+            {withTyped && (
+                <MutedText>
+                    Os valores da coluna {TYPED} foram digitados por uma pessoa na fatura. O ActaZ não os calculou.
+                </MutedText>
+            )}
+            {rows.some(isMissing) && (
                 <MutedText>
                     Nas notas com CSLL não calculada, o cliente pode ter retido PIS, COFINS e CSLL no pagamento.
                 </MutedText>
@@ -159,6 +177,7 @@ export function WithholdingTotalsSection({ rows }: { rows: WithholdingTotal[] })
                             <TableCell className="tabular-nums">
                                 {cents(row.total_cents)}
                                 {row.not_calculated > 0 && ` (sem as contribuições de ${row.not_calculated} nota(s))`}
+                                {(row.typed ?? 0) > 0 && ` (inclui valor digitado em ${row.typed} nota(s))`}
                             </TableCell>
                         </TableRow>
                     ))}
