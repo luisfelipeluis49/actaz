@@ -237,7 +237,7 @@ Caddy is the only way in. `sudo actaz add-host <host>` serves a host name and ge
 
 ActaZ offers a post-quantum key exchange to every server it calls. Its first message is about 1.2 kB longer, and some old servers and firewalls, for example of a court or a city, drop it. **Sign:** a timeout or a reset for this one server, not a certificate error, while other servers answer.
 
-- **`TLS_CLASSICAL_KEY_EXCHANGE`**: default `false`; leave it unset. With `true`, ActaZ offers the older key exchange only, to all servers. Restart every ActaZ process afterwards: web server, workers and scheduler. Certificates are checked as before. Connections to object storage and SQS do not follow it.
+- **`TLS_CLASSICAL_KEY_EXCHANGE`**: default `false`; leave it unset. With `true`, ActaZ offers the older key exchange only, to all servers. Run `sudo actaz restart` afterwards, because every process reads it when it starts. Certificates are checked as before. Connections to object storage and SQS do not follow it.
 - While it is on, production logs a warning at each start. A value other than `true` or `false` stops the start.
 - Background: [ADR 0093](adr/0093-aws-lc-rs.md).
 
