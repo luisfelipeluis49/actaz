@@ -420,6 +420,7 @@ async fn seed_address(f: &Fixture, contact_id: i64) -> laravel::Result<()> {
         number: "10".into(),
         district: "Centro".into(),
         city_ibge: "3550308".into(),
+        state: "SP".into(),
         postal_code: "01000000".into(),
         ..nfse::ClientAddress::default()
     };
