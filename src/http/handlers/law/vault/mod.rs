@@ -118,7 +118,7 @@ fn title_for_file(document: &VaultDocument) -> laravel::Result<String> {
     Ok(format!("{kind} do WhatsApp {}", received.strftime("%d-%m-%Y %Hh%M")))
 }
 
-fn extension_of(mime: &str) -> &'static str {
+pub(in crate::http::handlers) fn extension_of(mime: &str) -> &'static str {
     match mime {
         "application/pdf" => "pdf",
         "image/jpeg" => "jpg",

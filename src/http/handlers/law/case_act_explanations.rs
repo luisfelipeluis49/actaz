@@ -16,12 +16,12 @@ use crate::models::case_act_explanation::{
     CaseActExplanation, CaseActExplanationPolicy, SOURCE_PROCESS_MOVEMENT, SOURCE_PUBLICATION, act_kind_label_pt,
     status_label_pt,
 };
-use crate::models::confidentiality::LEVEL_NORMAL;
 use crate::models::{LegalCase, Publication, User, WhatsappConnection};
 use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::GeminiTransport;
 use crate::services::case_act_explanations::{
     ApproveExplanationInput, GenerateDraftInput, approve_explanation, generate_draft, reject_explanation,
+    text_may_leave,
 };
 use crate::services::whatsapp::{
     FakeWhatsappClient, MetaWhatsappClient, WhatsappClient, WhatsappClientOverride, WhatsappTransport,
@@ -48,6 +48,8 @@ pub struct CaseActExplanationView {
     pub approved_at: Option<String>,
     pub rejected_at: Option<String>,
     pub revision: i64,
+    /// The text of a `confidencial` case reaches the client in the portal only.
+    pub can_send_whatsapp: bool,
 }
 
 #[derive(Serialize)]
@@ -72,19 +74,15 @@ struct MovementPreviewRow {
 }
 
 /// Builds the `act_explanations` and `explainable_acts` props for `Erp/Law/Cases/Show`.
-/// Always returns empty lists for sealed or non-normal-confidentiality cases.
+/// Always returns empty lists for a case that can never be released to its client.
 pub async fn dossier_section(user: &User, legal_case: &LegalCase) -> laravel::Result<DossierExplanationsProps> {
-    if legal_case.is_sealed
-        || legal_case.strict_seal
-        || legal_case.confidentiality_level != LEVEL_NORMAL
-        || !CaseActExplanationPolicy::view(user, legal_case).await
-    {
+    if !legal_case.can_be_released_to_client() || !CaseActExplanationPolicy::view(user, legal_case).await {
         return Ok(DossierExplanationsProps {
             act_explanations: Vec::new(),
             explainable_acts: Vec::new(),
         });
     }
-    let act_explanations = load_case_explanations(legal_case.firm_id, legal_case.id).await?;
+    let act_explanations = load_case_explanations(legal_case).await?;
     let explainable_acts = load_explainable_acts(legal_case.firm_id, legal_case.id).await?;
     Ok(DossierExplanationsProps {
         act_explanations,
@@ -92,18 +90,24 @@ pub async fn dossier_section(user: &User, legal_case: &LegalCase) -> laravel::Re
     })
 }
 
-async fn load_case_explanations(firm_id: i64, case_id: i64) -> laravel::Result<Vec<CaseActExplanationView>> {
+async fn load_case_explanations(legal_case: &LegalCase) -> laravel::Result<Vec<CaseActExplanationView>> {
     let rows = CaseActExplanation::query()
-        .filter(CaseActExplanation::firm_id.eq(firm_id) & CaseActExplanation::legal_case_id.eq(case_id))
+        .filter(
+            CaseActExplanation::firm_id.eq(legal_case.firm_id) & CaseActExplanation::legal_case_id.eq(legal_case.id),
+        )
         .order_by(CaseActExplanation::updated_at.desc())
         .order_by(CaseActExplanation::id.desc())
         .limit(50)
         .get()
         .await?;
-    Ok(rows.into_iter().map(explanation_view).collect())
+    let can_send_whatsapp = text_may_leave(legal_case);
+    Ok(rows
+        .into_iter()
+        .map(|row| explanation_view(row, can_send_whatsapp))
+        .collect())
 }
 
-fn explanation_view(row: CaseActExplanation) -> CaseActExplanationView {
+fn explanation_view(row: CaseActExplanation, can_send_whatsapp: bool) -> CaseActExplanationView {
     let guard_rejected_tokens = row.guard_rejected_tokens();
     CaseActExplanationView {
         id: row.id,
@@ -125,6 +129,7 @@ fn explanation_view(row: CaseActExplanation) -> CaseActExplanationView {
         approved_at: row.approved_at.map(|ts| ts.to_string()),
         rejected_at: row.rejected_at.map(|ts| ts.to_string()),
         revision: row.revision,
+        can_send_whatsapp,
     }
 }
 

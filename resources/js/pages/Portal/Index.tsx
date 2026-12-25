@@ -35,7 +35,7 @@ function CaseItem({ item }: { item: PortalCaseSummary }) {
                         className="text-xs"
                     />
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                     {item.open_requests_count > 0 && (
                         <Badge tone="warning">{portalStrings.cases.openRequests(item.open_requests_count)}</Badge>
                     )}

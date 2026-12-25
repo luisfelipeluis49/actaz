@@ -33,6 +33,8 @@ export interface CaseActExplanationView {
     approved_at: string | null;
     rejected_at: string | null;
     revision: number;
+    /** The text of a `confidencial` case reaches the client in the portal only. */
+    can_send_whatsapp: boolean;
 }
 
 export interface ExplainableActView {

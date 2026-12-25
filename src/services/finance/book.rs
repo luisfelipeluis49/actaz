@@ -2,13 +2,15 @@ use laravel::db::{self};
 
 use super::*;
 
+/// The cash book: what came in and went out up to today. An entry dated later is forecast.
 pub async fn book(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<BookRow>> {
+    let today = today()?;
     db::query!(
         "SELECT c.code AS category_code, c.name AS category_name, e.direction,
         SUM(e.amount_cents)::text AS total_cents
         FROM finance_entries e JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
         WHERE e.firm_id = {firm_id} AND e.occurred_on >= ({from} || '-01')::date
-          AND e.occurred_on < (({until} || '-01')::date + INTERVAL '1 month')
+          AND e.occurred_on < (({until} || '-01')::date + INTERVAL '1 month') AND e.occurred_on <= {today}::date
           AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
         GROUP BY c.code, c.name, e.direction ORDER BY c.name, e.direction"
     )

@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use laravel::db;
 use laravel::time::civil::Date;
 
-/// Category natures the forecast never counts, posted entries and open titles alike. A title can have no
+/// Category natures that are neither income nor expense: the forecast never counts their titles, nor the entries that
+/// have happened. (An entry dated after today moves the balance of the accounts instead: see `cash_flow`.) A title can have no
 /// other nature outside it: the database requires `despesa` to pay and `receita` to receive, apart from the
 /// sucumbência held for others.
 pub const OUTSIDE_FORECAST: [&str; 2] = ["transferencia", "passivo_terceiros"];

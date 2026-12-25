@@ -3,6 +3,7 @@ use laravel::crypt;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::time::civil;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
@@ -10,6 +11,7 @@ use crate::models::{
     record_activity,
 };
 use crate::services::crm_funnel::field_error;
+use crate::services::portal;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -141,14 +143,28 @@ pub(super) async fn update_requirement(
     let (label, expected_kind, max_age_days) = validate_requirement_fields(&input)?;
 
     let contact = find_contact(ctx.firm.id, input.contact_id).await?;
+    // The request in the portal was made to the person of before; staff ask the new one again.
+    let former_person = req.contact_id;
+    let same_person = contact.id == former_person;
 
     update!(req {
         label_encrypted: label,
         expected_kind: expected_kind,
         max_age_days: max_age_days,
         contact_id: contact.id,
+        portal_requested: req.portal_requested && same_person,
     })
     .await?;
+    if !same_person {
+        // What staff wrote to the former person is not for the new one.
+        update!(req {
+            portal_instruction_encrypted: None::<String>,
+            portal_client_message_encrypted: None::<String>,
+            portal_due_on: None::<civil::Date>,
+        })
+        .await?;
+        portal::withdraw_notice_without_requests(ctx.firm.id, former_person).await?;
+    }
 
     Ok(case_redirect(case_id))
 }
@@ -174,6 +190,7 @@ pub(super) async fn destroy(
         Ok(())
     })
     .await?;
+    portal::withdraw_notice_without_requests(ctx.firm.id, req.contact_id).await?;
 
     Ok(case_redirect(case_id))
 }

@@ -20,6 +20,7 @@ use std::sync::Mutex;
 mod findings;
 mod lifecycle;
 mod redirects;
+mod repair;
 
 #[derive(Default)]
 struct ScriptedProvider {
@@ -127,7 +128,7 @@ async fn seed_requirement(
         legal_case_id: case_id,
         contact_id: contact_id,
         vault_document_id: None::<i64>,
-        label_encrypted: crypt::encrypt_string(label)?,
+        label_encrypted: label.to_string(),
         expected_kind: expected_kind.to_string(),
         max_age_days: max_age_days,
         status: "pendente".to_string(),

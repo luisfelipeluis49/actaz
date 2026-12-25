@@ -9,6 +9,7 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use serde_json::{Value, json};
 
+use super::tax_settings;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{EXPORT_DATA_PERMISSION, FirmUser, TaxPolicy, User};
 use crate::services::export_guard;
@@ -17,15 +18,14 @@ use crate::services::taxes::{self, ProfileUpdate, invalid, parse_percent_bps};
 use crate::support::money::parse_brl_cents;
 
 const INDEX_PATH: &str = "/erp/adm/impostos";
-const CONFIG_PATH: &str = "/erp/adm/impostos/config";
 const DISCLAIMER: &str = "Estimativa — confirme com seu contador.";
 
 pub fn routes(route: &mut Router) {
     route.get(INDEX_PATH, index);
     route.post("/erp/adm/impostos/conferencias", confirm);
     route.get("/erp/adm/impostos/exportacao", export);
-    route.get(CONFIG_PATH, config_show);
-    route.post(CONFIG_PATH, config_save);
+    route.get(tax_settings::PATH, tax_settings::show);
+    route.post(tax_settings::PATH, config_save);
 }
 
 #[laravel::query]
@@ -121,13 +121,16 @@ async fn resolve_selection(firm_id: i64, query: &MonthQuery) -> laravel::Result<
     }
 }
 
+async fn can_export(user: &User, firm_id: i64) -> bool {
+    FirmUser::user_has_permission(user.id, firm_id, EXPORT_DATA_PERMISSION)
+        .await
+        .unwrap_or(false)
+}
+
 pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query<MonthQuery>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(TaxPolicy::view, ctx.firm.id).await?;
     let can_manage = TaxPolicy::manage(&user, ctx.firm.id).await;
-    let can_export = FirmUser::user_has_permission(user.id, ctx.firm.id, EXPORT_DATA_PERMISSION)
-        .await
-        .unwrap_or(false);
     let fiscal = taxes::firm_fiscal(ctx.firm.id).await?;
 
     let (month, selected) = resolve_selection(ctx.firm.id, &query).await?;
@@ -141,7 +144,6 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
         "Erp/Adm/Impostos/Index",
         props! {
             unreceived_2026 => taxes::unreceived_2026(ctx.firm.id, &fiscal, month).await?,
-            firm => ctx.firm,
             month => taxes::month_label(month),
             current_month => taxes::month_label(taxes::current_month()?),
             fiscal => fiscal,
@@ -151,8 +153,10 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
             confirmations => confirmations,
             selected => selected,
             can_manage => can_manage,
-            can_export => can_export,
+            can_export => can_export(&user, ctx.firm.id).await,
             can_confirm => can_confirm,
+            can_open_settings => tax_settings::may_open(&user, &ctx.firm).await,
+            firm => ctx.firm,
             rules_start => nfse::tax_start().await?.date(),
             disclaimer => DISCLAIMER,
         },
@@ -195,25 +199,6 @@ pub async fn export(
         ("x-content-type-options", "nosniff"),
     ])
     .into_response())
-}
-
-pub async fn config_show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(TaxPolicy::manage, ctx.firm.id).await?;
-    let fiscal = taxes::firm_fiscal(ctx.firm.id).await?;
-    let profile = taxes::profile(ctx.firm.id).await?;
-    Ok(inertia::render(
-        "Erp/Adm/Impostos/Config",
-        props! {
-            firm => ctx.firm,
-            fiscal => fiscal,
-            profile => profile,
-            disclaimer => DISCLAIMER,
-        },
-    )
-    .without_ssr()
-    .encrypt_history(true)
-    .with_header("cache-control", "private, no-store"))
 }
 
 fn percent(field: &str, value: &str) -> laravel::Result<i32> {
@@ -298,5 +283,5 @@ pub async fn config_save(
 
     let update = profile_update(&input)?;
     taxes::save_profile(ctx.firm.id, user.id, revision, &update).await?;
-    Ok(Redirect::to(CONFIG_PATH).with("status", "Perfil tributário salvo."))
+    Ok(Redirect::to(tax_settings::PATH).with("status", "Alíquotas e vencimentos salvos."))
 }

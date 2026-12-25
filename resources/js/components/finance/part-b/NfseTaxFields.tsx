@@ -91,6 +91,7 @@ function IbsCbsFields({ form, settings }: Props) {
     return (
         <>
             <FormField
+                id="nfse-ibscbs"
                 label={tax.ibscbs.label}
                 hint={tax.ibscbs.hint}
                 error={errors.ibscbs_c_class_trib ?? errors.ibscbs_cst}
@@ -178,6 +179,7 @@ function SimplesFields({ form }: { form: SettingsForm }) {
         <>
             <GroupTitle title={tax.simples.title} note={tax.simples.note} />
             <FormField
+                id="nfse-simples"
                 className="sm:col-span-2"
                 label={tax.simples.ibscbs}
                 hint={tax.simples.ibscbsHint}

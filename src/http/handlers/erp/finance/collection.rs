@@ -90,9 +90,10 @@ pub(super) async fn cash_flow_index(
         .unwrap_or("day");
     let rows = finance_collection::cash_flow(ctx.firm.id, &from, &until, grouping, account_id).await?;
     let accounts = finance::accounts(ctx.firm.id).await?;
+    let start = finance_collection::starting_balance(ctx.firm.id, &from, account_id).await?;
     Ok(inertia::render(
         "Erp/Finance/CashFlow",
-        props! { firm => ctx.firm, rows, accounts,
+        props! { firm => ctx.firm, rows, accounts, starting_balance_cents => start.to_string(),
         filters => json!({"from":from,"until":until,"grouping":grouping,"account_id":account_id}) },
     )
     .without_ssr()

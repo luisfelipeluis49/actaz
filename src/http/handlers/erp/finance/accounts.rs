@@ -4,6 +4,7 @@ use laravel::inertia::{self, Page, props};
 use serde::Serialize;
 
 use super::*;
+use crate::http::handlers::adm::tax_settings;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
 use crate::services::{crm_funnel::field_error, finance};
@@ -304,5 +305,5 @@ pub(super) async fn update_fiscal_profile(
         user.id,
     )
     .await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::to(tax_settings::PATH).with("status", "Regime do escritório salvo."))
 }

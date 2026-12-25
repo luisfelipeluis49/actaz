@@ -4,12 +4,15 @@ export const financeText = {
     categories: 'Categorias do livro',
     entries: 'Lançamentos',
     transfer: 'Transferência entre contas',
-    fiscal: 'Perfil fiscal',
+    fiscal: 'Regime do escritório',
     book: 'Livro-Caixa',
     reconciliation: 'Conciliação bancária',
     accountNumberNotice:
         'O número da conta é armazenado criptografado. Exibimos somente •••• e, quando houver ao menos seis dígitos, os quatro últimos.',
     descriptionNotice: 'A descrição poderá ser vista pelo contador. Registre apenas informações necessárias.',
+    incomeRefund: 'É devolução de um valor que o escritório já recebeu',
+    incomeRefundHint:
+        'Uma saída em categoria de receita diminui a receita e os impostos estimados. Se for um gasto, escolha uma categoria de despesa.',
     personalExpenseWarning:
         'Somente despesas indispensáveis à atividade podem ser dedutíveis. Este lançamento fica na visão de gestão e não entra no Livro-Caixa.',
     firmPersonalBlock:
@@ -41,7 +44,7 @@ export const financeText = {
         recognition: 'Reconhecimento da receita',
         cash: 'Caixa',
         accrual: 'Competência',
-        saveFiscal: 'Salvar perfil fiscal',
+        saveFiscal: 'Salvar regime',
         accountsTable: 'Tabela de contas financeiras',
         accountsCaption: 'Contas, saldos e situação',
         account: 'Conta',

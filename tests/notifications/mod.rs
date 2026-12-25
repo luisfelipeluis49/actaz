@@ -1,3 +1,4 @@
+mod client_activity;
 mod events_and_sweeps;
 mod isolation_and_http;
 mod preferences_and_outbox;

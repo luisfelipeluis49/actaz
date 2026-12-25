@@ -16,7 +16,7 @@ use crate::services::whatsapp::WhatsappClient;
 use crate::services::whatsapp::retention::{send_manual_reply, send_template_message};
 use crate::services::whatsapp::templates::TEMPLATE_LANGUAGE_PT_BR;
 
-use super::eligibility::verify_case_eligibility;
+use super::eligibility::{EligibleCase, text_may_leave, verify_case_eligibility};
 
 const PORTAL_UPDATE_TEMPLATE: &str = "atualizacao_portal";
 const PORTAL_UPDATE_SUBJECT: &str = "andamento processual";
@@ -55,10 +55,10 @@ pub async fn approve_explanation(
     }
     let eligible = verify_case_eligibility(input.firm_id, input.case_id).await?;
     let approved_enc = crypt::encrypt_string(trimmed)?;
-    let whatsapp_dispatch = resolve_optional_whatsapp(&input, eligible.contact.id, whatsapp_client).await?;
+    let whatsapp_dispatch = resolve_optional_whatsapp(&input, &eligible, whatsapp_client).await?;
 
     Box::pin(db::transaction(async |tx| {
-        apply_approval_tx(tx, &input, &approved_enc).await
+        apply_approval_tx(tx, &input, eligible.contact.id, &approved_enc).await
     }))
     .await?;
     log_approval(&input).await?;
@@ -71,15 +71,21 @@ pub async fn approve_explanation(
 
 async fn resolve_optional_whatsapp<'a>(
     input: &ApproveExplanationInput<'_>,
-    contact_id: i64,
+    eligible: &EligibleCase,
     whatsapp_client: Option<&'a Arc<dyn WhatsappClient>>,
 ) -> laravel::Result<Option<(i64, &'static str, &'a Arc<dyn WhatsappClient>)>> {
     if !input.send_whatsapp {
         return Ok(None);
     }
+    if !text_may_leave(&eligible.legal_case) {
+        return Err(laravel::abort_with(
+            422,
+            "Explicações de processos confidenciais não são enviadas por WhatsApp. Publique no Portal do Cliente.",
+        ));
+    }
     let client =
         whatsapp_client.ok_or_else(|| laravel::abort_with(422, "Cliente de WhatsApp indisponível para envio."))?;
-    let (thread_id, mode) = resolve_whatsapp_target(input.firm_id, contact_id).await?;
+    let (thread_id, mode) = resolve_whatsapp_target(input.firm_id, eligible.contact.id).await?;
     if mode == CHANNEL_UTILITY_TEMPLATE && !input.publish_to_portal {
         return Err(laravel::abort_with(
             422,
@@ -92,11 +98,15 @@ async fn resolve_optional_whatsapp<'a>(
 async fn apply_approval_tx(
     tx: &mut Transaction<'_>,
     input: &ApproveExplanationInput<'_>,
+    contact_id: i64,
     approved_enc: &str,
 ) -> laravel::Result<()> {
     let locked = lock_explanation(tx, input.firm_id, input.case_id, input.explanation_id).await?;
     ensure_mutable_revision(&locked, input.expected_revision)?;
-    update_approved_row(tx, input, approved_enc).await?;
+    if locked.source_kind == SOURCE_PUBLICATION {
+        lock_publication_in_case(tx, input.firm_id, input.case_id, locked.source_id).await?;
+    }
+    update_approved_row(tx, input, contact_id, approved_enc).await?;
     if locked.source_kind == SOURCE_PUBLICATION {
         if input.publish_to_portal {
             sync_publication_portal_summary(
@@ -206,9 +216,11 @@ fn ensure_mutable_revision(locked: &LockedExplanation, expected_revision: i64) -
     Ok(())
 }
 
+/// The approved text belongs to `contact_id`, the case's client now: the draft may be older than a change of client.
 async fn update_approved_row(
     tx: &mut Transaction<'_>,
     input: &ApproveExplanationInput<'_>,
+    contact_id: i64,
     approved_enc: &str,
 ) -> laravel::Result<()> {
     let updated = tx
@@ -218,6 +230,7 @@ async fn update_approved_row(
                  status = $5,
                  portal_visible = $6,
                  approved_by_user_id = $7,
+                 contact_id = $8,
                  approved_at = NOW(),
                  revision = revision + 1,
                  updated_at = NOW()
@@ -230,6 +243,7 @@ async fn update_approved_row(
         .bind(STATUS_APPROVED)
         .bind(input.publish_to_portal)
         .bind(input.actor_user_id)
+        .bind(contact_id)
         .update()
         .await?;
     if updated != 1 {
@@ -263,6 +277,29 @@ async fn sync_publication_portal_summary(
     .update()
     .await?;
     Ok(())
+}
+
+/// Holds the publication in its case until the transaction ends. An explanation of a publication that was moved to another
+/// case must not reach the client of this one.
+pub(super) async fn lock_publication_in_case(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    case_id: i64,
+    publication_id: i64,
+) -> laravel::Result<()> {
+    tx.query("SELECT id FROM publications WHERE firm_id = $1 AND id = $2 AND legal_case_id = $3 FOR UPDATE")
+        .bind(firm_id)
+        .bind(publication_id)
+        .bind(case_id)
+        .scalar::<i64>()
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| {
+            laravel::abort_with(
+                409,
+                "A publicação desta explicação não pertence mais a este processo. Recarregue a página.",
+            )
+        })
 }
 
 pub(super) async fn clear_publication_portal_summary(

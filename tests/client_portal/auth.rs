@@ -1,4 +1,3 @@
-use app::mail::OutboxPlainMail;
 use app::models::{Contact, LegalCase, PortalLoginToken, User};
 use laravel::mail;
 use laravel::mail::MailFake;
@@ -7,7 +6,10 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
-use super::{deliver_outbox, extract_magic_token_from_body, extract_otp_from_body, invite_contact, setup_fixture};
+use super::{
+    deliver_outbox, extract_magic_token_from_body, extract_otp_from_body, invite_contact, login_mail_bodies,
+    setup_fixture,
+};
 
 /// Unknown e-mails get the same redirect as known ones, and no mail goes out.
 async fn assert_unknown_email_is_silent(app: &Application, mail: &MailFake) {
@@ -18,7 +20,7 @@ async fn assert_unknown_email_is_silent(app: &Application, mail: &MailFake) {
         .await;
     unknown_resp.assert_redirect_to("/portal/codigo");
     deliver_outbox().await.expect("deliver outbox");
-    mail.assert_nothing_sent();
+    assert!(login_mail_bodies(mail).is_empty());
 }
 
 /// Requests a code for the invited client and returns the OTP and magic-link token that were mailed.
@@ -27,11 +29,10 @@ async fn send_known_login_code(app: &Application, mail: &MailFake) -> (String, S
     let known_resp = app.post("/portal/entrar").form([("email", "ana@cliente.com.br")]).await;
     known_resp.assert_redirect_to("/portal/codigo");
     deliver_outbox().await.expect("deliver outbox");
-    mail.assert_sent::<OutboxPlainMail>();
 
-    let sent = mail.sent::<OutboxPlainMail>();
+    let sent = login_mail_bodies(mail);
     assert_eq!(sent.len(), 1);
-    let body = &sent[0].mailable().body;
+    let body = &sent[0];
     let otp = extract_otp_from_body(body);
     let magic_token = extract_magic_token_from_body(body);
     (otp, magic_token)
@@ -73,7 +74,7 @@ async fn request_login_after_cooldown(app: &Application, mail: &MailFake) -> Str
         .await
         .assert_redirect_to("/portal/codigo");
     deliver_outbox().await.expect("deliver outbox");
-    assert_eq!(mail.sent::<OutboxPlainMail>().len(), 1);
+    assert_eq!(login_mail_bodies(mail).len(), 1);
 
     // After 61s cooldown, a fresh login succeeds
     app.travel(61.seconds());
@@ -82,9 +83,9 @@ async fn request_login_after_cooldown(app: &Application, mail: &MailFake) -> Str
         .await
         .assert_redirect_to("/portal/codigo");
     deliver_outbox().await.expect("deliver outbox");
-    let sent = mail.sent::<OutboxPlainMail>();
+    let sent = login_mail_bodies(mail);
     assert_eq!(sent.len(), 2);
-    extract_magic_token_from_body(&sent[1].mailable().body)
+    extract_magic_token_from_body(&sent[1])
 }
 
 /// GET renders the scanner-safe confirm page; POST consumes the magic link once.
@@ -132,7 +133,8 @@ async fn assert_cross_firm_login_sends_nothing(app: &Application, mail: &MailFak
         .form([("email", "ana@cliente.com.br")])
         .await
         .assert_redirect_to("/portal/codigo");
-    mail.assert_nothing_sent();
+    deliver_outbox().await.expect("deliver outbox");
+    assert!(login_mail_bodies(mail).is_empty());
 }
 
 /// The portal session cannot reach ERP routes, and only sees its own client's cases.
@@ -250,7 +252,7 @@ async fn tenant_client_and_realm_isolation_enforced(app: Application) -> laravel
         .await
         .assert_redirect();
     deliver_outbox().await?;
-    let otp = extract_otp_from_body(&mail.sent::<OutboxPlainMail>()[0].mailable().body);
+    let otp = extract_otp_from_body(&login_mail_bodies(&mail)[0]);
     let login_res = app
         .post("/portal/codigo")
         .form([("email", "ana@cliente.com.br"), ("code", otp.as_str())])
@@ -284,13 +286,7 @@ async fn the_access_link_leads_to_the_domain_of_the_firm(app: Application) -> la
         .form([("email", contact.email.as_deref().unwrap_or_default())])
         .await;
     deliver_outbox().await?;
-    let body = &mail
-        .sent::<OutboxPlainMail>()
-        .last()
-        .expect("login mail")
-        .mailable()
-        .body
-        .clone();
+    let body = login_mail_bodies(&mail).pop().expect("login mail");
     assert!(
         body.contains("https://silvasouza.example.test/portal/magic?token="),
         "{body}"

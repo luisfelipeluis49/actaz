@@ -58,6 +58,22 @@ fn assert_current(stored: &Encrypted<String>, text: &str) {
     assert!(!stored.uses_previous_key(), "{text} is still under the previous key");
 }
 
+/// The texts of the payer: the two lost ones as they were, and the two readable ones under the current key.
+async fn assert_only_the_lost_texts_stay(payer: &Contact, lost: &str) -> laravel::Result<()> {
+    let (document, address, subject, description) = db::query!(
+        "SELECT d.document_encrypted, d.address_encrypted, c.subject, c.description
+         FROM finance_contact_documents d JOIN contacts c ON c.firm_id = d.firm_id AND c.id = d.contact_id
+         WHERE d.firm_id = {payer.firm_id} AND d.contact_id = {payer.id}"
+    )
+    .select_one_as::<(String, Encrypted<String>, String, Encrypted<String>)>()
+    .await?
+    .expect("payer");
+    assert_eq!((document.as_str(), subject.as_str()), (lost, lost));
+    assert_current(&address, "Rua Inventada, 1");
+    assert_current(&description, "Relato do caso");
+    Ok(())
+}
+
 /// A payer whose CPF cannot be read, with an address and a contact text under the previous key.
 async fn payer_with_lost_document(member: &FirmUser, document: &str) -> laravel::Result<Contact> {
     let firm_id = member.firm_id;
@@ -102,18 +118,7 @@ async fn one_lost_cpf_does_not_stop_the_other_columns_rows_and_tables(app: Appli
     ];
     run_twice(&app, &expected).await;
 
-    let (document, address, subject, description) = db::query!(
-        "SELECT d.document_encrypted, d.address_encrypted, c.subject, c.description
-         FROM finance_contact_documents d JOIN contacts c ON c.firm_id = d.firm_id AND c.id = d.contact_id
-         WHERE d.firm_id = {firm_id} AND d.contact_id = {payer.id}"
-    )
-    .select_one_as::<(String, Encrypted<String>, String, Encrypted<String>)>()
-    .await?
-    .expect("payer");
-    assert_eq!((document.as_str(), subject.as_str()), (lost.as_str(), lost.as_str()));
-    assert_current(&address, "Rua Inventada, 1");
-    assert_current(&description, "Relato do caso");
-
+    assert_only_the_lost_texts_stay(&payer, &lost).await?;
     let later = Contact::find_or_fail(later.id).await?;
     assert_current(&later.subject.expect("subject"), "Assunto do outro contato");
     let note = db::query!("SELECT finance_tax_proceeding_note_encrypted FROM firms WHERE id = {firm_id}")
@@ -135,52 +140,53 @@ async fn sealed_case(firm_id: i64) -> laravel::Result<LegalCase> {
     Ok(legal_case)
 }
 
+const OLD_INDEX: &str = "computed-with-the-old-key";
+
+/// The case row and the thread as they are stored: text, computed value.
+async fn stored(sql: &'static str, id: i64) -> laravel::Result<(String, String)> {
+    let row = db::connection()
+        .query(sql)
+        .bind(id)
+        .select_one_as::<(String, String)>()
+        .await?;
+    Ok(row.expect("row"))
+}
+
 /// Values computed from a lost text cannot be computed again, so they stay like the text itself.
 #[laravel::test(app = app_with_previous_key)]
 async fn the_index_and_the_hash_of_a_lost_text_stay(app: Application) -> laravel::Result<()> {
     let firm_id = member().await?.firm_id;
-    let lost = lost()?;
-    let legal_case = sealed_case(firm_id).await?;
-    db::query!(
-        "UPDATE legal_cases SET sealed_text = {lost}, case_number_index = 'index-of-the-old-key'
-         WHERE firm_id = {firm_id} AND id = {legal_case.id}"
-    )
-    .update()
-    .await?;
-    let thread = create!(WhatsappThread {
+    let (lost, name) = (lost()?, previous("Cliente do WhatsApp")?);
+    let case_id = sealed_case(firm_id).await?.id;
+    let thread_id = create!(WhatsappThread {
         firm_id: firm_id,
-        phone_hash: "hash-of-the-old-key".to_string(),
+        phone_hash: OLD_INDEX.to_string(),
         phone_encrypted: "5511999998888".to_string(),
     })
-    .await?;
-    let name = previous("Cliente do WhatsApp")?;
+    .await?
+    .id;
+    db::query!("UPDATE legal_cases SET sealed_text = {lost}, case_number_index = {OLD_INDEX} WHERE id = {case_id}")
+        .update()
+        .await?;
     db::query!(
-        "UPDATE whatsapp_threads SET phone_encrypted = {lost}, contact_name_encrypted = {name}
-         WHERE firm_id = {firm_id} AND id = {thread.id}"
+        "UPDATE whatsapp_threads SET phone_encrypted = {lost}, contact_name_encrypted = {name} WHERE id = {thread_id}"
     )
     .update()
     .await?;
 
     let expected = [
-        format!("legal_cases: 1 ilegíveis, registros {}", legal_case.id),
-        format!("whatsapp_threads: 1 ilegíveis, registros {}", thread.id),
+        format!("legal_cases: 1 ilegíveis, registros {case_id}"),
+        format!("whatsapp_threads: 1 ilegíveis, registros {thread_id}"),
     ];
     run_twice(&app, &expected).await;
 
-    let case_row = db::query!(
-        "SELECT sealed_text, case_number_index FROM legal_cases WHERE firm_id = {firm_id} AND id = {legal_case.id}"
-    )
-    .select_one_as::<(String, String)>()
-    .await?;
-    assert_eq!(case_row, Some((lost.clone(), "index-of-the-old-key".to_string())));
-    let (phone, hash, name) = db::query!(
-        "SELECT phone_encrypted, phone_hash, contact_name_encrypted FROM whatsapp_threads
-         WHERE firm_id = {firm_id} AND id = {thread.id}"
-    )
-    .select_one_as::<(String, String, Encrypted<String>)>()
-    .await?
-    .expect("thread");
-    assert_eq!((phone.as_str(), hash.as_str()), (lost.as_str(), "hash-of-the-old-key"));
+    let kept = (lost, OLD_INDEX.to_string());
+    let case_sql = "SELECT sealed_text, case_number_index FROM legal_cases WHERE id = $1";
+    assert_eq!(stored(case_sql, case_id).await?, kept);
+    let thread_sql = "SELECT phone_encrypted, phone_hash FROM whatsapp_threads WHERE id = $1";
+    assert_eq!(stored(thread_sql, thread_id).await?, kept);
+    let thread = db::query!("SELECT contact_name_encrypted FROM whatsapp_threads WHERE id = {thread_id}");
+    let name = thread.scalar::<Encrypted<String>>().await?.expect("name");
     assert_current(&name, "Cliente do WhatsApp");
     Ok(())
 }
@@ -281,7 +287,7 @@ async fn the_publications_and_filing_proofs_of_sealed_cases_rotate(app: Applicat
     )
     .update()
     .await?;
-    let deadline = create!(Deadline::factory() { firm_id: firm_id, legal_case_id: Some(legal_case.id) }).await?;
+    let deadline = create!(Deadline::factory() { firm_id: firm_id, legal_case_id: legal_case.id }).await?;
     let protocol = previous("2026.0001")?;
     let proof_id = db::query!(
         "INSERT INTO filing_proofs

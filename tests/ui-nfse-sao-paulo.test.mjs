@@ -7,11 +7,14 @@ import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
 import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
 import { PREVIEW } from './support/nfse-preview.mjs';
+import { taxSettingsProps } from './support/tax-settings-props.mjs';
 
 installDom();
 const React = await import('react');
 const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
 const Invoicing = (await bundle('resources/js/pages/Erp/Finance/Invoicing.tsx', 'ui-nfse-sao-paulo', alias)).default;
+const Settings = (await bundle('resources/js/pages/Erp/Adm/Impostos/Config.tsx', 'ui-nfse-sao-paulo-settings', alias))
+    .default;
 
 const CITY_SETTINGS = {
     enabled: true,
@@ -33,6 +36,13 @@ async function render(settings = {}, overrides = {}) {
         ...overrides,
     });
     return mount(React.createElement(Invoicing, { firm: { name: 'Escritório' }, ...props }));
+}
+
+/** The page with the tax settings. */
+async function renderSettings(settings = {}, nfse = {}) {
+    await (await render()).unmount();
+    const nfse_settings = { ...CITY_SETTINGS, ...settings };
+    return mount(React.createElement(Settings, taxSettingsProps({ nfse_settings, nfse })));
 }
 
 async function openPreview(view, preview) {
@@ -61,7 +71,7 @@ const submit = (form) => act(() => form.dispatchEvent(new window.Event('submit',
 
 await test('each firm outside Simples sees only the tax fields its authority needs', async () => {
     const TAXATION = 'Tributação do serviço';
-    const city = await render();
+    const city = await renderSettings();
     const form = field(city.container, TAXATION).closest('form');
     // No default: the firm has to choose.
     assert.equal(field(form, TAXATION).value, '');
@@ -80,18 +90,18 @@ await test('each firm outside Simples sees only the tax fields its authority nee
     // Only the city asks for its taxation.
     const others = [{ op_simp_nac: '3' }, { municipality_ibge: '4106902' }, { formerly_simples_migrated: true }];
     for (const settings of others) {
-        const view = await render(settings);
+        const view = await renderSettings(settings);
         assert.equal(Boolean(field(view.container, TAXATION)), false, JSON.stringify(settings));
-        assert.doesNotMatch(view.container.textContent, /Prefeitura de São Paulo/);
+        assert.doesNotMatch(view.container.querySelector('#nfse').textContent, /Prefeitura de São Paulo/);
         await view.unmount();
     }
 });
 
 await test('the settings say that no real note can be issued while the server refuses it', async () => {
     const notice = 'A emissão em Produção ainda não está liberada';
-    for (const nfse_production_notice of [notice, null]) {
-        const view = await render({}, { nfse_production_notice });
-        assert.equal(view.container.textContent.includes(notice), nfse_production_notice !== null);
+    for (const production_notice of [notice, null]) {
+        const view = await renderSettings({}, { production_notice });
+        assert.equal(view.container.textContent.includes(notice), production_notice !== null);
         await view.unmount();
     }
 });

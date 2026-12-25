@@ -114,6 +114,7 @@ fn portal_routes(route: &mut Router) {
                 route.post("/meus-dados", portal::store_my_data_request);
                 route.get("/meus-dados/{id}/download", portal::download_my_data_export);
                 route.get("/processos/{id}", portal::show_case);
+                route.get("/documentos/{id}/download", portal::download_own_file);
                 route
                     .post("/solicitacoes/{id}/upload", portal::upload_document)
                     .middleware(limit_secure_upload(11))

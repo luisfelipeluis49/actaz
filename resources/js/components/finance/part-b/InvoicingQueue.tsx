@@ -29,6 +29,7 @@ import {
     sumCents,
 } from './invoicing-types';
 import { Notice } from './Notice';
+import { useSimplesHint } from './useSimplesHint';
 
 export type DraftCreateData = {
     client_id: number;
@@ -73,9 +74,10 @@ function ClassificationField({ create }: { create: DraftCreateForm }) {
 }
 
 function SimplesField({ create }: { create: DraftCreateForm }) {
+    const hint = useSimplesHint();
     const value = create.data.client_is_simples_nacional === null ? '' : String(create.data.client_is_simples_nacional);
     return (
-        <FormField label={text.clientSimplesLabel} hint={text.clientSimplesHint} className="max-w-sm">
+        <FormField label={text.clientSimplesLabel} hint={hint} className="max-w-sm">
             <Select
                 className={tall}
                 value={value}
