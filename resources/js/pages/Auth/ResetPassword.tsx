@@ -1,4 +1,4 @@
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { type FormEvent, useEffect, useState } from 'react';
 
 import { AuthCard, FormAlert } from '../../components/erp/StandaloneShell';
@@ -90,11 +90,16 @@ function ResetForm({ link }: { link: ResetLink }) {
     );
 }
 
-/** Keeps the link in memory only: the address bar and the history of the browser lose it at once. */
+/**
+ * Keeps the link in memory only: the address bar and the history of the browser lose it at once. The router does it,
+ * because it keeps the address of the page itself and would write the link back.
+ */
 function useResetLink(): ResetLink | null {
     const [link] = useState<ResetLink | null>(() => readResetLink(window.location.hash));
     useEffect(() => {
-        if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname);
+        if (window.location.hash) {
+            router.replace({ url: window.location.pathname, preserveState: true, preserveScroll: true });
+        }
     }, []);
     return link;
 }
