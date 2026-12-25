@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::http::handlers::law::publication_reviews::{PublicationReviewRow, pending_rows};
 use crate::models::{DjenTribunalPolicy, PublicationReviewPolicy, User};
-use crate::services::publications::freshness::{StaleTribunal, stale_tribunals_today};
+use crate::services::publications::freshness::{StaleTribunal, stale_tribunals_today, unsearched_cases};
 
 const LISTED: usize = 5;
 
@@ -18,6 +18,8 @@ pub struct PublicationOpsWidget {
     /// Tribunals of the user's active cases without a DJEN batch for N business days (#90); needs
     /// `law.publications.view`.
     pub stale_tribunals: Vec<StaleTribunal>,
+    /// The user's cases that the import cannot search for by number (#519); needs the same permission.
+    pub unsearched_cases: usize,
 }
 
 /// `None` when the user may not view cases, so the widget is not rendered.
@@ -32,15 +34,17 @@ pub async fn widget(user: &User, firm_id: i64) -> laravel::Result<Option<Publica
         .filter(|row| row.assignee_id == Some(user.id))
         .collect();
 
-    let stale_tribunals = if DjenTribunalPolicy::view_any(user, firm_id).await {
-        stale_tribunals_today(user.id, firm_id).await?
+    let (stale_tribunals, unsearched_cases) = if DjenTribunalPolicy::view_any(user, firm_id).await {
+        let stale = stale_tribunals_today(user.id, firm_id).await?;
+        (stale, unsearched_cases(user.id, firm_id).await?)
     } else {
-        Vec::new()
+        (Vec::new(), 0)
     };
 
     Ok(Some(PublicationOpsWidget {
         my_pending_reviews: mine.len(),
         my_reviews: mine.into_iter().take(LISTED).collect(),
         stale_tribunals,
+        unsearched_cases,
     }))
 }

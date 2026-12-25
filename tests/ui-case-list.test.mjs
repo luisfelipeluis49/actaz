@@ -215,3 +215,14 @@ await test('the area loses the word its column already says', () => {
     assert.equal(shortAreaName('Direito Imobiliário'), 'Imobiliário');
     assert.equal(shortAreaName('Recuperação Judicial e Falência'), 'Recuperação Judicial e Falência');
 });
+
+await test('a number that cannot be read is not called missing, in the list and in the panel (#519)', async () => {
+    const lost = 'Texto ilegível: fale com o suporte';
+    await open([row(1, { title: lost, case_number: null, has_unreadable_text: true }), row(2, { case_number: null })]);
+    const line = (id) => peek(id).closest('tr').textContent;
+    assert.match(line(1), /Número CNJ ilegível/);
+    assert.doesNotMatch(line(1), /Sem número CNJ/);
+    assert.match(line(2), /Sem número CNJ/);
+    await act(() => peek(1).click());
+    assert.match(panel().textContent, /Número CNJ ilegível/);
+});

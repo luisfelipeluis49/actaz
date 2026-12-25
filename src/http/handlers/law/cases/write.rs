@@ -100,7 +100,7 @@ async fn insert_case(
     confidentiality_level: &str,
     attrs: CaseAttributes,
 ) -> laravel::Result<LegalCase> {
-    let stored = attrs.text.stored(firm_id, sealed)?;
+    let stored = attrs.text.unwrap_or_default().stored(firm_id, sealed)?;
     create!(LegalCase {
         firm_id: firm_id,
         is_sealed: sealed,
@@ -262,7 +262,9 @@ async fn recompute_retention(
 
 /// Whether the client or the opposing party changed: only then can the conflicts be others.
 fn names_other_people(before: &LegalCase, legal_case: &LegalCase) -> bool {
-    before.contact_id != legal_case.contact_id || before.text().opposing_party != legal_case.text().opposing_party
+    before.contact_id != legal_case.contact_id
+        || before.has_unreadable_text() != legal_case.has_unreadable_text()
+        || before.text().opposing_party != legal_case.text().opposing_party
 }
 
 async fn notify_case_updated(firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {
@@ -356,7 +358,10 @@ async fn apply_attributes(legal_case: &mut LegalCase, attrs: CaseAttributes, sea
         responsible_user_id: attrs.responsible_user_id,
     })
     .await?;
-    legal_case.write_text(attrs.text, sealed).await
+    match attrs.text {
+        Some(text) => legal_case.write_text(text, sealed).await,
+        None => Ok(()),
+    }
 }
 
 /// The answer to "where does this case run?" was given for the place the case had then (#519). In another one the
@@ -387,7 +392,7 @@ async fn reset_portal_on_client_change(
     .update()
     .await?;
     legal_case.portal_enabled = false;
-    legal_case.portal_status_summary_encrypted = None;
+    legal_case.portal_status_summary_encrypted = LenientEncrypted::default();
     // The explanations first, as in an approval: one that ends before this is undone here, a later one gets a 409.
     crate::services::case_act_explanations::hide_after_client_change(firm_id, legal_case.id).await?;
     crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id).await?;

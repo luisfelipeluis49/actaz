@@ -147,10 +147,11 @@ fn communication_row(c: DomicilioCommunication, lookups: &RowLookups, can_manage
 }
 
 /// The linked case's number (through `LegalCase::text`), else the listed number, masked when the court flagged the
-/// process as sealed and the user does not manage the Domicílio.
+/// process as sealed and the user does not manage the Domicílio. The listed number also stands in for one of the case that
+/// no key opens (#519).
 fn number_for(communication: &DomicilioCommunication, case: Option<&LegalCase>, can_manage: bool) -> String {
-    if let Some(case) = case {
-        return case.text().case_number.unwrap_or_default();
+    if let Some(Ok(text)) = case.map(LegalCase::real_text) {
+        return text.case_number.unwrap_or_default();
     }
     if communication.sealed_at_source && !can_manage {
         return SEALED_NUMBER.to_string();

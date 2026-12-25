@@ -16,7 +16,7 @@ import type {
     Kpis,
     Today,
 } from '../../components/dashboard/types';
-import StaleTribunals from '../../components/publications/StaleTribunals';
+import StaleTribunals, { UnsearchedCases } from '../../components/publications/StaleTribunals';
 import { cn, EmptyState } from '../../components/ui';
 import { dateLine, greeting, inicioText } from '../../i18n/inicio';
 import type { ErpPageProps } from '../../layouts/erp/useShell';
@@ -84,6 +84,7 @@ export default function Dashboard(props: DashboardProps) {
                 {props.first_steps && <FirstSteps steps={props.first_steps} />}
                 <KpiRow kpis={kpis} today={today.date} />
                 {publication_ops && <StaleTribunals tribunals={publication_ops.stale_tribunals} />}
+                {publication_ops && <UnsearchedCases count={publication_ops.unsearched_cases} />}
                 <Lists {...props} />
                 {!may('agentes.usar') && seesNothing(props) && (
                     <EmptyState title={inicioText.nothing.title}>{inicioText.nothing.body}</EmptyState>

@@ -30,6 +30,8 @@ pub enum Outcome {
     Refused(RegisterRefusal),
     /// Nothing was sent: another request for the same firm is on its way.
     Busy,
+    /// Nothing was sent: no key opens the stored token.
+    TokenUnreadable,
     /// Nothing was sent: the connection is not the one, or not in the state, that the person saw.
     Changed,
 }
@@ -77,6 +79,9 @@ async fn register_once(
 }
 
 fn nothing_to_send(conn: &WhatsappConnection) -> Option<Outcome> {
+    if conn.read_access_token().is_err() {
+        return Some(Outcome::TokenUnreadable);
+    }
     let reason = conn.last_error_code.as_deref();
     if conn.status == "connected" || reason == Some(CheckFailure::RegistrationPending.code()) {
         return Some(Outcome::AlreadyRegistered);

@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::{find_visible_case, find_visible_publication};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::case_court::{CourtDirectory, place_of};
+use crate::models::case_court::{CourtDirectory, UnreadableCourt, place_of};
 use crate::models::court::{UnitChoices, choose_unit, unit_choices, unit_named};
 use crate::models::deadline::NewDeadline;
 use crate::models::deadline_acts::Act;
@@ -189,12 +189,18 @@ async fn deadline_request(
 
 /// The court that published: a superior court wins over the case number, which stays the one of the first instance
 /// (#519). A publication that names no known court belongs to the court of the linked case.
-async fn publication_court(publication: &Publication, legal_case: &LegalCase) -> laravel::Result<CourtRef> {
+async fn publication_court(
+    publication: &Publication,
+    legal_case: &LegalCase,
+) -> laravel::Result<Result<CourtRef, UnreadableCourt>> {
     let courts = CourtDirectory::load().await?;
     let number = publication.real_case_number();
-    Ok(courts
-        .court_of_act(number.as_deref(), Some(&publication.tribunal))
-        .unwrap_or_else(|| courts.place_of(legal_case).court))
+    Ok(
+        match courts.court_of_act(number.as_deref(), Some(&publication.tribunal)) {
+            Some(court) => Ok(court),
+            None => courts.place_to_count(legal_case).map(|place| place.court),
+        },
+    )
 }
 
 /// That court, with the unit the lawyer chose. Without one the bare court counts, also when the place of the case is
@@ -204,7 +210,7 @@ async fn chosen_court(
     legal_case: &LegalCase,
     chosen: Option<&str>,
 ) -> laravel::Result<CourtRef> {
-    let court = publication_court(publication, legal_case).await?;
+    let court = publication_court(publication, legal_case).await??;
     let Some(code) = chosen.map(str::trim).filter(|code| !code.is_empty()) else {
         return Ok(CourtRef { unit: None, ..court });
     };
@@ -245,7 +251,10 @@ pub async fn court_choices(
     let Some(legal_case) = linked.filter(|_| can_create) else {
         return Ok(PublicationCourt::default());
     };
-    let court = publication_court(publication, legal_case).await?;
+    // The page opens without the choice of a unit; the form refuses to count without a court.
+    let Ok(court) = publication_court(publication, legal_case).await? else {
+        return Ok(PublicationCourt::default());
+    };
     let suggested = match unit_of_organ(&court, publication.court_unit.as_deref()).await? {
         Some(unit) => Some(unit),
         None => unit_of_case(&court, legal_case, publication.court_unit.as_deref()).await?,

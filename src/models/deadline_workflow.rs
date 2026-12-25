@@ -18,6 +18,7 @@ use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{Deadline, FilingProof, LegalCase, User};
+use crate::support::deadlines::CourtRef;
 
 pub const FIRM_TIMEZONE: &str = "America/Sao_Paulo";
 /// Permission to review a filing and complete the deadline (seeded for Administrator and Autônomo).
@@ -163,9 +164,13 @@ pub fn status_condition(status: WorkflowStatus) -> laravel::db::Condition {
     }
 }
 
-/// The court's local zone for a deadline (#103, G1): its court reference, or the case's CNJ number.
+/// The court's local zone for a deadline (#103, G1): its court reference, or the case's CNJ number. Not knowing the
+/// court never stops the proof of a filing, so a number that cannot be read counts like a case without one.
 pub async fn court_time_zone(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<String> {
-    let court = crate::models::case_court::court_for(deadline.court_ref.as_deref(), legal_case).await?;
+    let court = match deadline.court_ref.as_deref().and_then(CourtRef::parse) {
+        Some(court) => court,
+        None => crate::models::case_court::place_of(legal_case).await?.court,
+    };
     crate::models::court::time_zone_for(&court).await
 }
 

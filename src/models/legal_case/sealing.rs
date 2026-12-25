@@ -22,7 +22,7 @@ pub struct UnsealedCaseSaved {
 struct SealingFields {
     strict_seal: bool,
     portal_enabled: bool,
-    portal_status_summary_encrypted: Option<Encrypted<String>>,
+    portal_status_summary_encrypted: LenientEncrypted<String>,
     confidentiality_level: String,
 }
 
@@ -61,7 +61,7 @@ impl LegalCase {
         let strict_seal = sealed && (self.strict_seal || !was_sealed);
         let portal_enabled = !sealed && self.portal_enabled;
         let portal_status_summary_encrypted = if sealed {
-            None
+            LenientEncrypted::default()
         } else {
             self.portal_status_summary_encrypted.clone()
         };
@@ -90,6 +90,11 @@ impl LegalCase {
             .update()
             .await?;
         }
+        // The same text keeps its ciphertext. Whoever calls this has read the old text or was given a new one.
+        let sealed_text = match stored.sealed_text {
+            Some(text) => self.sealed_text.after_form(Some(text)).await?,
+            None => LenientEncrypted::default(),
+        };
         update!(self {
             is_sealed: sealed,
             confidentiality_level: fields.confidentiality_level,
@@ -101,7 +106,7 @@ impl LegalCase {
             subject: stored.subject,
             opposing_party: stored.opposing_party,
             description: stored.description,
-            sealed_text: stored.sealed_text,
+            sealed_text: sealed_text,
             case_number_index: stored.case_number_index,
         })
         .await?;
@@ -134,7 +139,7 @@ impl LegalCase {
         self.sealed_monitoring_opted_in = false;
         self.sealed_monitoring_opted_in_at = None;
         self.sealed_monitoring_opted_in_by = None;
-        self.sealed_monitoring_reason_encrypted = None;
+        self.sealed_monitoring_reason_encrypted = LenientEncrypted::default();
         Ok(())
     }
 
@@ -158,7 +163,7 @@ impl LegalCase {
 
     /// Seals the case: encrypts its text and puts the actor and the responsible lawyer on the allow-list.
     pub async fn seal(&mut self, actor_id: i64) -> laravel::Result<()> {
-        let text = self.text();
+        let text = self.text_for_act()?;
         self.write_text(text, true).await?;
         self.add_initial_members(actor_id).await?;
         Ok(())
@@ -179,7 +184,7 @@ impl LegalCase {
     /// Unseals the case: the text goes back to the plain columns. The allow-list rows are kept (unused while
     /// unsealed) so sealing again restores the same members; see `docs/domain/sealed-cases.md`.
     pub async fn unseal(&mut self) -> laravel::Result<()> {
-        let text = self.text();
+        let text = self.text_for_act()?;
         self.write_text(text, false).await
     }
 }

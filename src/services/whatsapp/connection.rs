@@ -26,6 +26,7 @@ pub async fn is_number_claimed(firm_id: i64, phone_number_id: &str) -> laravel::
 }
 
 /// Asks Meta about the connection and records what it answered. `true` when the connection is up afterwards.
+/// Never for one whose token cannot be read.
 pub async fn check_connection(
     conn: &WhatsappConnection,
     user_id: i64,
@@ -68,12 +69,13 @@ async fn record_and_log(conn: &WhatsappConnection, user_id: i64, report: CheckRe
     Ok(connected)
 }
 
+/// The callers refuse a connection whose token cannot be read before they ask Meta anything (#519).
 pub(super) fn target<'a>(conn: &'a WhatsappConnection, graph_base_url: &'a str) -> CheckTarget<'a> {
     CheckTarget {
         graph_base_url,
         waba_id: &conn.waba_id,
         phone_number_id: &conn.phone_number_id,
-        access_token: conn.access_token_encrypted.as_str(),
+        access_token: conn.read_access_token().ok().flatten().unwrap_or_default(),
     }
 }
 

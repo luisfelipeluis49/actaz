@@ -10,7 +10,7 @@ use super::connection::{
     platform, save, state, subscribed,
 };
 
-const PIN: &str = "048213";
+pub(super) const PIN: &str = "048213";
 /// What the page accepts. `json()` alone would get the errors as JSON, and no session.
 const HTML: &str = "text/html, application/xhtml+xml";
 
@@ -30,7 +30,7 @@ fn refusal(status: u16, code: i64, details: &str) -> Answer {
 }
 
 /// A firm whose saved number waits for its registration.
-async fn waiting_firm(app: &Application) -> laravel::Result<(Firm, User)> {
+pub(super) async fn waiting_firm(app: &Application) -> laravel::Result<(Firm, User)> {
     let (firm, admin) = firm_and_admin().await?;
     answering(app, not_registered());
     save(app, &firm, &admin, "system-user-token").await;
@@ -38,12 +38,12 @@ async fn waiting_firm(app: &Application) -> laravel::Result<(Firm, User)> {
     Ok((firm, admin))
 }
 
-fn waiting() -> (String, Option<String>) {
+pub(super) fn waiting() -> (String, Option<String>) {
     ("error".to_string(), Some("number_not_registered".to_string()))
 }
 
 /// As the page sends it: Inertia posts JSON and gets a redirect with the errors in the session.
-async fn register(app: &Application, firm: &Firm, user: &User, pin: Value) -> TestResponse {
+pub(super) async fn register(app: &Application, firm: &Firm, user: &User, pin: Value) -> TestResponse {
     let revision = connection_of(firm.id).await.map(|conn| conn.revision);
     app.post(format!("/adm/whatsapp/{}/register", firm.id))
         .acting_as(user)
@@ -86,7 +86,7 @@ async fn assert_pin_is_nowhere(app: &Application, firm: &Firm, admin: &User) {
 }
 
 /// The messages of a refusal. The form comes back as old input, but without the PIN.
-fn refused_with(response: &TestResponse) -> String {
+pub(super) fn refused_with(response: &TestResponse) -> String {
     response.assert_invalid(&["pin"]);
     response.assert_session_missing("_old_input.pin");
     assert!(

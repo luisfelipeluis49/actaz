@@ -346,6 +346,7 @@ impl Disclosure {
             can_clear: false,
             message: None,
             unreadable_record: false,
+            unreadable_party: false,
             unnamed_party: false,
             frequent: Vec::new(),
             offers: self.offers,

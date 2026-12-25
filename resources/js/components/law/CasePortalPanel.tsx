@@ -6,6 +6,7 @@ import { Badge, Button, cn, FormField, Notice, Section, Textarea } from '@/compo
 
 import { whatsappLevelNote } from '../../i18n/case-access';
 import { portalStrings } from '../../i18n/portal';
+import { unreadableText } from '../../i18n/unreadable';
 import CheckLine from './cases/CheckLine';
 import FormFromButton, { FormEnd } from './cases/FormFromButton';
 import MoreButton from './cases/MoreButton';
@@ -46,6 +47,8 @@ interface Props {
     canManagePortal: boolean;
     portalEnabled: boolean;
     portalStatusSummary: string | null;
+    /** The stored summary cannot be opened: the client sees none (#519). */
+    summaryUnreadable: boolean;
     deadlines: PortalDeadlineRow[];
     publications: PortalPublicationRow[];
     requirements: PortalRequirementRow[];
@@ -53,7 +56,7 @@ interface Props {
 
 type PortalData = { portal_enabled: boolean; portal_status_summary: string };
 
-function PortalFields({ form }: { form: InertiaFormProps<PortalData> }) {
+function PortalFields({ form, unreadable }: { form: InertiaFormProps<PortalData>; unreadable: boolean }) {
     const { data, setData, errors } = form;
     return (
         <>
@@ -72,7 +75,9 @@ function PortalFields({ form }: { form: InertiaFormProps<PortalData> }) {
             <FormField
                 id="portal-status-summary"
                 label="Como está o processo, em palavras simples"
-                hint="É a primeira coisa que o cliente lê ao abrir o processo."
+                hint={
+                    unreadable ? unreadableText.fieldHint : 'É a primeira coisa que o cliente lê ao abrir o processo.'
+                }
                 error={errors.portal_status_summary}
             >
                 <Textarea
@@ -90,10 +95,9 @@ function CasePortalForm({
     caseId,
     portalEnabled,
     portalStatusSummary,
+    summaryUnreadable,
     onDone,
-}: Pick<Props, 'caseId' | 'portalEnabled' | 'portalStatusSummary'> & {
-    onDone: () => void;
-}) {
+}: Pick<Props, 'caseId' | 'portalEnabled' | 'portalStatusSummary' | 'summaryUnreadable'> & { onDone: () => void }) {
     const form = useForm<PortalData>({
         portal_enabled: portalEnabled,
         portal_status_summary: portalStatusSummary ?? '',
@@ -107,7 +111,7 @@ function CasePortalForm({
     };
     return (
         <form onSubmit={submit} className="space-y-4">
-            <PortalFields form={form} />
+            <PortalFields form={form} unreadable={summaryUnreadable} />
             <FormEnd onCancel={onDone}>
                 <Button type="submit" size="sm" loading={form.processing} loadingLabel="Salvando…">
                     {t.saveButton}
@@ -215,7 +219,7 @@ function PreparedLists(props: Props) {
 }
 
 function PortalManager(props: Props) {
-    const { caseId, portalEnabled, portalStatusSummary } = props;
+    const { caseId, portalEnabled, portalStatusSummary, summaryUnreadable } = props;
     return (
         <div className="@container space-y-6">
             <FormFromButton
@@ -225,11 +229,15 @@ function PortalManager(props: Props) {
                         caseId={caseId}
                         portalEnabled={portalEnabled}
                         portalStatusSummary={portalStatusSummary}
+                        summaryUnreadable={summaryUnreadable}
                         onDone={close}
                     />
                 )}
             >
-                <PortalState enabled={portalEnabled} summary={portalStatusSummary} />
+                <PortalState
+                    enabled={portalEnabled}
+                    summary={summaryUnreadable ? unreadableText.placeholder : portalStatusSummary}
+                />
             </FormFromButton>
             {portalEnabled ? <PortalLists {...props} /> : <PreparedLists {...props} />}
         </div>

@@ -69,12 +69,10 @@ async fn assert_bad_row_does_not_stop_other_firm(
     let firm_b_id = seed_other_firm_auto_send(admin.id).await?;
     // Corrupted ciphertext on firm A triggers DecryptError; firm B's reminder must still deliver!
     connect_wa(firm_a_id).await?;
-    query!(
-        "UPDATE whatsapp_connections SET access_token_encrypted = 'not-valid-ciphertext' WHERE firm_id = {firm_a_id}"
-    )
-    .update()
-    .await?;
     let (t_bad, _) = seed_wa_ready(firm_a_id, admin, "Cli Bad Cipher", "2027-03-10", "+5511999997009").await?;
+    query!("UPDATE whatsapp_threads SET phone_encrypted = 'not-valid-ciphertext' WHERE firm_id = {firm_a_id}")
+        .update()
+        .await?;
     let c_good = contact(firm_b_id, "Cli Firm B Good", true, false).await?;
     let t_good = seed_email_title(firm_b_id, admin, "2027-03-10", c_good, &[0]).await?;
     app.job(SweepCollectionReminders).await.assert_succeeded();

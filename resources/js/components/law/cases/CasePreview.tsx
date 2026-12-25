@@ -5,6 +5,7 @@ import { closeRoom, makeRoom, SmoothHeight } from '@/components/motion';
 import { Avatar, buttonClasses, Facts } from '@/components/ui';
 
 import { caseTypeLabels, clientPoloLabels, formatTimestampBR, labelFor, shortAreaName } from '../../../i18n/cases';
+import { missingCaseNumber } from '../../../i18n/unreadable';
 import CaseStatusBadge from '../../erp/CaseStatusBadge';
 import { CloseIcon } from '../../ui/icons';
 import SealedBadge from '../SealedBadge';
@@ -78,8 +79,8 @@ interface Props {
     onClose: () => void;
 }
 
-function numberOf({ case_number, case_type }: CaseRow): string {
-    return case_number ?? (case_type === 'judicial' ? 'Sem número CNJ' : 'Sem processo judicial');
+function numberOf({ case_number, case_type, has_unreadable_text }: CaseRow): string {
+    return case_number ?? (case_type === 'judicial' ? missingCaseNumber(has_unreadable_text) : 'Sem processo judicial');
 }
 
 /** Which case this is. The panel opens with the focus on its name, and says the next one as it changes. */

@@ -58,20 +58,26 @@ function CaseTypeField({
     );
 }
 
+/** A judicial case shows its subject only while its text is unreadable: what is typed then replaces all of it (#519). */
 function NumberOrSubject({ legalCase: c, errors, judicial }: SectionProps & { judicial: boolean }) {
-    return judicial ? (
-        <CaseNumberField caseId={c?.id ?? null} stored={c?.case_number ?? ''} errors={errors} />
-    ) : (
-        <TextField
-            name="subject"
-            label="Assunto"
-            errors={errors}
-            hint="Ex.: negociação contratual, consultoria, procedimento administrativo."
-            required
-            className="md:col-span-2"
-            maxLength={255}
-            defaultValue={c?.subject ?? ''}
-        />
+    return (
+        <>
+            {judicial && <CaseNumberField caseId={c?.id ?? null} stored={c?.case_number ?? ''} errors={errors} />}
+            {(!judicial || c?.has_unreadable_text) && (
+                <TextField
+                    name="subject"
+                    label="Assunto"
+                    errors={errors}
+                    hint={
+                        judicial ? undefined : 'Ex.: negociação contratual, consultoria, procedimento administrativo.'
+                    }
+                    required={!judicial}
+                    className="md:col-span-2"
+                    maxLength={255}
+                    defaultValue={c?.subject ?? ''}
+                />
+            )}
+        </>
     );
 }
 

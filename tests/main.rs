@@ -132,6 +132,7 @@ mod tjsp_calendar_import;
 mod tribunal_freshness;
 mod two_factor_reset;
 mod unreadable_key_rotation;
+mod unreadable_texts;
 mod upload_limits;
 mod user_lifecycle;
 mod vault;

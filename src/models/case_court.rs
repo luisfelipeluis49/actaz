@@ -24,6 +24,20 @@ const TRIBUNAL_ORGANS: [&str; 9] = [
     "desembargador",
 ];
 
+pub const UNREADABLE_COURT: &str = "Não foi possível ler o número deste processo, que diz qual é o tribunal. Informe o \
+     tribunal no prazo ou fale com o suporte.";
+
+/// No key opens the number, and nothing else on the case says which court it is in (#519). As an error it is the one of
+/// the field.
+#[derive(Debug)]
+pub struct UnreadableCourt;
+
+impl From<UnreadableCourt> for laravel::Error {
+    fn from(UnreadableCourt: UnreadableCourt) -> Self {
+        invalid("court_ref", UNREADABLE_COURT)
+    }
+}
+
 pub struct CasePlace {
     pub court: CourtRef,
     /// The court has places with their own calendar and nobody said which one this case is in.
@@ -65,6 +79,17 @@ impl CourtDirectory {
             asks_place: place.is_none() && self.units_of(row).next().is_some(),
             court: CourtRef { unit: place, ..court },
         }
+    }
+
+    /// The place of a case for a count. When no key opens the number, only the court written on the case can tell it, and
+    /// without one the count is refused: the calendar of another court gives another fatal date (#519).
+    pub fn place_to_count(&self, legal_case: &LegalCase) -> Result<CasePlace, UnreadableCourt> {
+        let place = self.place_of(legal_case);
+        let untold = place.court == CourtRef::unknown() && !is_at_a_superior_court(legal_case);
+        if untold && legal_case.has_unreadable_text() {
+            return Err(UnreadableCourt);
+        }
+        Ok(place)
     }
 
     /// Where an act of `organ` runs, in the tribunal of the case: the place of the case, or no place. A câmara sits at
@@ -232,10 +257,18 @@ fn same_state(legal_case: &LegalCase, row: &Court) -> bool {
 /// The court of a deadline: the explicit `J.TR[/unit]` reference, else the calendar of the case. The case is read
 /// through `LegalCase::text`, since a sealed case's number is encrypted (#28).
 pub async fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> laravel::Result<CourtRef> {
-    match explicit.and_then(CourtRef::parse) {
-        Some(court) => Ok(court),
-        None => Ok(place_of(legal_case).await?.court),
+    Ok(readable_court_for(explicit, legal_case).await??)
+}
+
+async fn readable_court_for(
+    explicit: Option<&str>,
+    legal_case: &LegalCase,
+) -> laravel::Result<Result<CourtRef, UnreadableCourt>> {
+    if let Some(court) = explicit.and_then(CourtRef::parse) {
+        return Ok(Ok(court));
     }
+    let place = CourtDirectory::load().await?.place_to_count(legal_case);
+    Ok(place.map(|place| place.court))
 }
 
 pub async fn place_of(legal_case: &LegalCase) -> laravel::Result<CasePlace> {
@@ -274,15 +307,15 @@ pub async fn new_answer(
 }
 
 /// The court of a form that may also answer where the case runs: the explicit court wins, then the answer, then what the
-/// case already says.
+/// case already says. The inner error is only that of a number that cannot be read: a page may say it in its own way.
 pub async fn court_of_form(
     explicit: Option<&str>,
     place: Option<&str>,
     legal_case: &LegalCase,
-) -> laravel::Result<CourtRef> {
+) -> laravel::Result<Result<CourtRef, UnreadableCourt>> {
     match answered_place(legal_case, place).await? {
-        Some(place) if explicit.is_none() => Ok(place),
-        _ => court_for(explicit, legal_case).await,
+        Some(place) if explicit.is_none() => Ok(Ok(place)),
+        _ => readable_court_for(explicit, legal_case).await,
     }
 }
 

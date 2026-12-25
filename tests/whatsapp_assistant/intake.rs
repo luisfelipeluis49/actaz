@@ -65,10 +65,7 @@ async fn assert_lead_task_and_backfilled_messages(firm_id: i64, fake_wa: &FakeWh
         .await?;
     assert_eq!(leads.len(), 1);
     assert_eq!(leads[0].name, "João Souza");
-    assert_eq!(
-        leads[0].subject.as_deref().map(String::as_str),
-        Some("Rescisão trabalhista")
-    );
+    assert_eq!(leads[0].read_subject(), Ok(Some("Rescisão trabalhista")));
 
     assert_eq!(crm_task_count(firm_id).await?, 1);
     assert_eq!(fake_wa.sent.lock().unwrap().len(), 2);

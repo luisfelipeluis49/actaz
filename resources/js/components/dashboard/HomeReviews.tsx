@@ -10,6 +10,7 @@ export type PublicationOps = {
     my_pending_reviews: number;
     my_reviews: PublicationReviewRow[];
     stale_tribunals: StaleTribunal[];
+    unsearched_cases: number;
 };
 
 /** Deadlines of the user whose source publication was cancelled or changed (#91). Only while there are any. */

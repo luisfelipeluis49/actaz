@@ -13,6 +13,7 @@ struct ClientCase {
     id: i64,
     title: String,
     case_number: Option<String>,
+    has_unreadable_text: bool,
     status: String,
     is_sealed: bool,
 }
@@ -38,6 +39,7 @@ fn client_case(case: LegalCase) -> ClientCase {
         id: case.id,
         title: text.title,
         case_number: text.case_number,
+        has_unreadable_text: case.has_unreadable_text(),
         status: case.status,
         is_sealed: case.is_sealed,
     }

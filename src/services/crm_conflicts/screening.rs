@@ -148,7 +148,7 @@ impl<'a> Screener<'a> {
             documents: Documents::default(),
             marks,
             silenced: Vec::new(),
-            unreadable_record: false,
+            unreadable_record: subject.has_unreadable_party(),
             unnamed_party,
             budget: Budget::new(max_rows, deadline),
         };
@@ -368,6 +368,7 @@ impl<'a> Screener<'a> {
     fn fill_report(&self, screening: &mut Screening, can_clear: bool) {
         screening.report.similar_names_available = self.similar_names_available;
         screening.report.unreadable_record = self.unreadable_record || self.documents.is_unreadable;
+        screening.report.unreadable_party = self.subject.has_unreadable_party();
         screening.report.unnamed_party = self.unnamed_party;
         screening.report.can_clear = can_clear && !screening.fingerprints.is_empty();
         if !can_clear {

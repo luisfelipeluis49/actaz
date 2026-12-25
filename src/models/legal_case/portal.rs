@@ -37,6 +37,16 @@ impl LegalCase {
         Ok(cases.into_iter().map(|legal_case| legal_case.id).collect())
     }
 
+    /// The summary the firm wrote for the client. One that cannot be read is left out: the client and the assistant of
+    /// the firm get no word about it (#519).
+    pub fn summary_for_client(&self) -> Option<String> {
+        self.portal_status_summary_encrypted
+            .read("legal_cases", self.id)
+            .ok()
+            .flatten()
+            .cloned()
+    }
+
     /// Whether staff may release this case at all: never one in secrecy.
     pub fn can_be_released_to_client(&self) -> bool {
         !self.strict_seal && self.effective_confidentiality_level() != LEVEL_SIGILOSO

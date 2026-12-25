@@ -63,7 +63,7 @@ export const caseConflictText = {
     unchecked: 'Conflitos ainda não verificados.',
     nothingToCompare: 'Informe o cliente ou a parte contrária para verificar conflitos.',
     clear: 'Nenhum possível conflito na última verificação.',
-    partial: 'Nenhum possível conflito no que foi comparado, mas algo ficou de fora. Verifique para ver o motivo.',
+    partial: 'Nenhum conflito em aberto no que foi comparado, mas algo ficou de fora. Verifique para ver o motivo.',
     released: 'Possíveis conflitos liberados com justificativa.',
     possible: 'Possível conflito de interesses',
     possibleHelp: 'O cliente ou a parte contrária deste processo coincide com outro registro do escritório.',

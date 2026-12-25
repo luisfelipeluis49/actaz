@@ -7,7 +7,10 @@ import {
     publicationFilterLabels,
     publicationStatusLabels,
 } from '../../../../i18n/publications';
-import StaleTribunals, { type StaleTribunal } from '../../../../components/publications/StaleTribunals';
+import StaleTribunals, {
+    type StaleTribunal,
+    UnsearchedCases,
+} from '../../../../components/publications/StaleTribunals';
 import { FlashStatus, linkClass } from '../../../../components/deadlines/surface';
 import {
     Badge,
@@ -52,6 +55,7 @@ interface Props {
     filters: { status: string };
     counts: { key: string; count: number }[];
     stale_tribunals: StaleTribunal[];
+    unsearched_cases: number;
     can_audit: boolean;
     /** No lawyer of the firm has an OAB number, so publications are found only by case number. */
     oab_missing: boolean;
@@ -229,6 +233,7 @@ export default function PublicationsIndex(props: Props) {
                 <FlashStatus className="" />
                 {oab_missing && <OabHint />}
                 <StaleTribunals tribunals={stale_tribunals} />
+                <UnsearchedCases count={props.unsearched_cases} />
                 <FilterPills counts={counts} current={filters.status} />
                 <PublicationsTable publications={publications} status={filters.status} />
                 <Pagination links={publications.links} />

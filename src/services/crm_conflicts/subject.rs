@@ -143,11 +143,16 @@ impl Subject<'_> {
     pub(super) fn has_unnamed_party(self) -> bool {
         match self {
             Self::Opportunity(_) | Self::Contact(_) => false,
-            Self::Case(legal_case) => legal_case
-                .text()
-                .opposing_party
-                .is_some_and(|text| !text.trim().is_empty() && !names_somebody(&text)),
+            Self::Case(legal_case) => legal_case.real_text().is_ok_and(|text| {
+                text.opposing_party
+                    .is_some_and(|text| !text.trim().is_empty() && !names_somebody(&text))
+            }),
         }
+    }
+
+    /// Whether the case may have an opposing party that nobody can read (#519).
+    pub(super) fn has_unreadable_party(self) -> bool {
+        matches!(self, Self::Case(legal_case) if legal_case.has_unreadable_text())
     }
 
     /// Writes `opportunity.<event>`, `legal_case.<event>` or `contact.<event>`. Ids and counts only: never a name, a document or a reason.
@@ -202,7 +207,7 @@ async fn opportunity_parties(opportunity: &Opportunity, max: i64) -> laravel::Re
 }
 
 fn case_party(legal_case: &LegalCase) -> Option<Party> {
-    let text = legal_case.text().opposing_party?;
+    let text = legal_case.real_text().ok()?.opposing_party?;
     names_somebody(&text).then(|| Party {
         id: CASE_PARTY,
         name_keys: party_names(&text, None),

@@ -9,6 +9,7 @@ use crate::services::{crm_conflicts, crm_funnel, crm_retention, follow_ups, port
 mod fund_bank_details;
 mod payer_document;
 mod references;
+mod texts;
 
 pub use references::{CONTACT_REFERENCES, Treatment};
 
@@ -95,7 +96,7 @@ async fn ensure_mergeable(tx: &mut Transaction<'_>, user: &User, ids: Ids) -> la
     if crm_retention::is_client(firm_id, source_id).await? && !crm_retention::is_client(firm_id, target_id).await? {
         return Err(target_error("Mescle o lead no cliente, não o contrário."));
     }
-    Ok(())
+    texts::ensure_no_text_is_lost(source, target)
 }
 
 async fn ensure_no_financial_blockers(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {

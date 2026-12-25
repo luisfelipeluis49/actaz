@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{MOVEMENT_SUBJECT_TYPE, SUBJECT_TYPE, conflict, invalid, query_for};
-use crate::models::legal_case::CASE_TYPE_JUDICIAL;
+use crate::models::legal_case::{CASE_TYPE_JUDICIAL, UNREADABLE_CASE};
 use crate::models::process_monitor::{MOVEMENT_LIDA, MOVEMENT_NOVA, MOVEMENT_TRIADA};
 use crate::models::{LegalCase, ProcessMonitor, record_activity};
 use crate::support::cnj::CnjNumber;
@@ -110,7 +110,8 @@ fn ensure_monitorable(legal_case: &LegalCase) -> laravel::Result<()> {
 /// The case's CNJ number, which the provider needs to be queried.
 fn monitorable_number(legal_case: &LegalCase) -> laravel::Result<CnjNumber> {
     legal_case
-        .text()
+        .real_text()
+        .map_err(|_| invalid("legal_case_id", UNREADABLE_CASE))?
         .case_number
         .as_deref()
         .and_then(|raw| CnjNumber::parse(raw).ok())

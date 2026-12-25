@@ -103,17 +103,24 @@ async fn find_connection(firm_id: i64) -> laravel::Result<Option<WhatsappConnect
 
 fn connection_props(conn: Option<WhatsappConnection>, configured_by_name: Option<String>) -> Option<serde_json::Value> {
     conn.map(|c| {
+        let (access_token, verify_token) = (c.read_access_token(), c.read_verify_token());
+        // Nothing can be sent with a token that no key opens, whatever was true when it was saved (#519).
+        let lost = access_token.is_err() && c.status != "disconnected";
+        let (status, error_code) = match lost {
+            true => ("error", Some("token_unreadable")),
+            false => (c.status.as_str(), c.last_error_code.as_deref()),
+        };
         json!({
             "id": c.id,
             "waba_id": c.waba_id,
             "phone_number_id": c.phone_number_id,
             "display_phone_number": c.display_phone_number,
-            "status": c.status,
+            "status": status,
             "revision": c.revision,
             "configured_at": c.configured_at.map(|t| t.as_second()),
             "configured_by_name": configured_by_name,
             "last_webhook_at": c.last_webhook_at.map(|t| t.as_second()),
-            "last_error_code": c.last_error_code,
+            "last_error_code": error_code,
             "number_verified_at": c.number_verified_at.map(|t| t.as_second()),
             "subscribed_at": c.subscribed_at.map(|t| t.as_second()),
             "checked_at": c.checked_at.map(|t| t.as_second()),
@@ -121,8 +128,9 @@ fn connection_props(conn: Option<WhatsappConnection>, configured_by_name: Option
             "verified_name": c.verified_name,
             "meta_display_phone": c.meta_display_phone,
             "app_name": c.app_name,
-            "has_access_token": !c.access_token_encrypted.as_str().is_empty(),
-            "has_verify_token": !c.verify_token_encrypted.as_str().is_empty(),
+            "has_access_token": matches!(access_token, Ok(Some(_))),
+            "has_verify_token": matches!(verify_token, Ok(Some(_))),
+            "verify_token_unreadable": verify_token.is_err(),
         })
     })
 }
@@ -208,7 +216,8 @@ async fn check_with_meta(
     if !config.is_meta_provider() {
         return Ok(());
     }
-    let Some(conn) = find_connection(firm_id).await?.filter(|c| c.status != "disconnected") else {
+    let asks = |conn: &WhatsappConnection| conn.status != "disconnected" && conn.read_access_token().is_ok();
+    let Some(conn) = find_connection(firm_id).await?.filter(asks) else {
         return Ok(());
     };
     if connection::check_connection(&conn, user.id, transport, &config.graph_base_url).await? {

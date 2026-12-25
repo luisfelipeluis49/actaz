@@ -281,11 +281,8 @@ async fn assert_contact_upgraded(
         .first_or_fail()
         .await?;
     assert_eq!(contact.legal_basis.as_deref(), basis);
-    assert_eq!(contact.subject.as_deref().map(String::as_str), Some("Legacy subject"));
-    assert_eq!(
-        contact.description.as_deref().map(String::as_str),
-        Some("Legacy description")
-    );
+    assert_eq!(contact.read_subject(), Ok(Some("Legacy subject")));
+    assert_eq!(contact.read_description(), Ok(Some("Legacy description")));
     assert_columns_encrypted(tx, firm_id, id).await
 }
 

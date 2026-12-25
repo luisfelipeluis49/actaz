@@ -21,6 +21,7 @@ use crate::models::{
     DeadlinePolicy, LegalCase, MemberOabRegistration, Publication, PublicationPolicy, PublicationRevision,
     SealedCaseView, User,
 };
+use crate::services::publications::freshness::{stale_tribunals_today, unsearched_cases};
 use crate::services::publications::html_to_text;
 use crate::services::publications::inbox::{FILTERS, scope};
 use crate::services::publications::moved_deadlines::open_of;
@@ -127,8 +128,6 @@ pub async fn index(
         .await?
         .with_query_string();
 
-    // Tribunal freshness (#90): tribunals of the user's active cases without a DJEN batch for N business days.
-    let stale_tribunals = crate::services::publications::freshness::stale_tribunals_today(user.id, ctx.firm.id).await?;
     // Caderno reconciliation audit link (#89).
     let can_audit = crate::models::CadernoRunPolicy::view_any(&user, ctx.firm.id).await;
     let case_titles: HashMap<i64, String> = cases.iter().map(|c| (c.id, case_summary(c).title)).collect();
@@ -139,11 +138,13 @@ pub async fn index(
         "Erp/Law/Publications/Index",
         props! {
             oab_missing => MemberOabRegistration::active_pairs(ctx.firm.id).await?.is_empty(),
+            // What may be missing: tribunals without a recent batch (#90) and cases with an unreadable number (#519).
+            stale_tribunals => stale_tribunals_today(user.id, ctx.firm.id).await?,
+            unsearched_cases => unsearched_cases(user.id, ctx.firm.id).await?,
             firm => ctx.firm,
             publications => publications,
             filters => filters,
             counts => counts,
-            stale_tribunals => stale_tribunals,
             can_audit => can_audit,
         },
     )

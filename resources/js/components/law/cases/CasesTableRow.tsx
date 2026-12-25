@@ -12,6 +12,7 @@ import {
     labelFor,
     shortAreaName,
 } from '../../../i18n/cases';
+import { missingCaseNumber } from '../../../i18n/unreadable';
 import CaseStatusBadge from '../../erp/CaseStatusBadge';
 import SealedBadge from '../SealedBadge';
 import { type ColumnName, COLUMNS } from './columns';
@@ -22,6 +23,7 @@ export interface CaseRow {
     title: string;
     case_type: string;
     case_number: string | null;
+    has_unreadable_text?: boolean;
     subject: string | null;
     is_sealed: boolean;
     status: string;
@@ -40,7 +42,11 @@ function Reference({ row }: { row: CaseRow }) {
     }
     return (
         <>
-            {row.case_number ? <span className="font-mono">{row.case_number}</span> : 'Sem número CNJ'}
+            {row.case_number ? (
+                <span className="font-mono">{row.case_number}</span>
+            ) : (
+                missingCaseNumber(row.has_unreadable_text)
+            )}
             {row.court && ` · ${row.court}`}
         </>
     );

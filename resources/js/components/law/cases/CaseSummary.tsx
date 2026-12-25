@@ -10,6 +10,8 @@ export interface CaseView {
     id: number;
     case_type: string;
     title: string;
+    /** The title says so already; the other fields of the text are empty (#519). */
+    has_unreadable_text?: boolean;
     status: string;
     case_number: string | null;
     court: string | null;

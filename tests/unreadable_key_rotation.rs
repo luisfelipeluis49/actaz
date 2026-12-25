@@ -123,7 +123,8 @@ async fn one_lost_cpf_does_not_stop_the_other_columns_rows_and_tables(app: Appli
 
     assert_only_the_lost_texts_stay(&payer, &lost).await?;
     let later = Contact::find_or_fail(later.id).await?;
-    assert_current(&later.subject.expect("subject"), "Assunto do outro contato");
+    assert_eq!(later.read_subject(), Ok(Some("Assunto do outro contato")));
+    assert!(!later.subject.uses_previous_key());
     let note = db::query!("SELECT finance_tax_proceeding_note_encrypted FROM firms WHERE id = {firm_id}")
         .scalar::<Encrypted<String>>()
         .await?
@@ -334,10 +335,12 @@ async fn the_reason_of_a_lifted_secrecy_rotates_and_a_clean_run_ends_with_zero(
     app.command("sealed:rotate-keys").await.assert_exit_code(0);
 
     let after = LegalCase::find_or_fail(legal_case.id).await?;
-    assert_current(
-        &after.secrecy_lift_decision.expect("decision"),
-        "Decisao que levantou o sigilo",
+    let decision = after.secrecy_lift_decision.read("legal_cases", after.id);
+    assert_eq!(
+        decision.unwrap().map(String::as_str),
+        Some("Decisao que levantou o sigilo")
     );
+    assert!(!after.secrecy_lift_decision.uses_previous_key());
     assert_eq!(
         after.updated_at, before.updated_at,
         "an open case form can still be saved"

@@ -8,6 +8,7 @@ use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
 use crate::config::services::Whatsapp as WhatsappConfig;
+use crate::models::WhatsappConnection;
 use crate::services::channel_capture;
 use crate::services::whatsapp::meta::{MetaWhatsappClient, WhatsappError, WhatsappErrorKind};
 use crate::services::whatsapp::sender::is_same_number;
@@ -35,14 +36,6 @@ struct WhatsappDispatchPlan {
     phone_number_id: String,
     access_token: String,
     verify_token: String,
-}
-
-#[derive(FromRow)]
-struct ConnectionRow {
-    phone_number_id: String,
-    access_token_encrypted: Encrypted<String>,
-    verify_token_encrypted: Encrypted<String>,
-    status: String,
 }
 
 #[derive(FromRow)]
@@ -113,7 +106,7 @@ async fn prepare_whatsapp_plan_tx(
     now: Timestamp,
     whatsapp_config: &WhatsappConfig,
 ) -> laravel::Result<PrepareOutcome> {
-    let Some(conn) = load_connected_meta_tx(tx, row.firm_id, whatsapp_config).await? else {
+    let Some(conn) = load_connected_meta(row.firm_id, whatsapp_config).await? else {
         mark_failed_claimed_tx(
             tx,
             row.firm_id,
@@ -138,29 +131,19 @@ async fn prepare_whatsapp_plan_tx(
     }
 }
 
-async fn load_connected_meta_tx(
-    tx: &mut Transaction<'_>,
+/// Runs in the transaction that is open. A token that no key opens is no connection (#519).
+async fn load_connected_meta(
     firm_id: i64,
     whatsapp_config: &WhatsappConfig,
-) -> laravel::Result<Option<ConnectionRow>> {
+) -> laravel::Result<Option<WhatsappConnection>> {
     if !whatsapp_config.is_meta_provider() {
         return Ok(None);
     }
-    let conn = tx
-        .query(
-            "SELECT phone_number_id, access_token_encrypted, verify_token_encrypted, status
-             FROM whatsapp_connections
-             WHERE firm_id = $1",
-        )
-        .bind(firm_id)
-        .select_one_as::<ConnectionRow>()
+    let conn = WhatsappConnection::query()
+        .filter(WhatsappConnection::firm_id.eq(firm_id))
+        .first()
         .await?;
-    let valid = conn.filter(|c| {
-        c.status == "connected"
-            && !c.phone_number_id.trim().is_empty()
-            && !c.access_token_encrypted.as_str().trim().is_empty()
-    });
-    Ok(valid)
+    Ok(conn.filter(|conn| !conn.phone_number_id.trim().is_empty() && conn.live_token().is_some()))
 }
 
 async fn load_opted_in_thread_tx(
@@ -209,7 +192,7 @@ async fn mark_dispatch_started_tx(
     tx: &mut Transaction<'_>,
     claimed: &ClaimedOutbox,
     row: &ValidatedRow,
-    conn: ConnectionRow,
+    conn: WhatsappConnection,
     thread: OptedInThread,
     now: Timestamp,
 ) -> laravel::Result<Option<WhatsappDispatchPlan>> {
@@ -249,7 +232,7 @@ async fn mark_dispatch_started_tx(
 fn build_dispatch_plan(
     claimed: ClaimedOutbox,
     row: &ValidatedRow,
-    conn: ConnectionRow,
+    conn: WhatsappConnection,
     thread: OptedInThread,
     due_date_br: String,
     attempt_num: i32,
@@ -264,9 +247,9 @@ fn build_dispatch_plan(
         timezone: row.contact_timezone.clone(),
         attempt_num,
         max_attempts: row.max_attempts,
-        phone_number_id: conn.phone_number_id,
-        access_token: conn.access_token_encrypted.as_str().to_string(),
-        verify_token: conn.verify_token_encrypted.as_str().to_string(),
+        phone_number_id: conn.phone_number_id.clone(),
+        access_token: conn.live_token().unwrap_or_default().to_string(),
+        verify_token: conn.verify_token_or_empty().to_string(),
     }
 }
 
