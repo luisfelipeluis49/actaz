@@ -56,11 +56,7 @@ pub struct TranscribeVaultDocument {
 }
 
 // One error ends the job, as without these options. Only waiting for another worker is repeated.
-#[job(
-    name = "app::jobs::transcribe_vault_document::TranscribeVaultDocument",
-    retry_for = 15.minutes(),
-    max_errors = 1
-)]
+#[job(name = "app::jobs::transcribe_vault_document::TranscribeVaultDocument", retry_for = 15.minutes(), max_errors = 1)]
 impl TranscribeVaultDocument {
     pub async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
         let config = laravel::config();
