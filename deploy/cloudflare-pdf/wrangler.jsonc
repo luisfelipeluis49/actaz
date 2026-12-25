@@ -2,7 +2,6 @@
 {
     "name": "actaz-pdf",
     "main": "src/worker.ts",
-    "build": { "command": "node scripts/build.mjs" },
     "compatibility_date": "2026-12-01",
     "account_id": "4000d0560ba4d2e8e251aabe74ad69fd",
     "workers_dev": true,

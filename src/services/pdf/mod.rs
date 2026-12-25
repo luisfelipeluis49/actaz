@@ -1,17 +1,18 @@
 //! Every PDF ActaZ writes comes from here (ADR 0088).
 //!
-//! The caller gives a title and [`Html`]; the result is an A4 PDF/A-2b file with numbered pages. The page is drawn by
-//! the `actaz-pdf` Worker (`deploy/cloudflare-pdf`), which runs `@pdfs/lambda-pdf` and keeps nothing. [`PdfRenderer`]
-//! is the seam: the app uses [`PdfService`], tests inject [`FakePdfRenderer`].
+//! The caller gives a title and [`Html`]; the result is an A4 PDF/A-2b file with numbered pages, tagged for screen
+//! readers. The page is drawn by the `actaz-pdf` Worker (`deploy/cloudflare-pdf`), which runs `@pdfs/blood-pdf` and
+//! keeps nothing. [`PdfRenderer`] is the seam: the app uses [`PdfService`], tests inject [`FakePdfRenderer`].
 //!
-//! Five limits of engine 0.8.7 shape the markup used here (lambda-pdf#16 to #20):
-//! - no `<thead>`, `position: fixed`, or footer without page numbers: blocks repeated on every page come out upside
-//!   down. Use a first `<tr>` with `<th>` cells.
-//! - no `text-indent`;
-//! - a paragraph with only a `&nbsp;` has no height. Write a blank line as `<p><br></p>`;
-//! - a `nowrap` cell runs over the next column and past the page edge. Give a wide table `table-layout: fixed` and
-//!   column widths;
-//! - a character missing from the font breaks PDF/A, so [`Html::text`] replaces it.
+//! What shapes the markup used here (engine 0.2.7, ADR 0088 §9):
+//! - it lays out as a browser does, so `body` needs `margin:0`;
+//! - it adds cell padding on top of percentage column widths. The shared style sets `box-sizing:border-box`;
+//! - the header row of a long table goes in `<thead>`, which repeats on every page;
+//! - a table with `border-collapse:collapse` can leave the border of a row behind at the foot of a page. The shared style
+//!   separates the borders; a table that collapses them needs `break-inside:avoid`;
+//! - `widows` is not kept in a paragraph of three lines. Keep a short paragraph whole with `break-inside:avoid`;
+//! - a character missing from the font would be drawn as `?`, and a dingbat stops the render, so [`Html::text`] only
+//!   lets through what the font has.
 
 mod fake;
 mod html;
@@ -26,18 +27,18 @@ use std::pin::Pin;
 
 use serde::Serialize;
 
-/// Largest page source accepted: about 200 pages of text, or 2,000 invoice lines. The engine needs 140 to 270 bytes of
-/// memory per character, and a Worker has 128 MB (lambda-pdf#22).
+/// Largest page source accepted: about 200 pages of text, or 2,000 invoice lines. It bounds the CPU time and memory one
+/// document may take in the Worker.
 const MAX_HTML: usize = 512 * 1024;
 
-const STYLE: &str = "body{font-family:serif;font-size:12pt;line-height:1.5;color:#000}\
+const STYLE: &str = "body{margin:0;font-family:serif;font-size:12pt;line-height:1.5;color:#000;overflow-wrap:break-word}\
     h1{font-size:14pt;line-height:1.3;text-align:center;margin:0 0 18pt}\
-    h2{font-size:12pt;margin:14pt 0 4pt}\
-    p{margin:0;overflow-wrap:break-word}\
-    table{width:100%;border-collapse:collapse}\
-    th,td{padding:4pt 4pt 4pt 0;text-align:left;vertical-align:top;border-bottom:1px solid #999;\
-    overflow-wrap:break-word}";
-const FOOTER: &str = "<div style=\"font-size:9px;width:100%;text-align:center\">Página \
+    h2{font-size:12pt;margin:14pt 0 4pt;break-after:avoid}\
+    p{margin:0}\
+    table{width:100%;border-collapse:separate;border-spacing:0}\
+    tr{break-inside:avoid}\
+    th,td{box-sizing:border-box;padding:4pt 4pt 4pt 0;text-align:left;vertical-align:top;border-bottom:1px solid #999}";
+const FOOTER: &str = "<div style=\"font-family:serif;font-size:10px;width:100%;text-align:center\">Página \
     <span class=\"pageNumber\"></span> de <span class=\"totalPages\"></span></div>";
 
 pub struct Document {

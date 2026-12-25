@@ -40,7 +40,8 @@
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
     "devDependencies": {
-        "@pdfs/lambda-pdf": "npm:@jsr/pdfs__lambda-pdf@0.8.7",
+        "@pdfs/blood-pdf": "0.2.7",
+        "@pdfs/blood-pdf-fonts": "0.1.0",
         "@types/node": "^22.13.5",
         "@vgpu/wgsl": "^0.6.0",
         "concurrently": "^10.1.0",
