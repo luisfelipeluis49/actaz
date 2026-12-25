@@ -45,7 +45,9 @@ type Act = (movement: MovementView, action: 'leitura' | 'triagem') => void;
 /** `21/12/2026 14:30`, as the server writes it, back to the day a `DateBlock` draws. */
 const isoDay = (moment: string) => moment.slice(0, 10).split('/').reverse().join('-');
 
-function MovementActions({ movement, act }: { movement: MovementView; act: Act }) {
+type ActionProps = { caseId: number; movement: MovementView; act: Act };
+
+function MovementActions({ caseId, movement, act }: ActionProps) {
     return (
         <>
             <Button variant="secondary" size="sm" onClick={() => act(movement, 'triagem')}>
@@ -58,14 +60,15 @@ function MovementActions({ movement, act }: { movement: MovementView; act: Act }
                         label: t.section.markRead,
                         onSelect: () => act(movement, 'leitura'),
                     },
-                    { label: t.section.registerDeadline, href: newDeadlinePath },
+                    { label: t.section.registerDeadline, href: newDeadlinePath(caseId) },
                 ]}
             />
         </>
     );
 }
 
-function MovementItem({ movement, canHandle, act }: { movement: MovementView; canHandle: boolean; act: Act }) {
+function MovementItem({ canHandle, ...action }: ActionProps & { canHandle: boolean }) {
+    const { movement } = action;
     const { occurred_at, code, description, status } = movement;
     const isNew = status === 'nova';
     return (
@@ -90,7 +93,7 @@ function MovementItem({ movement, canHandle, act }: { movement: MovementView; ca
                 <Badge tone={isNew ? 'info' : 'neutral'} dot={isNew}>
                     <Swap value={status}>{movementStatusLabel(status)}</Swap>
                 </Badge>
-                {canHandle && status !== 'triada' && <MovementActions movement={movement} act={act} />}
+                {canHandle && status !== 'triada' && <MovementActions {...action} />}
             </div>
         </li>
     );
@@ -153,7 +156,15 @@ function Movements({ caseId, section }: { caseId: number; section: ProcessMonito
     return (
         <>
             <LongList items={movements} className="divide-y divide-border">
-                {(movement) => <MovementItem key={movement.id} movement={movement} canHandle={can_handle} act={act} />}
+                {(movement) => (
+                    <MovementItem
+                        key={movement.id}
+                        caseId={caseId}
+                        movement={movement}
+                        canHandle={can_handle}
+                        act={act}
+                    />
+                )}
             </LongList>
             <p className="mt-3 text-xs text-foreground-muted">
                 {t.section.triageHint} {t.section.baseline}

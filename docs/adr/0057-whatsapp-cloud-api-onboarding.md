@@ -173,3 +173,67 @@ Following ActaZ's existing provider-connection and callback-inbox patterns ([ADR
 - Meta for Developers — Webhooks & Security (`X-Hub-Signature-256`): https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks and https://developers.facebook.com/docs/graph-api/webhooks/getting-started#verification-requests (accessed 2026-12-06)
 - WhatsApp Business Messaging Policy: https://business.whatsapp.com/policy (accessed 2026-12-06)
 - Meta Business Help Center — Business Verification: https://www.facebook.com/business/help (accessed 2026-12-06)
+
+## Amendment (2026-12-25, #519): checking the connection, and how a second firm connects
+
+Meta's pages below were read on 2026-12-25. `D/` stands for `https://developers.facebook.com/documentation/`. No call was made to Meta with a token: everything here comes from the documentation, and the first real connection is the first test against Meta.
+
+### What ActaZ does when the data are saved
+
+With `WHATSAPP_PROVIDER=meta`, "Salvar conexão" and "Verificar de novo" do, outside any database transaction and through the guarded client:
+
+1. `GET /debug_token` with the firm's token, to name a missing permission. It only informs: when Meta does not answer it, the other calls decide.
+2. `GET /<WABA ID>/phone_numbers` ([D/…/phone-number-management-api](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-business-account/phone-number-management-api)): the phone number ID must be in this account. The page shows the number and the verified name for the person to compare.
+3. `POST /<WABA ID>/subscribed_apps` ([D/…/subscribed-apps-api](https://developers.facebook.com/documentation/business-messaging/whatsapp/reference/whatsapp-business-account/subscribed-apps-api), [D/…/manage-webhooks](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/manage-webhooks)), with `whatsapp_business_management`.
+
+The data stay when Meta refuses. The page says why, as one of the reasons of `CheckFailure`; Meta's own message is neither kept nor logged. A failure of the network or of Meta does not take down a connection that worked.
+
+**A number belongs to the firm that proved it.** With `meta`, only a connection whose token listed the number (`number_verified_at`) receives webhooks, and only such a connection blocks another firm from saving the same number. Before, a firm could save another firm's number ID and receive or block its messages.
+
+### The steps on the page, and where they come from
+
+| Step | Source |
+| --- | --- |
+| Add and confirm the number; it must not be in use in the app; adding it does not register it | [D/…/phone-numbers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers) |
+| System user with the app, the WhatsApp account **and** the Messaging account; token and permissions | [D/…/get-started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started), [D/…/access-tokens](https://developers.facebook.com/documentation/business-messaging/whatsapp/access-tokens) |
+| Register the number, only by API | [D/…/registration](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/registration) |
+| Callback address, verify token, field `messages` | [D/…/create-webhook-endpoint](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint) |
+| App in Live mode | [D/…/webhooks/overview](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/overview), [D/…/app-modes](https://developers.facebook.com/documentation/development/build-and-test/app-modes) |
+| Payment method | [D/…/pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing) |
+| Test number: comes registered; recipients are added in API Setup (error `131030`); the token of API Setup is temporary | [D/…/phone-numbers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers), [D/…/get-started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started), [D/…/error-codes](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes) |
+| A registered number stops working in the WhatsApp app | [D/…/phone-numbers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/phone-numbers) |
+
+**Not built: registration.** `POST /<Phone number ID>/register` sets or must match the two-step PIN and Meta allows 10 requests per number in 72 hours. ActaZ does not make it; a number in status `PENDING` that Meta does not show as hosted on the Cloud API (`host_platform`, asked only then) is reported as not registered, and the person who runs the installation registers it. A test number comes registered. Whether ActaZ should ask for the PIN and register is open.
+
+### Graph API v25.0
+
+The default moved from v21.0 (until 2027-01-21) to v25.0 (until 2028-07-29, [Graph API changelog](https://developers.facebook.com/documentation/development/graph-api/changelog)). Checked in the changelogs of v22 to v25 and in the [WhatsApp changelog](https://developers.facebook.com/documentation/business-messaging/whatsapp/changelog) (newest entry served: 2026-05-12), for the calls ActaZ makes (send text and template, media download, webhook fields, permissions):
+
+- v22: nothing about WhatsApp. v23 and v24 point to the WhatsApp changelog. v24 drops certificate transparency. v25 changes the certificate authority of webhook mTLS, which ActaZ does not use (it verifies the signature of the body).
+- From v23, template parameter errors have the code `132018`. From v24, status webhooks have no `conversation` object and messaging limits have new fields. ActaZ reads none of them.
+- Incoming media webhooks now carry a `url`; media IDs of webhooks work for 7 days.
+- No change of the two permissions.
+
+The dates are also in `deploy/server/check-env.sh`, which warns from 60 days before the end ([docs/deploy.md](../deploy.md), "WhatsApp").
+
+### Changes at Meta that ActaZ does not handle yet
+
+- **Users with a username** ([D/…/business-scoped-user-ids](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids)): a webhook may carry only a business-scoped user ID, without the phone number. ActaZ cannot record such a message. The page says when one arrived. Replying needs the `recipient` field. It is not confirmed whether usernames are already offered in Brazil.
+- **Account model** ([D/…/account-model-evolution](https://developers.facebook.com/documentation/business-messaging/whatsapp/account-model-evolution/onboarding)): the saved `waba_id` is the Messaging account ID. From H1 2028, calls that name a phone number ID must use the WhatsApp account ID. Plan it in 2027.
+
+### How a second firm connects to the one ActaZ app
+
+**Correction.** Option A of section 5 says that no Tech Provider status is needed "if firms connect to ActaZ's app". That is wrong. An app that reaches WhatsApp accounts that its own business does not own needs **Advanced access** through App Review; without it the calls fail with error `200` ([D/…/permissions](https://developers.facebook.com/documentation/business-messaging/whatsapp/permissions)). Without review, only a firm in the same business portfolio as the app can connect.
+
+| | A. Firm shares its accounts with ActaZ's portfolio | B. Embedded Signup, ActaZ as Tech Provider | C. Each firm its own app |
+| --- | --- | --- | --- |
+| Requirements | ActaZ: verified business, App Review (Advanced access for both permissions). Firm: assigns its WhatsApp account and its Messaging account to ActaZ's portfolio ID; the partner must be business-verified | ActaZ: verified business, App Review, Facebook Login for Business. Firm: completes Meta's flow and adds its payment method | Firm: own developer account, business, app, published. No review for a direct developer |
+| Review and time | Review: about 24 hours on average. Business Verification: not confirmed (section 1 cites up to 14 working days) | The same | None for review |
+| Meta cost | Messages billed by Meta to the account's payment method; who pays in a shared Messaging account is **not confirmed** | Messages billed to the firm; no credit line | Messages billed to the firm |
+| ActaZ builds | Little: a system user token of ActaZ instead of the firm's (a change of the page and of what a firm proves), registration | Most: the signup button or the hosted page, the `account_update` webhook, token exchange, registration, subscription | App Secret and verify token per firm, a signature check per firm |
+| Firm's work | Manual steps in Business Suite | A few screens | All of today's steps, plus creating and publishing an app |
+| Problems | ActaZ's one token reaches every firm's account: a larger loss if it leaks. Meta describes the sharing and asks for Advanced access of the partner's app; that a software vendor may rely on it without Tech Provider onboarding is **not confirmed** | New accounts are limited to 10 in 7 days, and to 200 after verification and review | Reverses the owner's decision of one app. Whether Meta accepts it for a software vendor's customers is **not confirmed** |
+
+Sources: [D/…/whatsapp-business-accounts](https://developers.facebook.com/documentation/business-messaging/whatsapp/whatsapp-business-accounts) (sharing), [D/…/get-started-for-tech-providers](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/get-started-for-tech-providers), [D/…/app-review](https://developers.facebook.com/documentation/business-messaging/whatsapp/solution-providers/app-review), [D/…/embedded-signup](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/overview), [D/…/hosted-es](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/hosted-es), [D/…/onboarding-customers-as-a-tech-provider](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-customers-as-a-tech-provider). No page read names a fee for verification or review; that there is none is **not confirmed**.
+
+**Recommendation: B, started before the second firm is promised.** It is the way Meta describes for software that serves other businesses, each firm keeps its own token and pays Meta itself, and A needs the same verification and review and ends with one token for every firm. Order: (1) verify ActaZ's business portfolio; (2) with the first firm connected, record the two videos and ask for Advanced access; (3) with access granted, a second firm can already connect with today's manual steps and a token of a system user **of its own portfolio**, once it can add ActaZ's app there (how an app is shared with another portfolio is **not confirmed**, so try it before building); (4) build Hosted Embedded Signup. This needs the owner's decision, because it changes decision 1 (Embedded Signup was deferred).

@@ -13,6 +13,9 @@ use crate::services::deadline_workflow::assign;
 pub struct AssignmentInput {
     #[validate(required.message("Selecione o advogado responsável."))]
     pub assignee_id: i64,
+    /// Put the person on the case's team in the same step (#519); only for a case that is not sealed.
+    #[serde(default)]
+    pub add_to_team: bool,
 }
 
 pub async fn store(
@@ -25,7 +28,7 @@ pub async fn store(
     user.authorize(DeadlinePolicy::work, &deadline).await?;
     let input = request.validate::<AssignmentInput>().await?;
 
-    let deadline = assign(deadline, &legal_case, &user, input.assignee_id).await?;
+    let deadline = assign(deadline, &legal_case, &user, input.assignee_id, input.add_to_team).await?;
 
     Ok(Redirect::to(format!("/erp/juridico/prazos/{}", deadline.id)).with("status", "Responsável atribuído."))
 }

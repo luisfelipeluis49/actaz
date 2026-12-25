@@ -73,7 +73,6 @@ export interface HearingRule {
 export interface CourtEventsSection {
     hearings: HearingView[];
     examinations: ExaminationView[];
-    members: MemberOption[];
     derived_rules: DerivedRule[];
     hearing_rules?: HearingRule[];
     can_manage: boolean;

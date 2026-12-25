@@ -108,7 +108,7 @@ function OpportunityField({ log, opportunities, requireOpportunity }: Omit<Inter
         >
             <Select
                 value={form.data.opportunity_id}
-                placeholder={requireOpportunity ? undefined : text.noOpportunity}
+                placeholder={requireOpportunity ? 'Selecione…' : text.noOpportunity}
                 options={opportunities.map(({ id, title }) => ({ value: String(id), label: title }))}
                 onChange={(event) => form.setData('opportunity_id', event.target.value)}
             />

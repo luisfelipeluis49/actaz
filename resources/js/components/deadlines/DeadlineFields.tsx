@@ -135,33 +135,8 @@ export function SoftOffsetField({
     onChange: (value: string) => void;
 }) {
     return (
-        <FormField id="soft_offset_days" label="Prazo interno (dias úteis antes)" error={error}>
+        <FormField id="soft_offset_days" label="Prazo interno" error={error} hint="Dias úteis antes do prazo fatal.">
             <Input type="number" min={0} max={30} value={value} onChange={(e) => onChange(e.target.value)} />
-        </FormField>
-    );
-}
-
-export function AssigneeField({
-    value,
-    error,
-    members,
-    onChange,
-}: {
-    value: string;
-    error?: string;
-    members: { id: number; name: string }[];
-    onChange: (value: string) => void;
-}) {
-    return (
-        <FormField id="assignee_id" label="Responsável" error={error}>
-            <Select value={value} onChange={(e) => onChange(e.target.value)}>
-                <option value="">Sem responsável</option>
-                {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                        {m.name}
-                    </option>
-                ))}
-            </Select>
         </FormField>
     );
 }

@@ -69,7 +69,7 @@ pub async fn store(
     user.authorize(ExpertExaminationPolicy::create, ctx.firm.id).await?;
     let legal_case = linkable_case(&user, ctx.firm.id, form.legal_case_id).await?;
     let examination_at = parse_examination_at(&form)?;
-    ensure_responsible(ctx.firm.id, form.responsible_user_id, None).await?;
+    ensure_responsible(&legal_case, form.responsible_user_id, None).await?;
 
     let examination = create!(ExpertExamination {
         firm_id: ctx.firm.id,
@@ -123,7 +123,9 @@ pub async fn update(
     user.authorize(ExpertExaminationPolicy::update, &examination).await?;
     let legal_case = linkable_case(&user, ctx.firm.id, form.legal_case_id).await?;
     let examination_at = parse_examination_at(&form)?;
-    ensure_responsible(ctx.firm.id, form.responsible_user_id, examination.responsible_user_id).await?;
+    let same_case = examination.legal_case_id == legal_case.id;
+    let current = examination.responsible_user_id.filter(|_| same_case);
+    ensure_responsible(&legal_case, form.responsible_user_id, current).await?;
 
     let before = examination.clone();
     update!(examination {

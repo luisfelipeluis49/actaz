@@ -4,12 +4,49 @@ use crate::models::deadline_workflow::DOUBLE_CHECK_PERMISSION;
 use crate::models::legal_case::SEALED_TITLE;
 use crate::models::profile::MANAGE_TEAM_PERMISSION;
 use crate::models::{
-    Deadline, DeadlineReview, LEVEL_SIGILOSO, LegalCase, Publication, PublicationReview, StagnationAlert,
+    Deadline, DeadlineReview, FilingProof, LEVEL_SIGILOSO, LegalCase, Publication, PublicationReview, StagnationAlert,
 };
-use crate::services::deadline_assignees::who_hears;
+use crate::services::deadline_assignees::recipients;
+use crate::services::deadline_pending::pending_decisions;
 use crate::support::deadlines::format_date_br;
 
 use super::{NotificationCategory, NotifyPayload, notify_users};
+
+mod deadline_changes;
+pub use deadline_changes::{
+    notify_deadline_cancelled, notify_deadline_date_changed, notify_needs_assignee, notify_portal_date_kept,
+};
+
+fn others(mut people: Vec<i64>, actor_id: i64) -> Vec<i64> {
+    people.retain(|&id| id != actor_id);
+    people
+}
+
+/// [`recipients`] and, while a filing waits for the double check, everyone who may check it: what they are about to
+/// confirm has a date in question (#519).
+async fn recipients_and_checkers(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
+    let mut people = recipients(deadline, legal_case).await?;
+    if deadline.awaits_double_check() {
+        let filer = FilingProof::latest_for(deadline).await?.and_then(|p| p.uploaded_by_id);
+        people.extend(checkers(deadline.firm_id, filer).await?);
+    }
+    Ok(people)
+}
+
+/// Those who may do the double check; never the person who filed.
+async fn checkers(firm_id: i64, filer_id: Option<i64>) -> laravel::Result<Vec<i64>> {
+    let mut people = active_users_with_permission(firm_id, DOUBLE_CHECK_PERMISSION).await?;
+    people.retain(|&id| Some(id) != filer_id);
+    Ok(people)
+}
+
+/// What a notice about the date adds while the filing waits for the double check.
+fn before_the_check(deadline: &Deadline) -> &'static str {
+    match deadline.awaits_double_check() {
+        true => " O protocolo aguarda conferência: confira a data antes de marcar o prazo como cumprido.",
+        false => "",
+    }
+}
 
 pub fn is_case_sealed(legal_case: &LegalCase) -> bool {
     legal_case.is_sealed || legal_case.effective_confidentiality_level() == LEVEL_SIGILOSO
@@ -64,11 +101,12 @@ pub async fn notify_publication_review(
     };
     let sealed =
         is_case_sealed(&legal_case) || Publication::case_is_sealed(deadline.firm_id, publication.legal_case_id).await?;
-    let recipients = publication_review_recipients(deadline, &legal_case).await?;
+    let people = recipients_and_checkers(deadline, &legal_case).await?;
     let (title, body) = publication_review_copy(deadline, &legal_case, review, updated, sealed);
+    let body = body + before_the_check(deadline);
 
     notify_users(
-        &recipients,
+        &people,
         &NotifyPayload {
             firm_id: deadline.firm_id,
             legal_case_id: Some(legal_case.id),
@@ -81,13 +119,6 @@ pub async fn notify_publication_review(
         },
     )
     .await
-}
-
-async fn publication_review_recipients(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
-    if let Some(id) = deadline.assignee_id.or(legal_case.responsible_user_id) {
-        return Ok(vec![id]);
-    }
-    active_users_with_permission(deadline.firm_id, "adm.users.manage").await
 }
 
 fn publication_review_copy(
@@ -194,34 +225,6 @@ pub async fn notify_deadline_assigned(
     .await
 }
 
-/// (c1b) A deadline came into being without a person, because the lawyer of its case can't do the work, for example
-/// after leaving the firm. When nobody may see the case, those who manage the team hear it without the case.
-pub async fn notify_deadline_without_person(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<u64> {
-    let fatal = format_date_br(deadline.fatal_deadline);
-    let mut payload = NotifyPayload {
-        firm_id: deadline.firm_id,
-        legal_case_id: Some(legal_case.id),
-        category: NotificationCategory::DeadlineWorkflow,
-        kind: "deadline_without_person".to_string(),
-        title: "Prazo sem responsável".to_string(),
-        body: format!("Um prazo com data fatal em {fatal} foi criado sem responsável. Abra o prazo e escolha alguém."),
-        link_url: Some(format!("/erp/juridico/prazos/{}", deadline.id)),
-        dedupe_key: Some(format!("deadline_without_person:{}", deadline.id)),
-    };
-    let people = who_hears(None, legal_case).await?;
-    if !people.is_empty() {
-        return notify_users(&people, &payload).await;
-    }
-    payload.legal_case_id = None;
-    payload.link_url = None;
-    payload.body = format!(
-        "Um prazo com data fatal em {fatal}, em um processo de acesso restrito, está sem responsável. Peça a quem vê \
-         todos os processos que escolha alguém."
-    );
-    let managers = team_managers(deadline.firm_id).await?;
-    notify_users(&managers, &payload).await
-}
-
 /// The active members who may manage the team; the page of the team opens with either permission.
 pub async fn team_managers(firm_id: i64) -> laravel::Result<Vec<i64>> {
     let mut managers = active_users_with_permission(firm_id, "adm.users.manage").await?;
@@ -251,12 +254,11 @@ fn deadline_assigned_copy(deadline: &Deadline, legal_case: &LegalCase) -> (Strin
 
 /// (c2) Deadline filed and awaiting double-check (notifies eligible reviewers except the filer).
 pub async fn notify_deadline_filed(deadline: &Deadline, legal_case: &LegalCase, filer_id: i64) -> laravel::Result<u64> {
-    let recipients: Vec<i64> = active_users_with_permission(deadline.firm_id, DOUBLE_CHECK_PERMISSION)
-        .await?
-        .into_iter()
-        .filter(|&id| id != filer_id)
-        .collect();
-    let (title, body) = deadline_filed_copy(deadline, legal_case);
+    let recipients = checkers(deadline.firm_id, Some(filer_id)).await?;
+    let (title, mut body) = deadline_filed_copy(deadline, legal_case);
+    if !pending_decisions(deadline).await?.is_empty() {
+        body.push_str(" Falta uma decisão sobre a data deste prazo: veja a página dele antes de conferir.");
+    }
 
     notify_users(
         &recipients,
@@ -298,13 +300,11 @@ pub async fn notify_deadline_returned(
     legal_case: &LegalCase,
     reviewer_id: i64,
 ) -> laravel::Result<u64> {
-    let Some(assignee_id) = deadline.assignee_id.filter(|&id| id != reviewer_id) else {
-        return Ok(0);
-    };
+    let people = others(recipients(deadline, legal_case).await?, reviewer_id);
     let (title, body) = deadline_returned_copy(deadline, legal_case);
 
     notify_users(
-        &[assignee_id],
+        &people,
         &NotifyPayload {
             firm_id: deadline.firm_id,
             legal_case_id: Some(legal_case.id),
@@ -342,13 +342,12 @@ pub async fn notify_calendar_proposal(deadline: &Deadline, review: &DeadlineRevi
     let Some(legal_case) = find_case(deadline.firm_id, deadline.legal_case_id).await? else {
         return Ok(0);
     };
-    let Some(recipient_id) = deadline.assignee_id.or(legal_case.responsible_user_id) else {
-        return Ok(0);
-    };
+    let people = recipients_and_checkers(deadline, &legal_case).await?;
     let (title, body) = calendar_proposal_copy(deadline, &legal_case, review);
+    let body = body + before_the_check(deadline);
 
     notify_users(
-        &[recipient_id],
+        &people,
         &NotifyPayload {
             firm_id: deadline.firm_id,
             legal_case_id: Some(legal_case.id),

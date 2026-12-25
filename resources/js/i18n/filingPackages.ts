@@ -110,6 +110,7 @@ export const filingText = {
         deadline: 'Prazo vinculado',
         deadlineNote: (article?: string) =>
             `Datas calculadas pelo motor determinístico de prazos${article ? ` (${article})` : ''}; exibidas apenas para consulta.`,
+        deadlineCancelled: 'Este prazo foi cancelado: o protocolo não será registrado nele.',
         fatal: 'Prazo fatal',
         soft: 'Prazo interno',
         noDeadline: 'Nenhum prazo vinculado a este pacote.',

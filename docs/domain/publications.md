@@ -125,7 +125,7 @@ The triage actions require `law.publications.manage`.
     - The case number's origin code (`OOOO`) is **not** used: the repository has no official table from it to a unit, and it names the forum of origin, not where the case is now (spike 0008 §7.2). `idOrgao` and `court_units.external_code` are different namespaces and are not compared.
     - DJEN órgãos usually name a vara, so the field is often left empty. Choosing a unit moves the fatal date later on its city holidays; leaving it empty keeps the earlier date and shows the `court_unit_not_chosen` warning. A unit with no calendar of its own shows `court_unit_without_calendar` (court-calendar.md §4).
   - The user confirms the title, kind, length, unit, doubling, assignee and soft-target offset. The page shows the engine's live preview, from `/erp/juridico/prazos/calculo`.
-  - The deadline is created through `create_deadline_for_case`, linked in `publication_deadlines`, and the publication becomes `processed`.
+  - The deadline is created through `create_deadline_for_case`, linked in `publication_deadlines`, and the publication becomes `processed`. When its only live deadline is cancelled by hand, it goes back to `matched` (`publication.reopened`, #519), unless the court cancelled the publication itself.
   - To use any other trigger, use the general deadline form.
 
 The text is shown as plain text, extracted from the tribunal HTML server-side; source HTML is never rendered. The inbox list never sends the text or the payload.
@@ -193,7 +193,7 @@ Nothing is backfilled. Only active registrations of active members are queried a
   - The audit rows store redacted query keys (`SP/…01`, `8.26/…0100`).
   - DJEN client errors are mapped to a `SourceError` that holds only the query kind, the HTTP status and a fixed reason, never the URL or the body.
 - Logged actions:
-  - `publication.imported`, `.revised`, `.cancelled`, `.matched`, `.linked`, `.dismissed`, `.restored` and `.deadline_created`;
+  - `publication.imported`, `.revised`, `.cancelled`, `.matched`, `.linked`, `.dismissed`, `.restored`, `.reopened` and `.deadline_created`;
   - `oab_registration.created`, `.activated`, `.deactivated` and `.deleted`.
 
 ## 8. Out of scope

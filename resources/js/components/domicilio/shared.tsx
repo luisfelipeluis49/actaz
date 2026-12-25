@@ -25,6 +25,8 @@ export interface CommunicationRow {
     task_id: number | null;
     deadline_id: number | null;
     fatal_deadline: string | null;
+    /** The deadline was cancelled: its date is not in force. */
+    deadline_cancelled: boolean;
     opened_at: string | null;
 }
 
@@ -70,6 +72,17 @@ export function Toast() {
 
 const COLUMNS = ['Enviada em', 'Tipo', 'Empresa', 'Processo', 'Situação no Domicílio', 'Acompanhamento', 'Prazo fatal'];
 
+function FatalDate({ row: { fatal_deadline, deadline_cancelled } }: { row: CommunicationRow }) {
+    if (!fatal_deadline) return '—';
+    if (!deadline_cancelled) return formatIsoDateBR(fatal_deadline);
+    return (
+        <>
+            <s className="text-foreground-muted">{formatIsoDateBR(fatal_deadline)}</s>
+            <span className="block text-xs font-medium">Prazo cancelado</span>
+        </>
+    );
+}
+
 function CommunicationRowView({ row, showClient }: { row: CommunicationRow; showClient: boolean }) {
     return (
         <tr className={row.alert_kind ? 'bg-danger-subtle' : 'bg-surface hover:bg-surface-subtle'}>
@@ -86,7 +99,7 @@ function CommunicationRowView({ row, showClient }: { row: CommunicationRow; show
             </TableCell>
             <TableCell>{label(PORTAL_STATUS, row.portal_status)}</TableCell>
             <TableCell>
-                {label(OUTCOME, row.outcome)}
+                {row.deadline_cancelled ? 'Prazo cancelado: não há prazo em aberto' : label(OUTCOME, row.outcome)}
                 {row.alert_kind && (
                     <span className="mt-1 block text-xs font-medium text-danger">
                         Alerta: {label(ALERT, row.alert_kind)}
@@ -94,7 +107,7 @@ function CommunicationRowView({ row, showClient }: { row: CommunicationRow; show
                 )}
             </TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">
-                {row.fatal_deadline ? formatIsoDateBR(row.fatal_deadline) : '—'}
+                <FatalDate row={row} />
             </TableCell>
         </tr>
     );

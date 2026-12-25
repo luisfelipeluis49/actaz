@@ -1,6 +1,6 @@
 use crate::common::members::seeded_user;
 use app::models::deadline_workflow::WorkflowStatus;
-use app::models::{ActivityLog, Deadline, Firm, FirmUser, LegalCase, Profile, User};
+use app::models::{ActivityLog, Deadline, FilingProof, Firm, FirmUser, LegalCase, Profile, User};
 use laravel::http::client::Attachment;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -126,6 +126,16 @@ pub(super) async fn deadline_in(firm_id: i64, case_id: i64, status: WorkflowStat
 
 pub(super) async fn status_of(deadline_id: i64) -> WorkflowStatus {
     Deadline::find_or_fail(deadline_id).await.expect("deadline").workflow()
+}
+
+/// The proof the page shows, as its forms send it.
+pub(super) async fn shown_proof(deadline_id: i64) -> String {
+    let deadline = Deadline::find_or_fail(deadline_id).await.expect("deadline");
+    let proof = FilingProof::latest_for(&deadline)
+        .await
+        .expect("proofs")
+        .expect("a proof");
+    proof.id.to_string()
 }
 
 pub(super) async fn file_as(app: &Application, user: &User, deadline_id: i64) {

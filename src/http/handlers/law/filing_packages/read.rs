@@ -111,6 +111,8 @@ struct LinkedDeadlineView {
     soft_deadline: civil::Date,
     workflow_status: &'static str,
     workflow_label: &'static str,
+    /// The filing will not be recorded on it (#519).
+    cancelled: bool,
 }
 
 #[derive(Serialize)]
@@ -435,7 +437,12 @@ async fn load_linked_deadline(
             fatal_deadline: d.fatal_deadline,
             soft_deadline: d.soft_deadline,
             workflow_status: wf.as_str(),
-            workflow_label: wf.label(),
+            workflow_label: if d.cancelled_at.is_some() {
+                "Cancelado"
+            } else {
+                wf.label()
+            },
+            cancelled: d.cancelled_at.is_some(),
         }
     }))
 }

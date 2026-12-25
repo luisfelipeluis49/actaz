@@ -1,6 +1,6 @@
 import { whatsappText } from '../../../i18n/whatsapp';
 import CopyButton from '../../law/cases/CopyButton';
-import { Section } from '../../ui';
+import { Notice, Section } from '../../ui';
 
 const text = whatsappText.setup;
 
@@ -20,18 +20,35 @@ export function WebhookAddress({ url }: { url: string }) {
     );
 }
 
+function Steps({ items }: { items: readonly string[] }) {
+    return (
+        <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">
+            {items.map((step) => (
+                <li key={step} className="[overflow-wrap:anywhere]">
+                    {step}
+                </li>
+            ))}
+        </ol>
+    );
+}
+
+/** The short way, with the number that Meta lends for tests. */
+export function TestNumberSteps() {
+    return (
+        <Section title={text.testTitle} className="max-w-3xl">
+            <Notice tone="warning">{whatsappText.hints.dedicatedNumber}</Notice>
+            <p className="mt-3 text-sm text-foreground-muted">{text.testIntro}</p>
+            <Steps items={text.testSteps} />
+        </Section>
+    );
+}
+
 /** What to do at Meta and here, in order. */
 export function SetupSteps() {
     return (
         <Section title={text.stepsTitle} className="max-w-3xl">
             <p className="text-sm text-foreground-muted">{text.sharedApp}</p>
-            <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm">
-                {text.steps.map((step) => (
-                    <li key={step} className="[overflow-wrap:anywhere]">
-                        {step}
-                    </li>
-                ))}
-            </ol>
+            <Steps items={text.steps} />
         </Section>
     );
 }

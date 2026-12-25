@@ -23,7 +23,7 @@ async fn lawyer_left_a_closed_case(w: &World) -> laravel::Result<()> {
 
 async fn told_without_person(user: &User) -> laravel::Result<Option<i64>> {
     db::query!(
-        "SELECT count(*) FROM in_app_notifications WHERE kind = 'deadline_without_person' AND user_id = {user.id}"
+        "SELECT count(*) FROM in_app_notifications WHERE kind = 'deadline_needs_assignee' AND user_id = {user.id}"
     )
     .scalar::<i64>()
     .await
