@@ -13,6 +13,7 @@ use crate::models::sealed_case_view::SURFACE_TIMESHEET;
 use crate::models::{LegalCase, SealedCaseView, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::timesheets;
+use crate::support::money::Money;
 
 #[laravel::query]
 pub struct ReportFilters {
@@ -285,6 +286,14 @@ fn csv_line(cells: [String; 8]) -> String {
         .join(",")
 }
 
+/// An amount in reais, as a person reads it: `1.500,00`. A masked rate stays empty.
+fn reais(cents: Option<&str>) -> String {
+    let cents = cents.and_then(|cents| cents.parse().ok());
+    cents.map_or_else(String::new, |cents| {
+        Money::brl(cents).format_pt_br().replacen("R$ ", "", 1)
+    })
+}
+
 /// Summary row: the label, the hours column and the amount column (last).
 fn summary_csv(label: &str, hours: &str, amount: &str) -> String {
     csv_line([label, "", "", "", "", hours, "", amount].map(str::to_owned))
@@ -304,8 +313,8 @@ fn report_to_csv(report: &ReportView) -> String {
             line.band.clone(),
             line.member_name.clone().unwrap_or_default(),
             line.hours.clone(),
-            line.rate_cents.clone().unwrap_or_default(),
-            line.amount_cents.clone().unwrap_or_default(),
+            reais(line.rate_cents.as_deref()),
+            reais(line.amount_cents.as_deref()),
         ]));
     }
     if report.warning {
@@ -317,15 +326,15 @@ fn report_to_csv(report: &ReportView) -> String {
                 subtotal.band.clone(),
                 String::new(),
                 subtotal.hours.clone(),
-                subtotal.rate_cents.clone(),
-                subtotal.amount_cents.clone(),
+                reais(Some(&subtotal.rate_cents)),
+                reais(Some(&subtotal.amount_cents)),
             ]));
         }
     }
     rows.push(summary_csv("Total de horas", &report.total_hours, ""));
     rows.push(summary_csv("Horas faturáveis", &report.billable_hours, ""));
     rows.push(summary_csv("Horas não faturáveis", &report.non_billable_hours, ""));
-    rows.push(summary_csv("Valor total", "", &report.total_amount_cents));
+    rows.push(summary_csv("Valor total", "", &reais(Some(&report.total_amount_cents))));
     rows.join("\r\n")
 }
 

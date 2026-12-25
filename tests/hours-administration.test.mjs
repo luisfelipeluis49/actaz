@@ -121,7 +121,7 @@ const RATES = {
         { id: 2, code: 'associado', name: 'Associado' },
     ],
     members: [
-        { id: 8, name: 'Helena Duarte', default_hourly_rate_cents: '65000', rate_band_id: 1 },
+        { id: 8, name: 'Helena Duarte', default_hourly_rate_cents: '165000', rate_band_id: 1 },
         { id: 9, name: 'Tiago Moura', default_hourly_rate_cents: null, rate_band_id: 2 },
     ],
     cases: [{ id: 14, title: 'Locação comercial' }],
@@ -130,9 +130,12 @@ const RATES = {
 await test('rates: a rate is written in reais and kept in cents', async () => {
     const { container } = await show(Rates, RATES);
     assert.match(main(container), /2 pessoas, 1 ainda sem tarifa/);
+    await press('Alterar tarifa de Helena Duarte', container);
+    assert.equal(field('Tarifa por hora (R$)', dialog()).value, '1.650,00');
+    await press('Cancelar', dialog());
     await press('Alterar tarifa de Tiago Moura', container);
     const rate = () => field('Tarifa por hora (R$)', dialog());
-    for (const wrong of ['45x', '500.00', '1.50', '-1,00']) {
+    for (const wrong of ['45x', '500.00', '1.50', '-1,00', '250,']) {
         await fill(rate(), wrong);
         await leave(rate());
         assert.match(plain(dialog()), /Escreva um valor em reais, como 1\.500,00\./, wrong);
@@ -149,15 +152,19 @@ const CASE = { id: 4, title: 'Locação comercial' };
 const CONFIG = {
     legal_case: CASE,
     config: { billing_mode: 'blended', blended_rate_cents: '150000', mask_rates: true },
-    bands: RATES.bands,
-    overrides: [{ rate_band_id: 1, rate_cents: '50000' }],
+    bands: [...RATES.bands, { id: 3, code: 'senior', name: 'Associado sênior' }],
+    overrides: [
+        { rate_band_id: 1, rate_cents: '50000' },
+        { rate_band_id: 3, rate_cents: '2500000' },
+    ],
     warning: false,
 };
 
 await test('the billing of a case shows and sends its rates in reais', async () => {
     const { container } = await show(BillingConfig, CONFIG);
     const one = () => field('Tarifa única (R$ por hora)', container);
-    assert.equal(one().value, '1500,00');
+    assert.equal(one().value, '1.500,00');
+    assert.equal(field('Associado sênior', container).value, '25.000,00', 'a rate typed in the old way is noticed');
     assert.equal(field('Sócio', container).value, '500,00');
     assert.equal(field('Associado', container).value, '');
     assert.doesNotMatch(main(container), /centavos|blended/i);
@@ -169,9 +176,9 @@ await test('the billing of a case shows and sends its rates in reais', async () 
     await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     const sent = {
         billing_mode: 'blended',
-        blended_rate_brl: '1500,00',
+        blended_rate_brl: '1.500,00',
         mask_rates: true,
-        overrides_brl: { 1: '500,00', 2: '1.350,00' },
+        overrides_brl: { 1: '500,00', 2: '1.350,00', 3: '25.000,00' },
     };
     assert.deepEqual(takeCalls(), [['post', '/erp/horas/processos/4/configuracao', sent]]);
 });

@@ -110,7 +110,10 @@ async fn insert_rate_band(firm_id: i64, payload: &RateBandPayload) -> laravel::R
     Ok(())
 }
 
+/// Unknown fields are refused: a page opened before the rates were typed in reais sends them in cents under other names,
+/// and ignoring those would erase the stored rate.
 #[laravel::input]
+#[serde(deny_unknown_fields)]
 #[validate(authenticated)]
 struct MemberRatePayload {
     membership_id: Option<i64>,
@@ -174,7 +177,9 @@ pub async fn billing_config(
         .without_ssr().encrypt_history(true).with_header("cache-control", "private, no-store"))
 }
 
+/// Unknown fields are refused for the same reason as in `MemberRatePayload`.
 #[laravel::input]
+#[serde(deny_unknown_fields)]
 #[validate(authenticated)]
 struct BillingPayload {
     billing_mode: Option<String>,

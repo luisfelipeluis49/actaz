@@ -139,8 +139,8 @@ async fn assert_reports_ignore_later_config(app: &Application, f: &Fixture) -> l
         .acting_as(&f.admin)
         .await;
     csv.assert_ok();
-    assert!(csv.text().contains("25000"));
-    assert!(!csv.text().contains("30000"));
+    assert!(csv.text().contains(r#""1:00","250,00","250,00""#), "{}", csv.text());
+    assert!(!csv.text().contains("25000") && !csv.text().contains("300,00"));
     Ok(())
 }
 

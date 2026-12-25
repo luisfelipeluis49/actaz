@@ -1,7 +1,7 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { centsInput } from '../../../components/finance/part-b/money';
+import { groupedCentsInput } from '../../../components/finance/part-b/money';
 import { Notice } from '../../../components/finance/part-b/Notice';
 import { RateField } from '../../../components/timesheets/RateField';
 import { Button, Card, FormField, Select } from '../../../components/ui';
@@ -24,7 +24,7 @@ type Props = {
 
 const modeOptions = Object.entries(billingModeLabels).map(([value, label]) => ({ value, label }));
 
-const rateText = (cents?: string | null) => (cents ? centsInput(cents) : '');
+const rateText = (cents?: string | null) => (cents ? groupedCentsInput(cents) : '');
 
 /** People write reais; the server keeps cents. A band without its own rate is empty. */
 function useConfigForm({ config, bands, overrides }: Pick<Props, 'config' | 'bands' | 'overrides'>) {

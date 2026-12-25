@@ -207,6 +207,9 @@ async fn assert_masked_hourly_and_csv(app: &Application, f: &Fixture, path: &str
     assert!(!csv.text().contains("Administrador Demo"));
     assert!(!csv.text().contains("Sensitive internal detail"));
     assert!(!csv.text().contains("Atenção"));
+    let money = csv.text().lines().filter(|line| line.starts_with("\"Subtotal")).count();
+    assert_eq!(money, 2);
+    assert!(!csv.text().contains("000\""), "no amount in cents: {}", csv.text());
     Ok(())
 }
 
@@ -295,6 +298,8 @@ async fn non_billable_entries_keep_hours_but_have_zero_amount_and_do_not_enter_t
     csv.assert_ok();
     assert!(csv.text().contains("Não faturável"));
     assert!(csv.text().contains("Horas não faturáveis"));
+    assert!(csv.text().contains(r#""350,00","0,00""#), "{}", csv.text());
+    assert!(csv.text().ends_with(r#""Valor total","","","","","","","350,00""#));
     Ok(())
 }
 
