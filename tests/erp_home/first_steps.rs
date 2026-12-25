@@ -1,5 +1,6 @@
 use super::*;
 use app::models::Contact;
+use laravel::db;
 
 const HIDE: &str = "/erp/primeiros-passos/ocultar";
 
@@ -37,6 +38,24 @@ async fn a_new_firm_is_told_where_to_begin_until_it_hides_the_list(app: Applicat
 
     app.post(HIDE).acting_as(&admin).await.assert_redirect_to("/erp");
     assert!(steps(&app, &admin).await.is_empty());
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_case_that_the_person_may_not_see_does_not_tick_the_step(app: Application) -> laravel::Result<()> {
+    let (firm, admin) = other_office().await?;
+    let lawyer = User::factory().create().await?;
+    add_member(&firm, &lawyer, seeded_profile("AutonomousLawyer").await?.id).await?;
+    sealed_case(&firm, &lawyer, "Segredo de justiça", None).await?;
+    // Administrators see every case through this permission; without it, only an allow-list shows a sealed one.
+    db::query!(
+        "DELETE FROM profile_permission
+         WHERE permission_id IN (SELECT id FROM permissions WHERE key = 'law.cases.all.view')"
+    )
+    .delete()
+    .await?;
+
+    assert_eq!(steps(&app, &admin).await[3], "case:false");
     Ok(())
 }
 
