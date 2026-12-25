@@ -7,7 +7,8 @@ use crate::common::members::member_with_permissions;
 use crate::common::pdf::{change_while_drawing, fake_renderer};
 use app::jobs::DeliverMailOutbox;
 use app::mail::OutboxPlainMail;
-use app::services::{contact_match_keys, portal};
+use app::services::agent_runtime::load_portal_visible_cases_for_contact;
+use app::services::portal;
 use laravel::mail::{self, MailFake};
 use laravel::testing::TestResponse;
 
@@ -20,8 +21,6 @@ async fn sign_in(app: &Application, admin: &User, contact_id: i64, email: &str) 
         email: Some(email.to_owned())
     })
     .await?;
-    let firm_id = contact.firm_id;
-    db::transaction(async |tx| contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await).await?;
     let mail = mail::fake();
     app.post(format!("/erp/crm/contacts/{contact_id}/portal/convite"))
         .acting_as(admin)
@@ -331,5 +330,52 @@ async fn a_client_who_loses_the_portal_keeps_no_invoice_in_it(app: Application) 
     assert!(public_id(invoice).await?.is_none());
     let found = portal::find_released_invoice(s.firm.id, s.client.id, &id).await;
     assert!(found.is_err());
+    Ok(())
+}
+
+/// As for documents: whoever takes over the case, or the contact, gets no invoice of the client before.
+#[laravel::test]
+async fn a_new_client_of_the_case_inherits_no_invoice(app: Application) -> laravel::Result<()> {
+    let (s, login, invoice, id) = Box::pin(shown(&app)).await?;
+    let other =
+        create!(Contact::factory() { firm_id: s.firm.id, name: "Outra pessoa", contact_type: "client" }).await?;
+    let merged = app
+        .post(format!("/erp/crm/contatos/{}/mesclar", s.client.id))
+        .acting_as(&s.admin)
+        .json(json!({ "target_contact_id": other.id }))
+        .await;
+    merged.assert_invalid(&["target_contact_id"]);
+    open(&app, &login, &format!("/{id}")).await.assert_ok();
+
+    app.put(format!("/erp/juridico/cases/{}", s.case.id))
+        .acting_as(&s.admin)
+        .json(json!({
+            "case_type": "judicial", "status": "active", "title": s.case.title, "contact_id": other.id
+        }))
+        .await
+        .assert_redirect();
+    assert!(public_id(invoice).await?.is_none());
+    open(&app, &login, &format!("/{id}")).await.assert_status(404);
+    let other_login = Box::pin(sign_in(&app, &s.admin, other.id, "outra@exemplo.com.br")).await?;
+    assert!(rows(&app, &other_login).await.is_empty());
+    app.assert_database_has(
+        "portal_audit_logs",
+        json!({ "action": "portal.invoice.release_ended", "contact_id": s.client.id }),
+    )
+    .await;
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_assistant_learns_nothing_from_an_invoice(app: Application) -> laravel::Result<()> {
+    let (s, _, invoice, _) = Box::pin(shown(&app)).await?;
+    query!("UPDATE legal_cases SET portal_enabled=true WHERE id={s.case.id}")
+        .update()
+        .await?;
+    let with_invoice = load_portal_visible_cases_for_contact(s.firm.id, s.client.id).await?;
+    choose(&app, &s.admin, invoice, false).await.assert_redirect();
+    let without = load_portal_visible_cases_for_contact(s.firm.id, s.client.id).await?;
+    assert_eq!(with_invoice.len(), 1);
+    assert_eq!(format!("{with_invoice:?}"), format!("{without:?}"));
     Ok(())
 }
