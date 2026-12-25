@@ -1,5 +1,5 @@
 import { Form, Head, Link } from '@inertiajs/react';
-import { useState } from 'react';
+import { type ReactNode, type SyntheticEvent, useRef, useState } from 'react';
 
 import { Reveal } from '@/components/motion';
 import { Button, buttonClasses, Notice } from '@/components/ui';
@@ -14,7 +14,9 @@ import {
     PartiesSection,
     SealedSection,
 } from '../../../../components/law/cases/CaseFormSections';
+import { retentionIsOver, useOldClosingDate } from '../../../../components/law/cases/oldClosingDate';
 import type { OpenLevel } from '../../../../i18n/case-access';
+import { dayInSaoPaulo } from '../../../../i18n/cases';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -91,10 +93,32 @@ function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, on
             {legal_case === null && !sealed && (
                 <CaseAccessSection defaultLevel={props.default_level} people={props.team_candidates} errors={errors} />
             )}
-            {props.can_manage_sealed && <SealedSection sealed={legal_case?.is_sealed ?? false} onSeal={setSealed} />}
+            {props.can_manage_sealed && (
+                <SealedSection sealed={legal_case?.is_sealed ?? false} onSeal={setSealed} error={errors.is_sealed} />
+            )}
             <FormActions processing={processing} cancelHref={props.cancelHref} />
         </>
     );
+}
+
+/** Holds the form back while the person confirms a new closing date that ends the retention at once. */
+function useClosingDateGuard(stored: string | null) {
+    const confirmOld = useOldClosingDate();
+    const confirmed = useRef('');
+    return async (event: SyntheticEvent) => {
+        const form = event.target as HTMLFormElement;
+        const day = form.querySelector<HTMLInputElement>('[name="closed_on"]')?.value ?? '';
+        if (day === stored || day === confirmed.current || !retentionIsOver(day, dayInSaoPaulo())) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!(await confirmOld())) return;
+        confirmed.current = day;
+        form.requestSubmit();
+    };
+}
+
+function ClosingDateGuard({ stored, children }: { stored: string | null; children: ReactNode }) {
+    return <div onSubmitCapture={useClosingDateGuard(stored)}>{children}</div>;
 }
 
 export default function CaseForm({ firm, ...props }: Props) {
@@ -111,23 +135,25 @@ export default function CaseForm({ firm, ...props }: Props) {
             lead={<LeadLink href={cancelHref}>{editing ? '‹ Voltar ao processo' : '‹ Voltar aos processos'}</LeadLink>}
         >
             <Head title={`${title} — ActaZ`} />
-            <Form
-                action={editing ? `/erp/juridico/cases/${legal_case.id}` : '/erp/juridico/processos'}
-                method={editing ? 'put' : 'post'}
-                className="max-w-4xl space-y-6"
-                noValidate
-            >
-                {({ errors, processing }) => (
-                    <CaseFormBody
-                        {...props}
-                        errors={errors}
-                        processing={processing}
-                        caseType={caseType}
-                        onCaseType={setCaseType}
-                        cancelHref={cancelHref}
-                    />
-                )}
-            </Form>
+            <ClosingDateGuard stored={legal_case?.closed_on ?? null}>
+                <Form
+                    action={editing ? `/erp/juridico/cases/${legal_case.id}` : '/erp/juridico/processos'}
+                    method={editing ? 'put' : 'post'}
+                    className="max-w-4xl space-y-6"
+                    noValidate
+                >
+                    {({ errors, processing }) => (
+                        <CaseFormBody
+                            {...props}
+                            errors={errors}
+                            processing={processing}
+                            caseType={caseType}
+                            onCaseType={setCaseType}
+                            cancelHref={cancelHref}
+                        />
+                    )}
+                </Form>
+            </ClosingDateGuard>
         </ErpLayout>
     );
 }

@@ -87,7 +87,12 @@ function SameNumberNotice({ found, refused, confirmed, onConfirm }: NoticeProps)
             <Notice tone="warning" role={refused ? 'alert' : 'status'} className="mt-3">
                 {known.length > 0 && <Known cases={known} />}
                 {hidden && <p>{hidden}</p>}
-                <CheckLine checked={confirmed} onChange={onConfirm} className="mt-3">
+                <CheckLine
+                    checked={confirmed}
+                    onChange={onConfirm}
+                    invalid={Boolean(refused) && !confirmed}
+                    className="mt-3"
+                >
                     {text.confirm}
                 </CheckLine>
                 {confirmed && <input type="hidden" name="confirm_same_number" value="1" />}
@@ -118,7 +123,7 @@ export default function CaseNumberField({
             <TextField
                 name="case_number"
                 label="Número CNJ"
-                errors={errors}
+                errors={refused && !confirmed ? { ...errors, case_number: text.unconfirmed } : errors}
                 hint="Formato NNNNNNN-DD.AAAA.J.TR.OOOO. Deixe em branco se o processo ainda não foi distribuído."
                 autoComplete="off"
                 placeholder="0000000-00.0000.0.00.0000"

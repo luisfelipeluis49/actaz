@@ -3,6 +3,8 @@
 
 use super::*;
 
+const LIST: &str = "/erp/juridico/processos/sem-encerramento";
+
 #[laravel::input]
 pub struct ClosingDateInput {
     #[validate(
@@ -44,7 +46,7 @@ pub(super) async fn count_missing_closing_dates(user: &User, firm_id: i64) -> la
     LegalCase::query().filter(undated(user, firm_id)).count().await
 }
 
-pub async fn missing_closing_dates(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn missing_closing_dates(Authenticated(user): Authenticated<User>) -> laravel::Result<impl IntoResponse> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
     let firm_id = ctx.firm.id;
@@ -53,6 +55,10 @@ pub async fn missing_closing_dates(Authenticated(user): Authenticated<User>) -> 
         .order_by(LegalCase::id.asc())
         .paginate(PER_PAGE)
         .await?;
+    // The last case of the last page has its date now.
+    if page.items().is_empty() && page.current_page() > 1 {
+        return Ok(Redirect::to(format!("{LIST}?page={}", page.last_page())).into_response());
+    }
     let cases = undated_rows(firm_id, page).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/MissingClosingDates",
@@ -60,7 +66,8 @@ pub async fn missing_closing_dates(Authenticated(user): Authenticated<User>) -> 
     )
     .without_ssr()
     .encrypt_history(true)
-    .with_header("cache-control", "private, no-store"))
+    .with_header("cache-control", "private, no-store")
+    .into_response())
 }
 
 async fn undated_rows(
@@ -123,7 +130,7 @@ pub async fn set_closing_date(
     } else {
         "Este processo já tem data de encerramento ou foi reaberto."
     };
-    Ok(Redirect::to("/erp/juridico/processos/sem-encerramento").with("status", status))
+    Ok(Redirect::back().with("status", status))
 }
 
 /// `false` when the case has a date by now, or was reopened.
@@ -151,16 +158,6 @@ async fn save_closing_date(
         .await?;
     log_closing_date(firm_id, user.id, case_id).await?;
     Ok(true)
-}
-
-fn ensure_not_in_the_future(closed: Option<civil::Date>) -> laravel::Result<()> {
-    let today = retention::today()?;
-    if closed.is_some_and(|closed| closed > today) {
-        let mut errors = InvalidInput::new();
-        errors.add("closed_on", "A data de encerramento não pode ser no futuro.");
-        return Err(errors.into());
-    }
-    Ok(())
 }
 
 async fn log_closing_date(firm_id: i64, user_id: i64, case_id: i64) -> laravel::Result<()> {

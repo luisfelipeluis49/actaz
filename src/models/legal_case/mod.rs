@@ -276,6 +276,16 @@ impl LegalCase {
             .ok_or_else(|| laravel::abort(404))
     }
 
+    /// The case as it is now, locked until the transaction ends.
+    pub async fn lock(firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
+        LegalCase::query()
+            .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+            .lock_for_update()
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))
+    }
+
     /// Whether this user may see the case with this ID in the firm. `None` (no linked case) is visible.
     pub async fn can_view_id(user_id: i64, firm_id: i64, case_id: Option<i64>) -> laravel::Result<bool> {
         let Some(case_id) = case_id else {

@@ -2,7 +2,7 @@ use laravel::auth::policy;
 use laravel::model::{create, model};
 use laravel::time::Timestamp;
 
-use crate::models::{LegalCase, LegalCasePolicy, User};
+use crate::models::{FirmUser, LegalCase, LegalCasePolicy, User, VIEW_CASES_PERMISSION};
 
 /// A person named on a restricted case: the allow-list of a sealed one (Art. 189 §1 CPC, #28), managed with
 /// `law.cases.sealed.manage`, or the team of a confidential one (#519), managed by `LegalCasePolicy::manage_access`.
@@ -30,10 +30,15 @@ impl CaseMemberPolicy {
 }
 
 impl CaseMember {
-    /// Adds the user to the case's allow-list; adding an existing member is a no-op.
-    pub async fn add(firm_id: i64, legal_case_id: i64, user_id: i64, added_by_id: Option<i64>) -> laravel::Result<()> {
+    /// Adds the user to the case's allow-list. `false` when they were on it already.
+    pub async fn add(
+        firm_id: i64,
+        legal_case_id: i64,
+        user_id: i64,
+        added_by_id: Option<i64>,
+    ) -> laravel::Result<bool> {
         if Self::is_member(legal_case_id, user_id).await? {
-            return Ok(());
+            return Ok(false);
         }
         create!(CaseMember {
             firm_id,
@@ -42,7 +47,7 @@ impl CaseMember {
             added_by_id,
         })
         .await?;
-        Ok(())
+        Ok(true)
     }
 
     pub async fn is_member(legal_case_id: i64, user_id: i64) -> laravel::Result<bool> {
@@ -58,5 +63,14 @@ impl CaseMember {
             .order_by(CaseMember::id.asc())
             .get()
             .await
+    }
+
+    /// Who sees a confidential case because of the case itself: its responsible lawyer and its team, without the people
+    /// who are suspended, have left or may not see cases. An administrator, who sees every case, does not count.
+    pub async fn with_access(legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
+        let team = Self::for_case(legal_case.id).await?;
+        let known = FirmUser::active_with_permission(legal_case.firm_id, VIEW_CASES_PERMISSION).await?;
+        let named = |id: i64| legal_case.responsible_user_id == Some(id) || team.iter().any(|m| m.user_id == id);
+        Ok(known.into_iter().map(|(id, _)| id).filter(|id| named(*id)).collect())
     }
 }

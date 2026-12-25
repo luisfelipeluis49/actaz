@@ -11,10 +11,12 @@ pub mod fake;
 mod fee_notice;
 pub(crate) mod fee_rules;
 pub mod fee_split;
+mod fixed_iss;
 pub mod issuance;
 mod issuance_actions;
 mod issuance_cancel;
 mod issuance_cancel_request;
+mod issuance_checks;
 mod issuance_close;
 mod issuance_conflict;
 mod issuance_finalize;
@@ -23,6 +25,7 @@ mod issuance_found_place;
 mod issuance_history;
 mod issuance_locks;
 mod issuance_mirror;
+mod issuance_payload;
 mod issuance_queries;
 mod issuance_store;
 mod issuance_unsettled;
@@ -30,6 +33,7 @@ pub mod lifecycle;
 pub mod national_fields;
 mod national_lines;
 mod national_rules;
+mod note_answers;
 pub mod note_verify;
 pub mod preview;
 mod preview_amounts;
@@ -44,6 +48,7 @@ mod settings_store;
 mod settings_validation;
 mod state_notes;
 mod tax_checks;
+mod tax_id_mask;
 pub mod tax_rates;
 mod tax_rules;
 mod tax_start;
@@ -58,8 +63,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 pub use client_details::{ClientAddress, ClientDetails, client_address, export_client_details, save_client_details};
 pub(crate) use client_details::{record_client_update, save_address_tx, update_client_details_tx};
 pub use contract::{
-    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
-    SettingsIssue, SplitAuthor, StateText, WithheldTaxes,
+    ClientQuestions, ComparedAmounts, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource,
+    ProviderTexts, SettingsIssue, SplitAuthor, StateText, WithheldTaxes,
 };
 pub use custody::{
     EnrollFirmCertInput, FirmCertificateSummary, MAX_FIRM_PFX_BYTES, active_certificate_summary, enroll_firm_ecnpj,
@@ -70,6 +75,7 @@ pub use errors::PlainRejection;
 pub use fake::FakeNfseProvider;
 pub use fee_notice::{FeeTaxNotice, fee_tax_notice};
 pub use fee_split::{FeeSplit, SplitRules, split_fee};
+pub use fixed_iss::{FixedIssForm, FixedIssLesson, FixedIssQuestion, FixedIssRecord, LotAnswer};
 pub use issuance::{PreviewConfirmation, issue_for_invoice};
 pub use issuance_actions::{reconcile_uncertain, reconcile_uncertain_for};
 pub use issuance_cancel_request::{CancellationOutcome, cancel_authorized, request_cancellation};
@@ -81,9 +87,10 @@ pub use lifecycle::{
     pseudonymize_member_in, rotate_encrypted_fields, scrub_contact_on_erasure,
 };
 pub use national_fields::{ApproximateTaxes, GovernmentPurchase, NationalFields, PublicSale};
+pub use note_answers::{NoteAnswers, NoteQuestions, ServiceDateQuestion};
 pub use preview::{
     NfseDocumentSummary, NfsePreview, authorized_xml_for_invoice, latest_documents_by_invoice,
-    latest_test_documents_by_invoice, preview_for_invoice, printable_document_for_invoice,
+    latest_test_documents_by_invoice, preview_for_invoice, preview_with_answers, printable_document_for_invoice,
 };
 pub use provider::{
     AuthorizedNote, CancelNfseOutcome, EmitDpsOutcome, NfseEmissionPayload, NfseEnvironment, NfseProvider,

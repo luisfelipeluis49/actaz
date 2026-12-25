@@ -78,8 +78,13 @@ pub async fn same_number(
 ) -> laravel::Result<impl IntoResponse> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
+    // The id of a case that the person may not see changes nothing. Otherwise trying ids would show which one it is.
+    let edited = match input.case_id {
+        Some(id) if LegalCase::can_view_id(user.id, ctx.firm.id, Some(id)).await? => Some(id),
+        _ => None,
+    };
     let found = match CnjNumber::parse(&input.case_number) {
-        Ok(number) => SameNumber::find(&user, ctx.firm.id, input.case_id, &number).await?,
+        Ok(number) => SameNumber::find(&user, ctx.firm.id, edited, &number).await?,
         Err(_) => SameNumber {
             cases: Vec::new(),
             hidden: None,

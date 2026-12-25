@@ -44,8 +44,23 @@ interface Props {
     request_id: string;
 }
 
-function useGenerate(props: Props) {
+/** Everything but the firm and the day comes from the client or the case, the lawyer and the fees too. */
+const aboutSubject = (field: string) => !field.startsWith('escritorio.') && !field.startsWith('data.');
+
+/** What the person typed. Another case or client clears the values about them: they belong to the one before. */
+function useTyped({ legal_case, contact }: Props) {
+    const subject = `${legal_case?.id ?? ''}/${contact?.id ?? ''}`;
+    const [typedFor, setTypedFor] = useState(subject);
     const [manual, setManual] = useState<Record<string, string>>({});
+    if (typedFor !== subject) {
+        setTypedFor(subject);
+        setManual(Object.fromEntries(Object.entries(manual).filter(([name]) => !aboutSubject(name))));
+    }
+    return { manual, setManual };
+}
+
+function useGenerate(props: Props) {
+    const { manual, setManual } = useTyped(props);
     const [busy, setBusy] = useState(false);
     const submit = (event: FormEvent) => {
         event.preventDefault();
@@ -87,7 +102,7 @@ function Description({ props }: { props: Props }) {
     );
 }
 
-/** Asks the server for the values of another case or client. What the person typed stays in the fields. */
+/** Asks the server for the values of another case or client. What the person typed stays, except about the case and the client. */
 function useSubjects({ template_id, legal_case, contact, case_has_client }: Props) {
     const show = (chosen: { legal_case_id?: string; contact_id?: string }) => {
         const asked = Object.fromEntries(Object.entries(chosen).filter(([, id]) => id));

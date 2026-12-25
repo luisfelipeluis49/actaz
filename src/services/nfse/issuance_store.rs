@@ -8,17 +8,15 @@ use subtle::ConstantTimeEq;
 use crate::models::deadline_workflow::invalid;
 
 use super::client_details::{client_row_tx, taker_from_row};
-use super::contract::EmissionCheck;
-use super::issuance::{PreviewConfirmation, build_emission_payload, current_sao_paulo_iso};
+use super::issuance::PreviewConfirmation;
+use super::issuance_checks::check_tax_rules_before_claim;
 use super::issuance_history::refuse_second_note_tx;
 use super::issuance_locks::share_firm_tx;
+use super::issuance_payload::build_emission_payload;
 use super::issuance_queries::{STALE_INFLIGHT_SECS, promote_stale_sending_tx};
-use super::preview::{
-    InvoiceForNfse, compute_taker_digest, emission_check, nfse_status_label_pt_br, resolved_service_description,
-};
+use super::preview::{InvoiceForNfse, compute_taker_digest, nfse_status_label_pt_br};
 use super::provider::{NfseEmissionPayload, NfseProvider};
 use super::settings::FirmNfseSettings;
-use super::tax_checks::{collect_competence_issues, collect_tax_consistency_issues};
 use super::tax_start::TaxStart;
 
 #[derive(db::FromRow)]
@@ -83,35 +81,6 @@ async fn claim_in_tx(tx: &mut Transaction<'_>, req: &ClaimInput<'_>) -> laravel:
         Some(doc) => resume_or_resend_active_tx(tx, req, doc).await,
         None => allocate_new_doc_tx(tx, req, &locked).await,
     }
-}
-
-fn check_tax_rules_before_claim(req: &ClaimInput<'_>, resends_stored: bool) -> laravel::Result<()> {
-    let mut issues = Vec::new();
-    let (description, now) = (resolved_service_description(req.inv), current_sao_paulo_iso());
-    let check = EmissionCheck {
-        resends_stored_request: resends_stored,
-        purchase: req.confirm.purchase.as_ref(),
-        ..emission_check(
-            req.inv,
-            req.settings,
-            req.taker.as_ref(),
-            &description,
-            (&now, req.start),
-        )
-    };
-    collect_tax_consistency_issues(req.inv, &check, &mut issues);
-    collect_competence_issues(req.inv, &mut issues);
-    issues.extend(req.provider.emission_issues(&check));
-    if let Some(first) = issues.first() {
-        return Err(invalid("nfse", first));
-    }
-    if !resends_stored && req.provider.client_questions(&check).purchase && check.purchase.is_none() {
-        return Err(invalid(
-            "purchase_kind",
-            "O cliente é um órgão público. Informe como o pagamento e o serviço se relacionam (regra E0903).",
-        ));
-    }
-    Ok(())
 }
 
 fn ensure_preview_amounts_match(

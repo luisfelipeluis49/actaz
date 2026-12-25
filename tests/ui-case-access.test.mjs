@@ -10,8 +10,9 @@ installDom();
 const React = await import('react');
 const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
 const load = async (path, name) => (await bundle(`resources/js/${path}`, name, alias)).default;
-const [AccessPanel, CaseForm, MissingClosingDates, Generate] = await Promise.all([
+const [AccessPanel, CaseActivity, CaseForm, MissingClosingDates, Generate] = await Promise.all([
     load('components/law/cases/CaseAccessPanel.tsx', 'ui-case-access'),
+    load('components/law/cases/CaseActivity.tsx', 'ui-case-activity'),
     load('pages/Erp/Law/Cases/Form.tsx', 'ui-case-access-form'),
     load('pages/Erp/Law/Cases/MissingClosingDates.tsx', 'ui-case-closing'),
     load('pages/Erp/Law/DocumentTemplateGenerate.tsx', 'ui-template-generate'),
@@ -36,7 +37,13 @@ const change = (element, value) =>
         element.dispatchEvent(new window.Event('change', { bubbles: true }));
     });
 
-const person = (user_id, name, reason, until = null) => ({ user_id, name, reason, until });
+const person = (user_id, name, reason, until = null, without_access = false) => ({
+    user_id,
+    name,
+    reason,
+    until,
+    without_access,
+});
 const access = (extra = {}) => ({
     level: 'confidencial',
     can_manage: true,
@@ -59,6 +66,58 @@ await test('access: the panel names the people, and only a team member can be re
     );
     await click(button('Adicionar à equipe'));
     assert.equal(field('user_id').closest('form').getAttribute('action'), '/erp/juridico/cases/5/membros');
+    assert.equal(field('user_id').value, '', 'nobody is chosen before the person chooses');
+    await view.unmount();
+});
+
+await test('access: a suspended person does not count, and a refused removal says why', async () => {
+    const suspended = await panel({
+        people: [person(1, 'Ana Souza', 'member'), person(2, 'Bruno Lima', 'member', null, true)],
+    });
+    assert.match(body(), /Bruno LimaEquipe · sem acesso agora/);
+    const removable = [...document.querySelectorAll('button[aria-label^="Remover"]')];
+    assert.deepEqual(
+        removable.map((b) => b.getAttribute('aria-label')),
+        ['Remover Bruno Lima da equipe'],
+        'Ana is the last person who sees the case',
+    );
+    await suspended.unmount();
+
+    // Outside the layout the question is the one of the browser.
+    const view = await panel();
+    window.confirm = () => true;
+    await click(document.querySelector('button[aria-label^="Remover"]'));
+    assert.deepEqual(globalThis.__INERTIA_CALLS__, [['delete', '/erp/juridico/cases/5/membros/2']]);
+    await act(() => globalThis.__INERTIA_DELETE_OPTIONS__.onError({ user_id: 'Precisa de uma pessoa.' }));
+    assert.match(document.querySelector('[role=alert]').textContent, /Precisa de uma pessoa\./);
+    await view.unmount();
+});
+
+const logged = (id, action, metadata, names = {}) => ({
+    id,
+    action,
+    metadata,
+    user_name: 'Ana Souza',
+    person_name: null,
+    previous_name: null,
+    created_at: '2026-12-25T12:00:00Z',
+    ...names,
+});
+
+await test('history: a change of level shows its reason, and changes of access the names', async () => {
+    const reason = 'Toda a equipe trabalha nele';
+    const view = await render(
+        h(CaseActivity, {
+            activity: [
+                logged(3, 'legal_case.confidentiality_changed', { from: 'confidencial', to: 'normal', reason }),
+                logged(2, 'legal_case.responsible_changed', { from: 1, to: null }, { previous_name: 'Ana Souza' }),
+                logged(1, 'legal_case.member_added', { user_id: 2 }, { person_name: 'Bruno Lima' }),
+            ],
+        }),
+    );
+    assert.match(body(), /De Confidencial para Normal\. Motivo: Toda a equipe trabalha nele/);
+    assert.match(body(), /De Ana Souza para ninguém/);
+    assert.match(body(), /Pessoa incluída.*Bruno Lima/);
     await view.unmount();
 });
 
@@ -112,6 +171,20 @@ await test('case form: the closing date appears with today when the case ends', 
     await change(field('status'), 'closed');
     const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
     assert.equal(field('closed_on').value, today);
+    assert.equal(field('closed_on').getAttribute('max'), today);
+    // A day that ends the retention at once asks first, and is sent only after the answer.
+    let sent = 0;
+    const form = field('closed_on').form;
+    form.addEventListener('submit', (event) => {
+        if (!event.defaultPrevented) sent += 1;
+        event.preventDefault();
+    });
+    field('closed_on').value = '2019-01-01';
+    await act(() => form.requestSubmit());
+    assert.equal(sent, 0);
+    assert.match(body(), /Esta data tem mais de 5 anos/);
+    await click(button('Salvar e eliminar'));
+    assert.equal(sent, 1);
     await view.unmount();
 });
 
@@ -196,26 +269,48 @@ await test('closing dates: the proposed day is saved, and one that ends the rete
     await old.unmount();
 });
 
+const draft = (extra = {}) =>
+    h(Generate, {
+        firm: { id: 1, name: 'Escritório Teste' },
+        template_id: 4,
+        template_name: 'Procuração',
+        document_type: 'power_of_attorney',
+        version_number: 1,
+        fields: [{ name: 'cliente.nome', label: 'Nome', value: 'Maria Lima', status: 'preenchido' }],
+        missing: [],
+        legal_case: { id: 5, label: 'Ação de cobrança' },
+        contact: { id: 3, label: 'Maria Lima' },
+        case_has_client: true,
+        request_id: 'pedido-0001',
+        ...extra,
+    });
+
 await test('document: the pickers show the chosen case and client, and what is sent has both', async () => {
-    const view = await render(
-        h(Generate, {
-            firm: { id: 1, name: 'Escritório Teste' },
-            template_id: 4,
-            template_name: 'Procuração',
-            document_type: 'power_of_attorney',
-            version_number: 1,
-            fields: [{ name: 'cliente.nome', label: 'Nome', value: 'Maria Lima', status: 'preenchido' }],
-            missing: [],
-            legal_case: { id: 5, label: 'Ação de cobrança' },
-            contact: { id: 3, label: 'Maria Lima' },
-            case_has_client: true,
-            request_id: 'pedido-0001',
-        }),
-    );
+    const view = await render(draft());
     const shown = [...document.querySelectorAll('input[role=combobox]')].map((input) => input.value);
     assert.deepEqual(shown, ['Ação de cobrança', 'Maria Lima']);
     await click(document.querySelector('main button[type=submit], form button[type=submit]'));
     assert.equal(globalThis.__INERTIA_DATA__.legal_case_id, 5);
     assert.equal(globalThis.__INERTIA_DATA__.contact_id, 3);
+    await view.unmount();
+});
+
+await test('document: another client clears what was typed about the one before', async () => {
+    const names = ['cliente.endereco', 'escritorio.cnpj'];
+    const fields = names.map((name) => ({ name, label: name, value: null, status: 'ausente' }));
+    const view = await render(draft({ fields, missing: names }));
+    const typed = (name) => document.querySelector(`input[aria-label="${name}"]`);
+    for (const name of names) {
+        await act(() => {
+            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(
+                typed(name),
+                'Digitado',
+            );
+            typed(name).dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+    }
+    await view.rerender(draft({ fields, missing: names, contact: { id: 8, label: 'João Reis' } }));
+    assert.equal(typed('cliente.endereco').value, '');
+    assert.equal(typed('escritorio.cnpj').value, 'Digitado', 'the firm is the same');
     await view.unmount();
 });

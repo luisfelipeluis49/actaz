@@ -57,6 +57,28 @@ async fn the_client_page_lists_only_the_cases_the_person_may_open(app: Applicati
 }
 
 #[laravel::test]
+async fn the_client_page_says_nothing_about_a_sealed_case(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let marina = client(&f.firm_a, "client").await?;
+    let mut sealed = case_of(&f.firm_a, &marina, "Em segredo", "active").await?;
+    sealed.seal(f.admin_a.id).await?;
+    let page = format!("/erp/crm/contacts/{}", marina.id);
+    app.get(&page)
+        .acting_as(&f.collaborator_a)
+        .await
+        .assert_ok()
+        .assert_dont_see("segredo de justiça")
+        .assert_inertia()
+        .has_count("client_cases", 0);
+    app.get(&page)
+        .acting_as(&f.admin_a)
+        .await
+        .assert_inertia()
+        .has_count("client_cases", 1);
+    Ok(())
+}
+
+#[laravel::test]
 async fn a_new_case_starts_with_the_client_but_not_with_a_lead(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
     let marina = client(&f.firm_a, "client").await?;

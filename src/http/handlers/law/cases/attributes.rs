@@ -53,6 +53,9 @@ impl CaseAttributes {
         let before = current.map(|c| (c.status.as_str(), c.closed_on));
         input.closed_on = closing_date(&input.status, input.closed_on, before, retention::today()?);
         ensure_closed_after_opened(input.opened_on, input.closed_on)?;
+        if input.closed_on != current.and_then(|c| c.closed_on) {
+            ensure_not_in_the_future(input.closed_on)?;
+        }
         Ok(Self::from_input(input))
     }
 
@@ -127,6 +130,17 @@ pub(super) fn ensure_closed_after_opened(
     {
         let mut errors = InvalidInput::new();
         errors.add("closed_on", CLOSED_BEFORE_OPENED);
+        return Err(errors.into());
+    }
+    Ok(())
+}
+
+/// The retention would start late and the data would stay longer than the law allows.
+pub(super) fn ensure_not_in_the_future(closed: Option<civil::Date>) -> laravel::Result<()> {
+    let today = retention::today()?;
+    if closed.is_some_and(|closed| closed > today) {
+        let mut errors = InvalidInput::new();
+        errors.add("closed_on", "A data de encerramento não pode ser no futuro.");
         return Err(errors.into());
     }
     Ok(())

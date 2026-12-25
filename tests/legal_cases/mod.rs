@@ -2,7 +2,7 @@
 //! permissions, and tenant isolation.
 
 use app::models::{ActivityLog, Contact, Deadline, Firm, FirmUser, LegalCase, Profile, Task, User};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 struct Fixture {
@@ -72,6 +72,19 @@ async fn member_without_permissions(firm: &Firm) -> laravel::Result<User> {
         firm_id: firm.id,
         user_id: user.id,
         profile_id: empty_profile.id,
+        active: true,
+    })
+    .await?;
+    Ok(user)
+}
+
+/// An editor who sees only their own confidential cases.
+async fn lawyer(firm: &Firm) -> laravel::Result<User> {
+    let user = User::factory().create().await?;
+    create!(FirmUser {
+        firm_id: firm.id,
+        user_id: user.id,
+        profile_id: profile("AutonomousLawyer").await?.id,
         active: true,
     })
     .await?;

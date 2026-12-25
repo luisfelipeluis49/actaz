@@ -243,8 +243,9 @@ remove members.
 | POST | `/erp/juridico/cases/{id}/membros` | `law::case_members::store` | `CaseMemberPolicy::manage`; `user_id` must be an active member of the firm |
 | DELETE | `/erp/juridico/cases/{id}/membros/{user_id}` | `law::case_members::destroy` | same; the last member can't be removed ("O processo sigiloso precisa de pelo menos um membro autorizado.") |
 
-Both routes 404 for unsealed cases and for users who can't see the case. Activity: `legal_case.member_added` and
-`legal_case.member_removed` with `{ "user_id": ... }`.
+The same routes change the team of a confidential case (`cases.md`). They 404 for normal cases and for users who can't see the case. Activity: `legal_case.member_added` and
+`legal_case.member_removed` with `{ "user_id": ... }`. Sealing a case in the form logs `member_added` for the people it puts on the
+list, and needs standing access: with emergency access only, it is refused (ADR 0064).
 
 ## Encryption at rest
 

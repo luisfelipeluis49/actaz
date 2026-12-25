@@ -61,9 +61,6 @@ async fn save_confidentiality(
             confidentiality_level: target.to_string(),
         })
         .await?;
-        if target == LEVEL_CONFIDENCIAL {
-            legal_case.add_initial_members(user.id).await?;
-        }
         if target != LEVEL_NORMAL {
             Box::pin(crate::services::case_act_explanations::revoke_for_sealed_case(
                 firm_id,
@@ -82,6 +79,10 @@ async fn save_confidentiality(
             change,
         )
         .await?;
+        if target == LEVEL_CONFIDENCIAL {
+            let added = legal_case.add_initial_members(user.id).await?;
+            log_added(user.id, legal_case, &added).await?;
+        }
         Ok(())
     })
     .await
