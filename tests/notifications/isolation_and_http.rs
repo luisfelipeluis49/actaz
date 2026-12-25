@@ -81,7 +81,8 @@ fn prefs_payload(mode: &str, soft: i32, fatal: i32, hours: i32, stagnation: bool
         "notify_deadline_workflow": true,
         "notify_deadline_reminders": true,
         "notify_calendar_proposals": true,
-        "notify_hearings": true
+        "notify_hearings": true,
+        "notify_client_activity": false
     })
 }
 
@@ -108,5 +109,6 @@ async fn update_preferences_validates_bounds_and_persists(app: Application) -> l
     assert_eq!(prefs.deadline_fatal_lead_days, 4);
     assert_eq!(prefs.hearing_lead_hours, 48);
     assert!(!prefs.notify_stagnation_alerts);
+    assert!(!prefs.notify_client_activity);
     Ok(())
 }

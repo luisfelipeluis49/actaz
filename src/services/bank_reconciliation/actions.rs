@@ -44,14 +44,21 @@ pub async fn confirm_match(
     }).await
 }
 
+/// The category of the entry that a statement line becomes. `income_refund`: see [`finance::create_manual_entry`].
+#[derive(Clone, Copy)]
+pub struct LineCategory {
+    pub id: i64,
+    pub income_refund: bool,
+}
+
 pub async fn create_from_line(
     firm_id: i64,
     line_id: i64,
-    category_id: i64,
+    category: LineCategory,
     created_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
-    db::transaction(async |tx| create_from_line_tx(tx, firm_id, line_id, category_id, created_by, audit_user_id).await)
+    db::transaction(async |tx| create_from_line_tx(tx, firm_id, line_id, category, created_by, audit_user_id).await)
         .await
 }
 
@@ -59,13 +66,13 @@ async fn create_from_line_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     line_id: i64,
-    category_id: i64,
+    category: LineCategory,
     created_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
     let line = tx.query("SELECT account_id, posted_on::text, amount_cents, memo_encrypted FROM bank_statement_lines WHERE firm_id = $1 AND id = $2")
         .bind(firm_id).bind(line_id).select_one_as::<LineRow>().await?.ok_or_else(|| laravel::abort(404))?;
-    let entry_id = create_entry_for_line_tx(tx, firm_id, &line, category_id, created_by, audit_user_id).await?;
+    let entry_id = create_entry_for_line_tx(tx, firm_id, &line, category, created_by, audit_user_id).await?;
     tx.query("SELECT id FROM finance_entries WHERE firm_id = $1 AND id = $2 FOR UPDATE")
         .bind(firm_id)
         .bind(entry_id)
@@ -101,7 +108,7 @@ async fn create_entry_for_line_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     line: &LineRow,
-    category_id: i64,
+    category: LineCategory,
     created_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
@@ -112,13 +119,13 @@ async fn create_entry_for_line_tx(
         .ok_or_else(|| invalid("amount", "O valor da linha é inválido."))?;
     let competence_month = format!("{}-01", &line.1[..7]);
     let description = line.3.as_str().to_owned();
-    finance::ensure_manual_entry_category_allowed(tx, firm_id, category_id).await?;
+    finance::ensure_manual_entry_allowed(tx, firm_id, category.id, (direction, category.income_refund)).await?;
     finance::create_entry_tx(
         tx,
         firm_id,
         NewEntry {
             account_id: line.0,
-            category_id,
+            category_id: category.id,
             amount_cents,
             direction,
             occurred_on: &line.1,

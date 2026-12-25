@@ -262,8 +262,6 @@ pub(super) async fn record_result(
 async fn insert_result(firm_id: i64, requirement_id: i64, result: NewResult) -> laravel::Result<()> {
     let (vault_document_id, requested_by_id) = (result.vault_document_id, result.requested_by_id);
     let (eval, meta) = (result.eval, result.meta);
-    let issues_encrypted = crypt::encrypt_string(&serde_json::to_string(&eval.issues)?)?;
-    let summary_encrypted = crypt::encrypt_string(&eval.summary)?;
     let [input_tokens, output_tokens, thought_tokens, total_tokens] = meta.tokens;
 
     create!(DocumentValidationResult {
@@ -282,8 +280,9 @@ async fn insert_result(firm_id: i64, requirement_id: i64, result: NewResult) -> 
         holder_name_matches: eval.holder_name_matches,
         completeness: eval.completeness,
         confidence: eval.confidence,
-        issues_json_encrypted: issues_encrypted,
-        summary_encrypted: Some(summary_encrypted),
+        // Both columns encrypt on save.
+        issues_json_encrypted: serde_json::to_string(&eval.issues)?,
+        summary_encrypted: Some(eval.summary),
         provider: meta.provider,
         model: meta.model,
         finish_reason: meta.finish_reason,

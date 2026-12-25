@@ -4,19 +4,7 @@ import { test } from 'node:test';
 
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
-import {
-    ALIAS,
-    control,
-    dialog,
-    dismissToasts,
-    field,
-    fill,
-    isThere,
-    press,
-    signIn,
-    submit,
-    takeCalls,
-} from './support/finance.mjs';
+import { ALIAS, control, dialog, field, fill, isThere, press, signIn, submit, takeCalls } from './support/finance.mjs';
 
 installDom();
 const React = await import('react');
@@ -171,10 +159,29 @@ await test('ledger: a new entry starts at the bank and leaves reserved categorie
                 description: 'Cópias',
                 contact_id: null,
                 legal_case_id: null,
+                income_refund: false,
             },
         ],
     ]);
     assert.equal(isThere(dialog()), false);
+});
+
+await test('ledger: money out on an income category asks whether it is a refund', async () => {
+    await open();
+    await press('Novo lançamento');
+    const form = dialog();
+    const refund = () => form.querySelector('input[type="checkbox"]');
+    await fill(field('Categoria', form), '2');
+    assert.equal(isThere(refund()), false, 'money that comes in is income');
+    await press('Saída', form);
+    assert.equal(refund().checked, false, 'never ticked in advance');
+    assert.match(form.textContent, /diminui a receita e os impostos estimados/);
+    await act(() => refund().click());
+    await fill(field('Valor (R$)', form), '380,00');
+    await fill(field('Descrição', form), 'Devolução');
+    await submit();
+    const [, , data] = takeCalls()[0];
+    assert.deepEqual([data.category_id, data.direction, data.income_refund], [2, 'saida', true]);
 });
 
 await test('ledger: transfer, account and category from "Mais"; the result comes to the front', async () => {
@@ -212,23 +219,11 @@ await test('ledger: transfer, account and category from "Mais"; the result comes
     assert.deepEqual([data.kind, data.account_number, data.branch], ['caixa', '', '']);
 });
 
-await test('ledger: the tax profile keeps its three answers consistent', async () => {
+await test('ledger: the tax settings are on their own page, at the regime', async () => {
     const container = await open();
     await press('Mais', container.querySelector('main'));
-    await press('Perfil fiscal');
-    await fill(field('Forma jurídica', dialog()), 'autonomo_pf');
-    assert.equal(field('Regime tributário', dialog()).value, 'carne_leao');
-    assert.equal(field('Reconhecimento da receita', dialog()).disabled, true);
-    await submit();
-    assert.deepEqual(takeCalls(), [
-        [
-            'patch',
-            '/erp/financeiro/configuracoes',
-            { legal_form: 'autonomo_pf', tax_regime: 'carne_leao', revenue_recognition: 'caixa' },
-        ],
-    ]);
-    assert.match(document.body.textContent, /Perfil fiscal salvo/);
-    await dismissToasts();
+    const menu = document.querySelector('[role="menu"]');
+    assert.equal(control('Configurações fiscais', menu).getAttribute('href'), '/erp/adm/impostos/config#regime');
 });
 
 await test('ledger: closing an account asks first; only an administrator opens it again', async () => {

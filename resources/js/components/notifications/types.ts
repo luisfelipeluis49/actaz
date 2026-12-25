@@ -23,6 +23,7 @@ export type NotificationPreferences = {
     notify_deadline_reminders: boolean;
     notify_calendar_proposals: boolean;
     notify_hearings: boolean;
+    notify_client_activity: boolean;
 };
 
 export type EventToggle = Extract<keyof NotificationPreferences, `notify_${string}`>;

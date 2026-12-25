@@ -86,6 +86,7 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TABLE contact_interactions",
     "DROP TABLE agent_run_attachments",
     "DROP TABLE document_validation_results",
+    "ALTER TABLE vault_documents DROP COLUMN portal_requirement_id",
     "DROP TABLE document_requirements",
     "DROP TABLE IF EXISTS document_generations",
     "DROP TABLE IF EXISTS vault_disposal_terms",
@@ -121,6 +122,7 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "ALTER TABLE time_entries DROP CONSTRAINT time_entries_invoice_fk",
     "ALTER TABLE time_entries DROP COLUMN invoice_id",
     "ALTER TABLE case_expenses DROP CONSTRAINT case_expenses_invoice_fk, DROP COLUMN invoice_id",
+    "DROP VIEW finance_accrual_movements",
     "DROP TABLE invoices",
     // The collection outbox has a firm-scoped contact foreign key and references mail_outbox.
     "DROP TABLE collection_outbox",

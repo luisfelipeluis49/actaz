@@ -138,6 +138,7 @@ pub const ALL_CASES_PERMISSION: &str = "law.cases.all.view";
 pub const ERASURE_REQUESTS_PERMISSION: &str = "law.erasure_requests.manage";
 
 mod policy;
+mod portal;
 mod sealing;
 mod search;
 mod text;

@@ -1,9 +1,14 @@
 //! Durable, encrypted e-mail outbox (#101), reusable by #176 (portal) and #222 (scheduled reports).
 
+mod clients;
 mod delivery;
 mod job;
 mod rotation;
 
+pub use clients::{
+    CLIENT_MAIL_INTERVAL_MINUTES, cancel_for_contact, enqueue_for_contact, erase_for_contact, lock_contact,
+    recent_for_contact,
+};
 pub use delivery::{ClaimedRow, DeliveryReport, claim_rows, deliver_batch, deliver_one};
 pub use job::DeliverMailOutbox;
 pub use rotation::rotate_encrypted_fields;
@@ -22,6 +27,7 @@ pub const STATUS_CANCELLED: &str = "cancelled";
 pub const CATEGORY_NOTIFICATION: &str = "notification";
 pub const CATEGORY_NOTIFICATION_DIGEST: &str = "notification_digest";
 pub const CATEGORY_PORTAL_LOGIN: &str = "portal_login";
+pub const CATEGORY_PORTAL_INVITATION: &str = "portal_invitation";
 pub const CATEGORY_PORTAL_DOCUMENT_REQUEST: &str = "portal_document_request";
 pub const CATEGORY_SCHEDULED_REPORT: &str = "scheduled_report";
 pub const CATEGORY_COLLECTION_REMINDER: &str = "collection_reminder";

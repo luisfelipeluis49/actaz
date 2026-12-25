@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::cents_str;
 
 /// Bumped whenever a rate table or rounding rule here changes (ADR 0072).
-pub const RULE_VERSION: &str = "2026-12-25.1";
+pub const RULE_VERSION: &str = "2026-12-25.2";
 
 /// Annual revenue up to which the DAS also collects ISS and IBS (LC 123/2006 art. 13-A), in cents.
 pub const SIMPLES_SUBLIMIT_CENTS: i64 = 360_000_000;

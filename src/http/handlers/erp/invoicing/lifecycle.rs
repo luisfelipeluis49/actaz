@@ -1,3 +1,4 @@
+use crate::http::handlers::adm::tax_settings;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, User};
 use crate::services::invoicing;
@@ -143,5 +144,5 @@ pub(super) async fn update_iss_settings(
         iss_fixo: input.iss_fixo,
     };
     invoicing::save_iss_settings(&ctx.firm, &user, settings).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::to(tax_settings::PATH).with("status", "Configuração de ISS salva."))
 }

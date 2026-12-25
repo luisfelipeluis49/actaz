@@ -70,6 +70,23 @@ async fn sealed_case_never_generates_draft_and_never_calls_llm(_app: Application
     Ok(())
 }
 
+/// Its client may read an explanation in the portal, but the text of the act goes to no model (#519, ADR 0082).
+#[laravel::test(app = app_with_gemini)]
+async fn a_released_confidencial_case_gets_the_template_and_never_calls_llm(_app: Application) -> laravel::Result<()> {
+    let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
+    query!("UPDATE legal_cases SET confidentiality_level = 'confidencial' WHERE id = {fix.legal_case.id}")
+        .update()
+        .await?;
+    let capture = Arc::new(Capture::scripted([completion("Em 20/12/2026 houve despacho.")]));
+    let draft = run_generate_for_publication(&fix, Arc::clone(&capture) as Arc<dyn LlmProvider>, false)
+        .await?
+        .expect("draft from the template");
+    assert!(draft.used_fallback);
+    assert!(draft.model_name.is_none());
+    assert!(capture.requests().is_empty());
+    Ok(())
+}
+
 #[laravel::test(app = app_with_gemini)]
 async fn portal_disabled_or_missing_contact_or_backfill_skips_generation(_app: Application) -> laravel::Result<()> {
     let fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;

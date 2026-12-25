@@ -2,7 +2,7 @@ import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { Badge, Button, Card, CardDescription, CardTitle, FormField, Input, Select } from '../../ui';
-import type { FirmCertificateSummary, FirmNfseSettings, ProviderRoute } from './invoicing-types';
+import { type FirmCertificateSummary, type FirmNfseSettings, nfseState, type ProviderRoute } from './invoicing-types';
 import { FormErrorsList, NfseCertCustodySection } from './NfseCertCustodySection';
 import { NfseTaxFields } from './NfseTaxFields';
 import { type SettingsForm, useNfseSettingsForm } from './useNfseSettingsForm';
@@ -273,13 +273,7 @@ export function NfseSettingsCard({
                     </CardTitle>
                     <CardDescription>{t.sectionDescription}</CardDescription>
                 </div>
-                <Badge tone={settings.enabled ? 'success' : 'neutral'}>
-                    {settings.enabled
-                        ? settings.environment === 'producao'
-                            ? 'Ativa · Produção'
-                            : 'Ativa · Homologação (sem valor fiscal)'
-                        : 'Desativada'}
-                </Badge>
+                <Badge tone={settings.enabled ? 'success' : 'neutral'}>{nfseState(settings)}</Badge>
             </div>
             <RouteBanner route={route} productionNotice={productionNotice} />
             <details className="grid gap-4">

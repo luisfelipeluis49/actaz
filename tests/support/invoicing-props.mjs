@@ -12,7 +12,6 @@ export function invoicingProps(overrides = {}) {
         legal_form: 'sociedade',
         tax_regime: 'lucro_presumido',
         iss_settings: { iss_rate_bps: null, iss_withheld: false, iss_fixo: false },
-        iss_rate_options: [],
         filters: { status: null, client_id: null, month: null },
         nfse_settings: {
             firm_id: 1,
@@ -49,15 +48,8 @@ export function invoicingProps(overrides = {}) {
             next_dps_number: 1,
             revision: 0,
         },
-        nfse_route: {
-            kind: 'unsupported',
-            reason: 'Informe o código IBGE e o regime tributário nas configurações de NFS-e.',
-        },
-        nfse_cert_custody_enabled: false,
-        firm_certificates: [],
         nfse_documents: {},
         nfse_rules_start: '2027-03-01',
-        nfse_production_notice: null,
         ...overrides,
     };
 }

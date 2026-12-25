@@ -1,4 +1,4 @@
-import { Link, useForm } from '@inertiajs/react';
+import { useForm } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 
 import { bpsToPercentInput, centsToBrlInput, impostosPtBR as t } from '../../../i18n/impostos';
@@ -24,7 +24,7 @@ export interface TaxProfile {
     iss_due_day: number;
 }
 
-/** What the firm answered on the invoicing page, which is the only place to change it. */
+/** What the firm answered in the other parts of the page. */
 export type IssAnswers = {
     iss_fixo: boolean;
     iss_rate_bps: number | null;
@@ -81,14 +81,21 @@ function Group({ legend, className, children }: { legend: string; className?: st
     );
 }
 
+/** To another part of the same page. */
+function PartLink({ to, children }: { to: string; children: string }) {
+    return (
+        <a className={`${textLink} mt-1 inline-block`} href={`#${to}`}>
+            {children}
+        </a>
+    );
+}
+
 function SimplesGroup({ form, regApIbsCbsSn }: { form: ConfigForm; regApIbsCbsSn: string | null }) {
     return (
         <Group legend={t.profile.simplesTitle}>
             <div className="text-sm sm:col-span-2">
                 <p className="text-foreground">{t.profile.simplesIbsCbs(regApIbsCbsSn)}</p>
-                <Link className={`${textLink} mt-1 inline-block`} href="/erp/financeiro/faturamento">
-                    {t.profile.invoicingLink}
-                </Link>
+                <PartLink to="nfse-simples">{t.profile.nfseLink}</PartLink>
             </div>
             <FormField id="simples_annex" label={t.profile.annex} error={form.errors.simples_annex}>
                 <Select
@@ -114,9 +121,7 @@ function PresumidoGroup({ form, ibscbsReduction }: { form: ConfigForm; ibscbsRed
         <Group legend={t.profile.presumidoTitle}>
             <div className="text-sm sm:col-span-2">
                 <p className="text-foreground">{t.profile.ibscbsReduction(ibscbsReduction)}</p>
-                <Link className={`${textLink} mt-1 inline-block`} href="/erp/financeiro/faturamento">
-                    {t.profile.invoicingLink}
-                </Link>
+                <PartLink to="nfse-ibscbs">{t.profile.nfseLink}</PartLink>
             </div>
             <TextField form={form} id="presumption_percent" label={t.profile.presumption} />
             <TextField form={form} id="irpj_percent" label={t.profile.irpj} />
@@ -133,9 +138,7 @@ function IssGroup({ form, iss }: { form: ConfigForm; iss: IssAnswers }) {
         <Group legend={t.profile.issTitle}>
             <div className="text-sm sm:col-span-2">
                 <p className="text-foreground">{iss.iss_fixo ? t.profile.issIsFixed : t.profile.issRate(rate)}</p>
-                <Link className={`${textLink} mt-1 inline-block`} href="/erp/financeiro/faturamento">
-                    {t.profile.invoicingLink}
-                </Link>
+                <PartLink to="iss">{t.profile.issLink}</PartLink>
             </div>
             {iss.iss_fixo && (
                 <>

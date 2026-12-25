@@ -47,6 +47,8 @@ export const invoicingText = {
     finance: 'Financeiro',
     subtitle: 'Fila de horas e despesas reembolsáveis, rascunhos e faturas emitidas.',
     backToFinance: 'Voltar ao financeiro',
+    taxSettings: 'Configurações fiscais',
+    nfseSettings: 'Configurações de NFS-e e certificado',
     issSettings: 'Configuração de ISS',
     issSettingsDescription: 'Vale para a fatura e para a NFS-e.',
     issRate: 'Alíquota de ISS da prefeitura (%)',
@@ -75,7 +77,8 @@ export const invoicingText = {
     company: 'Pessoa jurídica',
     classificationFutureNotice: 'A alteração vale também para cálculos de retenção futuros.',
     clientSimplesLabel: 'Cliente optante pelo Simples Nacional',
-    clientSimplesHint: 'Empresas do Simples Nacional não retêm IRRF nem CSLL (IN RFB 2.356/2026, art. 27).',
+    clientSimplesHint: (start: string) =>
+        `Em notas emitidas a partir de ${start}, empresas do Simples Nacional não retêm IRRF nem CSLL (IN RFB 2.356/2026, art. 27). Em notas anteriores, o ActaZ ainda calcula o IRRF, mesmo com o cliente no Simples; confira com seu contador.`,
     clientSimplesUnset: 'Não informado',
     clientSimplesKeep: 'Manter resposta atual',
     clientSimplesYes: 'Sim (Simples Nacional)',

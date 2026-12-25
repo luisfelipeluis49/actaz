@@ -101,7 +101,7 @@ impl Names<'_> {
             self.add(piece.clone(), |name| name.len() > 1 && stands_alone(name));
             // "João Lima contra Café Brasileiro"
             for (last, _) in details.iter().skip(index + 1).take(2) {
-                self.add(piece.start..last.end, |name| stands_alone(name));
+                self.add(piece.start..last.end, stands_alone);
             }
         }
     }

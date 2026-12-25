@@ -48,6 +48,7 @@ pub struct UpdatePreferencesInput {
     pub notify_deadline_reminders: bool,
     pub notify_calendar_proposals: bool,
     pub notify_hearings: bool,
+    pub notify_client_activity: bool,
 }
 
 #[derive(Serialize)]
@@ -154,6 +155,7 @@ pub async fn update_preferences(
         notify_deadline_reminders: input.notify_deadline_reminders,
         notify_calendar_proposals: input.notify_calendar_proposals,
         notify_hearings: input.notify_hearings,
+        notify_client_activity: input.notify_client_activity,
     };
     notifications::upsert_preferences(ctx.firm.id, user.id, &prefs).await?;
 

@@ -52,6 +52,7 @@ function explanation(id, extra = {}) {
         approved_at: null,
         rejected_at: null,
         revision: 1,
+        can_send_whatsapp: true,
         ...extra,
     };
 }
@@ -226,6 +227,16 @@ await test('approve posts the edited text, channels and the fresh revision', asy
             },
         ],
     ]);
+});
+
+await test('a confidencial case offers the portal only, never WhatsApp', async () => {
+    await renderSection({ explanations: [explanation(5, { can_send_whatsapp: false })] });
+    const form = await reviewFormOf(5);
+    assert.ok($('input[name="publish_to_portal"]', form));
+    assert.equal($('input[name="send_whatsapp"]', form), null);
+    assert.match(form.textContent, /não é enviada por WhatsApp.+assistente responde com o que está liberado/);
+    await act(() => buttonByText('Aprovar explicação', form).click());
+    assert.equal(calls()[0][2].send_whatsapp, false);
 });
 
 await test('approve refuses an empty text and shows server conflicts inline', async () => {

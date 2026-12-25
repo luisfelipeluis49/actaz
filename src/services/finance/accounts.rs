@@ -26,13 +26,20 @@ struct StoredEntry {
     transfer_group_id: Option<String>,
 }
 
+/// The accounts with what they hold at the end of today: an entry dated later is not in the balance yet.
 pub async fn accounts(firm_id: i64) -> laravel::Result<Vec<Account>> {
+    let today = today()?;
     db::query!(
         "SELECT a.id, a.kind, a.name, a.bank_code, a.branch, a.account_number_last4,
         a.account_number_encrypted IS NOT NULL AS account_number_present,
         a.active, a.opening_balance_cents::text AS opening_balance_cents,
-        a.opened_on::text AS opened_on, b.balance_cents::text AS balance_cents
-        FROM finance_accounts a JOIN finance_account_balances b ON b.firm_id = a.firm_id AND b.account_id = a.id
+        a.opened_on::text AS opened_on,
+        (a.opening_balance_cents + COALESCE((
+            SELECT sum(CASE e.direction WHEN 'entrada' THEN e.amount_cents ELSE -e.amount_cents END)
+            FROM finance_entries e
+            WHERE e.firm_id = a.firm_id AND e.account_id = a.id AND e.occurred_on <= {today}::date
+        ), 0))::text AS balance_cents
+        FROM finance_accounts a
         WHERE a.firm_id = {firm_id} ORDER BY a.active DESC, a.name, a.id"
     )
     .select_as::<Account>()

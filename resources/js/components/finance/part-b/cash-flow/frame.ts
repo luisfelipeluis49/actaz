@@ -37,9 +37,9 @@ export function ticksFor(values: number[]): number[] {
     return Array.from({ length: last - first + 1 }, (_, i) => (first + i) * step);
 }
 
-function valuesOf({ periods, balanceToday }: Flow): number[] {
+function valuesOf({ periods, startingBalance }: Flow): number[] {
     const bars = periods.flatMap((period) => [incomeOf(period), -expenseOf(period)]);
-    const line = [balanceToday, ...periods.map(({ balance }) => balance)].filter((cents) => cents !== null);
+    const line = [startingBalance, ...periods.map(({ balance }) => balance)].filter((cents) => cents !== null);
     return [...bars, ...line.map(Number)];
 }
 
@@ -67,11 +67,11 @@ export type Point = { x: number; y: number };
 
 /** From what the accounts hold now to what is expected at the end of each period. */
 export function balancePoints(flow: Flow, frame: Frame, today: number): Point[] {
-    if (flow.balanceToday === null) return [];
+    if (flow.startingBalance === null) return [];
     const ahead = flow.periods.flatMap(({ balance }, index) =>
         balance === null ? [] : [{ x: frame.x(index + 1), y: frame.y(Number(balance)) }],
     );
-    return ahead.length === 0 ? [] : [{ x: today, y: frame.y(Number(flow.balanceToday)) }, ...ahead];
+    return ahead.length === 0 ? [] : [{ x: today, y: frame.y(Number(flow.startingBalance)) }, ...ahead];
 }
 
 const ROUND = 4;

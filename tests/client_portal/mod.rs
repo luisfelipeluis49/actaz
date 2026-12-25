@@ -1,13 +1,18 @@
 mod auth;
+mod invitation;
 mod lifecycle;
+mod login_race;
 mod logout;
+mod notices;
 mod outbox_and_hardening;
+mod own_files;
+mod release;
 mod shared_email;
 mod visibility;
 
 use app::jobs::DeliverMailOutbox;
 use app::mail::OutboxPlainMail;
-use app::models::{Contact, Firm, FirmUser, LegalCase, Profile, User};
+use app::models::{Contact, DocumentRequirement, Firm, FirmUser, LegalCase, Profile, User};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, TokenUsage,
 };
@@ -15,6 +20,7 @@ use laravel::Application;
 use laravel::mail::MailFake;
 use laravel::model::create;
 use laravel::testing::{MakesHttpRequests, TestResponse};
+use serde_json::json;
 use std::sync::Mutex;
 
 struct FakeLlmProvider {
@@ -172,6 +178,15 @@ fn extract_magic_token_from_body(body: &str) -> String {
         .to_string()
 }
 
+/// The bodies of the login e-mails that left, oldest first; invitations and requests are other e-mails.
+fn login_mail_bodies(mail: &MailFake) -> Vec<String> {
+    mail.sent::<OutboxPlainMail>()
+        .iter()
+        .map(|sent| sent.mailable().body.clone())
+        .filter(|body| body.contains("Código de acesso: "))
+        .collect()
+}
+
 /// Delivers all pending outbox e-mails synchronously in tests.
 async fn deliver_outbox() -> laravel::Result<()> {
     DeliverMailOutbox::default().handle().await
@@ -181,9 +196,76 @@ async fn deliver_outbox() -> laravel::Result<()> {
 async fn login_portal(app: &Application, mail: &MailFake, email: &str) -> TestResponse {
     app.post("/portal/entrar").form([("email", email)]).await;
     deliver_outbox().await.expect("deliver outbox");
-    let sent = mail.sent::<OutboxPlainMail>();
-    let otp = extract_otp_from_body(&sent.last().expect("login mail").mailable().body);
+    let otp = extract_otp_from_body(login_mail_bodies(mail).last().expect("login mail"));
     app.post("/portal/codigo")
         .form([("email", email), ("code", otp.as_str())])
+        .await
+}
+
+/// Registers a case for the client as staff do, without choosing a level.
+async fn new_case_through_the_erp(app: &Application, admin: &User, contact_id: i64) -> laravel::Result<i64> {
+    app.post("/erp/juridico/processos")
+        .acting_as(admin)
+        .json(json!({
+            "case_type": "judicial",
+            "status": "active",
+            "title": "Ação cadastrada pela equipe",
+            "contact_id": contact_id,
+        }))
+        .await
+        .assert_redirect();
+    Ok(LegalCase::query()
+        .order_by(LegalCase::id.desc())
+        .first_or_fail()
+        .await?
+        .id)
+}
+
+/// Turns the release of a case to its client on or off.
+async fn release_case(app: &Application, admin: &User, case_id: i64, released: bool) -> TestResponse {
+    app.put(format!("/erp/juridico/cases/{case_id}/portal"))
+        .acting_as(admin)
+        .json(json!({ "portal_enabled": released }))
+        .await
+}
+
+/// Asks the case's client for one document in the portal, and returns the request.
+async fn request_document(app: &Application, admin: &User, legal_case: &LegalCase) -> laravel::Result<i64> {
+    let requirement = create!(DocumentRequirement {
+        firm_id: legal_case.firm_id,
+        legal_case_id: legal_case.id,
+        contact_id: legal_case.contact_id.expect("client"),
+        label_encrypted: "Comprovante de residência".to_string(),
+        expected_kind: "comprovante_residencia".to_string(),
+        status: "pendente".to_string(),
+        manual_validation: false,
+        portal_requested: false,
+    })
+    .await?;
+    app.put(format!(
+        "/erp/juridico/processos/{}/documentos-exigidos/{}/portal",
+        legal_case.id, requirement.id
+    ))
+    .acting_as(admin)
+    .form([("portal_requested", "1")])
+    .await
+    .assert_redirect();
+    Ok(requirement.id)
+}
+
+/// Sends a PDF for a request, as the client signed in as `login`.
+async fn upload_file(app: &Application, login: &TestResponse, requirement_id: i64) -> TestResponse {
+    let boundary = "----actazportalboundary";
+    app.post(format!("/portal/solicitacoes/{requirement_id}/upload"))
+        .with_cookies_from(login)
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", format!("multipart/form-data; boundary={boundary}"))
+        .body(multipart_body(
+            boundary,
+            "file",
+            "doc.pdf",
+            "application/pdf",
+            &minimal_pdf(),
+        ))
         .await
 }

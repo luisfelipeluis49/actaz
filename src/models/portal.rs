@@ -18,6 +18,9 @@ pub struct PortalAccess {
     pub status: String,
     pub invited_by_id: Option<i64>,
     pub invited_at: Option<Timestamp>,
+    /// The e-mail of the last invitation in `mail_outbox`.
+    #[serde(skip)]
+    pub invitation_mail_id: Option<i64>,
     pub activated_at: Option<Timestamp>,
     pub suspended_at: Option<Timestamp>,
     pub revoked_at: Option<Timestamp>,
