@@ -9,7 +9,7 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 
-use crate::http::handlers::{adm, auth, erp, invites, marketing, portal, site};
+use crate::http::handlers::{adm, auth, erp, invites, marketing, password_recovery, portal, site};
 use crate::http::middleware::resolve_firm::{require_marketing_host, require_public_intake, require_public_website};
 use crate::http::middleware::{
     limit_secure_upload, portal_security_headers, private_no_store, require_portal_session, secure_upload_csrf,
@@ -141,6 +141,7 @@ fn account_routes(route: &mut Router) {
             .post("/login/2fa", auth::verify_two_factor_challenge)
             .middleware(Throttle::per_minute(10).bucket("login-2fa"));
     });
+    password_recovery_routes(route);
 
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", auth::logout);
@@ -149,6 +150,7 @@ fn account_routes(route: &mut Router) {
         route.post("/seguranca/2fa/confirmar", adm::security::confirm_two_factor);
         route.delete("/seguranca/2fa", adm::security::disable_two_factor);
         route.post("/seguranca/senha", adm::security::change_password);
+        route.post("/seguranca/sair-de-todos", auth::logout_everywhere);
         route.get("/erp/notificacoes", erp::notifications::index);
         route.post("/erp/notificacoes/{id}/ler", erp::notifications::mark_read);
         route.post("/erp/notificacoes/ler-todas", erp::notifications::mark_all_read);
@@ -162,6 +164,20 @@ fn account_routes(route: &mut Router) {
         law_secrecy::routes(route);
         adm_admin::routes(route);
     });
+}
+
+fn password_recovery_routes(route: &mut Router) {
+    route.middleware(RedirectIfAuthenticated).group(|route| {
+        route.get("/esqueci-senha", password_recovery::show_request);
+        route
+            .post("/esqueci-senha", password_recovery::send_link)
+            .middleware(Throttle::per_minute(5).bucket("password-recovery"));
+    });
+    // Not in the group above: the link must also open in a browser where somebody is signed in.
+    route.get("/redefinir-senha", password_recovery::show_reset);
+    route
+        .post("/redefinir-senha", password_recovery::reset)
+        .middleware(Throttle::per_minute(10).bucket("password-reset"));
 }
 
 /// The header comes before the login check, so a 401 carries it as well (ADR 0083).

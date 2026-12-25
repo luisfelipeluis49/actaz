@@ -1,4 +1,4 @@
-use laravel::auth::Auth;
+use laravel::auth::{Auth, Authenticated};
 use laravel::db;
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
@@ -11,9 +11,9 @@ use crate::http::handlers::erp;
 use crate::http::middleware::resolve_firm::resolve_public_firm;
 use crate::models::{FirmUser, User, record_activity};
 use crate::services::security_hardening::{
-    PENDING_PASSWORD, REMEMBERED_BY, TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts, note_password,
-    password_changed_since, record_failed_login, requires_two_factor_enrolment, user_has_enabled_2fa,
-    verify_two_factor,
+    PENDING_PASSWORD, REMEMBERED_BY, TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts,
+    end_all_sessions, note_password, password_changed_since, record_failed_login, requires_two_factor_enrolment,
+    user_has_enabled_2fa, verify_two_factor,
 };
 
 #[laravel::input]
@@ -248,4 +248,25 @@ pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
     inertia::clear_history()?;
 
     Ok(Redirect::to("/login"))
+}
+
+/// Ends every session and remember cookie of the person, this device included, like the button of the client portal.
+pub async fn logout_everywhere(
+    auth: Auth<User>,
+    Authenticated(user): Authenticated<User>,
+) -> laravel::Result<Redirect> {
+    end_all_sessions(user.id).await?;
+    record_activity(
+        None,
+        Some(user.id),
+        "auth.logout_everywhere",
+        Some("User"),
+        Some(user.id),
+        json!({}),
+    )
+    .await?;
+    auth.logout().await?;
+    inertia::clear_history()?;
+
+    Ok(Redirect::to("/login").with("status", "Você saiu de todos os dispositivos."))
 }

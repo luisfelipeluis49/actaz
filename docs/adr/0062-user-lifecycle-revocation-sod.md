@@ -138,3 +138,43 @@ login that was waiting during the deploy has no note and starts again.
 
 **3. `robots.txt`, `sitemap.xml`, `/site-assets/logo` and `/site-assets/favicon`** are outside the `web` group (`routes::site_files`): no session row and
 no cookie. They find the firm by the host, as before. Their 404 is now the plain page of the framework instead of the Inertia error page.
+
+## Amendment (2026-12-25, #519): a forgotten password, signing out everywhere, the page of a suspended person
+
+**1. "Esqueci minha senha".** Before, nobody could recover a password, and a firm with one administrator was locked out.
+
+- **The token** comes from the password broker of laravel-rust 0.5 (`Passwords`): 32 random bytes, kept in the cache only as an HMAC, good
+  for one use and 60 minutes, one per person. Of two requests with one link, one wins. `services::password_recovery` adds the rest.
+- **The answer** is the same for every address. The search for an account runs in the background after the answer, so the time does not tell
+  either. A refused link takes at least 250 ms, with or without an account. The rules of the firm are checked only after the token.
+- **Limits.** Per typed address one link in 90 seconds and five in an hour; over the limit the page says the same and sends nothing. Per client
+  five requests a minute, then 429. The broker itself keeps an older link for 60 seconds; because our pause is longer, each request that is
+  accepted ends the older link.
+- **The link** leads to the domain of the firm (`firm_origin`, as invitations do), never to the host of the request. It is the firm of the open
+  page if the person is active there, else their first active firm. Token and address stand behind the `#`: a browser does not send that part, so
+  it is not in the log of the server or of a proxy, nor in a `Referer`. The page takes it out of the address bar at once and sends it in the form.
+  Opening the link, as mail scanners do, uses nothing up.
+- **Who gets a link:** a person with at least one active membership.
+
+  | Membership | Link | Why |
+  | --- | --- | --- |
+  | active in any firm | yes | also with an open invitation, or a suspension, in another firm |
+  | only suspended | no | a suspension ends the access at once; a new password would open nothing |
+  | only invited | no | the invitation is the way in; an administrator can send it again |
+  | removed | no | the account no longer has the e-mail |
+
+  The membership is asked again when the link is used, so a suspension in between makes the link worthless.
+- **A reset ends** every session, remember cookie and login that waits for its code, and clears the failed-login counters of the account from every
+  IP address (`login_attempts.account_hash`). It does **not** turn the second factor off, and it does not clear the counter of wrong codes. Nobody is signed in by
+  a reset. The person gets the notice "Sua senha foi alterada", without a link. The activity log gets `auth.password_reset`.
+- **Open:** a change of the password on the security page does not end a link that was sent less than an hour before. The broker has no way to
+  take a link back. Whoever could use that link reads the mailbox and could ask for another one anyway.
+
+*Not chosen:* a table of our own for the tokens. It would let the password and the token change in one transaction, at the price of our own code for the most
+sensitive part. With the broker, a failure between the two leaves the old password in place and the person asks for a new link.
+
+**2. "Sair de todos os dispositivos"** on the security page ends every session and remember cookie, this device included, like the button of the
+client portal. API tokens are not sessions and stay.
+
+**3. A refused member reads why.** The per-request check answered with a bare "403 Forbidden". It now shows a page, still with status 403, that says "Acesso
+suspenso" or "Acesso encerrado" and to ask an administrator. It names neither the firm, nor the person, nor the reason. JSON requests still get a plain 403.

@@ -1,7 +1,9 @@
 use laravel::db;
 use laravel::http::{IntoResponse, Next, Redirect, Request, Response, middleware};
+use laravel::inertia::{self, props};
 use laravel::time::Timestamp;
 
+use crate::models::profile::MEMBER_STATUS_SUSPENDED;
 use crate::models::{FirmSecurityPolicy, User};
 use crate::services::security_hardening::{outlived_its_remember_token, requires_two_factor_enrolment};
 
@@ -50,8 +52,7 @@ async fn check_active_membership(request: &Request, path: &str) -> laravel::Resu
         return Ok(None);
     };
     if user.deleted_at.is_some() {
-        end_session(request);
-        return Err(laravel::abort(403));
+        return refuse_access(request, false).map(Some);
     }
 
     // The user logged out or changed the second factor while the page was loading, or on another device.
@@ -59,8 +60,8 @@ async fn check_active_membership(request: &Request, path: &str) -> laravel::Resu
         return expired(request, "Sua sessão foi encerrada. Entre novamente.").map(Some);
     }
     let Some((membership_id, firm_id, last_accessed_at)) = find_membership(request, user.id).await? else {
-        end_session(request);
-        return Err(laravel::abort(403));
+        let suspended = is_suspended(request, user.id).await?;
+        return refuse_access(request, suspended).map(Some);
     };
 
     let now_secs = laravel::now().timestamp().as_second();
@@ -100,13 +101,41 @@ fn end_session(request: &Request) {
     }
 }
 
+/// Ends the session and says why, without a word about the firm: whoever sits at this browser may be a stranger by now.
+fn refuse_access(request: &Request, suspended: bool) -> laravel::Result<Response> {
+    end_session(request);
+    if request.expects_json() {
+        return Err(laravel::abort(403));
+    }
+    Ok(inertia::render("Auth/AccessEnded", props! { suspended })
+        .without_ssr()
+        .with_header("cache-control", "private, no-store")
+        .into_response()
+        .with_status(403))
+}
+
+/// Whether the membership that this session works in is suspended; without a current firm, any of the person.
+async fn is_suspended(request: &Request, user_id: i64) -> laravel::Result<bool> {
+    let firm_id = current_firm_id(request);
+    let suspended = db::query!(
+        "SELECT 1 FROM firm_user
+         WHERE user_id = {user_id} AND status = {MEMBER_STATUS_SUSPENDED} AND removed_at IS NULL
+           AND ({firm_id}::bigint IS NULL OR firm_id = {firm_id})
+         LIMIT 1"
+    )
+    .scalar::<i32>()
+    .await?;
+    Ok(suspended.is_some())
+}
+
+fn current_firm_id(request: &Request) -> Option<i64> {
+    let session = request.session().ok()?;
+    session.get::<i64>("current_firm_id")
+}
+
 /// The user's active membership: the one of the session's current firm, else the oldest.
 async fn find_membership(request: &Request, user_id: i64) -> laravel::Result<Option<Membership>> {
-    let current_firm_id = request
-        .session()
-        .ok()
-        .and_then(|session| session.get::<i64>("current_firm_id"));
-    let Some(firm_id) = current_firm_id else {
+    let Some(firm_id) = current_firm_id(request) else {
         return db::query!(
             "SELECT id, firm_id, last_accessed_at FROM firm_user
              WHERE user_id = {user_id} AND active = true AND status = 'ativo' AND removed_at IS NULL

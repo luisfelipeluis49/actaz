@@ -65,7 +65,9 @@ date.
 | Portal audit log (`portal_audit_logs`): encrypted IP address and browser name of clients, and of members who act on a client's access, Art. 7º V and VI | 5 years after each entry | Daily job `SweepPortal`; contact erasure deletes the rows or clears the two values. |
 | Request limits: IP address in the key of a cache counter, Art. 7º IX | The window of the limit, one hour at most, or a little longer | The cache expires the key. The store is set by `CACHE_STORE` (memory, Redis as [deploy.md](../deploy.md) says for production, or the database): in the `cache` table an expired row stays until the next prune, which runs hourly while the cache is in use. |
 | Hourly counters of the capture channels (`channel_capture_hourly_caps`): SHA-256 of firm and IP address, Art. 7º IX | **No end date** (open, §6) | Nothing deletes them. |
-| Failed logins (`login_attempts`): SHA-256 of e-mail and IP address, Art. 46 | **No end date** unless the same pair later signs in (open, §6) | A successful login deletes the pair's row. |
+| Failed logins (`login_attempts`): SHA-256 of e-mail and IP address, and of the e-mail alone, Art. 46 | 24 hours after the last failure (a lock lasts 15 minutes) | A successful login deletes the pair's row, and a password reset deletes all rows of the account. Daily job `ApplyRetention` (`security_hardening::sweep_login_attempts`) deletes the rest. |
+| Password reset links ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md), #519): user id and a keyed hash of the token, Art. 7º V and Art. 46 | 60 minutes, or until used or replaced | The cache set by `CACHE_STORE` expires the key; in the `cache` table, until the hourly prune that follows. A removal changes the e-mail, so the link stops working at once. |
+| E-mails with a reset link (`mail_outbox`, category `password_reset`): encrypted address, name and link | 24 hours after the request, sent or not | Daily job `ApplyRetention` (`password_recovery::sweep_expired`). |
 | Firm member invitations (`firm_user.invite_token_hash`) | 7 days (expiry) or until accepted/cancelled | SHA-256 hash cleared on acceptance or cancellation ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Access reviews (`access_reviews`) | Append-only audit record | Trigger blocks `UPDATE`/`DELETE`/`TRUNCATE` ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Confidential access logs (`confidential_access_logs`, #74, ADR 0064) | 5 years after access or after the linked case's final archiving, whichever is later | Daily job `ApplyRetention` deletes expired rows under `actaz.erasure = 'on'`; member removal pseudonymizes `user_id` -> `NULL` and sets `user_pseudonym`. |
@@ -168,7 +170,7 @@ never holds the requester's identity or case text.
 2. An erasure request after the period purges the data that has a period (publication texts, views). Whether the case
    dossier itself (title, parties, deadlines) must then be erased is not decided in #81; it is kept.
 3. Periods for data not covered by #81 F5 (the rest of the activity log, dossiers, contacts and leads).
-4. Periods and sweeps for `channel_capture_hourly_caps` and `login_attempts`, which hold a hash of an IP address.
+4. A period and a sweep for `channel_capture_hourly_caps`, which holds a hash of an IP address.
 
 ## CRM contacts and conflict records
 

@@ -11,6 +11,7 @@ pub mod model_tier;
 pub mod money;
 pub mod oab;
 pub mod practice_areas;
+pub mod timing;
 pub mod tribunals;
 pub mod validation;
 // Domicílio Judicial Eletrônico (#82)

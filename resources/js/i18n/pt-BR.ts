@@ -31,9 +31,36 @@ export const ptBR = {
         rememberHint:
             'Se o seu escritório definiu um limite de inatividade ou de duração da sessão, a senha será pedida de novo mesmo com esta opção marcada.',
         submit: 'Entrar',
+        forgotPassword: 'Esqueci minha senha',
+        backToLogin: 'Voltar para o acesso',
         clientQuestion: 'É cliente do escritório?',
         clientPortal: 'Acesse o Portal do Cliente',
         logout: 'Sair',
+    },
+    passwordRecovery: {
+        requestTitle: 'Esqueci minha senha',
+        requestSubtitle:
+            'Informe o e-mail com que você entra no ActaZ. Enviaremos um link para escolher uma nova senha.',
+        requestSubmit: 'Enviar link',
+        resetTitle: 'Nova senha',
+        resetSubtitle: 'Depois de salvar, todos os seus dispositivos saem do ActaZ e você entra com a nova senha.',
+        account: 'Conta',
+        newPassword: 'Nova senha',
+        newPasswordHint: 'Pelo menos 8 caracteres. O seu escritório pode exigir mais.',
+        confirmPassword: 'Repita a nova senha',
+        resetSubmit: 'Salvar nova senha',
+        noLink: 'Abra esta página pelo link do e-mail. Se ele não funciona mais, peça um novo.',
+        askAgain: 'Pedir um novo link',
+    },
+    accessEnded: {
+        suspendedTitle: 'Acesso suspenso',
+        suspendedText:
+            'O seu acesso ao escritório está suspenso. Para saber o motivo ou voltar a entrar, fale com um administrador do escritório.',
+        endedTitle: 'Acesso encerrado',
+        endedText:
+            'O seu acesso a este escritório terminou. Se isso não era esperado, fale com um administrador do escritório.',
+        otherFirm: 'Se você também trabalha em outro escritório, entre novamente para continuar nele.',
+        signIn: 'Entrar novamente',
     },
     emptyState: {
         badge: 'Módulo em implantação',

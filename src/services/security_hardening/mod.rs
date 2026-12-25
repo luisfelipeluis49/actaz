@@ -12,7 +12,8 @@ mod totp;
 pub use key_rotation::rotate_encrypted_fields;
 pub use login_lockout::{
     GLOBAL_SLOWDOWN_SECONDS, GLOBAL_SLOWDOWN_THRESHOLD, TwoFactorVerifyOutcome, check_login_locked,
-    clear_login_attempts, email_hash, record_failed_login, verify_two_factor,
+    clear_login_attempts, clear_login_attempts_of_account, email_hash, record_failed_login, sweep_login_attempts,
+    verify_two_factor,
 };
 pub use pending_login::{PENDING_PASSWORD, note_password, password_changed_since};
 pub use remembered::{
@@ -35,6 +36,18 @@ pub async fn revoke_other_sessions(user_id: i64, current_session_id: &str) -> la
         .update()
         .await?;
     db::query!("DELETE FROM sessions WHERE user_id = {user_id} AND id != {current_session_id}")
+        .delete()
+        .await?;
+    Ok(())
+}
+
+/// Signs the user out everywhere, also on the device in use and where a remember cookie is kept.
+pub async fn end_all_sessions(user_id: i64) -> laravel::Result<()> {
+    let now = laravel::now();
+    db::query!("UPDATE users SET remember_token = NULL, updated_at = {now} WHERE id = {user_id}")
+        .update()
+        .await?;
+    db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
         .delete()
         .await?;
     Ok(())

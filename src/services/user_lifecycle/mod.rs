@@ -6,6 +6,7 @@ use sha2::Digest;
 use crate::models::agent_runtime::RUN_STATUS_AWAITING_APPROVAL;
 use crate::models::profile::{MANAGE_TEAM_PERMISSION, MEMBER_STATUS_ACTIVE, MEMBER_STATUS_INVITED};
 use crate::models::{FirmUser, User};
+use crate::services::security_hardening::end_all_sessions;
 
 mod access_review;
 mod invites;
@@ -61,8 +62,7 @@ pub fn field_error(field: &str, message: &str) -> laravel::Error {
 /// Immediately revokes sessions, remember-me tokens, delegated OAuth tokens, and user-started
 /// in-flight background agent runs. Firm-owned background jobs keep running.
 pub async fn revoke_member_access(firm_id: i64, user_id: i64) -> laravel::Result<()> {
-    let now = laravel::now();
-    let now_ts = now.timestamp();
+    let now_ts = laravel::now().timestamp();
 
     db::query!(
         "UPDATE agent_runs
@@ -90,12 +90,7 @@ pub async fn revoke_member_access(firm_id: i64, user_id: i64) -> laravel::Result
 
     let has_other_active_firm = FirmUser::active_for_user(user_id).await?.is_some();
     if !has_other_active_firm {
-        db::query!("UPDATE users SET remember_token = NULL, updated_at = {now} WHERE id = {user_id}")
-            .update()
-            .await?;
-        db::query!("DELETE FROM sessions WHERE user_id = {user_id}")
-            .delete()
-            .await?;
+        end_all_sessions(user_id).await?;
     }
 
     Ok(())

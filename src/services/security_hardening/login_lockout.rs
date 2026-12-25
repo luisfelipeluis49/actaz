@@ -1,6 +1,6 @@
 use laravel::db;
 use laravel::model::update;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -58,9 +58,10 @@ pub async fn check_login_locked(email: &str, client_ip: &str) -> laravel::Result
 /// Records a failed login. Returns whether this (e-mail, client IP) pair is now locked.
 pub async fn record_failed_login(email: &str, client_ip: &str) -> laravel::Result<bool> {
     let hash = login_lock_key(email, client_ip);
+    let account = email_hash(email);
     let locked = db::query!(
-        "INSERT INTO login_attempts (email_hash, failed_attempts, locked_until, last_failed_at, created_at, updated_at)
-         VALUES ({hash}, 1, NULL, NOW(), NOW(), NOW())
+        "INSERT INTO login_attempts (email_hash, account_hash, failed_attempts, locked_until, last_failed_at, created_at, updated_at)
+         VALUES ({hash}, {account}, 1, NULL, NOW(), NOW(), NOW())
          ON CONFLICT (email_hash) DO UPDATE SET
              failed_attempts = CASE
                  WHEN login_attempts.locked_until IS NOT NULL AND login_attempts.locked_until <= NOW() THEN 1
@@ -72,6 +73,7 @@ pub async fn record_failed_login(email: &str, client_ip: &str) -> laravel::Resul
                      THEN NOW() + INTERVAL '15 minutes'
                  ELSE NULL
              END,
+             account_hash = EXCLUDED.account_hash,
              last_failed_at = NOW(),
              updated_at = NOW()
          RETURNING (locked_until IS NOT NULL AND locked_until > NOW())"
@@ -87,14 +89,16 @@ pub async fn record_failed_login(email: &str, client_ip: &str) -> laravel::Resul
 /// The per-email counter never sets `locked_until`; it restarts when the last failure is older than the window.
 async fn bump_email_counter(email: &str) -> laravel::Result<()> {
     let global = login_global_key(email);
+    let account = email_hash(email);
     db::query!(
-        "INSERT INTO login_attempts (email_hash, failed_attempts, locked_until, last_failed_at, created_at, updated_at)
-         VALUES ({global}, 1, NULL, NOW(), NOW(), NOW())
+        "INSERT INTO login_attempts (email_hash, account_hash, failed_attempts, locked_until, last_failed_at, created_at, updated_at)
+         VALUES ({global}, {account}, 1, NULL, NOW(), NOW(), NOW())
          ON CONFLICT (email_hash) DO UPDATE SET
              failed_attempts = CASE
                  WHEN login_attempts.last_failed_at IS NULL OR login_attempts.last_failed_at <= NOW() - INTERVAL '15 minutes' THEN 1
                  ELSE login_attempts.failed_attempts + 1
              END,
+             account_hash = EXCLUDED.account_hash,
              last_failed_at = NOW(),
              updated_at = NOW()"
     )
@@ -110,6 +114,24 @@ pub async fn clear_login_attempts(email: &str, client_ip: &str) -> laravel::Resu
         .delete()
         .await?;
     Ok(())
+}
+
+/// Clears every counter of the account, whichever client failed. Only after the person proved that the mailbox is theirs:
+/// they often open the link on another device than the locked one.
+pub async fn clear_login_attempts_of_account(email: &str) -> laravel::Result<()> {
+    let account = email_hash(email);
+    db::query!("DELETE FROM login_attempts WHERE account_hash = {account}")
+        .delete()
+        .await?;
+    Ok(())
+}
+
+/// Deletes the counters whose last failure is a day old; returns how many. A lock and a slowdown end after 15 minutes.
+pub async fn sweep_login_attempts() -> laravel::Result<u64> {
+    let cutoff = laravel::now().timestamp() - 24.hours();
+    db::query!("DELETE FROM login_attempts WHERE COALESCE(last_failed_at, updated_at) < {cutoff}")
+        .delete()
+        .await
 }
 
 pub enum TwoFactorVerifyOutcome {

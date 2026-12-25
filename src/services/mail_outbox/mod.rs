@@ -25,6 +25,9 @@ pub const CATEGORY_PORTAL_LOGIN: &str = "portal_login";
 pub const CATEGORY_PORTAL_DOCUMENT_REQUEST: &str = "portal_document_request";
 pub const CATEGORY_SCHEDULED_REPORT: &str = "scheduled_report";
 pub const CATEGORY_COLLECTION_REMINDER: &str = "collection_reminder";
+/// Carries the link that sets a new password. `password_recovery::sweep_expired` deletes these rows after a day.
+pub const CATEGORY_PASSWORD_RESET: &str = "password_reset";
+pub const CATEGORY_PASSWORD_CHANGED: &str = "password_changed";
 
 pub const DEFAULT_MAX_ATTEMPTS: i32 = 5;
 
