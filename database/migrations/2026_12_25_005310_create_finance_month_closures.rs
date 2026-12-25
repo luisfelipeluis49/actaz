@@ -1,6 +1,6 @@
 use laravel::db::Transaction;
 
-/// Closing a month (#519, ADR 0099). The triggers here are the last line for every write path; the services check first
+/// Closing a month (#519, ADR 0100). The triggers here are the last line for every write path; the services check first
 /// and answer in Portuguese. They look only at the columns that change a figure, so key rotation, contact merge, member
 /// removal and the automatic status of a title still work in a closed month.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
