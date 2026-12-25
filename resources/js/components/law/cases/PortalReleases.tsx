@@ -22,23 +22,46 @@ type ReleasedDocument = {
 
 export type CaseReleases = {
     released: ReleasedDocument[];
+    /** Without this right `options` is empty, whatever the case has. */
+    can_see_vault: boolean;
     /** Documents of this case that may still go to the client. */
-    options: { id: number; title: string }[];
+    options: { id: number; title: string; version_number: number }[];
 };
 
 type Props = CaseReleases & { caseId: number; portalEnabled: boolean };
 
-function ReleaseForm({ caseId, options, onDone }: Pick<Props, 'caseId' | 'options'> & { onDone: () => void }) {
+type FormProps = Pick<Props, 'caseId' | 'options'> & { onDone: () => void };
+
+function useRelease({ caseId, options, onDone }: FormProps) {
     const form = useForm({ vault_document_id: '', name: '' });
-    const { data, errors, processing } = form;
+    // The version of the moment of the choice: the page may learn of a newer one while the form is open.
+    const [seenVersion, setSeenVersion] = useState<number | null>(null);
+    const optionOf = (id: string) => options.find((option) => String(option.id) === id);
     const choose = (id: string) => {
-        const title = options.find((option) => String(option.id) === id)?.title ?? '';
-        form.setData({ vault_document_id: id, name: title });
+        const option = optionOf(id);
+        form.setData({ vault_document_id: id, name: option?.title ?? '' });
+        setSeenVersion(option?.version_number ?? null);
     };
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        form.post(`/erp/juridico/cases/${caseId}/portal/documentos`, { preserveScroll: true, onSuccess: onDone });
+        form.transform((chosen) => ({
+            ...chosen,
+            version_number: seenVersion ?? optionOf(chosen.vault_document_id)?.version_number,
+        }));
+        form.post(`/erp/juridico/cases/${caseId}/portal/documentos`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+            // The refusal says that there is a newer version, so the next click is about that one.
+            onError: (refused) => refused.vault_document_id && setSeenVersion(null),
+        });
     };
+    return { form, choose, submit };
+}
+
+function ReleaseForm(props: FormProps) {
+    const { form, choose, submit } = useRelease(props);
+    const { options, onDone } = props;
+    const { data, errors, processing } = form;
     return (
         <form onSubmit={submit} className="space-y-4">
             <FormField label={t.document} hint={t.documentHint} error={errors.vault_document_id}>
@@ -107,8 +130,13 @@ function ReleaseRow({ caseId, release }: { caseId: number; release: ReleasedDocu
     );
 }
 
+function whyNoOption(canSeeVault: boolean, released: number) {
+    if (!canSeeVault) return t.noVaultAccess;
+    return released === 0 ? t.nothingToRelease : t.allReleased;
+}
+
 /** The documents of the firm that the client may download, and the form that releases one more. */
-export default function PortalReleases({ caseId, portalEnabled, released, options }: Props) {
+export default function PortalReleases({ caseId, portalEnabled, released, can_see_vault, options }: Props) {
     const state = released.length === 0 ? t.none : t.count(released.length);
     return (
         <div className="space-y-3">
@@ -121,9 +149,7 @@ export default function PortalReleases({ caseId, portalEnabled, released, option
             )}
             {released.length > 0 && !portalEnabled && <Notice tone="warning">{t.portalOff}</Notice>}
             {options.length === 0 ? (
-                <p className="text-sm text-foreground-muted">
-                    {released.length === 0 ? t.nothingToRelease : t.allReleased}
-                </p>
+                <p className="text-sm text-foreground-muted">{whyNoOption(can_see_vault, released.length)}</p>
             ) : (
                 <FormFromButton
                     button={t.release}

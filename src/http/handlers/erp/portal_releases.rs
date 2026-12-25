@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
-    LEVEL_NORMAL, LegalCase, LegalCasePolicy, PortalAccessPolicy, User, VaultDocument, VaultDocumentPolicy,
+    Firm, LEVEL_NORMAL, LegalCase, LegalCasePolicy, PortalAccessPolicy, User, VaultDocument, VaultDocumentPolicy,
 };
 use crate::services::portal::{self, CaseRelease, NewDocumentRelease, RequestNotice};
 use crate::services::vault;
@@ -18,6 +18,9 @@ const MAX_OPTIONS: u64 = 200;
 pub struct DocumentReleaseInput {
     #[validate(required.message("Escolha o documento."))]
     pub vault_document_id: i64,
+    /// The version the page showed.
+    #[validate(required.message("Escolha o documento de novo."))]
+    pub version_number: i32,
     #[validate(required.message("Escreva o nome que o cliente vai ler."), max_length(200).message("Use até :max caracteres."))]
     pub name: String,
 }
@@ -32,13 +35,15 @@ pub fn routes(route: &mut Router) {
 pub struct ReleasableDocument {
     id: i64,
     title: String,
+    version_number: i32,
 }
 
 /// What the portal panel of a case shows about documents.
 #[derive(Serialize)]
 pub struct CaseReleases {
     released: Vec<CaseRelease>,
-    /// Empty for a person who may not see the Vault.
+    /// Without this right there are no `options`, whatever the case has.
+    can_see_vault: bool,
     options: Vec<ReleasableDocument>,
 }
 
@@ -51,8 +56,16 @@ pub(in crate::http::handlers) async fn case_releases(
         return Ok(None);
     }
     let released = portal::releases_of_case(legal_case.firm_id, legal_case.id).await?;
-    let options = releasable_documents(user, legal_case, &released).await?;
-    Ok(Some(CaseReleases { released, options }))
+    let can_see_vault = VaultDocumentPolicy::view(user, &legal_case.firm_id).await;
+    let options = match can_see_vault {
+        true => releasable_documents(user, legal_case, &released).await?,
+        false => Vec::new(),
+    };
+    Ok(Some(CaseReleases {
+        released,
+        can_see_vault,
+        options,
+    }))
 }
 
 async fn releasable_documents(
@@ -60,13 +73,12 @@ async fn releasable_documents(
     legal_case: &LegalCase,
     released: &[CaseRelease],
 ) -> laravel::Result<Vec<ReleasableDocument>> {
-    if !VaultDocumentPolicy::view(user, &legal_case.firm_id).await {
-        return Ok(Vec::new());
-    }
+    let released: Vec<i64> = released.iter().map(|release| release.vault_document_id).collect();
     let documents = VaultDocument::query()
         .filter(
             VaultDocument::firm_id.eq(legal_case.firm_id)
                 & VaultDocument::legal_case_id.eq(Some(legal_case.id))
+                & VaultDocument::id.is_not_in(released)
                 & VaultDocument::confidentiality_level.eq(LEVEL_NORMAL)
                 & VaultDocument::portal_requirement_id.is_null()
                 & VaultDocument::deleted_at.is_null()
@@ -78,10 +90,12 @@ async fn releasable_documents(
         .await?;
     let mut options = Vec::new();
     for document in documents {
-        let is_released = released.iter().any(|release| release.vault_document_id == document.id);
-        if !is_released && document.is_visible_to(user).await? {
-            let title = vault::title(&document)?;
-            options.push(ReleasableDocument { id: document.id, title });
+        if document.is_visible_to(user).await? {
+            options.push(ReleasableDocument {
+                id: document.id,
+                title: vault::title(&document)?,
+                version_number: document.current_version_number,
+            });
         }
     }
     Ok(options)
@@ -127,13 +141,24 @@ async fn release(
         firm_id: ctx.firm.id,
         legal_case_id: legal_case.id,
         vault_document_id: input.vault_document_id,
+        version_number: input.version_number,
         name: input.name.trim(),
         actor_user_id: user.id,
     })
     .await?;
-    let notice = portal::notify_news(&ctx.firm, contact_id, &origin).await?;
+    let notice = tell_client(&ctx.firm, contact_id, &origin).await;
     let status = release_status("Documento liberado", legal_case.portal_enabled, notice);
     Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", status))
+}
+
+/// Queues the e-mail about what is released by now. An error here does not undo the release, so it is only reported: the
+/// next release or invitation tells the client.
+pub(super) async fn tell_client(firm: &Firm, contact_id: i64, origin: &str) -> RequestNotice {
+    let notice = portal::notify_news(firm, contact_id, origin).await;
+    notice.unwrap_or_else(|error| {
+        laravel::report(error);
+        RequestNotice::None
+    })
 }
 
 /// What staff read after a release: whether the client sees it now, and whether an e-mail tells them.
@@ -150,6 +175,38 @@ pub(super) fn release_status(what: &str, is_shown: bool, notice: RequestNotice) 
         }
     };
     format!("{what}. {told}")
+}
+
+/// The e-mails that follow a change of the portal of a case.
+pub(super) struct CaseNotices {
+    pub(super) releases: RequestNotice,
+    pub(super) requests: RequestNotice,
+}
+
+impl CaseNotices {
+    pub(super) const NONE: Self = Self {
+        releases: RequestNotice::None,
+        requests: RequestNotice::None,
+    };
+
+    pub(super) fn status(&self) -> String {
+        let saved = "Configurações do Portal do Cliente atualizadas.";
+        let about = match (
+            self.requests != RequestNotice::None,
+            self.releases != RequestNotice::None,
+        ) {
+            (false, false) => return saved.to_owned(),
+            (true, false) => "dos documentos pedidos",
+            (false, true) => "do que foi liberado",
+            (true, true) => "dos documentos pedidos e do que foi liberado",
+        };
+        if [self.requests, self.releases].contains(&RequestNotice::QueuedForLater) {
+            return format!(
+                "{saved} O cliente recebeu um aviso há pouco; o aviso {about} vai por e-mail em até 10 minutos."
+            );
+        }
+        format!("{saved} O aviso {about} vai por e-mail para o cliente.")
+    }
 }
 
 async fn withdraw(

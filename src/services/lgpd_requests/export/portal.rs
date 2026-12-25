@@ -1,5 +1,6 @@
 //! What the portal holds about the person: the access, the log, and what is released to them (#62, ADR 0058).
 
+use laravel::crypt::Encrypted;
 use laravel::db;
 
 use crate::services::portal;
@@ -40,20 +41,28 @@ pub(super) async fn load_portal(firm_id: i64, contact_id: i64) -> laravel::Resul
     })
 }
 
+/// What is stored, also of a case whose portal is off at the moment.
 async fn load_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedPortalDocument>> {
-    let documents = portal::released_documents(firm_id, contact_id, None, None).await?;
-    Ok(documents
+    let releases = db::query!(
+        "SELECT name_encrypted, legal_case_id, EXTRACT(EPOCH FROM released_at)::bigint
+         FROM portal_document_releases
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         ORDER BY released_at DESC, id DESC"
+    )
+    .select_as::<(Encrypted<String>, i64, i64)>()
+    .await?;
+    Ok(releases
         .into_iter()
-        .map(|document| ExportedPortalDocument {
-            released_at: document.released_at.as_second(),
-            legal_case_id: document.legal_case_id,
-            name: document.name.into_inner(),
+        .map(|(name, legal_case_id, released_at)| ExportedPortalDocument {
+            name: name.into_inner(),
+            legal_case_id,
+            released_at,
         })
         .collect())
 }
 
 async fn load_invoices(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedPortalInvoice>> {
-    let invoices = portal::invoices_for_client(firm_id, contact_id).await?;
+    let invoices = portal::stored_invoices(firm_id, contact_id).await?;
     Ok(invoices
         .into_iter()
         .map(|invoice| ExportedPortalInvoice {

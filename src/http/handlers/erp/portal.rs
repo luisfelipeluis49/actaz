@@ -4,6 +4,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 use serde_json::json;
 
+use super::portal_releases::{CaseNotices, tell_client};
 use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
@@ -226,31 +227,20 @@ async fn record_case_portal_change(
     Ok(())
 }
 
-fn case_portal_status(notice: RequestNotice) -> &'static str {
-    match notice {
-        RequestNotice::None => "Configurações do Portal do Cliente atualizadas.",
-        RequestNotice::Queued => {
-            "Configurações do Portal do Cliente atualizadas. O aviso dos documentos pedidos vai por e-mail para o cliente."
-        }
-        RequestNotice::QueuedForLater => {
-            "Configurações do Portal do Cliente atualizadas. O cliente recebeu um aviso há pouco; o próximo, com os \
-             documentos pedidos, vai por e-mail em até 10 minutos."
-        }
-    }
-}
-
 /// Tells the client of a released case about the requests and releases they have not heard of. An e-mail about what they
 /// no longer have is stopped.
-async fn notify_client_of_case(firm: &Firm, legal_case: &LegalCase, origin: &str) -> laravel::Result<RequestNotice> {
+async fn notify_client_of_case(firm: &Firm, legal_case: &LegalCase, origin: &str) -> laravel::Result<CaseNotices> {
     let Some(contact_id) = legal_case.contact_id else {
-        return Ok(RequestNotice::None);
+        return Ok(CaseNotices::NONE);
     };
     if legal_case.is_released_to_client() {
-        portal::notify_news(firm, contact_id, origin).await?;
-        return portal::notify_open_requests(firm, contact_id, origin).await;
+        return Ok(CaseNotices {
+            releases: tell_client(firm, contact_id, origin).await,
+            requests: portal::notify_open_requests(firm, contact_id, origin).await?,
+        });
     }
     portal::withdraw_empty_notices(firm.id, contact_id).await?;
-    Ok(RequestNotice::None)
+    Ok(CaseNotices::NONE)
 }
 
 async fn update_case_portal(
@@ -281,9 +271,9 @@ async fn update_case_portal(
     .await?;
 
     record_case_portal_change(ctx.firm.id, &legal_case, user.id, input.portal_enabled).await?;
-    let notice = notify_client_of_case(&ctx.firm, &legal_case, &origin).await?;
+    let notices = notify_client_of_case(&ctx.firm, &legal_case, &origin).await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", case_portal_status(notice)))
+    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", notices.status()))
 }
 
 /// Locked until the summary is saved, so it cannot land on a publication that is just moving to another case.
@@ -481,7 +471,7 @@ async fn update_requirement_portal(
         portal::withdraw_empty_notices(ctx.firm.id, req.contact_id).await?;
     }
     let notice = if new_request {
-        notify_client_of_case(&ctx.firm, &legal_case, &origin).await?
+        notify_client_of_case(&ctx.firm, &legal_case, &origin).await?.requests
     } else {
         RequestNotice::None
     };

@@ -182,9 +182,9 @@ await test('ErpLayout: site-identity alert, supervision notice and logout', asyn
     assert.deepEqual(globalThis.__INERTIA_CALLS__, [['post', '/logout']]);
 });
 
-function renderPortal(props, flash) {
+function renderPortal(props, page = {}) {
     installDom();
-    setPage({ url: '/portal', props: { flash } });
+    setPage({ url: '/portal', props: page });
     return mount(h(PortalLayout, { title: 'Meus processos', firmName: 'Souza Advogados', ...props }, 'Conteúdo'));
 }
 
@@ -199,7 +199,7 @@ await test('ErpLayout: a page is requested when someone opens it, never when the
     assert.deepEqual(loadsEarly, []);
 });
 
-await test('PortalLayout: flash banner, links, logout forms, glass header and solid main', async () => {
+await test('PortalLayout: answer of the server, links, logout forms, glass header and solid main', async () => {
     const view = await renderPortal({ authenticated: true, contactName: 'Maria Cliente' }, { status: 'Dados salvos.' });
     const root = view.container.querySelector('[data-ui-app]');
     assert.equal(root.querySelector('[role="status"]:not([aria-live])')?.textContent, 'Dados salvos.');
@@ -219,7 +219,7 @@ await test('PortalLayout: flash banner, links, logout forms, glass header and so
 });
 
 await test('PortalLayout: Menu disclosure toggles, Escape closes and refocuses; guests see privacy only', async () => {
-    const view = await renderPortal({ authenticated: false }, undefined);
+    const view = await renderPortal({ authenticated: false });
     const root = view.container.querySelector('[data-ui-app]');
     const hrefs = [...root.querySelectorAll('nav a')].map((link) => link.getAttribute('href'));
     assert.deepEqual(hrefs, ['/portal/privacidade']);

@@ -22,8 +22,8 @@ pub use document_releases::{
 pub use document_requests::{OPEN_REQUEST_STATUSES, RequestNotice, notify_open_requests, withdraw_empty_notices};
 pub use invitation::{Invitation, InvitationOutcome, invitation_mail_status, invite_contact};
 pub use invoice_releases::{
-    ClientInvoiceRow, find_released_invoice, hide_invoice, invoice_shown_since, invoices_for_client,
-    lock_cases_of_invoice, record_invoice_view, show_invoice, show_invoice_in,
+    ClientInvoiceRow, SECRET_CASE_AT_ISSUE, find_released_invoice, hide_invoice, invoice_shown_since,
+    invoices_for_client, lock_cases_of_invoice, record_invoice_view, show_invoice, show_invoice_in, stored_invoices,
 };
 pub use login::{email_opens_another_access, request_login, verify_magic_token, verify_otp_code};
 pub(crate) use login_tx::end_access_of_old_email_tx;

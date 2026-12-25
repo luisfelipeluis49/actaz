@@ -12,7 +12,7 @@ use laravel::time::Timestamp;
 use serde_json::json;
 
 use super::document_requests::{mark_announced, notify_open_requests, open_requests};
-use super::news::{forget_cancelled_news, mark_told, news_told_by, notify_news};
+use super::news::{forget_undelivered_news, mark_told, news_told_by, notify_news};
 use super::{PRIVACY_NOTICE_VERSION, normalize_email, record_audit};
 
 /// Who invites, and where the client finds the portal.
@@ -103,7 +103,7 @@ async fn enqueue_invitation(
 ) -> laravel::Result<Option<i64>> {
     // One to an address that was corrected since must not leave any more.
     mail_outbox::cancel_for_contact(firm.id, contact.id, Some(CATEGORY_PORTAL_INVITATION)).await?;
-    forget_cancelled_news(firm.id, contact.id).await?;
+    forget_undelivered_news(firm.id, contact.id).await?;
     let news = news_told_by(firm.id, contact.id, None).await?;
     let requests: Vec<i64> = open_requests(firm.id, contact.id)
         .await?

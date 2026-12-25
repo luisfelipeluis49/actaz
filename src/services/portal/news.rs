@@ -57,6 +57,7 @@ pub async fn notify_news(firm: &Firm, contact_id: i64, portal_origin: &str) -> l
         let Some((_, email)) = reachable_client(firm.id, contact_id).await? else {
             return Ok(RequestNotice::None);
         };
+        forget_undelivered_news(firm.id, contact_id).await?;
         let news = news_told_by(firm.id, contact_id, None).await?;
         if news.is_empty() {
             return Ok(RequestNotice::None);
@@ -109,12 +110,12 @@ pub(super) async fn mark_told(firm_id: i64, news: News, mail_id: Option<i64>) ->
     Ok(())
 }
 
-/// What a cancelled e-mail was about counts as untold again.
-pub(super) async fn forget_cancelled_news(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+/// What a cancelled e-mail was about counts as untold again, and so does one that failed for good.
+pub(super) async fn forget_undelivered_news(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     db::query!(
         "UPDATE portal_document_releases r SET announced_by_mail_id = NULL FROM mail_outbox m
          WHERE r.firm_id = {firm_id} AND r.contact_id = {contact_id}
-           AND m.firm_id = r.firm_id AND m.id = r.announced_by_mail_id AND m.status = 'cancelled'"
+           AND m.firm_id = r.firm_id AND m.id = r.announced_by_mail_id AND m.status IN ('cancelled', 'failed')"
     )
     .update()
     .await?;
@@ -122,7 +123,7 @@ pub(super) async fn forget_cancelled_news(firm_id: i64, contact_id: i64) -> lara
         "UPDATE portal_invoice_releases r SET announced_by_mail_id = NULL FROM mail_outbox m, invoices i
          WHERE r.firm_id = {firm_id} AND i.firm_id = r.firm_id AND i.id = r.invoice_id
            AND i.client_contact_id = {contact_id}
-           AND m.firm_id = r.firm_id AND m.id = r.announced_by_mail_id AND m.status = 'cancelled'"
+           AND m.firm_id = r.firm_id AND m.id = r.announced_by_mail_id AND m.status IN ('cancelled', 'failed')"
     )
     .update()
     .await?;
@@ -138,7 +139,7 @@ pub(super) async fn withdraw_notice_without_news(firm_id: i64, contact_id: i64) 
     if news_told_by(firm_id, contact_id, Some(waiting.id)).await?.is_empty() {
         mail_outbox::cancel_for_contact(firm_id, contact_id, Some(CATEGORY_PORTAL_NEWS)).await?;
         // A case that is switched off keeps its releases; they count as untold until it is on again.
-        forget_cancelled_news(firm_id, contact_id).await?;
+        forget_undelivered_news(firm_id, contact_id).await?;
     }
     Ok(())
 }
@@ -161,7 +162,7 @@ pub async fn notice_may_leave(firm_id: i64, mail_id: i64, category: &str) -> lar
         }
         mail_outbox::cancel_one(firm_id, mail_id).await?;
         if is_news {
-            forget_cancelled_news(firm_id, contact_id).await?;
+            forget_undelivered_news(firm_id, contact_id).await?;
         } else {
             forget_announcements(firm_id, contact_id).await?;
         }

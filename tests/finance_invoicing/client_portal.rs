@@ -12,10 +12,15 @@ use app::services::portal;
 use laravel::mail::{self, MailFake};
 use laravel::testing::TestResponse;
 
-const EMAIL: &str = "cliente.fatura@exemplo.com.br";
+pub(super) const EMAIL: &str = "cliente.fatura@exemplo.com.br";
 
 /// Signs the client in, with the code of the e-mail.
-async fn sign_in(app: &Application, admin: &User, contact_id: i64, email: &str) -> laravel::Result<TestResponse> {
+pub(super) async fn sign_in(
+    app: &Application,
+    admin: &User,
+    contact_id: i64,
+    email: &str,
+) -> laravel::Result<TestResponse> {
     let mut contact = Contact::find_or_fail(contact_id).await?;
     laravel::model::update!(contact {
         email: Some(email.to_owned())
@@ -49,24 +54,24 @@ fn login_code(mail: &MailFake) -> String {
         .to_owned()
 }
 
-async fn choose(app: &Application, user: &User, invoice: i64, shown: bool) -> TestResponse {
+pub(super) async fn choose(app: &Application, user: &User, invoice: i64, shown: bool) -> TestResponse {
     app.put(format!("{LIST}/{invoice}/portal"))
         .acting_as(user)
         .json(json!({ "show_in_portal": shown }))
         .await
 }
 
-async fn public_id(invoice: i64) -> laravel::Result<Option<String>> {
+pub(super) async fn public_id(invoice: i64) -> laravel::Result<Option<String>> {
     query!("SELECT public_id FROM portal_invoice_releases WHERE invoice_id={invoice}")
         .scalar::<String>()
         .await
 }
 
-async fn open(app: &Application, login: &TestResponse, path: &str) -> TestResponse {
+pub(super) async fn open(app: &Application, login: &TestResponse, path: &str) -> TestResponse {
     app.get(format!("/portal/faturas{path}")).with_cookies_from(login).await
 }
 
-async fn rows(app: &Application, login: &TestResponse) -> Vec<Value> {
+pub(super) async fn rows(app: &Application, login: &TestResponse) -> Vec<Value> {
     let page = open(app, login, "").await;
     page.assert_ok();
     let rows = page
@@ -78,7 +83,7 @@ async fn rows(app: &Application, login: &TestResponse) -> Vec<Value> {
 }
 
 /// An invoice with bank data, shown to its client, who is signed in.
-async fn shown(app: &Application) -> laravel::Result<(Scene, TestResponse, i64, String)> {
+pub(super) async fn shown(app: &Application) -> laravel::Result<(Scene, TestResponse, i64, String)> {
     let s = scene(app).await?;
     choose_account(&s).await?;
     let login = Box::pin(sign_in(app, &s.admin, s.client.id, EMAIL)).await?;
@@ -88,7 +93,7 @@ async fn shown(app: &Application) -> laravel::Result<(Scene, TestResponse, i64, 
     Ok((s, login, invoice, id))
 }
 
-async fn draft_of_an_hour(s: &Scene) -> laravel::Result<i64> {
+pub(super) async fn draft_of_an_hour(s: &Scene) -> laravel::Result<i64> {
     let entry = approved_entry(s.firm.id, s.admin.id, s.case.id, 35_000).await?;
     let month = "2027-03-01";
     invoicing::create_draft(s.firm.id, s.client.id, &[entry], month, false, None, None, s.admin.id).await

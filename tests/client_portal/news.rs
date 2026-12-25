@@ -1,6 +1,7 @@
 //! The e-mail about something released in the portal: short, seldom, and only while it is true (#519).
 
 use app::mail::OutboxPlainMail;
+use laravel::db;
 use laravel::mail::MailFake;
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -30,12 +31,19 @@ async fn turn_case(app: &Application, g: &Given, on: bool) {
 async fn several_releases_make_one_short_email(app: Application) -> laravel::Result<()> {
     let _queue = queue::fake();
     let g = Box::pin(given(&app)).await?;
+    db::query!("UPDATE firms SET domain = 'souza.adv.br' WHERE id = {g.firm.id}")
+        .update()
+        .await?;
     g.released(&app).await?;
     g.released(&app).await?;
     deliver_outbox().await?;
     let sent = news(&g.mail);
     assert_eq!(sent.len(), 1);
-    assert!(sent[0].contains("/portal"), "{}", sent[0]);
+    assert!(
+        sent[0].contains("://souza.adv.br/portal"),
+        "the firm's own address: {}",
+        sent[0]
+    );
     for private in [
         g.contact.name.as_str(),
         "Ana",
@@ -110,5 +118,36 @@ async fn an_invitation_tells_about_what_already_waits(app: Application) -> larav
     let last = invitations.last().expect("invitation");
     assert!(last.contains("já colocou algo para você ler"), "{last}");
     assert!(!last.contains("Petição"), "{last}");
+    Ok(())
+}
+
+/// An e-mail that never arrived told nothing: the next release speaks for both.
+#[laravel::test]
+async fn a_release_whose_email_failed_for_good_is_told_with_the_next_one(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let g = Box::pin(given(&app)).await?;
+    deliver_outbox().await?;
+    let first = g.released(&app).await?;
+    db::query!("UPDATE mail_outbox SET body_encrypted = 'x', max_attempts = 1 WHERE category = 'portal_news'")
+        .update()
+        .await?;
+    deliver_outbox().await?;
+    app.assert_database_has("mail_outbox", json!({ "category": "portal_news", "status": "failed" }))
+        .await;
+    assert!(news(&g.mail).is_empty());
+
+    let second = g.released(&app).await?;
+    let told_by = async |document: i64| {
+        db::query!("SELECT announced_by_mail_id FROM portal_document_releases WHERE vault_document_id = {document}")
+            .scalar::<Option<i64>>()
+            .await
+            .map(Option::flatten)
+    };
+    assert!(told_by(first).await?.is_some());
+    assert_eq!(told_by(first).await?, told_by(second).await?);
+    // Without the second one the notice still has something to say.
+    g.withdraw(&app, second).await?;
+    deliver_outbox().await?;
+    assert_eq!(news(&g.mail).len(), 1);
     Ok(())
 }

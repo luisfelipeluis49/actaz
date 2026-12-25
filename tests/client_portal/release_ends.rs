@@ -6,6 +6,7 @@ use laravel::db::{self, AssertSqlSafe};
 use laravel::model::{create, update};
 use laravel::queue;
 use laravel::testing::prelude::*;
+use laravel::time::civil::date;
 use serde_json::{Value, json};
 
 use super::document_releases::{NAME, given, is_released, public_id};
@@ -142,8 +143,35 @@ async fn a_suspension_pauses_and_a_revocation_ends_the_releases(app: Application
     Ok(())
 }
 
+/// A former client is anonymized at the end of the retention: the contact and its case stay, the release does not.
 #[laravel::test]
-async fn an_erased_or_anonymized_client_leaves_no_release(app: Application) -> laravel::Result<()> {
+async fn an_anonymized_client_keeps_no_release(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let g = Box::pin(given(&app)).await?;
+    let document_id = g.released(&app).await?;
+    db::query!("UPDATE contacts SET contact_type = 'client', contract_mandate_ended_on = '2027-05-20' WHERE id = {g.contact.id}")
+        .update()
+        .await?;
+    db::query!(
+        "UPDATE legal_cases SET status = 'closed', opened_on = '2024-05-20', closed_on = '2027-05-20'
+         WHERE id = {g.legal_case.id}"
+    )
+    .update()
+    .await?;
+    assert!(is_released(document_id).await?);
+    crm_retention::sweep_firm(g.firm.id, date(2040, 1, 1)).await?;
+    let anonymized = Contact::find_or_fail(g.contact.id).await?;
+    assert_eq!(anonymized.name, "Cliente anonimizado");
+    assert_eq!(
+        LegalCase::find_or_fail(g.legal_case.id).await?.contact_id,
+        Some(g.contact.id)
+    );
+    assert!(!is_released(document_id).await?);
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_erased_contact_leaves_no_release(app: Application) -> laravel::Result<()> {
     let _queue = queue::fake();
     let g = Box::pin(given(&app)).await?;
     let document_id = g.released(&app).await?;

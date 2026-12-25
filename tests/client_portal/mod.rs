@@ -11,6 +11,7 @@ mod outbox_and_hardening;
 mod own_files;
 mod release;
 mod release_ends;
+mod release_guards;
 mod shared_email;
 mod visibility;
 

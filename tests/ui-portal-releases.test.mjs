@@ -36,7 +36,24 @@ async function show(Component, props, page = {}) {
 const button = (name) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === name);
 const click = (name) => act(async () => button(name).click());
 
-const releases = (extra) => ({ caseId: 7, portalEnabled: true, released: [], options: [], ...extra });
+const releases = (extra) => ({
+    caseId: 7,
+    portalEnabled: true,
+    released: [],
+    can_see_vault: true,
+    options: [],
+    ...extra,
+});
+const choose = (id) =>
+    act(async () => {
+        const select = document.querySelector('select');
+        select.value = id;
+        select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+const submit = () =>
+    act(async () => {
+        document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+    });
 
 await test('the client downloads a released document through its random id', async () => {
     const files = [{ id: PUBLIC_ID, name: 'Contrato', format: 'PDF', released_at: '2027-03-03T15:00:00Z' }];
@@ -48,20 +65,39 @@ await test('the client downloads a released document through its random id', asy
 });
 
 await test('choosing a document fills in its title, which can be changed before the release', async () => {
-    await show(PortalReleases, releases({ options: [{ id: 9, title: 'Petição (estratégia)' }] }));
+    await show(PortalReleases, releases({ options: [{ id: 9, title: 'Petição (estratégia)', version_number: 2 }] }));
     await click('Liberar documento');
-    const select = document.querySelector('select');
-    await act(async () => {
-        select.value = '9';
-        select.dispatchEvent(new window.Event('change', { bubbles: true }));
-    });
+    await choose('9');
     assert.equal(document.querySelector('input').value, 'Petição (estratégia)');
-    await act(async () => {
-        document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    });
-    assert.deepEqual(globalThis.__INERTIA_CALLS__, [
-        ['post', '/erp/juridico/cases/7/portal/documentos', { vault_document_id: '9', name: 'Petição (estratégia)' }],
-    ]);
+    await submit();
+    const sent = { vault_document_id: '9', name: 'Petição (estratégia)', version_number: 2 };
+    assert.deepEqual(globalThis.__INERTIA_CALLS__, [['post', '/erp/juridico/cases/7/portal/documentos', sent]]);
+});
+
+await test('the version of the choice is sent, and after a refusal the newer one that the page then knows', async () => {
+    const props = (version) => releases({ options: [{ id: 9, title: 'Petição', version_number: version }] });
+    installDom();
+    setPage({ url: '/portal', props: {} });
+    const sentVersion = () => globalThis.__INERTIA_CALLS__.at(-1)[2].version_number;
+    const view = await mount(React.createElement(PortalReleases, props(1)));
+    await click('Liberar documento');
+    await choose('9');
+    await view.rerender(React.createElement(PortalReleases, props(2)));
+    globalThis.__INERTIA_ERRORS__ = { vault_document_id: 'Há uma versão mais nova deste documento.' };
+    await submit();
+    assert.equal(sentVersion(), 1, 'a reload in the background changes nothing');
+    await act(async () => globalThis.__INERTIA_FORM_OPTIONS__.onError(globalThis.__INERTIA_ERRORS__));
+    assert.match(document.body.textContent, /Há uma versão mais nova/);
+    await submit();
+    assert.equal(sentVersion(), 2);
+});
+
+await test('who may not see the Vault reads that, and not that there is nothing to release', async () => {
+    await show(PortalReleases, releases({ can_see_vault: false }));
+    assert.match(document.body.textContent, /não tem acesso ao Cofre/);
+    assert.doesNotMatch(document.body.textContent, /Nenhum documento/);
+    await show(PortalReleases, releases({ can_see_vault: false, released: [RELEASED] }));
+    assert.doesNotMatch(document.body.textContent, /já foram liberados/);
 });
 
 await test('staff see who released a document, whether it was downloaded, and take it back with one click', async () => {
@@ -91,6 +127,17 @@ await test('an issued invoice is shown and hidden with one click', async () => {
     assert.deepEqual(globalThis.__INERTIA_CALLS__, [['put', url, { show_in_portal: false }]]);
     await show(InvoicePortalChoice, { portal: { url, shown_since: null, can_show: false } });
     assert.equal(document.querySelector('button'), null);
+});
+
+await test('the answer of the server, and a client who cannot sign in, are said at the invoice', async () => {
+    const portal = { url: '/x', shown_since: '2027-03-03T15:00:00Z', client_has_access: true, can_show: true };
+    await show(InvoicePortalChoice, { portal }, { status: 'Fatura liberada. O cliente ainda não foi avisado.' });
+    assert.match(document.querySelector('[role="status"]').textContent, /ainda não foi avisado/);
+    assert.match(document.body.textContent, /O cliente vê esta fatura no portal desde 03\/03\/2027/);
+    await show(InvoicePortalChoice, { portal: { ...portal, client_has_access: false } });
+    assert.equal(document.querySelector('[role="status"]'), null);
+    assert.match(document.body.textContent, /Liberada no portal desde 03\/03\/2027.*ainda não tem acesso/);
+    assert.doesNotMatch(document.body.textContent, /O cliente vê/);
 });
 
 await test('the refusal of the server is shown at the invoice', async () => {

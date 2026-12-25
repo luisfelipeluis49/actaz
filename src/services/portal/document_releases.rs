@@ -4,7 +4,8 @@
 //! ends the release: the case is sealed or gets another client, the client loses the portal, or the document is
 //! restricted, removed, erased or moved (a trigger on `vault_documents`). Nothing comes back by itself.
 
-use crate::models::{LEVEL_NORMAL, LegalCase};
+use crate::models::{LEVEL_NORMAL, LegalCase, record_activity};
+use crate::services::crm_funnel::hold_firm;
 use crate::support::pseudonym::readable_name;
 use crate::support::validation::field_error;
 use laravel::crypt::{self, Encrypted};
@@ -161,6 +162,8 @@ pub struct NewDocumentRelease<'a> {
     pub firm_id: i64,
     pub legal_case_id: i64,
     pub vault_document_id: i64,
+    /// The version that staff saw. When the document has another one by now, nothing goes out.
+    pub version_number: i32,
     /// What the client reads.
     pub name: &'a str,
     pub actor_user_id: i64,
@@ -171,14 +174,16 @@ pub struct NewDocumentRelease<'a> {
 pub async fn release_document(release: NewDocumentRelease<'_>) -> laravel::Result<i64> {
     let name_encrypted = crypt::encrypt_string(release.name)?;
     db::transaction(async |tx| {
+        // The firm first, as finance and a save of the case do: the rows below point to it.
+        hold_firm(tx, release.firm_id).await?;
         let contact_id = lock_client_of_case(tx, &release).await?;
-        let version = lock_version_to_release(tx, &release).await?;
-        insert_release(tx, &release, (contact_id, version), &name_encrypted).await?;
+        lock_document_to_release(tx, &release).await?;
+        insert_release(tx, &release, contact_id, &name_encrypted).await?;
         audit_staff_act(
             release.firm_id,
             (contact_id, release.legal_case_id),
             release.actor_user_id,
-            "portal.document.released",
+            "released",
             release.vault_document_id,
         )
         .await?;
@@ -190,7 +195,7 @@ pub async fn release_document(release: NewDocumentRelease<'_>) -> laravel::Resul
 async fn insert_release(
     tx: &mut Transaction<'_>,
     release: &NewDocumentRelease<'_>,
-    (contact_id, version): (i64, i32),
+    contact_id: i64,
     name_encrypted: &str,
 ) -> laravel::Result<()> {
     let inserted = tx
@@ -205,7 +210,7 @@ async fn insert_release(
         .bind(release.legal_case_id)
         .bind(contact_id)
         .bind(release.vault_document_id)
-        .bind(version)
+        .bind(release.version_number)
         .bind(name_encrypted)
         .bind(release.actor_user_id)
         .bind(laravel::now().timestamp())
@@ -239,10 +244,10 @@ async fn lock_client_of_case(tx: &mut Transaction<'_>, release: &NewDocumentRele
         .ok_or_else(|| field_error("vault_document_id", "Escolha antes o cliente deste processo."))
 }
 
-/// The current version of a document that may go to the client. A file a client sent is not one: its sender has it
-/// already, and the client of the case can be another person by now.
-async fn lock_version_to_release(tx: &mut Transaction<'_>, release: &NewDocumentRelease<'_>) -> laravel::Result<i32> {
-    let (level, version) = tx
+/// Holds a document that may go to the client, in the version that staff saw. A file a client sent is not one: its
+/// sender has it already, and the client of the case can be another person by now.
+async fn lock_document_to_release(tx: &mut Transaction<'_>, release: &NewDocumentRelease<'_>) -> laravel::Result<()> {
+    let (level, current_version) = tx
         .query(
             "SELECT confidentiality_level, current_version_number FROM vault_documents
              WHERE firm_id = $1 AND id = $2 AND legal_case_id = $3 AND deleted_at IS NULL AND erased_at IS NULL
@@ -255,14 +260,20 @@ async fn lock_version_to_release(tx: &mut Transaction<'_>, release: &NewDocument
         .select_one_as::<(String, i32)>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    if level == LEVEL_NORMAL {
-        return Ok(version);
+    if level != LEVEL_NORMAL {
+        return Err(field_error(
+            "vault_document_id",
+            "Este documento é restrito e não pode ir para o portal. Para liberar, mude antes a confidencialidade dele \
+             no Cofre para normal.",
+        ));
     }
-    Err(field_error(
-        "vault_document_id",
-        "Este documento é restrito e não pode ir para o portal. Para liberar, mude antes a confidencialidade dele no \
-         Cofre para normal.",
-    ))
+    if current_version != release.version_number {
+        return Err(field_error(
+            "vault_document_id",
+            "Há uma versão mais nova deste documento. Confira-a e libere de novo.",
+        ));
+    }
+    Ok(())
 }
 
 /// Takes a document back. The client no longer finds it from this moment on.
@@ -288,7 +299,7 @@ pub async fn withdraw_document(
             firm_id,
             (contact_id, legal_case_id),
             actor_user_id,
-            "portal.document.withdrawn",
+            "withdrawn",
             document_id,
         )
         .await?;
@@ -297,12 +308,13 @@ pub async fn withdraw_document(
     .await
 }
 
-/// The log names the document by its number: a title may say too much.
+/// In the log of the portal and in the history of the firm. Both name the document by its number: a title may say too
+/// much.
 async fn audit_staff_act(
     firm_id: i64,
     (contact_id, legal_case_id): (i64, i64),
     actor_user_id: i64,
-    action: &str,
+    act: &str,
     vault_document_id: i64,
 ) -> laravel::Result<()> {
     record_audit(
@@ -310,12 +322,22 @@ async fn audit_staff_act(
         Some(contact_id),
         Some(legal_case_id),
         Some(actor_user_id),
-        action,
+        &format!("portal.document.{act}"),
         None,
         None,
         json!({ "vault_document_id": vault_document_id }),
     )
-    .await
+    .await?;
+    record_activity(
+        Some(firm_id),
+        Some(actor_user_id),
+        &format!("vault_document.portal_{act}"),
+        Some("VaultDocument"),
+        Some(vault_document_id),
+        json!({ "legal_case_id": legal_case_id }),
+    )
+    .await?;
+    Ok(())
 }
 
 /// Which releases end, and why nobody took them back by hand.

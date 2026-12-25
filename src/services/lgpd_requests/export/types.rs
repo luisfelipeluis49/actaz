@@ -149,7 +149,7 @@ pub struct ExportedPortalAudit {
     pub created_at: i64,
 }
 
-/// A document of the firm that the client may download in the portal. The name is the one they read there.
+/// A document of the firm that is released to the client in the portal. The name is the one they read there.
 #[derive(Serialize)]
 pub struct ExportedPortalDocument {
     pub name: String,

@@ -4,6 +4,7 @@
 //! a case in secrecy is never shown, and sealing a case ends the release of every invoice that bills it.
 
 use crate::models::record_activity;
+use crate::services::crm_funnel::hold_firm;
 use crate::services::invoicing::{self, InvoiceFilter};
 use crate::support::validation::field_error;
 use laravel::db::{self, Transaction};
@@ -77,10 +78,31 @@ pub struct ClientInvoiceRow {
 /// The client's invoices, newest first, with the state the firm sees too.
 pub async fn invoices_for_client(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ClientInvoiceRow>> {
     let released = released_invoices(firm_id, contact_id, None).await?;
-    if released.is_empty() {
+    let public_ids = released.into_iter().map(|r| (r.invoice_id, r.public_id)).collect();
+    client_rows(firm_id, contact_id, public_ids).await
+}
+
+/// Every release that is stored for this contact, whether they can open it now or not, for the copy of their data.
+pub async fn stored_invoices(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ClientInvoiceRow>> {
+    let stored = db::query!(
+        "SELECT r.invoice_id, r.public_id FROM portal_invoice_releases r
+         JOIN invoices i ON i.firm_id = r.firm_id AND i.id = r.invoice_id
+         WHERE r.firm_id = {firm_id} AND i.client_contact_id = {contact_id}"
+    )
+    .select_as::<(i64, String)>()
+    .await?;
+    client_rows(firm_id, contact_id, stored.into_iter().collect()).await
+}
+
+/// The invoices behind these addresses, by the id of the invoice.
+async fn client_rows(
+    firm_id: i64,
+    contact_id: i64,
+    mut public_ids: HashMap<i64, String>,
+) -> laravel::Result<Vec<ClientInvoiceRow>> {
+    if public_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let mut public_ids: HashMap<i64, String> = released.into_iter().map(|r| (r.invoice_id, r.public_id)).collect();
     let filter = InvoiceFilter {
         client_id: Some(contact_id),
         ..InvoiceFilter::default()
@@ -146,14 +168,16 @@ pub async fn invoice_shown_since(firm_id: i64, invoice_id: i64) -> laravel::Resu
 /// Shows an issued invoice to its client, and returns that client.
 pub async fn show_invoice(firm_id: i64, invoice_id: i64, actor_user_id: i64) -> laravel::Result<i64> {
     db::transaction(async |tx| {
+        hold_firm(tx, firm_id).await?;
         lock_cases_of_invoice(tx, firm_id, invoice_id).await?;
-        show_invoice_in(tx, firm_id, invoice_id, actor_user_id).await
+        show_invoice_in(tx, (firm_id, invoice_id), actor_user_id, SECRET_CASE).await
     })
     .await
 }
 
-/// Holds the cases an invoice bills, so none can be sealed in the meantime. Whoever saves a case locks it before the
-/// lines of its invoices, so this comes first in the transaction too.
+/// Holds the cases an invoice bills, so none can be sealed in the meantime. Whoever saves a case locks the firm, then the
+/// case, then the lines of its invoices. So the transaction takes the firm before this (as strongly as it will need it:
+/// an issue takes it alone, with `invoicing::lock_firm`), and everything else after it.
 pub async fn lock_cases_of_invoice(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<()> {
     tx.query(
         "SELECT c.id FROM legal_cases c WHERE c.firm_id = $1 AND c.id IN (
@@ -169,12 +193,19 @@ pub async fn lock_cases_of_invoice(tx: &mut Transaction<'_>, firm_id: i64, invoi
     Ok(())
 }
 
-/// [`show_invoice`] inside a transaction that holds the cases ([`lock_cases_of_invoice`]).
+/// Why an invoice is refused.
+const SECRET_CASE: &str = "Esta fatura cobra um processo em segredo de justiça e não pode ir para o portal.";
+/// The same at the issue, which can still go on without the portal.
+pub const SECRET_CASE_AT_ISSUE: &str = "Esta fatura cobra um processo em segredo de justiça e não pode ir para o \
+     portal. Ela pode ser emitida com a opção de mostrar no portal desmarcada.";
+
+/// [`show_invoice`] inside a transaction that holds the cases ([`lock_cases_of_invoice`]). `secret_case` is what staff
+/// read when one of them is in secrecy.
 pub async fn show_invoice_in(
     tx: &mut Transaction<'_>,
-    firm_id: i64,
-    invoice_id: i64,
+    (firm_id, invoice_id): (i64, i64),
     actor_user_id: i64,
+    secret_case: &str,
 ) -> laravel::Result<i64> {
     let contact_id = lock_issued_invoice(tx, firm_id, invoice_id).await?;
     let public_id = super::new_public_id();
@@ -198,11 +229,7 @@ pub async fn show_invoice_in(
         .await?
         .is_empty()
     {
-        return Err(field_error(
-            "show_in_portal",
-            "Esta fatura cobra um processo em segredo de justiça e não pode ir para o portal. \
-             Ela pode ser emitida com a opção de mostrar no portal desmarcada.",
-        ));
+        return Err(field_error("show_in_portal", secret_case));
     }
     audit_staff_act((firm_id, invoice_id), contact_id, actor_user_id, "shown").await?;
     Ok(contact_id)

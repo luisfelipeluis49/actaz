@@ -1,9 +1,9 @@
 //! "Mostrar no portal do cliente" on an issued invoice (#519, ADR 0058).
-use crate::http::handlers::erp::portal_releases::release_status;
+use crate::http::handlers::erp::portal_releases::{self, release_status};
 use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{FinancePolicy, Firm, User};
-use crate::services::portal::{self, RequestNotice};
+use crate::models::{FinancePolicy, Firm, PortalAccess, User};
+use crate::services::portal;
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
@@ -16,8 +16,10 @@ use super::client::ClientInvoice;
 #[derive(Serialize)]
 pub(super) struct PortalChoice {
     url: String,
-    /// `None` while the client does not see it.
+    /// `None` while it is not in the portal.
     shown_since: Option<Timestamp>,
+    /// Whether the client may sign in to read it.
+    client_has_access: bool,
     /// A cancelled invoice stays where it is and can only be taken back.
     can_show: bool,
 }
@@ -31,9 +33,11 @@ pub(super) async fn portal_choice(
     if !FinancePolicy::manage(user, firm_id).await {
         return Ok(None);
     }
+    let access = PortalAccess::find_for_contact(firm_id, invoice.client_id).await?;
     Ok(Some(PortalChoice {
         url: format!("{}/{}/portal", super::PATH, invoice.id),
         shown_since: portal::invoice_shown_since(firm_id, invoice.id).await?,
+        client_has_access: access.is_some_and(|access| access.is_login_allowed()),
         can_show: !invoice.is_cancelled(),
     }))
 }
@@ -62,16 +66,10 @@ pub(super) async fn update_portal(
     Ok(Redirect::to(format!("{}/{id}/cliente", super::PATH)).with("status", status))
 }
 
-/// Queues the e-mail and says what becomes of it. The invoice is already shown, so an error here does not undo that: the
-/// next release or invitation tells the client.
+/// Queues the e-mail and says what becomes of it.
 pub(super) async fn tell_client(request: &Request, firm: &Firm, client_id: i64, done: &str) -> String {
     let origin = firm_address(request, firm);
-    let notice = portal::notify_news(firm, client_id, &origin).await;
-    let notice = notice.unwrap_or_else(|error| {
-        laravel::report(error);
-        RequestNotice::None
-    });
-    release_status(done, true, notice)
+    release_status(done, true, portal_releases::tell_client(firm, client_id, &origin).await)
 }
 
 /// A checkbox as JSON or as a form sends it.

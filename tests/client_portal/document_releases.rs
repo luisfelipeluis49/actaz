@@ -67,11 +67,40 @@ impl Given {
         format!("/erp/juridico/cases/{}", self.legal_case.id)
     }
 
+    /// Releases the version the document has now.
     pub(super) async fn release_as(&self, app: &Application, document_id: i64, name: &str) -> TestResponse {
+        let version = VaultDocument::find_or_fail(document_id)
+            .await
+            .expect("document")
+            .current_version_number;
+        self.release_version(app, (document_id, version), name).await
+    }
+
+    pub(super) async fn release_version(
+        &self,
+        app: &Application,
+        (document_id, version): (i64, i32),
+        name: &str,
+    ) -> TestResponse {
         app.post(format!("{}/portal/documentos", self.case_path()))
             .acting_as(&self.admin)
-            .json(json!({ "vault_document_id": document_id, "name": name }))
+            .json(json!({ "vault_document_id": document_id, "version_number": version, "name": name }))
             .await
+    }
+
+    /// A newer version of a document, uploaded by the firm.
+    pub(super) async fn add_version(&self, document_id: i64, bytes: Vec<u8>) -> laravel::Result<()> {
+        let revision = VaultDocument::find_or_fail(document_id).await?.revision;
+        Box::pin(ged::upload_new_version(
+            self.firm.id,
+            document_id,
+            self.admin.id,
+            revision,
+            bytes,
+            None,
+        ))
+        .await?;
+        Ok(())
     }
 
     /// Stores a document of the case and releases it.
@@ -230,6 +259,28 @@ async fn assert_logs_without_a_name(g: &Given, document_id: i64) -> laravel::Res
         assert!(!text.contains("Petição"), "{text}");
     }
     assert_eq!(logs[0].actor_user_id, Some(g.admin.id));
+    assert_history_without_a_name(g, document_id).await
+}
+
+async fn assert_history_without_a_name(g: &Given, document_id: i64) -> laravel::Result<()> {
+    let history = db::query!(
+        "SELECT action, metadata::text FROM activity_log
+         WHERE firm_id = {g.firm.id} AND user_id = {g.admin.id} AND subject_type = 'VaultDocument'
+           AND subject_id = {document_id} AND action LIKE 'vault_document.portal_%' ORDER BY id"
+    )
+    .select_as::<(String, String)>()
+    .await?;
+    let actions: Vec<&str> = history.iter().map(|(action, _)| action.as_str()).collect();
+    assert_eq!(
+        actions,
+        ["vault_document.portal_released", "vault_document.portal_withdrawn"]
+    );
+    for (_, metadata) in &history {
+        assert_eq!(
+            serde_json::from_str::<Value>(metadata)?,
+            json!({ "legal_case_id": g.legal_case.id })
+        );
+    }
     Ok(())
 }
 
@@ -325,7 +376,10 @@ async fn only_an_unrestricted_document_of_this_case_can_be_released(app: Applica
 
     let page = app.get(g.case_path()).acting_as(&g.admin).await;
     let options = page.assert_inertia().prop("portal_releases.options").cloned();
-    assert_eq!(options, Some(json!([{ "id": own, "title": TITLE }])));
+    assert_eq!(
+        options,
+        Some(json!([{ "id": own, "title": TITLE, "version_number": 1 }]))
+    );
     g.release_as(&app, own, NAME).await.assert_redirect();
     g.release_as(&app, own, NAME)
         .await
@@ -338,17 +392,8 @@ async fn the_client_keeps_the_version_that_was_released(app: Application) -> lar
     let _queue = queue::fake();
     let g = Box::pin(given(&app)).await?;
     let document_id = g.released(&app).await?;
-    let document = VaultDocument::find_or_fail(document_id).await?;
     let newer = b"%PDF-1.4\ncom comentarios internos\n%%EOF\n".to_vec();
-    Box::pin(ged::upload_new_version(
-        g.firm.id,
-        document_id,
-        g.admin.id,
-        document.revision,
-        newer.clone(),
-        None,
-    ))
-    .await?;
+    g.add_version(document_id, newer.clone()).await?;
     let file = g.download(&app, &public_id(document_id).await?).await;
     assert_eq!(file.bytes().as_ref(), PDF);
     let page = app.get(g.case_path()).acting_as(&g.admin).await;
@@ -398,7 +443,7 @@ async fn only_who_manages_the_portal_and_sees_the_vault_releases(app: Applicatio
     for member in [&without_portal, &without_vault] {
         app.post(format!("{}/portal/documentos", g.case_path()))
             .acting_as(member)
-            .json(json!({ "vault_document_id": document_id, "name": NAME }))
+            .json(json!({ "vault_document_id": document_id, "version_number": 1, "name": NAME }))
             .await
             .assert_forbidden();
     }
@@ -406,6 +451,8 @@ async fn only_who_manages_the_portal_and_sees_the_vault_releases(app: Applicatio
     assert_eq!(page.assert_inertia().prop("portal_releases"), Some(&Value::Null));
     let page = app.get(g.case_path()).acting_as(&without_vault).await;
     assert!(!page.text().contains("estratégia interna"));
+    let can_see_vault = page.assert_inertia().prop("portal_releases.can_see_vault").cloned();
+    assert_eq!(can_see_vault, Some(json!(false)));
     Ok(())
 }
 
@@ -424,10 +471,22 @@ async fn the_assistant_learns_nothing_from_a_release(app: Application) -> larave
 #[laravel::test]
 async fn the_copy_of_the_client_data_lists_what_was_released(app: Application) -> laravel::Result<()> {
     let g = Box::pin(given(&app)).await?;
-    g.released(&app).await?;
+    let document_id = g.released(&app).await?;
+    // What is stored for the person counts, also while they cannot open it.
+    for on in [true, false] {
+        release_case(&app, &g.admin, g.legal_case.id, on)
+            .await
+            .assert_redirect();
+        let package = build_contact_export_package(g.firm.id, g.contact.id).await?;
+        let package = serde_json::to_value(&package)?;
+        let documents = package["portal"]["documents"].as_array().expect("documents");
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0]["name"], NAME);
+        assert_eq!(documents[0]["legal_case_id"], json!(g.legal_case.id));
+        assert!(!package.to_string().contains(TITLE));
+    }
+    g.withdraw(&app, document_id).await?;
     let package = build_contact_export_package(g.firm.id, g.contact.id).await?;
-    let package = serde_json::to_value(&package)?;
-    assert_eq!(package["portal"]["documents"][0]["name"], NAME);
-    assert!(!package.to_string().contains(TITLE));
+    assert!(package.portal.documents.is_empty());
     Ok(())
 }

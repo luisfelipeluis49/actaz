@@ -7,7 +7,7 @@ use serde_json::json;
 use super::document_releases::{EndOf, end_document_releases};
 use super::document_requests::{forget_announcements, withdraw_empty_notices};
 use super::invoice_releases::end_invoice_releases;
-use super::news::forget_cancelled_news;
+use super::news::forget_undelivered_news;
 use super::record_audit;
 
 /// Disables portal visibility on a case and its child items when the case is sealed (Art. 189 CPC) or gets another
@@ -157,7 +157,7 @@ pub async fn revoke_all_for_contact(firm_id: i64, contact_id: i64) -> laravel::R
 pub async fn cancel_waiting_mails(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     if mail_outbox::cancel_for_contact(firm_id, contact_id, None).await? > 0 {
         forget_announcements(firm_id, contact_id).await?;
-        forget_cancelled_news(firm_id, contact_id).await?;
+        forget_undelivered_news(firm_id, contact_id).await?;
     }
     Ok(())
 }

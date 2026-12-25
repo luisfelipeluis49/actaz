@@ -49,9 +49,11 @@ pub(super) async fn emit(
     }
     // Issued and shown together: an invoice that cannot be shown is not issued by this form either.
     let client_id = db::transaction(async |tx| {
+        // The firm before the cases, as a save of a case does.
+        invoicing::lock_firm(tx, ctx.firm.id).await?;
         portal::lock_cases_of_invoice(tx, ctx.firm.id, id).await?;
         invoicing::emit_in_transaction(tx, ctx.firm.id, id, category_id, due_on, issued_on, user.id).await?;
-        portal::show_invoice_in(tx, ctx.firm.id, id, user.id).await
+        portal::show_invoice_in(tx, (ctx.firm.id, id), user.id, portal::SECRET_CASE_AT_ISSUE).await
     })
     .await?;
     let status = tell_client(&request, &ctx.firm, client_id, "Fatura emitida e liberada no portal").await;

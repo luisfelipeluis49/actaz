@@ -1,7 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import { type ReactNode, useId, useRef, useState } from 'react';
 
-import { GlassSurface, ThemeProvider, ThemeToggle, ToastProvider } from '../components/ui';
+import { GlassSurface, Notice, ThemeProvider, ThemeToggle, ToastProvider } from '../components/ui';
 import { portalStrings } from '../i18n/portal';
 import { ShellIcon } from './erp/icons';
 import { MAIN_CONTENT_ID, SkipLink } from './erp/SkipLink';
@@ -71,17 +71,15 @@ function PortalHeader(props: HeaderProps) {
     );
 }
 
+/** The answer of the server to the last action. It may be a refusal, so it has no colour of success. */
 function StatusBanner() {
-    const { flash } = usePage<{ flash?: { status?: string } }>().props;
-    const status = typeof flash?.status === 'string' ? flash.status : null;
-    if (!status) return null;
+    const { status } = usePage<{ status?: string }>().props;
+    // A page may have a `status` of its own that is not a text.
+    if (typeof status !== 'string' || status === '') return null;
     return (
-        <div
-            role="status"
-            className="mb-6 rounded-card border border-border bg-success-subtle px-4 py-3 text-sm text-success-emphasis"
-        >
+        <Notice role="status" className="mb-6">
             {status}
-        </div>
+        </Notice>
     );
 }
 

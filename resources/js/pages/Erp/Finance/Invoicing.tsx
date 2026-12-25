@@ -29,6 +29,7 @@ import type {
     RestrictedRow,
     WithholdingPreview,
 } from '../../../components/finance/part-b/invoicing-types';
+import FlashToast from '../../../components/law/cases/FlashToast';
 import { RulesStart } from '../../../components/finance/part-b/useSimplesHint';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { invoicingText as text } from '../../../i18n/invoicing';
@@ -200,6 +201,7 @@ export default function InvoicingPage(props: Props) {
     return (
         <ErpLayout firmName={props.firm.name} title={text.title} description={text.subtitle}>
             <Head title={text.title} />
+            <FlashToast tone="info" />
             <RulesStart value={props.nfse_rules_start}>
                 <div className="grid gap-6">
                     <PageErrorsBanner />

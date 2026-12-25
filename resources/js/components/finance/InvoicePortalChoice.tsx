@@ -10,8 +10,10 @@ const t = portalStrings.erp.invoice;
 
 export type PortalChoice = {
     url: string;
-    /** `null` while the client does not see the invoice. */
+    /** `null` while the invoice is not in the portal. */
     shown_since: string | null;
+    /** Whether the client may sign in to read it. */
+    client_has_access: boolean;
     can_show: boolean;
 };
 
@@ -33,11 +35,17 @@ export function ShowInPortalField({ value, error, onChange }: FieldProps) {
     );
 }
 
-type Feedback = { flash?: { status?: string | null }; errors?: { show_in_portal?: string } };
+type Feedback = { status?: string | null; errors?: { show_in_portal?: string } };
+
+function standing({ shown_since, client_has_access }: PortalChoice) {
+    if (!shown_since) return t.hidden;
+    const when = formatTimestampBR(shown_since);
+    return client_has_access ? t.shownSince(when) : t.shownWithoutAccess(when);
+}
 
 /** The same choice on the page of an issued invoice, which has no layout to show the answer of the server. */
 export function InvoicePortalChoice({ portal }: { portal: PortalChoice }) {
-    const { flash, errors } = usePage<Feedback>().props;
+    const { status, errors } = usePage<Feedback>().props;
     const [saving, setSaving] = useState(false);
     const isShown = portal.shown_since !== null;
     const save = () =>
@@ -50,16 +58,14 @@ export function InvoicePortalChoice({ portal }: { portal: PortalChoice }) {
     return (
         <section aria-label={t.show} className="space-y-3 rounded-control border border-border p-3 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-                <p className="tabular-nums">
-                    {portal.shown_since ? t.shownSince(formatTimestampBR(portal.shown_since)) : t.hidden}
-                </p>
+                <p className="tabular-nums">{standing(portal)}</p>
                 <Button variant="secondary" size="sm" onClick={save} loading={saving} loadingLabel={t.saving}>
                     {isShown ? t.hide : t.show}
                 </Button>
             </div>
-            {flash?.status && (
+            {status && (
                 <Notice tone="success" role="status">
-                    {flash.status}
+                    {status}
                 </Notice>
             )}
             {errors?.show_in_portal && (

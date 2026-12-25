@@ -124,6 +124,8 @@ export const portalStrings = {
             intro: 'Libere ao cliente um documento deste processo, um por vez. Ele o baixa no portal.',
             nothingToRelease:
                 'Nenhum documento deste processo pode ser liberado. Guarde o arquivo no Cofre, ligado ao processo e com confidencialidade normal.',
+            noVaultAccess:
+                'Você não tem acesso ao Cofre, por isso não vê aqui os documentos que podem ser liberados. Quem tem esse acesso pode liberá-los.',
             allReleased: 'Todos os documentos deste processo que podem ir ao cliente já foram liberados.',
             portalOff: 'O portal deste processo está desligado: o cliente ainda não vê estes documentos.',
             document: 'Documento do Cofre',
@@ -148,6 +150,8 @@ export const portalStrings = {
             hide: 'Retirar do portal',
             saving: 'Salvando…',
             shownSince: (when: string) => `O cliente vê esta fatura no portal desde ${when}.`,
+            shownWithoutAccess: (when: string) =>
+                `Liberada no portal desde ${when}, mas o cliente ainda não tem acesso a ele. Convide-o no cadastro do cliente.`,
             hidden: 'O cliente não vê esta fatura no portal.',
         },
         contactTitle: 'Portal do Cliente',
