@@ -100,11 +100,7 @@ async fn seed_case_with_deadline_and_document(firm_id: i64, admin: &User) -> lar
     let deadline = Box::pin(create_deadline_for_case_by(
         &legal_case,
         Some(admin.id),
-        NewDeadline {
-            title: "Contestação".to_string(),
-            assignee_id: Some(admin.id),
-            request: procedural_deadline_request(),
-        },
+        NewDeadline::typed("Contestação".to_string(), Some(admin.id), procedural_deadline_request()),
     ))
     .await?;
 

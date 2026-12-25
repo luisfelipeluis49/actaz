@@ -201,8 +201,7 @@ async fn civil_counts_in_criminal_cases_wait_for_a_person(app: Application) -> l
     list.assert_inertia()
         .has_count("civil_in_criminal", 1)
         .equals("civil_in_criminal.0.id", civil.id)
-        .equals("civil_in_criminal.0.fatal_deadline", "2027-02-17")
-        .equals("civil_in_criminal.0.criminal_fatal_date", "2027-02-11");
+        .equals("civil_in_criminal.0.fatal_deadline", "2027-02-17");
     assert_eq!(
         Deadline::find_or_fail(civil.id).await?.fatal_deadline,
         date(2027, 2, 17)

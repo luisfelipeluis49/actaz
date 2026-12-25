@@ -8,11 +8,12 @@ use serde::Serialize;
 
 use crate::http::handlers::deadlines::{CaseOption, StoreDeadlineInput, deadline_request};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::case_court::{new_answer, place_of, remember_place};
+use crate::models::case_court::{new_answer, place_of};
 use crate::models::court::{CourtOption, court_options};
 use crate::models::deadline_workflow::{find_visible, invalid};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
 use crate::models::{Deadline, DeadlinePolicy, LegalCase, SealedCaseView, User};
+use crate::services::case_calendar::remember_place;
 use crate::services::deadline_changes::{Correction, Seen, correct};
 use crate::services::deadline_creation::recess_answered;
 use crate::support::deadlines::{
@@ -93,8 +94,10 @@ pub async fn edit(
 
     let case = case_option(&legal_case).await?;
     let mut facts = facts(&deadline, case.court_ref.as_deref());
-    if query.calendario.as_deref() == Some("processo") {
-        facts.court_ref = None;
+    match query.calendario.as_deref() {
+        Some("processo") => facts.court_ref = None,
+        Some("tribunal") => facts.court_ref = bare_court(&deadline),
+        _ => {}
     }
     Ok(inertia::render(
         "Erp/Law/Deadlines/Correct",
@@ -115,6 +118,12 @@ pub async fn edit(
         },
     )
     .without_ssr())
+}
+
+/// The court the deadline has now, without a comarca: where an act of a câmara counts.
+fn bare_court(deadline: &Deadline) -> Option<String> {
+    let court = deadline.court_ref.as_deref().and_then(CourtRef::parse)?;
+    CourtRef { unit: None, ..court }.code()
 }
 
 async fn case_option(legal_case: &LegalCase) -> laravel::Result<CaseOption> {
@@ -178,7 +187,7 @@ pub async fn update(
     request: Request,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let (deadline, mut legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
+    let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
     user.authorize(DeadlinePolicy::change, &deadline).await?;
     let input = request.validate::<StoreDeadlineInput>().await?;
     let confirmed = request.validate::<ConfirmedDateInput>().await?;
@@ -199,7 +208,7 @@ pub async fn update(
     };
     let deadline = Box::pin(correct(&legal_case, &user, seen, correction, change.reason.trim())).await?;
     if let Some(place) = place {
-        remember_place(&mut legal_case, &place, user.id).await?;
+        remember_place(&legal_case, &place, user.id).await?;
     }
 
     Ok(Redirect::to(format!("/erp/juridico/prazos/{}", deadline.id)).with("status", "Prazo corrigido."))

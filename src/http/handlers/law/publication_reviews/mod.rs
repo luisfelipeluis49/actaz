@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court::{UnitChoices, unit_choices};
+use crate::models::deadline_kind_check::warn_counted_again;
 use crate::models::sealed_case_view::SURFACE_PUBLICATION_REVIEW;
 use crate::models::{
     Deadline, LegalCase, Publication, PublicationReview, PublicationReviewPolicy, SealedCaseView, Task, User,
@@ -274,11 +275,11 @@ async fn correction_view(
 
     let calendar = crate::models::deadline::court_calendar(deadline.firm_id, &request.court, trigger_date).await?;
     let (fatal_deadline, calculation, error) = match calendar.calculate(&request) {
-        Ok(c) => (
-            Some(c.fatal_date),
-            serde_json::to_value(&c).ok().map(shown_calculation),
-            None,
-        ),
+        Ok(mut c) => {
+            warn_counted_again(&mut c, &request, deadline).await?;
+            let shown = serde_json::to_value(&c).ok().map(shown_calculation);
+            (Some(c.fatal_date), shown, None)
+        }
         Err(e) => (None, None, Some(e.to_string())),
     };
     Ok(Some(CorrectionView {

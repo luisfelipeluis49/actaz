@@ -152,19 +152,28 @@ function triggersOf(kind: string) {
     );
 }
 
-/** The portal intimations a kind of deadline can have next to the gazette. */
+/** The day of the notice in another way, such as a citation confirmed in the Domicílio Judicial Eletrônico. */
+const NOTICE_DAY = { value: 'manual', label: 'Citação ou ciência confirmada (no próprio dia)' };
+
+/** The second dates a kind of deadline can have next to the gazette. */
 export const portalTriggers = (kind: string) =>
-    kind === 'criminal' ? PORTAL_TRIGGERS.filter(({ value }) => value !== ELECTRONIC_CITATION) : PORTAL_TRIGGERS;
+    kind === 'criminal'
+        ? [...PORTAL_TRIGGERS.filter(({ value }) => value !== ELECTRONIC_CITATION), NOTICE_DAY]
+        : PORTAL_TRIGGERS;
+
+/** The second date in the words of this kind. The day stays: without its kind the form asks what it was. */
+function secondTrigger(kind: string, stored: string): string {
+    if (kind === 'criminal' && stored === ELECTRONIC_CITATION) return NOTICE_DAY.value;
+    return portalTriggers(kind).some(({ value }) => value === stored) ? stored : '';
+}
 
 /**
  * The form of `withKind`. A stored date means what its trigger says, so it never moves to another trigger by itself: the
  * gazette would add a day to it. Only the day of a confirmed citation is, in a criminal case, the day of the notice.
  */
 export function withFormKind(current: CreateData, kind: string): CreateData {
-    const next = withKind(current, kind);
-    if (kind === 'criminal' && next.alternate_trigger_kind === ELECTRONIC_CITATION) {
-        next.alternate_trigger_kind = 'intimation';
-    }
+    const counted = withKind(current, kind);
+    const next = { ...counted, alternate_trigger_kind: secondTrigger(kind, counted.alternate_trigger_kind) };
     if (kind === 'criminal' && next.trigger_kind === ELECTRONIC_CITATION) return { ...next, trigger_kind: 'manual' };
     const known = ['', BACKWARD_TRIGGER.value, ...triggersOf(kind).map(({ value }) => value)];
     return known.includes(next.trigger_kind) ? next : { ...next, trigger_kind: '', trigger_date: '' };
@@ -225,8 +234,8 @@ const PREVIEW_KEYS = [
     'soft_offset_days',
 ] as const;
 
-/** The `/prazos/calculo` URL for the live preview of the current form data. */
-export function createPreviewUrl(data: CreateData, offersPortal: boolean): string {
+/** The `/prazos/calculo` URL for the live preview of the form, with the deadline that is being corrected, if any. */
+export function createPreviewUrl(data: CreateData, offersPortal: boolean, deadlineId?: number): string {
     const params = new URLSearchParams();
     for (const key of PREVIEW_KEYS) {
         if (data[key] !== '') {
@@ -239,6 +248,9 @@ export function createPreviewUrl(data: CreateData, offersPortal: boolean): strin
     if (offersPortal && data.alternate_trigger_kind !== '' && data.alternate_trigger_date !== '') {
         params.set('alternate_trigger_kind', data.alternate_trigger_kind);
         params.set('alternate_trigger_date', data.alternate_trigger_date);
+    }
+    if (deadlineId !== undefined) {
+        params.set('deadline_id', String(deadlineId));
     }
     if (data.personal_intimation) {
         params.set('personal_intimation', '1');

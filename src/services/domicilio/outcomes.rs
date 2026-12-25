@@ -14,9 +14,9 @@ use super::counting::{court_of, deadline_request, length_of, linked_case, title_
 use super::evaluation::{Decision, Facts, decide};
 use super::pairing::{link_publication, open_deadline_of, paired_publication};
 use crate::models::court::time_zone_for;
-use crate::models::deadline::{
-    NewDeadline, PortalDate, add_alternate_trigger, calendar_for, court_calendar, create_deadline_for_case_by,
-};
+use crate::models::deadline::{NewDeadline, calendar_for, court_calendar, create_deadline_for_case_by};
+use crate::models::deadline_acts::Act;
+use crate::models::deadline_portal::{PortalDate, add_alternate_trigger};
 use crate::models::domicilio::{
     ALERT_CITATION_NOT_CONFIRMED, ALERT_DEADLINE_FAILED, ALERT_NEEDS_CASE, DomicilioClient, DomicilioCommunication,
     DomicilioOpening, OPENING_ALREADY_OPENED, OPENING_OPENED, OUTCOME_CANCELLED, OUTCOME_CITATION_NOT_CONFIRMED,
@@ -273,6 +273,7 @@ async fn settle_deadline(
         title: title_of(&communication, provisional.then_some(length)),
         assignee_id: responsible_for(legal_case).await?,
         request: deadline_request(criminal, court, portal, length, publication.as_ref()),
+        acts: vec![Act::of_communication(&communication)],
     };
     let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
     if calendar.calculate(&new.request).is_err() {

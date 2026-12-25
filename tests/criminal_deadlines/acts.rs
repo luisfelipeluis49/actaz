@@ -70,7 +70,39 @@ async fn an_act_of_a_camara_counted_with_the_comarca_shows_the_earlier_date(app:
         .has_count("calendar_place.counted_elsewhere", 1)
         .equals("calendar_place.counted_elsewhere.0.id", deadline.id)
         .equals("calendar_place.counted_elsewhere.0.fatal_date", AT_THE_SEAT)
-        .equals("calendar_place.counted_elsewhere.0.with_case_calendar", false);
+        .equals("calendar_place.counted_elsewhere.0.act_place", "tribunal");
+
+    // The link of that row opens the correction with the tribunal, and not with the comarca of the case.
+    let edit = format!("/erp/juridico/prazos/{}/correcao?calendario=tribunal", deadline.id);
+    app.get(edit)
+        .acting_as(&w.admin)
+        .await
+        .assert_inertia()
+        .equals("facts.court_ref", "8.26");
+    Ok(())
+}
+
+/// A carta precatória: the act of a vara of São Paulo, counted with São Paulo, in a case of Santos. Four days from Thu
+/// 21/01/2027 end on Mon 25/01, a holiday there, so Tue 26/01 is right and the date of Santos would be another one.
+#[laravel::test]
+async fn an_act_counted_with_its_own_comarca_is_not_listed(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    in_santos(&w).await?;
+    let sao_paulo = unit_code("7066").await?;
+    let organ = "1ª Vara Criminal da Comarca de São Paulo";
+    let page = publication(&w, "TJSP", organ, date(2027, 1, 20)).await?;
+    let mut form = from_publication("4");
+    form.push(("court_ref", sao_paulo));
+    app.post(format!("{page}/prazos"))
+        .acting_as(&w.admin)
+        .form(form)
+        .await
+        .assert_redirect_to(&page);
+    assert_eq!(newest().await?.fatal_deadline, date(2027, 1, 26));
+    case_page(&app, &w)
+        .await
+        .assert_inertia()
+        .has_count("calendar_place.counted_elsewhere", 0);
     Ok(())
 }
 
@@ -85,7 +117,7 @@ async fn an_act_of_the_vara_of_the_case_shows_both_dates(app: Application) -> la
         .has_count("calendar_place.counted_elsewhere", 1)
         .equals("calendar_place.counted_elsewhere.0.fatal_deadline", AT_THE_SEAT)
         .equals("calendar_place.counted_elsewhere.0.fatal_date", IN_SANTOS)
-        .equals("calendar_place.counted_elsewhere.0.with_case_calendar", true);
+        .equals("calendar_place.counted_elsewhere.0.act_place", "case");
     Ok(())
 }
 
@@ -102,6 +134,6 @@ async fn a_deadline_without_a_source_shows_no_later_date(app: Application) -> la
         .has_count("calendar_place.counted_elsewhere", 1)
         .equals("calendar_place.counted_elsewhere.0.fatal_deadline", AT_THE_SEAT)
         .equals("calendar_place.counted_elsewhere.0.fatal_date", Value::Null)
-        .equals("calendar_place.counted_elsewhere.0.with_case_calendar", false);
+        .equals("calendar_place.counted_elsewhere.0.act_place", "unknown");
     Ok(())
 }

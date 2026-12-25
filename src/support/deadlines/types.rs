@@ -120,6 +120,31 @@ pub struct AlternateTrigger {
     pub date: Date,
 }
 
+impl AlternateTrigger {
+    /// The same portal date for a deadline of this kind. Criminal procedure has no electronic citation with its own start
+    /// (Lei 11.419/2006, Art. 6º): the day it was confirmed is the day of the notice (CPP Art. 798, § 5º).
+    pub fn for_kind(self, kind: DeadlineKind) -> Self {
+        let citation = self.kind == TriggerKind::ElectronicCitationConfirmed;
+        if kind == DeadlineKind::Criminal && citation {
+            return Self {
+                kind: TriggerKind::Manual,
+                ..self
+            };
+        }
+        self
+    }
+
+    /// Whether it can stand next to a gazette date: an intimation in a portal, or the day of the notice in a criminal
+    /// case. Substantive deadlines have no second channel.
+    pub fn fits(self, kind: DeadlineKind) -> bool {
+        match kind {
+            DeadlineKind::Procedural => self.kind.is_portal(),
+            DeadlineKind::Criminal => self.kind.is_portal() || self.kind == TriggerKind::Manual,
+            DeadlineKind::Substantive => false,
+        }
+    }
+}
+
 /// Which channel's date became the fatal date when a deadline has an [`AlternateTrigger`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

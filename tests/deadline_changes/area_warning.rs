@@ -2,7 +2,7 @@
 //! publication, a changed calendar and a second date from a portal.
 
 use app::models::Deadline;
-use app::models::deadline::{PortalDate, add_alternate_trigger};
+use app::models::deadline_portal::{PortalDate, add_alternate_trigger};
 use app::support::deadlines::{AlternateTrigger, TriggerKind};
 use laravel::model::update;
 use laravel::testing::prelude::*;

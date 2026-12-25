@@ -50,11 +50,15 @@ export function correctionData(caseId: number, facts: StoredFacts, criminalCount
         alternate_trigger_date: facts.alternate_trigger_date ?? '',
         personal_intimation: facts.personal_intimation,
     };
-    return criminalCount ? withStoredLength(stored) : stored;
+    return criminalCount ? withoutLength(stored) : stored;
 }
 
-/** From the list of civil counts in criminal cases: the criminal count, over the same facts. */
-const withStoredLength = (stored: CreateData) => ({ ...withFormKind(stored, 'criminal'), length: stored.length });
+/**
+ * From the list of civil counts in criminal cases. The length goes when the kind changes: an appeal has 15 business days
+ * in the CPC and 5 days in the CPP (art. 593).
+ */
+const withoutLength = (stored: CreateData) =>
+    stored.kind === 'criminal' ? stored : { ...withFormKind(stored, 'criminal'), length: '' };
 
 type Trigger = { value: string; label: string };
 

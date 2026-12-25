@@ -13,12 +13,13 @@ use notices::{case_label, recount_rows, waiting_rows, without_area_rows};
 pub use urgency::{Urgency, UrgencyScale};
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::case_court::{CourtDirectory, new_answer, remember_place};
+use crate::models::case_court::{CourtDirectory, new_answer};
 use crate::models::court::court_options;
 use crate::models::deadline::NewDeadline;
 use crate::models::deadline_review::DeadlineReview;
 use crate::models::deadline_workflow::{WorkflowStatus, status_condition as workflow_status_condition};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, LegalCasePolicy, User};
+use crate::services::case_calendar::remember_place;
 use crate::services::criminal_recount::{civil_counts_in_criminal_cases, civil_counts_without_area};
 use crate::services::deadline_assignees::stranded;
 use crate::services::deadline_creation::{create_assigned, recess_answered};
@@ -237,19 +238,15 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
-    let mut legal_case = find_firm_case(&user, ctx.firm.id, input.legal_case_id).await?;
+    let legal_case = find_firm_case(&user, ctx.firm.id, input.legal_case_id).await?;
     let place = new_answer(&legal_case, input.case_place.as_deref(), input.court_ref.as_deref()).await?;
     let request = deadline_request(&input, &legal_case).await?;
     recess_answered(ctx.firm.id, &request).await?;
 
-    let new = NewDeadline {
-        title: input.title,
-        assignee_id: input.assignee_id,
-        request,
-    };
+    let new = NewDeadline::typed(input.title, input.assignee_id, request);
     create_assigned(&legal_case, &user, new, input.add_to_team).await?;
     if let Some(place) = place {
-        remember_place(&mut legal_case, &place, user.id).await?;
+        remember_place(&legal_case, &place, user.id).await?;
     }
 
     Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo cadastrado com sucesso."))

@@ -70,11 +70,7 @@ pub async fn store(
 
     let court = court_for(explicit_court, &legal_case).await?;
     let request = deadline_request(&form, rule, court);
-    let new_deadline = NewDeadline {
-        title: cited_title(&form.title, rule),
-        assignee_id: form.assignee_id,
-        request,
-    };
+    let new_deadline = NewDeadline::typed(cited_title(&form.title, rule), form.assignee_id, request);
     let deadline = create_assigned(&legal_case, &user, new_deadline, form.add_to_team).await?;
 
     let details = json!({

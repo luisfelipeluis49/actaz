@@ -41,6 +41,7 @@ function previewUrl(data: DeadlineData, publication: PublicationView, legalCase:
     if (data.length === '') return null;
     const params = new URLSearchParams({
         legal_case_id: String(legalCase.id),
+        publication_id: String(publication.id),
         kind: data.kind,
         trigger_kind: 'availability',
         trigger_date: publication.availability_date,

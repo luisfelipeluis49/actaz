@@ -1,7 +1,7 @@
 //! How the deadline of a communication is counted: the court whose calendar rules, the term, the kind of count and the
 //! title. What becomes of the communication is in [`outcomes`](super::outcomes).
 
-use crate::models::case_court::{CourtDirectory, is_at_a_superior_court, sits_in_a_comarca};
+use crate::models::case_court::{CourtDirectory, is_at_a_superior_court};
 use crate::models::domicilio::{DomicilioCommunication, TYPE_CITATION};
 use crate::models::{LegalCase, Publication};
 use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
@@ -17,8 +17,8 @@ pub const DEFAULT_LENGTH_CRIMINAL_DAYS: u32 = 2;
 pub const SOFT_OFFSET_DAYS: u32 = 2;
 
 /// The court of a communication (#519): the superior court it names, else its own `J.TR` (from the CNJ number), else the
-/// one of the linked case. The comarca of the case counts only for an act of an organ of the first instance: a câmara
-/// sits elsewhere, and the city holidays of the comarca would make the date late.
+/// one of the linked case. The comarca of the case counts only for an act of that comarca (`place_of_act`): the city
+/// holidays of another place would make the date late.
 pub async fn court_of(
     communication: &DomicilioCommunication,
     legal_case: Option<&LegalCase>,
@@ -31,12 +31,10 @@ pub async fn court_of(
     };
     let case = courts.place_of(legal_case).court;
     let moved_up = named.is_none() && (case.is_higher_court() || is_at_a_superior_court(legal_case));
-    let in_comarca = sits_in_a_comarca(communication.court_unit.as_deref());
     Ok(match of_act {
-        Some(court) if moved_up || (court.unit.is_none() && in_comarca && court.same_tribunal(&case)) => case,
-        Some(court) => court,
-        None if in_comarca => case,
-        None => CourtRef { unit: None, ..case },
+        Some(_) if moved_up => case,
+        Some(court) if court.unit.is_some() || !court.same_tribunal(&case) => court,
+        _ => courts.place_of_act(&case, communication.court_unit.as_deref()),
     })
 }
 
@@ -75,14 +73,15 @@ pub(super) fn deadline_request(
     length: u32,
     publication: Option<&Publication>,
 ) -> DeadlineRequest {
-    let (trigger_kind, trigger_date, alternate_trigger) = match publication {
-        Some(publication) => (TriggerKind::Availability, publication.availability_date, Some(portal)),
-        None => (portal.kind, portal.date, None),
-    };
     let (kind, unit) = if criminal {
         (DeadlineKind::Criminal, LengthUnit::Days)
     } else {
         (DeadlineKind::Procedural, LengthUnit::BusinessDays)
+    };
+    let portal = portal.for_kind(kind);
+    let (trigger_kind, trigger_date, alternate_trigger) = match publication {
+        Some(publication) => (TriggerKind::Availability, publication.availability_date, Some(portal)),
+        None => (portal.kind, portal.date, None),
     };
     DeadlineRequest {
         kind,

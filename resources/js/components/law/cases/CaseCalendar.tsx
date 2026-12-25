@@ -14,7 +14,10 @@ interface OtherPlaceRow {
     fatal_deadline: string;
     /** `null` when it was counted without a comarca. */
     counted_with: string | null;
-    fatal_date: string;
+    /** `null` when nobody knows that the later date of the comarca would be right. */
+    fatal_date: string | null;
+    /** Whose calendar the act behind the deadline has. */
+    act_place: 'case' | 'tribunal' | 'unknown';
     can_correct: boolean;
 }
 
@@ -25,6 +28,8 @@ export interface CalendarPlace {
     /** A person chose it; otherwise it is the comarca written on the case. */
     answered: boolean;
     asks_place: boolean;
+    /** On appeal it is not in its comarca, and none counts. */
+    in_comarca: boolean;
     can_change: boolean;
     court: string | null;
     units: CourtOption[];
@@ -65,7 +70,10 @@ function PlaceDialog({ caseId, place, onClose }: { caseId: number; place: Calend
     );
 }
 
-function origin({ name, answered, asks_place }: CalendarPlace): string {
+function origin({ name, answered, asks_place, in_comarca }: CalendarPlace): string {
+    if (!in_comarca) {
+        return 'Pelo cadastro, o processo não está na primeira instância: os feriados municipais não entram no cálculo.';
+    }
     if (asks_place) return 'Os feriados municipais não entram no cálculo até alguém dizer onde o processo corre.';
     if (name === null) return 'Escolhido “outro lugar, fora da lista”: os feriados municipais não entram no cálculo.';
     return answered ? 'Escolhida por uma pessoa do escritório.' : 'É a comarca do cadastro do processo.';
@@ -81,14 +89,17 @@ export default function CaseCalendar({ caseId }: { caseId: number }) {
             title="Calendário dos prazos"
             id="case-calendar"
             actions={
-                place.can_change && (
+                place.can_change &&
+                place.in_comarca && (
                     <Button variant="secondary" size="sm" onClick={() => setOpen(true)}>
                         {place.asks_place ? 'Informar comarca' : 'Alterar comarca'}
                     </Button>
                 )
             }
         >
-            <p className="text-sm font-medium text-foreground">{place.name ?? 'Comarca não definida'}</p>
+            <p className="text-sm font-medium text-foreground">
+                {place.name ?? (place.in_comarca ? 'Comarca não definida' : 'Sem comarca')}
+            </p>
             <p className="mt-0.5 text-sm text-foreground-muted">{origin(place)}</p>
             {open && <PlaceDialog caseId={caseId} place={place} onClose={() => setOpen(false)} />}
         </Section>
@@ -97,7 +108,23 @@ export default function CaseCalendar({ caseId }: { caseId: number }) {
 
 const withPlace = (name: string | null) => (name === null ? 'sem comarca' : `com ${name}`);
 
-/** Open deadlines whose date would be another one with the comarca of today. A person corrects each of them. */
+/** Both dates. A later one is never on offer for an act that may come from another place, such as a câmara. */
+function dates(row: OtherPlaceRow, name: string | null): string {
+    const now = `${withPlace(row.counted_with)}, prazo fatal ${formatPlainDateBR(row.fatal_deadline)}`;
+    const right = row.fatal_date === null ? null : formatPlainDateBR(row.fatal_date);
+    if (row.act_place === 'tribunal') return `${now}; pelo órgão do ato, sem comarca, ${right}`;
+    const both = right === null ? now : `${now}; ${withPlace(name)}, ${right}`;
+    return row.act_place === 'unknown' ? `${both}; confira o órgão` : both;
+}
+
+const CORRECTION = { case: '?calendario=processo', tribunal: '?calendario=tribunal', unknown: '' };
+
+function rowPath({ id, act_place, can_correct }: OtherPlaceRow): string {
+    const page = `/erp/juridico/prazos/${id}`;
+    return can_correct ? `${page}/correcao${CORRECTION[act_place]}` : page;
+}
+
+/** Open deadlines whose date would be another one with the calendar of their act. A person corrects each of them. */
 export function CountedElsewhere() {
     const place = useCalendarPlace();
     if (!place || place.counted_elsewhere.length === 0) return null;
@@ -116,16 +143,10 @@ export function CountedElsewhere() {
             <ul className="mt-2 space-y-1.5">
                 {rows.map((row) => (
                     <li key={row.id} className="wrap-anywhere">
-                        <Link
-                            href={`/erp/juridico/prazos/${row.id}${row.can_correct ? '/correcao?calendario=processo' : ''}`}
-                            className={linkClass}
-                        >
+                        <Link href={rowPath(row)} className={linkClass}>
                             {row.title}
                         </Link>{' '}
-                        <span className="tabular-nums">
-                            {withPlace(row.counted_with)}, prazo fatal {formatPlainDateBR(row.fatal_deadline)};{' '}
-                            {withPlace(place.name)}, {formatPlainDateBR(row.fatal_date)}
-                        </span>
+                        <span className="tabular-nums">{dates(row, place.name)}</span>
                     </li>
                 ))}
             </ul>

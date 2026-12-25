@@ -3,9 +3,10 @@
 
 use super::*;
 use crate::models::DeadlinePolicy;
-use crate::models::case_court::{CasePlace, CourtDirectory, answered_place, set_answer};
+use crate::models::case_court::{CasePlace, CourtDirectory, runs_in_the_comarca};
 use crate::models::court::{CourtOption, unit_choices};
-use crate::services::place_recount::{CountedElsewhere, counted_elsewhere};
+use crate::services::case_calendar;
+use crate::services::place_recount::{ActPlace, CountedElsewhere, counted_elsewhere};
 
 /// `None` on the page when the court has no places of its own: then there is nothing to choose.
 #[derive(Serialize)]
@@ -17,6 +18,8 @@ pub struct CalendarPlace {
     /// A person chose it; otherwise it is the comarca written on the case.
     answered: bool,
     asks_place: bool,
+    /// On appeal it is not, and no comarca counts.
+    in_comarca: bool,
     can_change: bool,
     court: Option<String>,
     units: Vec<CourtOption>,
@@ -30,7 +33,9 @@ struct OtherPlaceRow {
     fatal_deadline: civil::Date,
     /// The place it was counted with, `None` for the bare court.
     counted_with: Option<String>,
-    fatal_date: civil::Date,
+    /// With the right calendar; `None` when nobody knows that a later date would be right.
+    fatal_date: Option<civil::Date>,
+    act_place: ActPlace,
     can_correct: bool,
 }
 
@@ -44,7 +49,7 @@ pub(super) async fn section(user: &User, legal_case: &LegalCase) -> laravel::Res
     let can_change = LegalCasePolicy::update(user, legal_case).await;
     let answered = !asks_place && legal_case.calendar_ref.is_some() && legal_case.calendar_ref == court.code();
     let mut rows = Vec::new();
-    for found in counted_elsewhere(legal_case, &court).await? {
+    for found in counted_elsewhere(&directory, legal_case, &court).await? {
         rows.push(row(user, &directory, found).await);
     }
     Ok(Some(CalendarPlace {
@@ -52,6 +57,7 @@ pub(super) async fn section(user: &User, legal_case: &LegalCase) -> laravel::Res
         name: directory.unit_name(&court).map(ToString::to_string),
         answered,
         asks_place,
+        in_comarca: runs_in_the_comarca(legal_case),
         can_change,
         court: choices.court,
         units: if can_change { choices.units } else { Vec::new() },
@@ -67,6 +73,7 @@ async fn row(user: &User, directory: &CourtDirectory, found: CountedElsewhere) -
         fatal_deadline: found.deadline.fatal_deadline,
         counted_with: directory.unit_name(&found.counted_with).map(ToString::to_string),
         fatal_date: found.fatal_date,
+        act_place: found.act_place,
     }
 }
 
@@ -84,9 +91,8 @@ pub async fn update_calendar_place(
     Valid(input): Valid<CalendarPlaceInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
-    let place = answered_place(&legal_case, input.case_place.as_deref()).await?;
-    set_answer(&mut legal_case, place.and_then(|place| place.code()), user.id).await?;
+    case_calendar::answer(&legal_case, input.case_place.as_deref(), user.id).await?;
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Calendário dos prazos atualizado."))
 }

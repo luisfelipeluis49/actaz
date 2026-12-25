@@ -7,8 +7,9 @@ use crate::http::handlers::deadlines::{alternate_trigger, find_firm_case, stf_ch
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::case_court::court_of_form;
 use crate::models::deadline::calendar_for;
+use crate::models::deadline_acts::{Act, acts_of};
 use crate::models::deadline_kind_check::warn_kind_against_area;
-use crate::models::{DeadlinePolicy, LegalCase, User};
+use crate::models::{Deadline, DeadlinePolicy, LegalCase, Publication, User};
 use crate::support::deadlines::{
     AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, RecessRule,
     SubstantiveNature, TriggerKind,
@@ -32,6 +33,10 @@ pub struct DeadlinePreviewQuery {
     pub personal_intimation: Option<bool>,
     pub case_place: Option<String>,
     pub court_ref: Option<String>,
+    /// The publication the deadline will come from.
+    pub publication_id: Option<i64>,
+    /// The deadline being corrected.
+    pub deadline_id: Option<i64>,
     #[default = 2]
     pub soft_offset_days: u32,
 }
@@ -86,10 +91,35 @@ fn checked_alternate(
     }
 }
 
-async fn calculation_response(legal_case: &LegalCase, request: &DeadlineRequest) -> laravel::Result<Json<Value>> {
+/// The acts behind the deadline of the form. A publication and a deadline of another case tell nothing about this one.
+async fn acts(query: &DeadlinePreviewQuery, legal_case: &LegalCase) -> laravel::Result<Vec<Act>> {
+    let (firm_id, case_id) = (legal_case.firm_id, legal_case.id);
+    if let Some(id) = query.publication_id {
+        let of_case = Publication::firm_id.eq(firm_id) & Publication::legal_case_id.eq(case_id);
+        let found = Publication::query()
+            .filter(of_case & Publication::id.eq(id))
+            .first()
+            .await?;
+        return Ok(found.iter().map(Act::of_publication).collect());
+    }
+    let Some(id) = query.deadline_id else {
+        return Ok(Vec::new());
+    };
+    let of_case = Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(case_id);
+    if !Deadline::query().filter(of_case & Deadline::id.eq(id)).exists().await? {
+        return Ok(Vec::new());
+    }
+    acts_of(firm_id, id).await
+}
+
+async fn calculation_response(
+    legal_case: &LegalCase,
+    request: &DeadlineRequest,
+    acts: &[Act],
+) -> laravel::Result<Json<Value>> {
     let calendar = calendar_for(legal_case.firm_id, request).await?;
     let counted = calendar.calculate(request).map(|mut calculation| {
-        warn_kind_against_area(&mut calculation, request, legal_case);
+        warn_kind_against_area(&mut calculation, request, legal_case, acts);
         calculation
     });
     let response = match counted {
@@ -140,5 +170,5 @@ pub async fn show(
         recess: query.recess_rule.filter(|_| kind == DeadlineKind::Criminal),
     };
 
-    calculation_response(&legal_case, &request).await
+    calculation_response(&legal_case, &request, &acts(&query, &legal_case).await?).await
 }

@@ -50,7 +50,8 @@ pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 /// `2026-12-22.1` warns when no court unit was chosen, or it has no holidays on file for a year used (#430).
 /// `2026-12-25.1` labour courts cite the CLT (arts. 775 and 775-A) first, the CPC as support (#429). Dates unchanged.
 /// `2026-12-25.2` a date set by hand enters the trail with its article (#519).
-/// `2026-12-25.3` criminal procedural deadlines: calendar days (CPP arts. 798 and 798-A, #519). Others unchanged.
+/// `2026-12-25.3` criminal procedural deadlines: calendar days (CPP arts. 798 and 798-A), and the day of the notice as a
+/// second date next to the gazette (#519). Others unchanged.
 pub const RULE_VERSION: &str = "2026-12-25.3";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
@@ -67,8 +68,7 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     let Some(alternate) = request.alternate_trigger else {
         return calculate_single(request, calendar);
     };
-    let gazette_and_portal = request.trigger_kind.is_gazette() && alternate.kind.is_portal();
-    if request.kind == DeadlineKind::Substantive || !gazette_and_portal {
+    if !request.trigger_kind.is_gazette() || !alternate.fits(request.kind) {
         return Err(DeadlineError::InvalidAlternateTrigger);
     }
 

@@ -31,15 +31,20 @@ the answer would change the date. A deadline made by the system (Domicílio) kee
 
 A case of the area `direito-penal` starts the forms with the criminal count. The person may choose another kind, and then a
 warning goes with the date and into the stored trail (`kind_against_area`). A case without an area gets the warning too, with
-a civil count, except in a labour court, which has no criminal cases.
+a civil count, except in a labour court, which has no criminal cases. ActaZ has no area for the ECA, whose procedures also run
+in calendar days (Lei 8.069/1990 art. 152 §2º). So a civil count gets the same warning, with its own text, when the organ or the
+court of the case or of the act names "infância". Nothing is counted in another way there until the legal question is answered.
+A deadline that is counted again (a changed publication or calendar, a portal date, a correction) gets its warning again.
 
-Deadlines stored before are not changed. "Prazos" lists the open civil counts of criminal cases with both dates. Each one
-opens the correction form (ADR 0097) with the criminal count chosen, and a person saves it. The civil counts of cases without
+Deadlines stored before are not changed. "Prazos" lists the open civil counts of criminal cases, without a criminal date: the
+same act may have another length there, as an appeal, with 15 business days in the CPC and 5 days in the CPP (art. 593). Each
+one opens the correction form (ADR 0097) with the criminal count chosen and the length empty, and a person fills it in and saves. The civil counts of cases without
 an area have a list of their own, which leads to the case: nobody knows whether they are wrong. The assistant marks a
 deadline by the same rule as the list (`services::criminal_recount`).
 
 When the kind changes in a form, a date never moves to another trigger by itself, because the gazette adds a day to it. The day
-of a confirmed electronic citation, which criminal procedure does not have, becomes a day typed by hand (`manual`).
+of a confirmed electronic citation, which criminal procedure does not have, becomes the day of the notice (`manual`), also as the
+second date next to the gazette, and also when the Domicílio brings it. Of the two dates the earlier one is adopted, as always.
 
 The deadlines that ActaZ derives from a hearing or an expert examination are rules of the CPC. In a criminal case they are
 refused, and the page leads to "Novo prazo", where the person chooses the kind.
@@ -56,19 +61,32 @@ The tribunal is a superior court when the case or the act names one, else the on
 The superior court wins because a case keeps its number there (Res. CNJ 65/2008), and a state holiday does not count in
 Brasília. A case in the superior instance whose court nobody named has no known tribunal: only the national rules count.
 
+For a case that is not in its comarca, steps 2 and 3 give no place: nobody is asked, an older answer does not count, and the
+case page refuses a new one. A court chosen for one deadline still counts.
+
 A city holiday makes a fatal date later. So a name counts only when it is the same name, apart from accents, case,
 "Comarca de" and the state. The comarca is used only while the case is in it. It is not when the instance is another one, the
 phase is an appeal, or the organ is a câmara, a turma or a turma recursal: these sit at the seat of the tribunal. The same
 holds for one act: a publication or a communication of an organ that is not known to be of the first instance gets no city
-holidays.
+holidays, and neither does one whose organ names another known place of the tribunal, as in a carta precatória
+(`CourtDirectory::place_of_act`).
 
 When no place is known and the tribunal has some, "Novo prazo" and the correction ask once. "Outro lugar, fora desta lista"
 is also an answer. The answer is forgotten when the number, the court, the comarca, the state or the instance of the case
-changes, or when the phase or the organ takes the case out of its comarca. Without an answer the warning of #430 stays.
+changes, or when the phase or the organ takes the case out of its comarca. An answer is written with the case locked
+and read again (firm, then case, ADR 0019), so one that is given while an appeal is saved does not survive it. Without an answer the warning of #430 stays.
 
 The case page shows the place that counts and who said it. People who may edit the case change it there or take it away. Under
-it are the open deadlines whose date is another one with that place (`services::place_recount`). None of them changes alone:
-each opens its correction with the calendar of the case.
+it are the open deadlines whose date is another one with the calendar of their act (`services::place_recount`). None of them
+changes alone, and what the page offers depends on the organ of the publication or the communication:
+
+| The act | What the page shows | The correction opens with |
+|---|---|---|
+| Of an organ of the comarca of the case | both dates | the calendar of the case |
+| Of a câmara, or of another comarca | nothing when it was counted without a comarca; else the earlier date | the tribunal, without a comarca |
+| Of its own comarca, with that one chosen | nothing | |
+| Of an unknown organ, or typed by hand, counted without a comarca | "confira o órgão", and no later date | what is stored |
+| Typed by hand, with a comarca chosen for it | both dates | the calendar of the case |
 
 This replaces "a unit is never added by the server on its own" (#430) for the calendar of a case. On a publication the rule
 stays: the form shows the place already chosen, only for an organ of the first instance, and an empty field means none. A place

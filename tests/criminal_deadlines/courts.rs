@@ -227,8 +227,13 @@ async fn the_case_page_shows_and_changes_the_calendar(app: Application) -> larav
     let w = world(&app).await?;
     let santos = unit_code("tjsp-santos").await?;
     let page = format!("/erp/juridico/cases/{}", w.criminal.id);
-    let form = and(facts(&w.criminal, "2027-01-21", CRIMINAL), "length", "5");
-    let deadline = save(&app, &w.admin, form).await?;
+    let act = publication(&w, "TJSP", "1ª Vara Criminal", date(2027, 1, 20)).await?;
+    app.post(format!("{act}/prazos"))
+        .acting_as(&w.admin)
+        .form(from_publication("5"))
+        .await
+        .assert_redirect_to(&act);
+    let deadline = newest().await?;
     app.get(&page)
         .acting_as(&w.admin)
         .await

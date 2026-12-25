@@ -396,7 +396,7 @@ await test('deadlines counted with another comarca are listed with both dates', 
         fatal_deadline: '2027-01-26',
         counted_with: null,
         fatal_date: '2027-01-27',
-        with_case_calendar: true,
+        act_place: 'case',
     };
     const place = IN_SANTOS;
     const listed = (can_correct) => ({ calendar_place: { ...place, counted_elsewhere: [{ ...row, can_correct }] } });
@@ -418,7 +418,7 @@ await test('the later date of the comarca is never on offer for an act that may 
         fatal_deadline: '2027-01-26',
         counted_with: null,
         fatal_date: null,
-        with_case_calendar: false,
+        act_place: 'unknown',
         can_correct: true,
     };
     const text = () => document.body.textContent;
@@ -429,11 +429,12 @@ await test('the later date of the comarca is never on offer for an act that may 
     assert.equal($$('a[href="/erp/juridico/prazos/3/correcao"]').length, 1);
 
     const santos = { counted_with: 'Comarca de Santos', fatal_deadline: '2027-01-27', fatal_date: '2027-01-26' };
-    await list({ ...row, ...santos });
+    await list({ ...row, ...santos, act_place: 'tribunal' });
     assert.match(
         text(),
         /com Comarca de Santos, prazo fatal 27\/01\/2027; pelo órgão do ato, sem comarca, 26\/01\/2027/,
     );
+    assert.equal($$('a[href="/erp/juridico/prazos/3/correcao?calendario=tribunal"]').length, 1);
 });
 
 await test('a case on appeal is not asked for its comarca, and the page says why', async () => {

@@ -116,7 +116,9 @@ pub fn alternate_trigger(
 ) -> Result<Option<AlternateTrigger>, (&'static str, &'static str)> {
     match (kind, date) {
         (None, None) => Ok(None),
-        (Some(kind), Some(date)) if kind.is_portal() => Ok(Some(AlternateTrigger { kind, date })),
+        (Some(kind), Some(date)) if kind.is_portal() || kind == TriggerKind::Manual => {
+            Ok(Some(AlternateTrigger { kind, date }))
+        }
         (Some(_), Some(_)) => Err((
             "alternate_trigger_kind",
             "Escolha uma intimação pelo portal: consulta, intimação tácita ou citação eletrônica confirmada.",

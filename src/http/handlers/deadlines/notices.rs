@@ -6,7 +6,6 @@ use serde::Serialize;
 
 use super::CaseOption;
 use crate::models::Deadline;
-use crate::services::criminal_recount::Recount;
 
 /// How many waiting deadlines the notice names; the others are one link away.
 const WAITING_NAMED: usize = 5;
@@ -42,26 +41,24 @@ pub(super) fn waiting_rows(waiting: Vec<Deadline>, cases: &[CaseOption]) -> Wait
     Waiting { total, nearest }
 }
 
-/// An open deadline of a criminal case that was counted as civil, with the date of the criminal count (#519).
+/// An open deadline of a criminal case that was counted as civil (#519).
 #[derive(Serialize)]
 pub(super) struct RecountRow {
     id: i64,
     title: String,
     case_label: String,
     fatal_deadline: civil::Date,
-    criminal_fatal_date: Option<civil::Date>,
 }
 
-pub(super) fn recount_rows(found: Vec<Recount>, cases: &[CaseOption]) -> Vec<RecountRow> {
+pub(super) fn recount_rows(found: Vec<Deadline>, cases: &[CaseOption]) -> Vec<RecountRow> {
     let label = |id: i64| cases.iter().find(|c| c.id == id).map(case_label).unwrap_or_default();
     found
         .into_iter()
-        .map(|row| RecountRow {
-            id: row.deadline.id,
-            case_label: label(row.deadline.legal_case_id),
-            title: row.deadline.title,
-            fatal_deadline: row.deadline.fatal_deadline,
-            criminal_fatal_date: row.criminal_fatal_date,
+        .map(|deadline| RecountRow {
+            id: deadline.id,
+            case_label: label(deadline.legal_case_id),
+            title: deadline.title,
+            fatal_deadline: deadline.fatal_deadline,
         })
         .collect()
 }

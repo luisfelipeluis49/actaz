@@ -9,14 +9,6 @@ export interface RecountRow {
     title: string;
     case_label: string;
     fatal_deadline: string;
-    /** The fatal date of the criminal count, or `null` when it can't be counted from the stored facts. */
-    criminal_fatal_date: string | null;
-}
-
-function dates({ fatal_deadline, criminal_fatal_date }: RecountRow): string {
-    const now = `prazo fatal ${formatPlainDateBR(fatal_deadline)}`;
-    if (criminal_fatal_date === null) return `${now}; confira os dados para refazer a contagem`;
-    return `${now}; em dias corridos, ${formatPlainDateBR(criminal_fatal_date)}`;
 }
 
 const rowPath = (id: number, canCorrect: boolean) =>
@@ -47,7 +39,8 @@ export function CivilInCriminal({ deadlines, canCorrect }: { deadlines: RecountR
                             {row.title}
                         </Link>{' '}
                         <span className="tabular-nums">
-                            ({row.case_label}), {dates(row)}
+                            ({row.case_label}), prazo fatal {formatPlainDateBR(row.fatal_deadline)}; confira a duração:
+                            no processo penal os prazos são outros
                         </span>
                     </li>
                 ))}

@@ -18,8 +18,10 @@ pub mod court;
 pub mod court_credential;
 pub mod data_subject_request;
 pub mod deadline;
+pub mod deadline_acts;
 pub mod deadline_change;
 pub mod deadline_kind_check;
+pub mod deadline_portal;
 pub mod deadline_review;
 // Deadline work workflow and filing proofs (#29)
 pub mod deadline_workflow;
@@ -54,6 +56,7 @@ pub mod opportunity;
 pub mod outbound_webhook;
 pub mod payment;
 pub mod personal_access_token;
+pub mod place_names;
 pub mod portal;
 pub mod process_monitor;
 pub mod profile;

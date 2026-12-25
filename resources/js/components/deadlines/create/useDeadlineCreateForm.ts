@@ -98,7 +98,7 @@ function useKindOfCount(cases: CaseOption[], setData: SetData) {
 }
 
 /** The facts of a deadline: state, derived court rules and live preview. "Novo prazo" and "Corrigir prazo" share it. */
-export function useDeadlineFacts(cases: CaseOption[], initial: CreateData) {
+export function useDeadlineFacts(cases: CaseOption[], initial: CreateData, deadlineId?: number) {
     const form = useForm<CreateData>(initial);
     const { data, setData } = form;
     const kind = useKindOfCount(cases, setData);
@@ -114,7 +114,7 @@ export function useDeadlineFacts(cases: CaseOption[], initial: CreateData) {
     /** An answer to a question that is no longer on screen counts for nothing. */
     const shown = (values: CreateData) => (asksPlace ? values : { ...values, case_place: '' });
     const missing = missingForPreview(data);
-    const live = useLivePreview(missing === null ? createPreviewUrl(shown(data), offersPortal) : null);
+    const live = useLivePreview(missing === null ? createPreviewUrl(shown(data), offersPortal, deadlineId) : null);
 
     return {
         form,

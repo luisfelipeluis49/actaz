@@ -2,18 +2,12 @@
 //! city holidays, and each one moves a fatal date later, so a name only counts when it is exactly one known place.
 //! Otherwise the form asks once, and the answer stays in `calendar_ref`.
 
-use laravel::model::update;
-use serde_json::json;
-
+use crate::models::LegalCase;
 use crate::models::court::{Court, CourtUnit, choose_unit};
 use crate::models::deadline_workflow::invalid;
-use crate::models::{LegalCase, record_activity};
+use crate::models::place_names::{cities_in, city_of, is_place, place_name, words};
 use crate::support::deadlines::CourtRef;
 use crate::support::plain_text::fold;
-
-const PLACE_PREFIXES: [&str; 3] = ["comarca de ", "municipio de ", "subsecao judiciaria de "];
-/// The TRT2 names its capital "Município de São Paulo (sede)".
-const SEAT_SUFFIX: &str = " (sede)";
 
 const FIRST_INSTANCE_ORGANS: [&str; 9] = [
     "vara", "varas", "foro", "foros", "forum", "juizado", "juizados", "comarca", "upj",
@@ -50,9 +44,11 @@ impl CourtDirectory {
         })
     }
 
+    /// A case that is not in its comarca has no place there: nobody is asked, and an older answer does not count.
     pub fn place_of(&self, legal_case: &LegalCase) -> CasePlace {
         let court = self.tribunal_of(legal_case);
-        let Some(row) = self.row_of(&court) else {
+        let row = self.row_of(&court).filter(|_| runs_in_the_comarca(legal_case));
+        let Some(row) = row else {
             return CasePlace {
                 court,
                 asks_place: false,
@@ -69,6 +65,44 @@ impl CourtDirectory {
             asks_place: place.is_none() && self.units_of(row).next().is_some(),
             court: CourtRef { unit: place, ..court },
         }
+    }
+
+    /// Where an act of `organ` runs, in the tribunal of the case: the place of the case, or no place. A câmara sits at
+    /// the seat of the tribunal, and a vara of another comarca, as in a carta precatória, has other holidays.
+    pub fn place_of_act(&self, place: &CourtRef, organ: Option<&str>) -> CourtRef {
+        let elsewhere = !sits_in_a_comarca(organ) || organ.is_some_and(|organ| self.names_another_place(place, organ));
+        if elsewhere {
+            return CourtRef {
+                unit: None,
+                ..place.clone()
+            };
+        }
+        place.clone()
+    }
+
+    /// Whether an organ names the comarca of this reference, as in "2ª Vara Cível de Santos".
+    pub fn names_unit(&self, court: &CourtRef, organ: &str) -> bool {
+        let state = self.row_of(court).map(state_of).unwrap_or_default();
+        let city = self.unit_name(court).and_then(|name| city_of(name, &state));
+        city.is_some_and(|city| sits_in_a_comarca(Some(organ)) && !cities_in(organ, &[city]).is_empty())
+            && !self.names_another_place(court, organ)
+    }
+
+    fn names_another_place(&self, place: &CourtRef, organ: &str) -> bool {
+        let Some(row) = self.row_of(place) else {
+            return false;
+        };
+        let state = state_of(row);
+        let own = self.unit_name(place).and_then(|name| city_of(name, &state));
+        let cities: Vec<String> = self
+            .units_of(row)
+            .filter_map(|unit| city_of(&unit.name, &state))
+            .collect();
+        // The name of the tribunal may have the one of its seat.
+        let organ = fold(organ).replace(&fold(&row.name), " ");
+        cities_in(&organ, &cities)
+            .into_iter()
+            .any(|city| Some(city) != own.as_deref())
     }
 
     /// The tribunal without a unit. A case at a superior court that nobody named has no known court: the holidays of the
@@ -129,13 +163,12 @@ impl CourtDirectory {
         (known && answer.same_tribunal(court)).then_some(answer)
     }
 
-    /// The one place of the court with the name written on the case. On appeal the deadline runs at the seat of the
-    /// tribunal, not in the comarca the case came from, so the text is not used there.
+    /// The one place of the court with the name written on the case.
     fn written_place(&self, legal_case: &LegalCase, row: &Court) -> Option<&CourtUnit> {
-        if !runs_in_the_comarca(legal_case) || !same_state(legal_case, row) {
+        if !same_state(legal_case, row) {
             return None;
         }
-        let state = row.state.as_deref().map(fold).unwrap_or_default();
+        let state = state_of(row);
         let written = place_name(legal_case.district.as_deref()?, &state);
         if written.is_empty() {
             return None;
@@ -165,9 +198,8 @@ fn is_name_of(court: &Court, text: &str) -> bool {
     fold(&court.acronym) == text || fold(&court.name) == text
 }
 
-fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
+fn state_of(row: &Court) -> String {
+    row.state.as_deref().map(fold).unwrap_or_default()
 }
 
 pub fn is_at_a_superior_court(legal_case: &LegalCase) -> bool {
@@ -197,32 +229,6 @@ fn same_state(legal_case: &LegalCase, row: &Court) -> bool {
     }
 }
 
-fn is_place(name: &str) -> bool {
-    let name = fold(name);
-    PLACE_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
-}
-
-/// "Comarca de São Paulo", "São Paulo/SP" and "sao paulo" are the same place. Any other word makes it another name.
-fn place_name(text: &str, state: &str) -> String {
-    let name = fold(text);
-    let name = name.strip_suffix(SEAT_SUFFIX).unwrap_or(&name);
-    let name = PLACE_PREFIXES
-        .iter()
-        .find_map(|prefix| name.strip_prefix(prefix))
-        .unwrap_or(name);
-    without_state(name, state).trim().to_string()
-}
-
-fn without_state<'a>(name: &'a str, state: &str) -> &'a str {
-    if state.is_empty() {
-        return name;
-    }
-    [format!("/{state}"), format!("- {state}"), format!("({state})")]
-        .iter()
-        .find_map(|suffix| name.strip_suffix(suffix.as_str()))
-        .unwrap_or(name)
-}
-
 /// The court of a deadline: the explicit `J.TR[/unit]` reference, else the calendar of the case. The case is read
 /// through `LegalCase::text`, since a sealed case's number is encrypted (#28).
 pub async fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> laravel::Result<CourtRef> {
@@ -236,9 +242,11 @@ pub async fn place_of(legal_case: &LegalCase) -> laravel::Result<CasePlace> {
     Ok(CourtDirectory::load().await?.place_of(legal_case))
 }
 
-/// The answer to "where does this case run?": a unit of its court, or the bare court when the place is not listed.
+/// The answer to "where does this case run?": a unit of its court, or the bare court when the place is not listed. `None`
+/// without an answer, and for a case that is not in its comarca: nobody is asked there, so the field is an old one.
 pub async fn answered_place(legal_case: &LegalCase, code: Option<&str>) -> laravel::Result<Option<CourtRef>> {
-    let Some(code) = code.map(str::trim).filter(|code| !code.is_empty()) else {
+    let code = code.map(str::trim).filter(|code| !code.is_empty());
+    let Some(code) = code.filter(|_| runs_in_the_comarca(legal_case)) else {
         return Ok(None);
     };
     let court = place_of(legal_case).await?.court;
@@ -278,28 +286,14 @@ pub async fn court_of_form(
     }
 }
 
-/// Keeps the answer on the case, so nobody is asked again.
-pub async fn remember_place(legal_case: &mut LegalCase, place: &CourtRef, user_id: i64) -> laravel::Result<()> {
-    set_answer(legal_case, place.code(), user_id).await
-}
-
-/// The answer on the case, or `None` to take it away: the comarca written on the case decides again.
-pub async fn set_answer(legal_case: &mut LegalCase, code: Option<String>, user_id: i64) -> laravel::Result<()> {
-    if legal_case.calendar_ref == code {
-        return Ok(());
-    }
-    update!(legal_case {
-        calendar_ref: code.clone()
-    })
-    .await?;
-    record_activity(
-        Some(legal_case.firm_id),
-        Some(user_id),
-        "legal_case.calendar_chosen",
-        Some("LegalCase"),
-        Some(legal_case.id),
-        json!({ "calendar_ref": code }),
+/// What the answer about the comarca was given for. When one of these changes, the case is in another place.
+pub fn place_facts(legal_case: &LegalCase) -> impl PartialEq + use<> {
+    (
+        legal_case.text().case_number,
+        legal_case.court.clone(),
+        legal_case.district.clone(),
+        legal_case.state.clone(),
+        legal_case.instance.clone(),
+        runs_in_the_comarca(legal_case),
     )
-    .await?;
-    Ok(())
 }

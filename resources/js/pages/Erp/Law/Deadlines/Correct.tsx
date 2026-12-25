@@ -34,7 +34,7 @@ interface Props {
 }
 
 function useCorrection({ current, facts, criminal_count, legal_case }: Props) {
-    const f = useDeadlineFacts([legal_case], correctionData(legal_case.id, facts, criminal_count));
+    const f = useDeadlineFacts([legal_case], correctionData(legal_case.id, facts, criminal_count), current.id);
     // The revision this form was opened on. A refusal brings fresh props but keeps what was typed for the old deadline.
     const [opened] = useState(current.revision);
     // The date on the screen is the date that is saved: an old preview confirms nothing.

@@ -30,6 +30,7 @@ pub mod calculators;
 pub mod calendar_refresh;
 pub mod case_act_explanations;
 pub mod case_billing;
+pub mod case_calendar;
 pub mod case_expenses;
 pub mod case_fees;
 pub mod case_sealing;

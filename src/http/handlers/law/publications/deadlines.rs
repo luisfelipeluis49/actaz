@@ -15,13 +15,15 @@ use serde_json::json;
 
 use super::{find_visible_case, find_visible_publication};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::case_court::{CourtDirectory, place_of, remember_place, sits_in_a_comarca};
+use crate::models::case_court::{CourtDirectory, place_of};
 use crate::models::court::{UnitChoices, choose_unit, unit_choices, unit_named};
 use crate::models::deadline::NewDeadline;
+use crate::models::deadline_acts::Act;
 use crate::models::publication::STATUS_PROCESSED;
 use crate::models::{
     Deadline, DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, User, record_activity,
 };
+use crate::services::case_calendar::remember_place;
 use crate::services::deadline_creation::{create_assigned, recess_answered};
 use crate::services::publications::import::SUBJECT_TYPE;
 use crate::services::publications::inbox::show_path;
@@ -78,7 +80,7 @@ pub async fn store(
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
     let case_id = linkable_case_id(&publication)?;
-    let mut legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
+    let legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
@@ -89,10 +91,12 @@ pub async fn store(
         title: input.title,
         assignee_id: input.assignee_id,
         request,
+        acts: vec![Act::of_publication(&publication)],
     };
     let deadline = create_assigned(&legal_case, &user, new_deadline, input.add_to_team).await?;
-    if input.remember_place {
-        remember_unit(&mut legal_case, &court, user.id).await?;
+    // The unit chosen here becomes the answer for the whole case only when the person says so (#519).
+    if input.remember_place && court.unit.is_some() {
+        remember_place(&legal_case, &court, user.id).await?;
     }
     link_publication(ctx.firm.id, user.id, &mut publication, deadline.id).await?;
 
@@ -233,8 +237,7 @@ pub async fn court_choices(
     let court = publication_court(publication, legal_case).await?;
     let suggested = match unit_of_organ(&court, publication.court_unit.as_deref()).await? {
         Some(unit) => Some(unit),
-        None if sits_in_a_comarca(publication.court_unit.as_deref()) => unit_of_case(&court, legal_case).await?,
-        None => None,
+        None => unit_of_case(&court, legal_case, publication.court_unit.as_deref()).await?,
     };
     let place = place_of(legal_case).await?;
     Ok(PublicationCourt {
@@ -252,24 +255,19 @@ async fn unit_of_organ(court: &CourtRef, organ: Option<&str>) -> laravel::Result
     }))
 }
 
-/// The place of the case, when the publication comes from the same tribunal (#519).
-async fn unit_of_case(court: &CourtRef, legal_case: &LegalCase) -> laravel::Result<Option<SuggestedUnit>> {
-    let place = place_of(legal_case).await?.court;
+/// The place of the case, when the publication comes from an organ of that place (#519).
+async fn unit_of_case(
+    court: &CourtRef,
+    legal_case: &LegalCase,
+    organ: Option<&str>,
+) -> laravel::Result<Option<SuggestedUnit>> {
+    let courts = CourtDirectory::load().await?;
+    let place = courts.place_of_act(&courts.place_of(legal_case).court, organ);
     let known = place.unit.is_some() && place.same_tribunal(court);
     Ok(place
         .code()
         .filter(|_| known)
         .map(|code| SuggestedUnit { code, organ: None }))
-}
-
-/// The unit chosen here becomes the answer for the whole case only when the person says so (#519), and never over an
-/// answer that is there already.
-async fn remember_unit(legal_case: &mut LegalCase, court: &CourtRef, user_id: i64) -> laravel::Result<()> {
-    let place = place_of(legal_case).await?;
-    if place.asks_place && court.unit.is_some() && place.court.same_tribunal(court) {
-        remember_place(legal_case, court, user_id).await?;
-    }
-    Ok(())
 }
 
 fn invalid(field: &str, message: &str) -> laravel::Error {

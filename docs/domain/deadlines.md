@@ -196,7 +196,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-22.1` | Two warnings about city holidays: no court unit was chosen while the court has unit calendars, or the chosen unit has none on file for a year of the window (#430). Dates unchanged. |
 | `2026-12-25.1` | Labour courts cite CLT arts. 775 and 775-A first, the CPC as support (#429, §2c). Dates unchanged. |
 | `2026-12-25.2` | A date set by hand enters the trail with its ground and article, and the former due date is marked as replaced (#519, [ADR 0097](../adr/0097-changing-a-deadline.md)). Counted dates unchanged. |
-| `2026-12-25.3` | New kind `criminal`: calendar days, CPP arts. 798 and 798-A (#519, §2d, [ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). Civil and substantive dates unchanged. |
+| `2026-12-25.3` | New kind `criminal`: calendar days, CPP arts. 798 and 798-A, and the day of the notice (`manual`) as a second date next to the gazette (#519, §2d, [ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). Civil and substantive dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -644,6 +644,9 @@ texts are quoted in [legal-references.md](legal-references.md#criminal-deadlines
 **Refused:** business days; the doublings of CPC arts. 180, 183 and 229; the confirmed electronic citation (Lei 11.419 art. 6
 excepts criminal procedure); counting back from a hearing.
 
+**The second date next to the gazette** may be an intimation in a portal or the day of the notice (`manual`). A citation confirmed
+in the Domicílio is that day (`AlternateTrigger::for_kind`). Civil deadlines have no `manual` second date.
+
 **`recess_rule`:** `suspended`, `custody` (art. 798-A, I), `maria_da_penha` (II), `urgent` (III, which needs a reasoned
 order: warning). NULL means nobody answered, and then the earlier date is used.
 
@@ -663,8 +666,8 @@ in "Corrigir" (`tests/deadline_changes/criminal_reviews.rs`).
 4. `criminal_defender_doubling`: does an appointed lawyer (*defensor dativo*) or a law school office have doubled time in
    criminal procedure?
 5. The procedures of the ECA count calendar days too, with no doubling for the Fazenda Pública and the Ministério Público (Lei
-   8.069/1990 art. 152 §2). ActaZ has no area and no count for them. In an ECA case the civil count is too late, and nothing
-   warns about it unless the case has the criminal area or none.
+   8.069/1990 art. 152 §2). ActaZ has no area and no count for them. In an ECA case the civil count is too late.
+   Until this is answered, `kind_against_area` warns when an organ or a court of the case or of the act names "infância".
 6. Substantive criminal periods, such as the six months of the *queixa*, include the start day (CP art. 10). ActaZ does not
    count them: the substantive kind leaves the start day out and warns in a criminal case.
 
@@ -681,12 +684,15 @@ in "Corrigir" (`tests/deadline_changes/criminal_reviews.rs`).
 | Published Mon 05/07/2027, 4 days, TJSP | 06 to 09/07, a holiday of the state | Mon **12/07/2027** |
 | Published Wed 07/07/2027, 2 days, at the STJ with a number of the TJSP | 08 and 09/07 | Fri **09/07/2027** |
 | Published Thu 21/01/2027, 5 days, on appeal in a case from Santos | 22 to 26/01; the holiday of Santos does not count | Tue **26/01/2027** |
+| Citation confirmed in the Domicílio Mon 01/03/2027, 10 days | 02 to 11/03 | Thu **11/03/2027** |
+| Available Fri 05/03/2027, 5 days, and a citation confirmed Sat 06/03 | from the citation, 08 to 12/03; from the gazette 15/03 | Fri **12/03/2027** |
 
 `tests/criminal_deadlines/examples.rs` has the 17 examples of the review of #519, each counted by hand.
 
 **Kind against the area** (`models::deadline_kind_check`). The warning `kind_against_area` depends on the case: a criminal case
 with a civil or a substantive count, a case without an area with a civil count, and a criminal count in a case of another
-area. It says that the right date may be earlier only where that is true: not for a count back from a hearing.
+area. A civil count also has it when an organ or a court of the case or of the act names "infância" (question 5). The warning is worked
+out again whenever a deadline is counted again. It says that the right date may be earlier only where that is true: not for a count back from a hearing.
 
 ## 2e. Templates (#519)
 
