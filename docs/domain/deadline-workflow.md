@@ -188,3 +188,18 @@ Decisions and reasons: [ADR 0097](../adr/0097-changing-a-deadline.md).
   returned.
 - **A cancelled deadline** sends its publication back to the inbox when no other live deadline came from it.
 - **From the Domicílio:** the lawyer of the case is responsible if they can do the work. If not, the deadline is made in triage and the people who can take it get a notice at once.
+
+## 9. The publication of a deadline moved to another case (#519)
+
+Decisions and reasons: [ADR 0101](../adr/0101-deadlines-of-a-moved-publication.md).
+
+- The deadline does not change. Its page and the list say "A publicação deste prazo foi movida para outro processo",
+  and the responsible person gets one notice for each move, unless they made it.
+- The page offers to correct or cancel the deadline, and to make one on the new case from the publication (the link only
+  for who may see that case).
+- The warning ends when the deadline is cancelled, filed or met, when the publication comes back, or when someone with
+  `law.cases.manage` and access to the case says "Conferi: o prazo fica neste processo"
+  (`POST …/{id}/publicacao-movida/conferencia`, in the audit log with who and when).
+- **Client portal:** an unconfirmed deadline is not shown to the client of its case, also when filed or met, and cannot
+  be released. Confirming brings back what was released before.
+

@@ -8,6 +8,7 @@ mod checkers;
 mod corrections;
 mod criminal_reviews;
 mod hand_dates;
+mod moved_publication;
 mod portal_dates;
 mod publication_decisions;
 mod records;

@@ -10,6 +10,7 @@ import {
     DeadlineContext,
     DeadlineDates,
 } from '../../../../components/deadlines/show/DeadlineSummary';
+import { type Moved, MovedPublication } from '../../../../components/deadlines/show/MovedPublication';
 import { NextStep } from '../../../../components/deadlines/show/NextStep';
 import { PendingDecisions } from '../../../../components/deadlines/show/PendingDecisions';
 import { ProofList } from '../../../../components/deadlines/show/ProofList';
@@ -27,6 +28,7 @@ interface Props {
     proofs: ProofRow[];
     changes: ChangeRow[];
     pending: PendingDecision[];
+    moved_publication: Moved | null;
     hand_bases: HandBasisOption[];
     assignable: People;
     abilities: Abilities;
@@ -114,6 +116,7 @@ export default function DeadlineShow(props: Props) {
             <Head title={`${deadline.title} — Prazo — ActaZ`} />
             <div className="space-y-5">
                 <Notices {...props} />
+                <MovedPublication deadline={deadline} moved={props.moved_publication} canChange={abilities.change} />
                 <PendingDecisions deadline={deadline} pending={pending} />
                 <StepLine status={deadline.workflow_status} cancelledOn={deadline.cancelled_on} />
                 <Details deadline={deadline} proofs={proofs} changes={changes}>

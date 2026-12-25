@@ -409,12 +409,7 @@ async fn portal_movements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Por
 
 async fn portal_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Vec<PortalVisibleDeadline>> {
     let deadlines = Deadline::query()
-        .filter(
-            Deadline::firm_id.eq(firm_id)
-                & Deadline::legal_case_id.eq(case_id)
-                & Deadline::portal_visible.eq(true)
-                & Deadline::cancelled_at.is_null(),
-        )
+        .filter(Deadline::released_to_portal(firm_id) & Deadline::legal_case_id.eq(case_id))
         .order_by(Deadline::fatal_deadline.asc())
         .order_by(Deadline::id.asc())
         .limit(10)

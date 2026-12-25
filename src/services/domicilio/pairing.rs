@@ -41,7 +41,12 @@ pub(super) async fn paired_publication(
     })
 }
 
+/// The open deadline of the publication on its own case. One left on a former case is another matter: the act needs a
+/// deadline where the publication is now (#519).
 pub(super) async fn open_deadline_of(publication: &Publication) -> laravel::Result<Option<Deadline>> {
+    let Some(case_id) = publication.legal_case_id else {
+        return Ok(None);
+    };
     let ids = PublicationDeadline::query()
         .filter(
             PublicationDeadline::firm_id.eq(publication.firm_id)
@@ -52,6 +57,7 @@ pub(super) async fn open_deadline_of(publication: &Publication) -> laravel::Resu
         .filter(
             Deadline::id.is_in(ids)
                 & Deadline::firm_id.eq(publication.firm_id)
+                & Deadline::legal_case_id.eq(case_id)
                 & Deadline::completed_at.is_null()
                 & Deadline::cancelled_at.is_null(),
         )

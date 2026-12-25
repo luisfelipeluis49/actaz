@@ -75,6 +75,11 @@ fn deadline_changes(route: &mut Router) {
         "/erp/juridico/prazos/{id}/cancelamento",
         law::deadline_cancellations::store,
     );
+    // A person says a deadline whose publication was moved belongs to its case (#519).
+    route.post(
+        "/erp/juridico/prazos/{id}/publicacao-movida/conferencia",
+        law::deadline_move_checks::store,
+    );
 }
 
 fn deadline_work_workflow(route: &mut Router) {
