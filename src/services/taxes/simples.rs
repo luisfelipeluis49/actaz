@@ -54,7 +54,8 @@ fn base_warnings(input: &TaxMonth<'_>) -> Vec<&'static str> {
     if input.settings.tax_rules.reg_ap_ibscbs_sn.is_none() {
         warnings.push("simples_opcao_nao_informada");
     }
-    if input.basis == "caixa" {
+    // The estimate already uses accrual; the warning is about the setting that still says cash.
+    if input.fiscal.revenue_recognition == "caixa" && input.basis == "competencia" {
         warnings.push("simples_regime_caixa");
     }
     warnings

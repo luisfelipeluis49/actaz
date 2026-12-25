@@ -4,6 +4,7 @@ import { invoicingText as text } from '../../../i18n/invoicing';
 import { Button, Dialog, Notice } from '../../ui';
 import type { NfseDocumentSummary, NfsePreview } from './invoicing-types';
 import { resendOf } from './nfse-resend';
+import { NfseNoteQuestions } from './NfseNoteQuestions';
 import { PreviewAmounts, PreviewFacts, PreviewFeeSplit } from './NfsePreviewFields';
 import { PurchaseFields } from './NfsePurchaseFields';
 import { ClientDetailsSection, TakerDocumentForm } from './NfseTakerForm';
@@ -84,6 +85,7 @@ function PreviewContent({ invoiceId, preview, previous, state, onSaved }: BodyCo
         <>
             {resend && <p className="text-sm font-medium">{resend.notice}</p>}
             <BlockingIssues issues={preview.blocking_issues} />
+            <NfseNoteQuestions preview={preview} state={state} />
             <PreviewAmounts preview={preview} />
             {preview.fee_split && <PreviewFeeSplit split={preview.fee_split} invoiceNet={preview.net_cents} />}
             {!preview.taker_document_masked && <TakerDocumentForm invoiceId={invoiceId} onSaved={onSaved} />}
@@ -142,7 +144,7 @@ function PreviewBody({ invoiceId, previous, state, topRef }: BodyProps) {
 }
 
 function PreviewFooter({ previous, state, onClose }: Previous & { state: PreviewState; onClose: () => void }) {
-    const { preview, loading, sending, confirm } = state;
+    const { preview, current, sending, confirm } = state;
     return (
         <>
             <Button variant="secondary" onClick={onClose} disabled={sending}>
@@ -151,7 +153,7 @@ function PreviewFooter({ previous, state, onClose }: Previous & { state: Preview
             <Button
                 loading={sending}
                 loadingLabel={t.issuing}
-                disabled={!sending && (loading || !preview?.can_issue)}
+                disabled={!sending && !(current && preview?.can_issue)}
                 onClick={confirm}
             >
                 {confirmLabel(preview, previous)}

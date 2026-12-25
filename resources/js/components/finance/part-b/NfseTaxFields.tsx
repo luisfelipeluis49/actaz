@@ -117,7 +117,16 @@ function IbsCbsFields({ form, settings }: Props) {
     );
 }
 
-function SaoPauloTaxFields({ form, rulesStart }: { form: SettingsForm; rulesStart: string }) {
+/** Learned from the city's answers to tests, so nobody types it. */
+function FixedIssState({ settings }: { settings: FirmNfseSettings }) {
+    const { fixed_iss_form: form, fixed_iss_form_accepted_on: on, fixed_iss_zero_refused_on: refusedOn } = settings;
+    const { fixedIss } = tax.saoPaulo;
+    const pending = refusedOn ? fixedIss.zeroRefused(brDate(refusedOn)) : fixedIss.untested;
+    const tested = form && on ? fixedIss.accepted(form === 'zero' ? '0,00' : '0,05', brDate(on)) : pending;
+    return <p className="text-sm text-foreground sm:col-span-2">{tested}</p>;
+}
+
+function SaoPauloTaxFields({ form, settings, rulesStart }: Props & { rulesStart: string }) {
     return (
         <>
             <GroupTitle title={tax.saoPaulo.title} note={tax.saoPaulo.note(brDate(rulesStart))} />
@@ -127,6 +136,7 @@ function SaoPauloTaxFields({ form, rulesStart }: { form: SettingsForm; rulesStar
                     <option value="T">{t.rpsTaxationInCity}</option>
                 </Select>
             </FormField>
+            {form.data.reg_esp_trib === '6' && <FixedIssState settings={settings} />}
         </>
     );
 }
@@ -192,7 +202,7 @@ export function NfseTaxFields({ form, settings, rulesStart }: Props & { rulesSta
         <>
             <IbsCbsFields form={form} settings={settings} />
             {issuesThroughSaoPaulo(form.data) ? (
-                <SaoPauloTaxFields form={form} rulesStart={rulesStart} />
+                <SaoPauloTaxFields form={form} settings={settings} rulesStart={rulesStart} />
             ) : (
                 <ApproximateFields form={form} />
             )}

@@ -108,8 +108,8 @@ export const filingText = {
         attachmentMimes: 'Formatos dos anexos',
         guidance: 'Orientações do tribunal',
         deadline: 'Prazo vinculado',
-        deadlineNote:
-            'Datas calculadas pelo motor determinístico de prazos (Art. 219 CPC); exibidas apenas para consulta.',
+        deadlineNote: (article?: string) =>
+            `Datas calculadas pelo motor determinístico de prazos${article ? ` (${article})` : ''}; exibidas apenas para consulta.`,
         fatal: 'Prazo fatal',
         soft: 'Prazo interno',
         noDeadline: 'Nenhum prazo vinculado a este pacote.',
@@ -186,7 +186,6 @@ export const filingText = {
     },
     receipt: {
         fileRequired: 'Anexe o comprovante de protocolo.',
-        fileTooLarge: 'O comprovante deve ter no máximo 5 MB.',
         title: 'Protocolo e comprovante',
         description:
             'Protocole a petição no portal do tribunal e registre aqui o número e o comprovante. O arquivo vai para o Cofre.',

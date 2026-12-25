@@ -66,22 +66,26 @@ fn generate_ecpf_fixture() -> GeneratedPfx {
 }
 
 fn build_tls_acceptor(pfx: &GeneratedPfx, require_client_cert: bool) -> TlsAcceptor {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (server_cert_der, server_key_der) = generate_localhost_server_cert(&pfx.ca_key_pem);
     let cert_chain = vec![CertificateDer::from(server_cert_der)];
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server_key_der));
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions");
     let config = if require_client_cert {
         let mut roots = RootCertStore::empty();
         roots.add(CertificateDer::from(pfx.ca_der.clone())).expect("add root");
-        let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+        let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
             .build()
             .expect("verifier");
-        rustls::ServerConfig::builder()
+        builder
             .with_client_cert_verifier(verifier)
             .with_single_cert(cert_chain, key)
             .expect("mtls server config")
     } else {
-        rustls::ServerConfig::builder()
+        builder
             .with_no_client_auth()
             .with_single_cert(cert_chain, key)
             .expect("tls server config")

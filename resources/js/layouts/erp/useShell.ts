@@ -24,7 +24,7 @@ export function useShellProps() {
     const user: ShellUser = auth?.user;
     const notifications = Array.isArray(page.props.notifications) ? page.props.notifications : [];
     const unreadCount = Math.max(0, Number(page.props.unread_notifications_count ?? 0) || 0);
-    return { url: page.url, sections, siteIdentity, supervisorName, user, notifications, unreadCount };
+    return { url: page.url, auth, sections, siteIdentity, supervisorName, user, notifications, unreadCount };
 }
 
 /** The drawer is hidden from `lg` up; close it there so the page never stays inert behind it. */

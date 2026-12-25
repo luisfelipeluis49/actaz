@@ -43,6 +43,8 @@ export const vaultPtBR = {
     } as Record<string, string>,
     filterByLifecycle: 'Filtrar por estado',
     allStates: 'Todos os estados',
+    oneDocument: 'Mostrando apenas o documento encontrado na busca.',
+    allDocuments: 'Ver todos os documentos',
     initialLifecycle: 'Estado inicial',
     requiresReview: 'Exigir revisão antes da aprovação',
     originLabel: 'Origem do documento',

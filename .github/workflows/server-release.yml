@@ -1,0 +1,94 @@
+name: Server release
+
+# Builds the archive that `actaz deploy` puts on a server (docs/deploy.md, "Build a release"). Only by hand, so a small
+# server never compiles. Nothing here reaches a server: a person downloads the archive and copies it there.
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}
+    cancel-in-progress: false
+
+jobs:
+    archive:
+        name: Release archive
+        runs-on: ubuntu-latest
+        # A program runs only on a C library as new as the one it was built with. Ubuntu 22.04 has an older one than the
+        # systems that install.sh supports.
+        container: ubuntu:22.04
+        timeout-minutes: 120
+        defaults:
+            run:
+                shell: bash
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+        steps:
+            - name: Install the build tools
+              run: |
+                  apt-get update
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                      build-essential ca-certificates clang cmake curl git pkg-config python3 shellcheck xz-utils zstd
+
+            # Every action is fixed to a commit: what builds the program of all firms must not change by itself.
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  fetch-depth: 0
+
+            # A server gets only what was reviewed and merged.
+            - name: Accept only a commit of main
+              run: |
+                  git config --global --add safe.directory "$GITHUB_WORKSPACE"
+                  git merge-base --is-ancestor HEAD origin/main ||
+                      { echo "::error::Start this workflow on main"; exit 1; }
+
+            - name: Check the server scripts
+              run: |
+                  shellcheck -x deploy/server/actaz deploy/server/*.sh scripts/restore-drill.sh
+                  deploy/server/check-env.test.sh
+
+            # The archive ships this Node.js, so it comes from nodejs.org itself and must have the published SHA-256 sum.
+            # For a new version, change both values: https://nodejs.org/dist/<version>/SHASUMS256.txt
+            - name: Install the official Node.js
+              env:
+                  NODE_VERSION: v24.24.0
+                  NODE_SHA256: e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+              run: |
+                  file=node-$NODE_VERSION-linux-x64.tar.xz
+                  curl -fsSL --retry 3 -o "/tmp/$file" "https://nodejs.org/dist/$NODE_VERSION/$file"
+                  echo "$NODE_SHA256  /tmp/$file" | sha256sum --strict -c -
+                  mkdir /opt/node
+                  tar -xJf "/tmp/$file" -C /opt/node --strip-components=1 --no-same-owner
+                  echo /opt/node/bin >> "$GITHUB_PATH"
+
+            - name: Build the frontend
+              run: |
+                  npm ci
+                  npm run build
+                  npx vp build --ssr --config deploy/server/ssr.vite.config.ts
+
+            - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+              with:
+                  toolchain: 1.100.1
+
+            - name: Build the program
+              run: |
+                  cargo build --release --locked -p actaz-server
+                  strip --strip-debug target/release/app
+
+            - name: Pack the release
+              run: |
+                  mkdir release
+                  deploy/server/package.sh target/release/app /opt/node/bin/node release
+
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: actaz-server-release
+                  path: release/
+                  if-no-files-found: error
+                  # Already compressed with zstd.
+                  compression-level: 0
+                  retention-days: 30
