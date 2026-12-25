@@ -11,7 +11,7 @@
 
 ## 1. Hard Pre-Conditions (Before Any Court May Be Enabled)
 
-1. **A1 certificate module wired:** `IcpBrasilA1CertificateProvider` in `src/services/court_filing/mni_cert.rs` uses the shared `src/services/certificates/` module (`LoadedA1Certificate::open`, `build_reqwest_identity`, `sign_cms_detached_at`) for ephemeral in-memory mTLS identity construction and detached PKCS#7/CMS document signing. Verify during homologation that the target court accepts this mTLS chain and CMS signature format.
+1. **A1 certificate module wired:** `IcpBrasilA1CertificateProvider` in `src/services/court_filing/mni_cert.rs` uses the shared `src/services/certificates/` module (`LoadedA1Certificate::open`, `build_reqwest_identity`, `sign_cms_detached_at`) for ephemeral in-memory mTLS identity construction and detached PKCS#7/CMS document signing. Every member needs a CPF recorded by an administrator before storing a certificate. Verify during homologation that the target court accepts this mTLS chain and CMS signature format.
 2. **No automated tests against real courts:** Never run `make test`, scripts, or CI against production or training court services. Homologation is performed manually by a human operator using dedicated test credentials and a test case on the court's official homologation/training environment.
 3. **TJSP stays out:** TJSP (`8.26`) does not use PJe (e-SAJ / eproc under Res. TJSP 963/2025) and is never added to `PJE_MNI_ENDPOINTS`.
 4. **No CAPTCHA bypass and no browser RPA:** `pje_browser` is not built and must remain disabled. Any CAPTCHA, WAF block, HTTP 3xx redirect, 403/429, or post-send error MUST transition to `handoff_required` ("confira no tribunal antes de tentar de novo").
@@ -26,9 +26,10 @@ For each target court, a human operator MUST verify and record every item below 
 | --- | --- | --- |
 | 1 | **Official HTTPS WSDL & endpoint URL** | Official `.jus.br` documentation link, date accessed, exact HTTPS endpoint URL (no HTTP, no redirect), and SHA-256 of the fetched WSDL. |
 | 2 | **Private-lawyer access eligibility** | Written confirmation (tribunal manual or SETIC/DGTEC response) that private lawyers' own credentials may call `entregarManifestacaoProcessual` (not restricted to institutional *convênios* / public bodies). |
-| 3 | **Authentication & TLS requirements** | Confirm whether the court authenticates via ICP-Brasil mTLS client certificate (`A1` `.pfx`) or requires `idManifestante`/`senhaManifestante`, and confirm TLS verification succeeds against standard root CAs (plus ICP-Brasil chain if needed). |
+| 3 | **Authentication & TLS requirements** | Confirm whether the court authenticates via ICP-Brasil mTLS client certificate (`A1` `.pfx`) or requires `idManifestante`/`senhaManifestante` (both are optional in the official schema), and confirm TLS verification succeeds against standard root CAs (plus ICP-Brasil chain if needed). |
 | 4 | **MNI version & payload encoding** | Confirm MNI 2.2.2 (`http://www.cnj.jus.br/servico-intercomunicacao-2.2.2/`) vs. MNI 3.0; confirm inline `base64Binary` vs. MTOM acceptance for `<inter:conteudo>` and `<recibo>`. |
-| 5 | **TPU & local document type codes** | Confirm accepted `tipoDocumento` (CNJ Res. 46 TPU) and optional `tipoDocumentoLocal` codes for petition, procuração, evidence, and guia in `mni_schema::tpu_document_code`. |
+| 5 | **TPU & local document type codes** | The codes in `mni_schema::tpu_document_code` are the ones of the national table (`37`, `99`, `94`, `14519`, `106`; [ADR 0079](../adr/0079-court-filing-automation.md), read on 2026-12-25). Confirm that this court accepts each of them, and any `tipoDocumentoLocal` it asks for. |
+| 5a | **What the official schema leaves open** | Confirm that the court accepts a `documento` without the open element of the schema, and the `hash` attribute in hexadecimal. Before the test, run `scripts/mni-xsd-check.py` with the official archive and attach its output. |
 | 6 | **Size limits & rate caps** | Confirm single-file limit (default 5 MB), total package limit (default 30 MB), and per-minute / daily request ceilings; update `CourtFilingRateLimiter` if stricter. |
 | 7 | **Homologation single & multi-document filing** | On the court's training/homologation environment with a test certificate and test case, submit a multi-document package containing accented UTF-8 descriptions (`Petição`, `Procuração`, anexo). Record the returned `protocoloRecebimento`, `dataOperacao` (confirm timezone matches `America/Sao_Paulo`), and confirm the decoded PDF `recibo` archives cleanly as a `FilingProof` in Vault. |
 | 8 | **Sealed-case test (`nivelSigilo="1"`)** | Submit a test document flagged `nivelSigilo="1"` on a sealed test case; confirm the tribunal honors secrecy and ActaZ logs contain zero sealed title, CNJ, document bytes, or credentials. |
@@ -57,6 +58,7 @@ For each target court, a human operator MUST verify and record every item below 
    - Never run homologation probes against production URLs, and never send real client cases or real Vault documents to homologation URLs.
    - A probe is not anonymous: the document and the case number are invented, but the court receives the administrator's **real** A1 certificate chain, a signature made with it and their CPF (`idManifestante`).
    - Add the court's official homologation URL to `PJE_MNI_HOMOLOGATION_ENDPOINTS` (empty by default) with its source and the date it was checked, `verified = true`. Never add a guessed host name. Enable `PJE_MNI_HOMOLOGATION_ENABLED=true` on a dedicated homologation/staging instance.
+   - The probe has a daily limit: 10 per firm and court, 50 per court over all firms. Each one is in the certificate log with the action `homologation_test`.
    - Run the synthetic probe (`POST /erp/juridico/certificados/homologacao`) and complete every row of §2 above, recording evidence in the PR. The probe alone shows only that the court is reachable and accepts the certificate: it sends one document with an invented case number, so rows 7 to 9 need a court test case and a manual run.
    - Turn `PJE_MNI_HOMOLOGATION_ENABLED=false` again after homologation finishes.
 2. **Phase 2 — Production Enablement (`PJE_MNI_ENABLED`):**
@@ -68,6 +70,22 @@ For each target court, a human operator MUST verify and record every item below 
 - **Immediate global shut-off (seconds, zero code deploy):** set `PJE_MNI_ENABLED=false` (or unset it) in the deployment environment and reload/restart the app process. Every automated filing UI immediately hides the automatic channel and falls back to Assisted Filing; every server-side `/protocolar-bot` request is rejected before entering `submitting`; in-flight detached tasks still finish recording any reply already received.
 - **Per-court shut-off:** open an urgent PR flipping `homologated = false` on the affected `(court_code, instance)` entry in `PJE_MNI_ENDPOINTS` and deploy.
 - **Homologation shut-off:** set `PJE_MNI_HOMOLOGATION_ENABLED=false` (always kept off in production).
+
+---
+
+### 3.5 Time Limits and Queues
+
+| What | Limit | When it runs out |
+| --- | --- | --- |
+| Everything before the request leaves | 120 s | "Nothing was sent", try again |
+| Waiting for a place for a large send (over 1 MiB; 4 in the server, 2 per firm) | 5 s, inside the 120 s | "Nothing was sent", try again |
+| The court's answer, counted from the moment the request leaves | 90 s | "Check the court", never sent again |
+
+The queue of the certificate reader: one file at a time, 64 waiting. Measured on 2026-12-25 on a developer computer, in the unoptimized development build (`tests/certificates/pfx_queue.rs`): a full queue of 64 ordinary files (2,048 iterations) takes 4.2 s, so a send that meets a full queue twice waits about 8 s of its 120 s. One file with the most work we accept (600,000 iterations in all) takes 6.2 s there, so a queue made only of such files would not fit in 120 s; the sends at its end stop with "nothing was sent". A release build on the production server was not measured.
+
+### 3.6 An Answer the Database Refused
+
+The server log then has `the database refused the answer of a court filing attempt`, with `kept_on_disk`. When it is `true`, the number waits encrypted in `court-filing/unsaved-answers/` on the Vault's disk and the every-minute sweep records it. When it is `false` and `has_number` is `true`, only the lawyer's page had the number: talk to the lawyer at once and check the court.
 
 ---
 
