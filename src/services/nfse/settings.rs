@@ -7,6 +7,7 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::{Firm, FirmPolicy, User};
 
 use super::contract::SettingsIssue;
+use super::fixed_iss::{FixedIssForm, FixedIssRecord, forget_answers_tx};
 use super::routing::{MunicipalityConvenio, ProviderRoute, ProviderRoutingInput, resolve_provider};
 use super::settings_store::{
     ProductionGate, SequenceAdjustmentAudit, SettingsAudit, insert_new_settings_tx, load_settings_tx,
@@ -43,6 +44,9 @@ pub struct FirmNfseSettings {
     #[db(json)]
     #[serde(flatten)]
     pub tax_rules: TaxRules,
+    #[db(json)]
+    #[serde(flatten)]
+    pub fixed_iss: FixedIssRecord,
     pub dps_series: Option<String>,
     pub next_dps_number: i64,
     pub revision: i64,
@@ -72,6 +76,7 @@ impl FirmNfseSettings {
             iss_rate_bps: None,
             rps_taxation: None,
             tax_rules: TaxRules::default(),
+            fixed_iss: FixedIssRecord::default(),
             dps_series: None,
             next_dps_number: 1,
             revision: 0,
@@ -92,6 +97,7 @@ impl FirmNfseSettings {
     pub fn municipal_tax(&self) -> MunicipalTaxSettings {
         MunicipalTaxSettings {
             rps_taxation: self.rps_taxation.clone(),
+            fixed_iss_form: None,
         }
     }
 
@@ -113,6 +119,8 @@ impl FirmNfseSettings {
 pub struct MunicipalTaxSettings {
     /// Taxation letter of the RPS (`T` = taxed in the city).
     pub rps_taxation: Option<String>,
+    /// How to write the rate of a firm with a fixed ISS. `None` for every other firm.
+    pub fixed_iss_form: Option<FixedIssForm>,
 }
 
 pub struct UpdateNfseSettingsInput {
@@ -210,6 +218,9 @@ async fn persist_settings_tx(
     let (resolved_next, sequence) = resolve_sequence_adjustment(&current, existing.is_some(), v, max_used)?;
     if existing.is_some() {
         update_existing_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
+        if another_issuer_or_service(&current, v) {
+            forget_answers_tx(tx, firm_id).await?;
+        }
     } else {
         insert_new_settings_tx(tx, firm_id, v, resolved_next, prod_gate).await?;
     }
@@ -219,6 +230,12 @@ async fn persist_settings_tx(
         tax_changes: tax_changes(&current, &v.as_settings(firm_id)),
         reduction,
     })
+}
+
+fn another_issuer_or_service(current: &FirmNfseSettings, v: &ValidatedSettings) -> bool {
+    current.cnpj != v.cnpj
+        || current.municipal_registration != v.municipal_registration
+        || current.municipal_service_code != v.municipal_service_code
 }
 
 /// Production requires fresh explicit confirmation on EVERY activation: switching from `homologacao`

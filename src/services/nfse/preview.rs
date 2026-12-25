@@ -15,6 +15,7 @@ use super::custody::{FirmCertificateSummary, active_certificate_summary};
 use super::issuance::current_sao_paulo_iso;
 use super::issuance_history::second_note_risk;
 use super::issuance_queries::recover_stale_sending_for_invoice;
+use super::note_answers::{NoteAnswers, NoteQuestions};
 use super::preview_amounts::{FeeSplitView, PreviewAmounts};
 pub use super::preview_docs::{
     NfseDocumentSummary, authorized_xml_for_invoice, latest_documents_by_invoice, latest_test_documents_by_invoice,
@@ -67,6 +68,9 @@ pub struct NfsePreview {
     /// Stored client details, present only when the provider asks for them.
     pub client_details: Option<ClientDetails>,
     pub client_questions: ClientQuestions,
+    pub note_questions: NoteQuestions,
+    /// The answers this preview was calculated for.
+    pub answers: NoteAnswers,
     /// True when the draft checkbox is ticked or the client's stored `public_body_level` names a government.
     pub public_body_payer: bool,
     /// See `WithholdingPreview::withholding_notes`.
@@ -121,20 +125,23 @@ impl InvoiceForNfse {
     }
 }
 
-/// Builds the full tax-field preview shown to a human before issuing an NFS-e.
+/// The preview before a person answered anything.
 pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Result<NfsePreview> {
+    preview_with_answers(firm_id, invoice_id, &NoteAnswers::default()).await
+}
+
+/// Builds the full tax-field preview shown to a human before issuing an NFS-e.
+pub async fn preview_with_answers(
+    firm_id: i64,
+    invoice_id: i64,
+    answers: &NoteAnswers,
+) -> laravel::Result<NfsePreview> {
     recover_stale_sending_for_invoice(firm_id, invoice_id).await?;
     let inv = load_emitted_invoice(firm_id, invoice_id).await?;
     let settings = get_settings(firm_id).await?;
     let route = settings.resolve_route(&inv.firm_legal_form, super::SAO_PAULO_PROVIDER_AVAILABLE);
     let cert = active_certificate_summary(firm_id).await?;
-    let taker = load_taker_data(
-        firm_id,
-        inv.client_contact_id,
-        &inv.client_name,
-        inv.client_email.as_deref(),
-    )
-    .await?;
+    let taker = load_invoice_taker(firm_id, &inv).await?;
     let env_doc = latest_doc_for_invoice_env(firm_id, invoice_id, &settings.environment).await?;
     let stale_prepared = env_doc.as_ref().is_some_and(|d| d.status == "preparada" && d.is_stale);
     let is_resend = env_doc.as_ref().is_some_and(|d| d.status == "nao_localizada") || stale_prepared;
@@ -146,7 +153,7 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
     let dates = (now.as_str(), tax_start().await?);
     let check = EmissionCheck {
         resends_stored_request: is_resend && !stale_prepared,
-        ..emission_check(&inv, &settings, taker.as_ref(), &description, dates)
+        ..emission_check(&inv, &settings, taker.as_ref(), &description, dates).with_answers(answers)
     };
     let mut blocking = collect_blocking_issues(&inv, &check, &route, cert.as_ref(), doc_for_guard);
     blocking.extend(second_note_risk(firm_id, invoice_id, &settings.environment).await?);
@@ -154,10 +161,16 @@ pub async fn preview_for_invoice(firm_id: i64, invoice_id: i64) -> laravel::Resu
         blocking.extend(provider.emission_issues(&check));
     }
     let mut preview = assemble_preview(&inv, &settings, route, taker.as_ref(), is_resend, blocking)?;
+    preview.answers = answers.clone();
     if let Some(provider) = provider.as_deref() {
         add_provider_answers(&mut preview, provider, &check);
     }
     Ok(preview)
+}
+
+pub(super) async fn load_invoice_taker(firm_id: i64, inv: &InvoiceForNfse) -> laravel::Result<Option<TakerData>> {
+    let (name, email) = (inv.client_name.as_str(), inv.client_email.as_deref());
+    load_taker_data(firm_id, inv.client_contact_id, name, email).await
 }
 
 /// What the resolved provider adds to the preview: its own values, and the questions about the client.
@@ -172,11 +185,12 @@ fn add_provider_answers(preview: &mut NfsePreview, provider: &dyn NfseProvider, 
         .map(|split| FeeSplitView::new(split, provider.split_author()));
     let questions = provider.client_questions(check);
     preview.client_questions = questions;
+    preview.note_questions = provider.note_questions(check);
     preview.client_details = check.taker.filter(|_| questions.about_client()).map(TakerData::details);
 }
 
-/// The invoice as a provider's rules read it. A resend and the answer about a government purchase are added by the
-/// caller that knows them.
+/// The invoice as a provider's rules read it. A resend and the answers for this note are added by the caller that knows
+/// them.
 pub(super) fn emission_check<'a>(
     inv: &'a InvoiceForNfse,
     settings: &'a FirmNfseSettings,
@@ -190,7 +204,6 @@ pub(super) fn emission_check<'a>(
         competence_date: inv.competence_month.get(..10).unwrap_or_default(),
         issue_date: now_iso.get(..10).unwrap_or_default(),
         start,
-        public_body_payer: is_public_body_payer(inv.public_body_payer, taker.and_then(TakerData::public_level)),
         service_description: description,
         service_gross_cents: inv.gross_cents,
         withheld: WithheldTaxes {
@@ -201,6 +214,8 @@ pub(super) fn emission_check<'a>(
         },
         fixed_iss: inv.firm_iss_fixo || settings.reg_esp_trib == "6",
         purchase: None,
+        service_date: None,
+        fixed_iss_form: None,
         resends_stored_request: false,
     }
 }
@@ -266,6 +281,8 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         provider_lines: Vec::new(),
         client_details: None,
         client_questions: ClientQuestions::default(),
+        note_questions: NoteQuestions::default(),
+        answers: NoteAnswers::default(),
         public_body_payer: false,
         withholding_notes: rule_notes(inv.rule(), (inv.irrf_cents, inv.csll_cents), inv.expense_cents),
         can_issue: false,

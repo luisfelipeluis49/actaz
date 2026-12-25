@@ -71,6 +71,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         environment: NfseEnvironment::Homologacao,
         issued_at_iso: "2027-01-05T14:30:00-03:00".to_owned(),
         competence_date: "2027-01-01".to_owned(),
+        service_date: Some("2027-01-05".to_owned()),
         document_series: "00001".to_owned(),
         document_number: 1,
         municipality_ibge: IBGE_SAO_PAULO.to_owned(),
@@ -87,7 +88,6 @@ fn sample_emission_payload() -> NfseEmissionPayload {
             cst: "000".to_owned(),
             c_class_trib: "000001".to_owned(),
         }),
-        public_body_payer: false,
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 100_000,
         iss_retained: false,
@@ -214,6 +214,11 @@ async fn sefin_wire_keeps_what_e0014_and_a_missing_document_prove_and_omits_miss
             400,
             json!({"erros": [{"codigo": "E0014", "descricao": "DPS ja existe"}]}).to_string(),
         ),
+        (
+            400,
+            json!({"erros": [{"codigo": "E9999", "descricao": "CPF 123.456.789-09 e CNPJ 11222333000181 invalidos"}]})
+                .to_string(),
+        ),
         (429, json!({"message": "rate limited"}).to_string()),
         (200, json!({"chaveAcesso": ACCESS_KEY}).to_string()),
         (404, json!({"message": "not indexed yet"}).to_string()),
@@ -246,9 +251,15 @@ fn note_seen<T>(result: Result<T, NfseTransportError>) -> String {
     }
 }
 
-/// In order: `E0014`, HTTP 429, an access key whose document answers 404, and a note without a number.
+/// In order: `E0014`, a refusal that repeats a CPF and a CNPJ, HTTP 429, an access key whose document answers 404, and a note without a number.
 async fn assert_sefin_edge_responses(provider: &SefinNacionalProvider, cert: &LoadedA1Certificate) {
     note_seen(provider.emit_dps(dummy_emit_req(cert)).await);
+    let refused = provider.emit_dps(dummy_emit_req(cert)).await;
+    assert!(
+        matches!(&refused, Ok(EmitDpsOutcome::Rejected { message, .. })
+            if message == "CPF [CPF oculto] e CNPJ [CNPJ oculto] invalidos"),
+        "{refused:?}"
+    );
     assert!(matches!(
         provider.emit_dps(dummy_emit_req(cert)).await,
         Err(NfseTransportError::Ambiguous(_))
