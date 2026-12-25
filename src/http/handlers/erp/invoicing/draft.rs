@@ -53,7 +53,7 @@ pub(super) async fn update_client_simples(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     invoicing::set_client_simples_nacional(ctx.firm.id, client_id, input.is_simples_nacional, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 #[laravel::input]
@@ -84,7 +84,7 @@ pub(super) async fn update_payer_answers(
         revision: input.revision.as_deref(),
     };
     invoicing::set_payer_answers(ctx.firm.id, client_id, answers, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 #[laravel::input]
@@ -106,7 +106,7 @@ pub(super) async fn update_typed_withholding(
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let shown = input.typed_withheld_kind.as_deref();
     invoicing::set_typed_withholding(ctx.firm.id, id, input.typed_withheld_brl.as_deref(), shown, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 /// Resolves the selected time entries and expenses; a client and at least one item are required.
@@ -296,5 +296,5 @@ pub(super) async fn destroy_draft(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     invoicing::delete_draft(ctx.firm.id, id, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }

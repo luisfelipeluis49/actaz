@@ -87,7 +87,8 @@ pub async fn positions(firm_id: i64, user_id: i64, with_unbilled: bool, today: D
     })
 }
 
-/// What the invoicing queues hold, summed by case in SQL.
+/// What waits for an invoice, summed by case in SQL: the hours and expenses of the invoicing queues, and those that the
+/// invoicing screen lists as lacking something.
 async fn add_unbilled(firm_id: i64, ledger: &mut HashMap<i64, Figures>) -> laravel::Result<()> {
     for (case_id, minutes, cents) in invoicing::unbilled_time_by_case(firm_id).await? {
         let figures = ledger.entry(case_id).or_default();

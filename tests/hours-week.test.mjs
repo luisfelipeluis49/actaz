@@ -47,10 +47,19 @@ const CASES = [
     { id: 14, title: 'Locação comercial' },
 ];
 
+const WEEK = { week: '2026-12-21', older_drafts: null };
+
 async function open(props = {}) {
     installDom();
     signIn('/erp/horas', ['timesheets.view']);
-    const page = { firm: { name: 'Souza Advogados' }, cases: CASES, entries: ENTRIES, is_admin: false, ...props };
+    const page = {
+        firm: { name: 'Souza Advogados' },
+        cases: CASES,
+        entries: ENTRIES,
+        is_admin: false,
+        ...WEEK,
+        ...props,
+    };
     const { container } = await mount(React.createElement(Week, page));
     return container;
 }
@@ -73,7 +82,7 @@ await test('hours: a duration is read as the server reads it', () => {
 await test('hours: the week says how long each day was, and what is still a draft', async () => {
     const container = await open();
     assert.match(main(container), /4h35 nesta semana, 1h35 ainda em rascunho/);
-    assert.match(main(container), /Semana de 21 a 27 de dezembro4h35Faturáveis3h35Não faturáveis1h00/);
+    assert.match(main(container), /semana de 21 a 27 de dezembro4h35Faturáveis3h35Não faturáveis1h00/);
     const days = [...container.querySelectorAll('[aria-label="Resumo da semana"] button')];
     assert.equal(days.length, 7);
     assert.deepEqual(
@@ -117,7 +126,7 @@ await test('hours: new hours are a dialog that says what the day comes to', asyn
         description: 'Minuta da réplica',
         billable: true,
     };
-    assert.deepEqual(takeCalls(), [['post', '/erp/horas', sent]]);
+    assert.deepEqual(takeCalls(), [['post', '/erp/horas', sent], ['reload']], 'the week on screen is read again');
     assert.equal(isThere(dialog()), false);
     assert.equal(plain(document.body).includes('Horas salvas'), false, 'the new row says it');
 });
@@ -135,7 +144,7 @@ await test('hours: a pressed day takes the hours, and hours of another week are 
     assert.match(plain(dialog()), /Informe a duração como 1h30/);
     refuse(undefined);
     await submit();
-    assert.match(plain(document.body), /Horas salvas em 14\/12\/2026.*só a semana atual/);
+    assert.match(plain(document.body), /Horas salvas em 14\/12\/2026.*é de outra semana\. Use os botões de semana/);
     await dismissToasts();
 });
 
@@ -179,4 +188,43 @@ await test('hours: who follows no active case is told why nothing can be recorde
     assert.equal(isThere(control('Registrar horas', container)), false);
     assert.equal(container.querySelectorAll('[aria-label="Resumo da semana"] button').length, 0);
     assert.match(main(container), /As horas são sempre de um processo ativo que você acompanha\./);
+});
+
+const hrefOf = (name, container) => control(name, container)?.getAttribute('href');
+
+await test('hours: other weeks are one press away, and this one says it is the current one', async () => {
+    const container = await open();
+    assert.equal(hrefOf('Semana anterior', container), '/erp/horas?semana=2026-12-14');
+    assert.equal(hrefOf('Próxima semana', container), '/erp/horas?semana=2026-12-28');
+    assert.equal(isThere(control('Semana atual', container)), false);
+    assert.equal(main(container).includes('em rascunho de'), false, 'no older drafts, no notice');
+});
+
+await test('hours: an earlier week is named, and new hours start in it', async () => {
+    const entries = [entry(9, '2026-11-30', 60)];
+    const container = await open({ week: '2026-11-30', entries });
+    assert.match(main(container), /1h00 na semana de 30 de novembro a 6 de dezembro, 1h00 ainda em rascunho/);
+    assert.equal(hrefOf('Semana atual', container), '/erp/horas');
+    const day = 'Registrar horas em segunda-feira, 30 de novembro: 1 hora';
+    assert.equal(isThere(control(day, container)), true);
+    await press('Registrar horas', container);
+    assert.equal(field('Data', dialog()).value, '2026-11-30');
+    await fill(field('Processo', dialog()), '4');
+    await fill(field('Duração', dialog()), '30');
+    await submit();
+    takeCalls();
+    assert.equal(plain(document.body).includes('Horas salvas em'), false, 'they are in the week on screen');
+    const empty = await open({ week: '2026-11-30', entries: [] });
+    assert.match(main(empty), /Nenhuma hora registrada na semana de 30 de novembro a 6 de dezembro/);
+});
+
+await test('hours: drafts of earlier weeks are announced, with the way to them', async () => {
+    const container = await open({ older_drafts: { count: 3, minutes: 150, latest_on: '2026-12-10' } });
+    assert.match(main(container), /Há 3 registros em rascunho de semanas anteriores \(2h30\)/);
+    assert.match(main(container), /não vão para aprovação nem para a fatura/);
+    const link = 'Ver a semana de 7 a 13 de dezembro';
+    assert.equal(hrefOf(link, container), '/erp/horas?semana=2026-12-10');
+    const one = await open({ older_drafts: { count: 1, minutes: 60, latest_on: '2025-12-30' } });
+    assert.match(main(one), /Há 1 registro em rascunho de uma semana anterior \(1h00\)/);
+    assert.match(main(one), /Ver a semana de 29 de dezembro de 2025 a 4 de janeiro/);
 });

@@ -45,6 +45,7 @@ A fixed, documented rule table in `src/services/sod.rs` (`SodRule`) enforces con
 | `deadline_double_check` | Upload filing proof vs double-check/approve deadline | `law.cases.manage` + `law.deadlines.double_check` |
 
 - **Override policy:** An admin may relax any rule per firm (`sod_overrides`) with a mandatory justification (minimum 10 characters), logged as `sod.rule_relaxed` (and `sod.rule_restored` when revoked). Every use of a relaxed rule logs `sod.override_used` to `activity_log`; every refusal logs `sod.refused`.
+- **Said before the form (#519):** the page of titles knows which titles the person may not settle or cancel (`own_titles`). In the place of the form it says why, whether anybody else in the firm could do it, and where an administrator relaxes the rule. The server's check stays the one that decides, and looking at the page is not logged.
 - **Static profile check:** `adm::users::index` and `adm::users::update` check each profile's permissions against the pairs above and surface pt-BR warnings when a profile holds both sides.
 
 ### 4. Access Review ("Revisão de acessos")

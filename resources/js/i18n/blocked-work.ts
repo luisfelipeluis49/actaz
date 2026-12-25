@@ -1,0 +1,22 @@
+/** Approved work that cannot be billed yet (#519). */
+export const blockedWorkText = {
+    title: 'Falta algo para faturar',
+    description: 'Trabalho aprovado que ainda não pode ir para uma fatura. Resolva o que falta e ele entra na fila.',
+    activities: (count: number, time: string) => `${count === 1 ? '1 atividade' : `${count} atividades`} (${time})`,
+    expenses: (count: number) => (count === 1 ? '1 despesa' : `${count} despesas`),
+    notClient: 'Este contato ainda não é cliente.',
+    askForClient: 'Peça a um administrador para torná-lo cliente.',
+    makeClient: 'Tornar cliente',
+    makeClientOf: (name: string) => `Tornar cliente: ${name}`,
+    makeClientTitle: (name: string) => `Tornar ${name} cliente?`,
+    makeClientDescription:
+        'O contato passa de interessado a cliente, e o trabalho aprovado dos processos dele entra na fila de faturamento. Antes, o ActaZ verifica conflito de interesses. Nada é enviado a ele.',
+    openContact: 'Abrir contato',
+    makeClientFailed: 'O contato não foi alterado',
+    noContact: 'O processo não tem cliente. Escolha um no cadastro do processo.',
+    openCase: 'Abrir cadastro do processo',
+    noReceipt: 'Falta o comprovante da despesa.',
+    openExpenses: 'Abrir despesas do processo',
+    restricted: (count: number, amount: string) =>
+        `Processo restrito · ${count === 1 ? '1 item' : `${count} itens`} · ${amount}. Quem tem acesso ao processo resolve o que falta.`,
+};

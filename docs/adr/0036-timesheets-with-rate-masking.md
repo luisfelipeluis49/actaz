@@ -22,6 +22,8 @@ The report always contains activity date, a generic third-party-safe activity de
 
 All time-entry writes add an activity row in the same transaction. Metadata contains only the entry id and status; it excludes description, duration and money. Sensitive Inertia pages encrypt browser history and send `Cache-Control: private, no-store`.
 
+"Minhas horas" shows one week, `?semana=<any day of it>`, and starts with the current one (#519). Drafts of earlier weeks are announced on every week after them, with their number, their duration and a link to the latest one, because a draft that nobody sends is never billed.
+
 ## Consequences
 
 - Timekeeping is usable without the unmerged finance-core PR #137 or its tables.
