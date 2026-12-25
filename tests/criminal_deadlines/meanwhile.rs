@@ -30,7 +30,7 @@ async fn commit_once_awaited(pid: i32) -> laravel::Result<()> {
                 .scalar::<bool>()
                 .await?;
             if blocked == Some(true) {
-                return laravel::Result::Ok(());
+                return Ok::<(), laravel::Error>(());
             }
             tokio::task::yield_now().await;
         }
