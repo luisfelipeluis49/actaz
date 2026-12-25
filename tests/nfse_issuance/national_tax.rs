@@ -308,8 +308,9 @@ async fn an_invoice_that_withholds_the_old_contributions_is_refused(app: Applica
 
 #[laravel::test]
 async fn a_public_body_needs_its_government_and_the_kind_of_purchase(app: Application) -> laravel::Result<()> {
-    let fx = national_fixture(&app).await?;
-    set_public_level(&fx, Some("2")).await?;
+    let mut fx = national_fixture(&app).await?;
+    // The client answered before the invoice, which withholds by the rule of a state (#479).
+    fx.invoice_id = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, COMPETENCE, true).await?;
     let shown = preview(&fx).await?;
     assert_eq!(line(&shown, "Cliente é órgão público"), "Estado");
     assert!(shown.client_questions.purchase && shown.can_issue);
@@ -335,9 +336,12 @@ async fn a_company_is_asked_if_it_is_a_public_body_and_a_person_is_not(app: Appl
     let mut fx = national_fixture(&app).await?;
     for marked in [false, true] {
         fx.invoice_id = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, COMPETENCE, marked).await?;
-        db::query!("UPDATE finance_contact_documents SET public_body_level = NULL WHERE firm_id = {fx.firm.id}")
-            .update()
-            .await?;
+        db::query!(
+            "UPDATE finance_contact_documents SET public_body_level = NULL, federal_state_company = NULL,
+             csll_agreement = NULL WHERE firm_id = {fx.firm.id}"
+        )
+        .update()
+        .await?;
         let shown = preview(&fx).await?;
         assert!(shown.client_questions.public_body);
         assert!(shown.blocking_issues.join("\n").contains("E0903"), "{marked}");

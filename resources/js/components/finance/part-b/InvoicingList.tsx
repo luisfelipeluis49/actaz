@@ -43,6 +43,7 @@ import {
     type WithholdingPreview,
 } from './invoicing-types';
 import { NfseInvoicePanel } from './NfseInvoicePanel';
+import { PayerForm } from './PayerForm';
 import { TypedWithholdingForm } from './TypedWithholdingForm';
 import { useFocusFallback } from './useFocusFallback';
 
@@ -138,6 +139,13 @@ function DraftActions({ invoice, props }: ActionsProps) {
                 canAddManual={props.canAddManual}
             />
             {preview ? <WithholdingPreviewBox preview={preview} /> : null}
+            {preview?.asks_payer && preview.payer && (
+                <PayerForm
+                    clientId={invoice.client_contact_id}
+                    answers={preview.payer}
+                    missing={preview.missing_answer !== null && preview.public_body_payer === true}
+                />
+            )}
             {invoice.client_is_company && !preview?.public_body_payer && (
                 <ClientSimplesForm
                     clientId={invoice.client_contact_id}

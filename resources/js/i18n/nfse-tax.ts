@@ -59,18 +59,6 @@ export const nfseTaxText = {
         sourceHint: 'De onde vieram os valores (ex.: tabela usada pelo contador).',
         sourceDate: 'Data da fonte',
     },
-    publicBody: {
-        label: 'O cliente é um órgão público?',
-        hint: 'Conta a administração direta, autarquias e fundações públicas. Empresas estatais, como bancos públicos e sociedades de economia mista, não contam.',
-        unset: 'Selecione',
-        levels: [
-            { value: '0', label: 'Não' },
-            { value: '1', label: 'Sim, da União' },
-            { value: '2', label: 'Sim, de um estado' },
-            { value: '3', label: 'Sim, do Distrito Federal' },
-            { value: '4', label: 'Sim, de um município' },
-        ],
-    },
     purchase: {
         title: 'Venda para órgão público',
         kind: 'Como o pagamento e o serviço se relacionam?',

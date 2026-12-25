@@ -1,7 +1,7 @@
 # ADR 0039: Consolidated invoicing
 
 - **Status:** Accepted
-- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); withheld amount typed by hand: [#485](https://github.com/luisfelipeluis49/actaz/issues/485) (2026-12-24)
+- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); withheld amount typed by hand: [#485](https://github.com/luisfelipeluis49/actaz/issues/485) (2026-12-24); public bodies: [#479](https://github.com/luisfelipeluis49/actaz/issues/479) (2026-12-25)
 - **Depends on:** [Finance core (ADR 0035)](0035-finance-core.md), [timesheets (ADR 0036)](0036-timesheets-with-rate-masking.md), [payables and receivables (ADR 0037)](0037-finance-payables-receivables.md)
 - **Legal rules:** 11, 17, 18, 19 and 22 in [finance legal rules](../domain/finance-legal-rules.md)
 
@@ -16,7 +16,7 @@ M1 legal cases link to their client directly through `legal_cases.contact_id`. T
 - `invoices` and `invoice_items` are firm-scoped. Entries can be reserved once by a partial unique index over active time-item reservations. Drafts created from the queue default to every selected client's eligible entry; staff may add or remove time items, administrators may add manual items, and draft deletion clears entry links and deletes the draft. An issued invoice is retained.
 - Emission takes the exclusive firm-row lock first, then follows the finance lock order through fiscal settings, revenue category and reserved time-entry rows. The same firm-first order protects invoice numbers, which are serialized by year; cancelled numbers remain counted and are never reused. It snapshots case number, work date, minutes, rate, band, billing mode and `mask_rates` on each time item. Each issued invoice has a same-firm, unique foreign-key link to the receivable title created through the #47 finance service, which also writes the title audit event. The sequence is derived and updated in the same transaction, so a rolled-back emission does not consume a number.
 - Invoice amounts and tax calculations use integer cents and half-up rounding. Withheld taxes follow the section on #473 below.
-- PF clients and Simples Nacional firms have no withholding. Simples has a notice to attach its declaration. Autonomous lawyers receive the RPA warning and no IRPF/INSS calculation. The invoice draft can flag a public-body payer; the page then says that the withholding of public bodies has to be checked.
+- PF clients and Simples Nacional firms have no withholding. Simples has a notice to attach its declaration. Autonomous lawyers receive the RPA warning and no IRPF/INSS calculation. The invoice draft can flag a public-body payer, whose withholding has [rules of its own](#public-bodies-and-companies-of-the-union-479).
 - The generic service text is generated at emission from the invoice number and competence month. Time item descriptions are generic; manual descriptions, member-name snapshots and any internal free text are encrypted and included in key rotation. The invoice number, dates, tax amounts, generated description, item amounts and masking snapshots cannot change after emission; time-item client documents render from those immutable snapshots, never from live time entries. Only NFS-e fields or a narrowly checked cancellation may change.
 - NFS-e number/date/XML are optional records and never block emission. XML is checked for well-formedness, limited to 1 MB and encrypted in the database; moving it to the Vault remains TODO(#59). Once any NFS-e value has been recorded, changing it is blocked; only an identical resubmission is a no-op with HTTP 200. Autonomous lawyers use the receipt/RPA label instead; IRPF/INSS remains TODO(#50) because the tomador calculates those values.
 - Cancellation is allowed only without active settlements. It cancels the linked receivable title by foreign key through the #47 service and logs the invoice id and kind in the same transaction. The cancellation reason is encrypted at rest and rewrapped by `sealed:rotate-keys`; linked title and invoice cancellation use the same ciphertext so the database can verify the relationship without plaintext. Standalone #47 cancellation is blocked for invoice-linked titles. An `AFTER` database trigger releases reservations and reverts billed entries in the cancellation transaction. A transaction-local database exception permits only `status` and `invoice_id` to change on the linked billed entries when the invoice cancellation transaction id matches; it cannot change time, rate snapshots or descriptions, and the exception cannot be reused in a later transaction.
@@ -56,7 +56,46 @@ ActaZ does not ship before 2027, so only the new rules are calculated. Amounts s
 - **ISS settings.** An administrator answers whether clients withhold ISS (`firms.iss_withheld`) and types the rate once (`firms.iss_rate_bps`, up to 5%). Turning `iss_withheld` off has the same effect as a 0% rate, so non-administrators receive HTTP 403 when attempting to toggle it. Before #473 the invoicing and the NFS-e settings each had a rate. The migration keeps a rate that both agree on, or the only one there is. If they differ, or are too high, it stores no rate, lists the old ones in `firms.iss_rate_options`, and the page asks for the right one. Until then no invoice with ISS withheld and no note can be issued.
 - **Missing answers.** From `tax_start` onward, an invoice for a private company client whose withheld IRRF or CSLL would change requires `contacts.is_simples_nacional` to be answered; an invoice with ISS withheld also needs the rate, the answer about the 30% reduction, and the CBS and IBS rates of its year. Without any required answer it is not issued, and the draft says which one is missing.
 - **Old amounts.** `csrf_cents` stays readable on an invoice, a report or an export that has it. Nothing calculates it any more. `csrf_cumulative_cents` was read by the client page and PDF on `main` to explain the old monthly cumulative threshold and was removed once the per-payment rule replaced the monthly sum. Pre-change historical invoices omit the 2027 `"CSLL retida (1%)"` row and keep `"IN RFB nº 1.234/2012"` in the public-body notice.
-- **Public bodies** have their own withholding (IN RFB 2.356/2026, arts. 13 to 18), which ActaZ does not calculate. The invoice has the ordinary rates and a warning until a person types the amount (next section). One shared helper (`invoicing::is_public_body_payer`) treats a payer as a public body when either the draft checkbox is ticked or `finance_contact_documents.public_body_level` names a government (`1`–`4`); the draft preview, emitted invoice, client page, PDF and NFS-e preview all show the warning consistently.
+- **Public bodies** and companies of the Union have rates of their own: [next section](#public-bodies-and-companies-of-the-union-479).
+
+### Public bodies and companies of the Union (#479)
+
+Read on 2026-12-24 in the official gazette of 2026-12-16 ([IN RFB 2.356/2026](https://www.in.gov.br/en/web/dou/-/instrucao-normativa-rfb-n-2.356-de-15-de-dezembro-de-2026-751070394), annex X as the published image). Legal services have no row of their own, so they are in the last one, "Demais serviços": IRRF 4.8%, CSLL 1.0%, sum 5.8%, revenue code **6190**. The 4.8% is 15% of the presumed profit of 32% for services (Lei 9.430/1996, art. 64 §5; Lei 9.249/1995, art. 15 §1 III "a").
+
+| Who pays | IRRF | CSLL | Waiver up to R$ 10.00 | `withholding_rule` | Source |
+| --- | --- | --- | --- | --- | --- |
+| Union: body, autarchy, foundation | 4.8% | 1% | The two taxes together, for each payment | `uniao` | arts. 13 I–III, 14, 135 §1 III |
+| Company that the Union controls | 4.8% | 1% | The same | `estatal_federal` | arts. 13 IV–VI, 14, 135 §1 III |
+| State, Federal District, city: body, autarchy, foundation, public consortium | 4.8% | none | None for IRRF | `estado_municipio` | arts. 15, 16, 135 §2 |
+| The same, with an agreement with the Union | 4.8% | 1% (code 4397) | CSLL alone; none for IRRF | `estado_municipio_convenio` | arts. 15 to 18, 135 §1 II |
+| Company of a state or city | 1.5% | 1% | Each tax alone | none: an ordinary company | arts. 15 §5, 17 §1 II |
+| Any of the first four, firm in Simples Nacional | 0 | 0 | – | `escritorio_simples` | arts. 22 XI, 23 |
+
+What the texts say:
+
+- Art. 14: *"a retenção na fonte corresponderá à aplicação, sobre o valor a ser pago, do percentual constante da coluna 4 do Anexo X"*.
+- Art. 15: *"Os órgãos da administração pública direta dos estados, do Distrito Federal e dos municípios, inclusive suas autarquias e fundações que instituírem e mantiverem ficam obrigados a efetuar as retenções na fonte do imposto sobre a renda"*; §2: *"independentemente de celebração do convênio"*; §4: the tax belongs to the state or city, as the Supreme Court decided (RE 1.293.453, Tema 1.130).
+- Art. 17: only those *"que celebrarem convênios com a União"* withhold CSLL as well; art. 18: *"1% (um por cento) sobre o valor bruto do documento fiscal"*.
+- Art. 135 §1 III: the waiver of a federal body *"deve ser verificada em relação ao valor a ser retido sobre cada pagamento, apurado mediante a aplicação do percentual correspondente à soma das alíquotas"*; §2: it *"não se aplica à retenção na fonte do imposto sobre a renda efetuada por órgãos, autarquias e fundações do Distrito Federal, dos estados e dos municípios"*.
+
+How ActaZ applies them (`services/invoicing/public_body.rs`):
+
+- **From `tax_start` on.** IN RFB 2.356/2026 is in force since 2027-01-01, but ActaZ calculates only invoices issued from the start date. Before it, the invoice keeps the ordinary amounts and the warning, and a person types the real amount.
+- **Answers.** `finance_contact_documents` has `federal_state_company` (only with level `0`, because such a company is no public-law body for the note) and `csll_agreement` (only with levels `2` to `4`), beside `public_body_level`. They count only for a CNPJ. They belong to the number and to the level: another number or another level starts without them, and a merge never mixes the answers of two governments. The draft asks for them under "Quem paga"; the note asks the same questions.
+- **Missing answers.** The draft box "Órgão público pagador" without a government, or a box that contradicts the client's answer, stops the issue. So does a state or city without the answer about the agreement, when CSLL would pass R$ 10.00. A company that nobody classified is billed as an ordinary one; the draft shows the open question.
+- **Stored rule.** `invoices.withholding_rule` keeps the rule of the issue and is immutable. The client page, the PDF and the note preview print its rates and articles in the place of the warning. `NULL` is an ordinary company, a typed amount or an earlier invoice, and there the warning stays for a public payer.
+- **The note** carries the amounts of the invoice. When today's answers would give other amounts, the note is refused and says so.
+- **ISS** is separate. A firm with fixed ISS has none withheld, and the federal base is still the whole fee.
+
+Fee R$ 10,000.00, ISS not withheld:
+
+| Payer | IRRF | CSLL | Client pays |
+| --- | --- | --- | --- |
+| Federal body, or a company of the Union | 480.00 | 100.00 | 9,420.00 |
+| State or city without the agreement | 480.00 | 0.00 | 9,520.00 |
+| State or city with the agreement | 480.00 | 100.00 | 9,420.00 |
+
+At the limit: a federal body withholds nothing from R$ 172.49 (8.28 + 1.72 = 10.00) and R$ 10.01 from R$ 172.50. A city withholds R$ 4.80 from R$ 100.00.
 
 ### A withheld amount typed by hand (#485)
 
@@ -65,7 +104,7 @@ ActaZ does not calculate every federal withholding. Without a place to type the 
 | Who pays, who receives | What the amount stands for (`typed_withheld_kind`) | What is still calculated |
 |---|---|---|
 | Company, invoice issued before the start date | PIS, COFINS and CSLL (`contribuicoes`) | IRRF, ISS |
-| Public body, any date | IRRF, CSLL, PIS and COFINS (`orgao_publico`) | ISS. The typed amount **replaces** the IRRF and the CSLL |
+| Public body or company of the Union, any date | IRRF, CSLL, PIS and COFINS (`orgao_publico`) | ISS. The typed amount **replaces** the IRRF and the CSLL |
 | Company or public body, autonomous lawyer | IRPF and INSS (`recibo`) | nothing |
 | Individual client, or a firm in Simples Nacional | nothing to type | |
 
@@ -83,11 +122,14 @@ ActaZ does not calculate every federal withholding. Without a place to type the 
 
 Example: fee R$ 10,000.00, company outside Simples, issued on 2027-01-20, ISS not withheld. IRRF R$ 150.00 is calculated and R$ 465.00 is typed. The client pays R$ 9,385.00.
 
-Open legal questions (`TODO(legal)` in `withholding.rs` and `fee_rules.rs`):
+Open legal questions (`TODO(legal)` in `withholding.rs`, `public_body.rs` and `fee_rules.rs`):
 
 1. **Base of IRRF and CSLL.** No official text says whether "the gross value of the note" includes the CBS and IBS that the note states apart. ActaZ uses the whole fee, which never withholds too little.
 2. **CSLL alone in January and February 2027.** IN RFB 2.356/2026 is older than the Supreme Court agreement and does not mention it. ActaZ reads that the agreement postpones this rule too.
 3. **Base of ISS.** The Constitution (arts. 156-A §1 IX and 195 §17) takes CBS and IBS out of the base of other taxes but does not name ISS, and a city may want them inside it. ActaZ follows the national layout.
+4. **Reimbursed expenses paid by a public body.** Arts. 14, 16 and 18 speak of the amount paid and of the gross value of the document, and no official text says whether expenses shown apart are in it. ActaZ keeps them out of the base and says so on the invoice.
+5. **Small amounts of a federal body.** Art. 135 keeps them withheld when the body pays by an electronic Darf in Siafi, which ActaZ cannot know. It waives them and says so on the invoice.
+6. **OAB and professional councils.** The Supreme Court treats the councils as federal autarchies (MS 22.643) and says that the OAB is not part of the administration of the Union (ADI 3.026, Tema 1.054). The IN names neither as a payer. The form gives this reading as a hint, and the person who fills it in decides.
 
 ## Consequences
 

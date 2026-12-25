@@ -3,6 +3,7 @@ use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
+use super::public_body::PublicRule;
 use super::typed_withholding::TypedAmount;
 use super::{
     TaxedFee, Withholding, audit_tx, case_visible_to_tx, field_error, lock_firm, member_id, month_ref,
@@ -310,8 +311,7 @@ impl Emission {
         let tax = withholding_for(tx, &fee)
             .await?
             .map_err(|missing| field_error("iss_settings", &missing))?;
-        let public_body_payer =
-            payer_public_body_tx(tx, self.firm_id, self.client_contact_id, self.public_body_payer).await?;
+        let public_body_payer = payer_public_body_tx(tx, &fee).await?;
         let fee_net = gross
             .checked_sub(tax.total_cents())
             .ok_or_else(|| laravel::abort(422))?;
@@ -434,10 +434,10 @@ impl Emission {
             .await?;
         tx.query("UPDATE invoices SET status='emitida',invoice_number=$1,issued_on=$2::date,due_on=$3::date,service_description=$4,
                 gross_cents=$5,expense_cents=$6,irrf_cents=$7,csll_cents=$8,iss_cents=$9,net_cents=$10,contributions_calculated=$11,
-                receivable_title_id=$12,expense_receivable_title_id=$13,iss_rate_bps=$16,public_body_payer=$17,irrf_calculated=$18
+                receivable_title_id=$12,expense_receivable_title_id=$13,iss_rate_bps=$16,public_body_payer=$17,irrf_calculated=$18,withholding_rule=$19
                 WHERE firm_id=$14 AND id=$15")
                 .bind(number).bind(issued_on).bind(due_on).bind(enc).bind(amounts.gross).bind(amounts.expense_total).bind(tax.irrf_cents).bind(tax.csll_cents).bind(tax.iss_cents)
-                .bind(amounts.total_due).bind(tax.contributions_calculated).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).bind(tax.iss_rate_bps).bind(amounts.public_body_payer).bind(tax.irrf_calculated).update().await?;
+                .bind(amounts.total_due).bind(tax.contributions_calculated).bind(fee_title_id).bind(expense_title_id).bind(self.firm_id).bind(self.invoice_id).bind(tax.iss_rate_bps).bind(amounts.public_body_payer).bind(tax.irrf_calculated).bind(tax.rule.map(PublicRule::code)).update().await?;
         Ok(())
     }
 

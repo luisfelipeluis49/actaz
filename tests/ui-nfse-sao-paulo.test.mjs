@@ -117,6 +117,7 @@ await test('the preview shows what the city receives and asks for missing client
     assert.deepEqual(sent[2], {
         personal_use: 'nao',
         public_body_level: '',
+        csll_agreement: '',
         address_street: 'Rua Inventada',
         address_number: '100',
         address_complement: '',

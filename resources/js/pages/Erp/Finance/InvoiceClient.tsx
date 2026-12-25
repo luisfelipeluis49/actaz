@@ -29,6 +29,9 @@ type Invoice = {
     nsfe_number: string | null;
     nsfe_issued_on: string | null;
     public_body_payer: boolean;
+    /** The rule of a public payer and what it leaves open. Empty when it was not calculated by one. */
+    withholding_notes?: string[];
+    irrf_rate_bps?: number;
     legacy_tax_rules?: boolean;
     autonomous: boolean;
     simples_nacional: boolean;
@@ -89,9 +92,15 @@ function federalNotice(invoice: Invoice): string | null {
 
 function InvoiceNotices({ invoice }: { invoice: Invoice }) {
     const federal = federalNotice(invoice);
+    const notes = invoice.withholding_notes ?? [];
     return (
         <>
-            {invoice.public_body_payer && (
+            {notes.map((note) => (
+                <p key={note} role="status" className={noticeClass}>
+                    {note}
+                </p>
+            ))}
+            {invoice.public_body_payer && notes.length === 0 && (
                 <p role="status" className={noticeClass}>
                     {invoice.legacy_tax_rules ? text.publicPayerLegacyClientNotice : text.publicPayerClientNotice}
                 </p>
@@ -205,7 +214,10 @@ function TaxSummary({ invoice }: { invoice: Invoice }) {
             <dl>
                 <Row label={text.feeGrossAmount} value={money(invoice.gross_cents)} />
                 {invoice.irrf_cents !== null && (
-                    <Row label={text.irrfWithheld} value={`− ${money(invoice.irrf_cents)}`} />
+                    <Row
+                        label={text.irrfWithheld(invoice.irrf_rate_bps ?? 150)}
+                        value={`− ${money(invoice.irrf_cents)}`}
+                    />
                 )}
                 <ContributionRow invoice={invoice} />
                 {typed !== null && <Row label={text.typedWithholding.row} value={`− ${money(typed)}`} />}

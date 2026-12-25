@@ -21,7 +21,7 @@ use crate::services::payments;
 use crate::services::pdf::{self, PdfRenderer};
 
 use super::nfse_settings_form::{NfseSettingsInput, into_settings_input};
-use super::{PATH, field_error, nfse_messages};
+use super::{PATH, field_error, nfse_messages, yes_or_no};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -43,8 +43,10 @@ pub(super) struct TakerDocumentInput {
 pub(super) struct ClientDetailsInput {
     /// `sim`, `nao`, or blank.
     pub personal_use: Option<String>,
-    /// `0` to `4` (`ClientDetails::public_body_level`), or blank.
+    /// See `ClientDetails::set_payer`.
     pub public_body_level: Option<String>,
+    /// `sim`, `nao`, or blank.
+    pub csll_agreement: Option<String>,
     pub address_street: Option<String>,
     pub address_number: Option<String>,
     pub address_complement: Option<String>,
@@ -230,12 +232,8 @@ pub(super) async fn save_client_details(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let contact_id = invoice_client(ctx.firm.id, id).await?;
-    let personal_use = match input.personal_use.as_deref().map(str::trim) {
-        Some("sim") => Some(true),
-        Some("nao") => Some(false),
-        None | Some("") => None,
-        Some(_) => return Err(field_error("personal_use", "Responda sim ou não.")),
-    };
+    let personal_use = yes_or_no("personal_use", input.personal_use.as_deref())?;
+    let csll_agreement = yes_or_no("csll_agreement", input.csll_agreement.as_deref())?;
     let address = ClientAddress {
         street: input.address_street.unwrap_or_default(),
         number: input.address_number.unwrap_or_default(),
@@ -245,11 +243,12 @@ pub(super) async fn save_client_details(
         state: input.address_state.unwrap_or_default(),
         postal_code: input.address_postal_code.unwrap_or_default(),
     };
-    let details = ClientDetails {
+    let mut details = ClientDetails {
         address: Some(address),
         personal_use,
-        public_body_level: input.public_body_level.filter(|level| !level.trim().is_empty()),
+        ..ClientDetails::default()
     };
+    details.set_payer(input.public_body_level.as_deref(), csll_agreement)?;
     nfse::save_client_details(ctx.firm.id, contact_id, user.id, details).await?;
     Ok(Redirect::to(PATH).with("status", "Dados do cliente salvos para a NFS-e."))
 }

@@ -21,7 +21,7 @@ export const invoicingText = {
             },
             orgao_publico: {
                 label: 'IRRF, CSLL, PIS e COFINS que o órgão público vai reter (R$)',
-                hint: 'Órgãos públicos têm alíquotas próprias, que o ActaZ não calcula. Digite a soma de IRRF, CSLL, PIS e COFINS: ela entra no lugar do IRRF e da CSLL calculados nesta fatura. O ISS continua à parte. Deixe em branco se não souber; zero quer dizer que nada é retido. Com um valor digitado aqui, mesmo zero, a NFS-e desta fatura não pode ser emitida pelo ActaZ: emita a nota no portal da prefeitura ou da NFS-e.',
+                hint: 'Órgãos públicos e estatais federais têm alíquotas próprias. Digite um valor só se a prévia não as calculou, ou se quem paga vai reter outro valor. Digite a soma de IRRF, CSLL, PIS e COFINS: ela entra no lugar do IRRF e da CSLL calculados nesta fatura. O ISS continua à parte. Deixe em branco se não souber; zero quer dizer que nada é retido. Com um valor digitado aqui, mesmo zero, a NFS-e desta fatura não pode ser emitida pelo ActaZ: emita a nota no portal da prefeitura ou da NFS-e.',
             },
             recibo: {
                 label: 'IRPF e INSS que o cliente vai reter (R$)',
@@ -68,7 +68,7 @@ export const invoicingText = {
     issFixedShort: 'Escritório com ISS fixo: a fatura não retém ISS.',
     competence: 'Competência',
     publicPayer: 'Órgão público pagador',
-    publicPayerNotice: 'Conferir retenções aplicáveis pela IN RFB 2.356/2026.',
+    publicPayerNotice: 'Informe no rascunho de qual governo ele é: a retenção depende disso.',
     clientClassification: 'Classificação fiscal do cliente',
     keepClassification: 'Manter classificação atual',
     individual: 'Pessoa física',
@@ -182,8 +182,7 @@ export const invoicingText = {
     grossAmount: 'Valor bruto',
     feeGrossAmount: 'Honorários brutos',
     reimbursementSubtotalAmount: 'Reembolso de despesas',
-    irrfWithheld: 'IRRF retido (1,5%)',
-    irrfCalculated: 'IRRF calculado (1,5%)',
+    irrfWithheld: (rateBps: number) => `IRRF retido (${String(rateBps / 100).replace('.', ',')}%)`,
     csllWithheld: 'CSLL retida (1%)',
     csrfWithheld: 'PIS, COFINS e CSLL retidos (4,65%)',
     contributionsNotCalculated:

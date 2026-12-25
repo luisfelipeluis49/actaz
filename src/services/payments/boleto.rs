@@ -103,7 +103,8 @@ async fn forget_answers_of_another_document(
         return Ok(());
     }
     tx.query(
-        "UPDATE finance_contact_documents SET address_encrypted=NULL, personal_use=NULL, public_body_level=NULL
+        "UPDATE finance_contact_documents SET address_encrypted=NULL, personal_use=NULL, public_body_level=NULL,
+            federal_state_company=NULL, csll_agreement=NULL
          WHERE firm_id=$1 AND contact_id=$2",
     )
     .bind(firm_id)

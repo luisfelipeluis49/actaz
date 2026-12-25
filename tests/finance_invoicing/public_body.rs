@@ -1,0 +1,381 @@
+//! What a public body or a company of the Union withholds from the fee (#479, ADR 0039; IN RFB 2.356/2026).
+
+use super::typed_withholding::{PAGE, Scene, message, scene, stored};
+use super::*;
+use crate::common::finance::member_id;
+use crate::common::pdf::fake_renderer;
+use app::services::{contact_merge, payments};
+
+const CNPJ: &str = "99999999000191";
+const OLD_WARNING: &str = "Conferir retenções aplicáveis a órgão público pagador";
+
+/// The firm and its client in June 2027, under the new rules.
+async fn june(app: &Application) -> laravel::Result<Scene> {
+    let s = scene(app).await?;
+    app.travel_to("2027-06-05T15:00:00Z".parse::<Timestamp>()?);
+    Ok(s)
+}
+
+fn answer_url(client_id: i64) -> String {
+    format!("{PAGE}/clientes/{client_id}/pagador")
+}
+
+/// Answers on the draft page who pays, with the CNPJ of the client.
+async fn answer(app: &Application, s: &Scene, payer: &str, agreement: &str) {
+    app.patch(answer_url(s.client_id))
+        .acting_as(&s.admin)
+        .json(json!({"payer": payer, "csll_agreement": agreement, "document": CNPJ}))
+        .await
+        .assert_redirect();
+}
+
+async fn rule(invoice: i64) -> laravel::Result<Option<String>> {
+    Ok(query!("SELECT withholding_rule FROM invoices WHERE id={invoice}")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten())
+}
+
+type Answers = (Option<String>, Option<bool>, Option<bool>);
+
+async fn answers(client_id: i64) -> laravel::Result<Answers> {
+    Ok(query!(
+        "SELECT public_body_level,federal_state_company,csll_agreement FROM finance_contact_documents WHERE contact_id={client_id}"
+    )
+    .select_one_as::<Answers>()
+    .await?
+    .unwrap_or_default())
+}
+
+async fn client_pdf(app: &Application, s: &Scene, invoice: i64) -> String {
+    let renderer = fake_renderer(app);
+    app.get(format!("{PAGE}/{invoice}/cliente.pdf"))
+        .acting_as(&s.admin)
+        .await
+        .assert_ok();
+    renderer.pages()[0].html.clone()
+}
+
+/// Payer, agreement, fee, IRRF, CSLL and the rule that the invoice keeps.
+const EXAMPLES: [(&str, &str, i64, i64, i64, &str); 10] = [
+    ("1", "", 1_000_000, 48_000, 10_000, "uniao"),
+    ("estatal_federal", "", 1_000_000, 48_000, 10_000, "estatal_federal"),
+    ("2", "nao", 1_000_000, 48_000, 0, "estado_municipio"),
+    ("2", "sim", 1_000_000, 48_000, 10_000, "estado_municipio_convenio"),
+    ("3", "nao", 1_000_000, 48_000, 0, "estado_municipio"),
+    ("4", "nao", 1_000_000, 48_000, 0, "estado_municipio"),
+    // The Union waives R$ 10.00 of both taxes together, and not R$ 10.01.
+    ("1", "", 17_249, 0, 0, "uniao"),
+    ("1", "", 17_250, 828, 173, "uniao"),
+    // A city withholds IRRF from any amount; its CSLL of R$ 10.00 is waived alone.
+    ("4", "", 10_000, 480, 0, "estado_municipio"),
+    ("4", "sim", 100_000, 4_800, 0, "estado_municipio_convenio"),
+];
+
+#[laravel::test]
+async fn each_payer_withholds_by_its_own_article(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    for (payer, agreement, gross, irrf, csll, expected) in EXAMPLES {
+        let case = format!("{payer} {agreement} {gross}");
+        answer(&app, &s, payer, agreement).await;
+        let draft = s.draft(&[gross], "2027-06-01").await?;
+        let preview = s.preview(draft).await?;
+        assert_eq!(preview.missing_answer, None, "{case}");
+        assert_eq!(
+            (preview.irrf_rate_bps, preview.public_body_payer),
+            (480, true),
+            "{case}"
+        );
+        let net = (gross - irrf - csll).to_string();
+        assert_eq!(preview.net_cents.as_deref(), Some(net.as_str()), "{case}");
+        s.emit(draft, "2027-06-05").await?;
+        assert_eq!(
+            stored(draft).await?,
+            (irrf, csll, 0, None, gross - irrf - csll),
+            "{case}"
+        );
+        assert_eq!(rule(draft).await?.as_deref(), Some(expected), "{case}");
+    }
+    Ok(())
+}
+
+/// The warning goes away where ActaZ calculates, and the page and the PDF say by which rule.
+#[laravel::test]
+async fn the_client_sees_the_rates_of_the_rule(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    answer(&app, &s, "estatal_federal", "").await;
+    let draft = s.draft(&[1_000_000], "2027-06-01").await?;
+    s.emit(draft, "2027-06-05").await?;
+    let page = app
+        .get(format!("{PAGE}/{draft}/cliente"))
+        .acting_as(&s.admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    assert_eq!(page.prop("invoice.irrf_rate_bps").unwrap(), 480);
+    let note = page.prop("invoice.withholding_notes.0").unwrap().to_string();
+    assert!(note.contains("Empresa estatal federal"), "{note}");
+    let html = client_pdf(&app, &s, draft).await;
+    assert!(
+        html.contains("IRRF retido (4,8%)") && html.contains("arts. 13 e 14"),
+        "{html}"
+    );
+    assert!(!html.contains(OLD_WARNING), "{html}");
+    Ok(())
+}
+
+/// Art. 22, XI: nobody withholds from a firm in Simples Nacional, and no answer is needed for that.
+#[laravel::test]
+async fn a_firm_in_simples_receives_the_whole_fee(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    query!("UPDATE firms SET tax_regime='simples_nacional' WHERE id={s.firm_id}")
+        .update()
+        .await?;
+    let entry = approved_entry(s.firm_id, s.admin.id, s.case_id, 1_000_000).await?;
+    let (firm, client, admin) = (s.firm_id, s.client_id, s.admin.id);
+    let draft = invoicing::create_draft(firm, client, &[entry], "2027-06-01", true, None, None, admin).await?;
+    s.emit(draft, "2027-06-05").await?;
+    assert_eq!(stored(draft).await?, (0, 0, 0, None, 1_000_000));
+    assert_eq!(rule(draft).await?.as_deref(), Some("escritorio_simples"));
+    let html = client_pdf(&app, &s, draft).await;
+    assert!(
+        html.contains("optante pelo Simples Nacional") && !html.contains(OLD_WARNING),
+        "{html}"
+    );
+    Ok(())
+}
+
+/// No official text says whether reimbursed expenses are in the base, so they stay out and the invoice says it.
+#[laravel::test]
+async fn reimbursed_expenses_stay_out_of_the_base_with_a_warning(app: Application) -> laravel::Result<()> {
+    let _receipts = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let s = june(&app).await?;
+    answer(&app, &s, "1", "").await;
+    let entry = approved_entry(s.firm_id, s.admin.id, s.case_id, 1_000_000).await?;
+    let expense = reimbursable_expense(s.firm_id, s.admin.id, s.case_id, 25_000).await?;
+    add_expense_receipt(s.firm_id, expense).await?;
+    let (firm, client, admin) = (s.firm_id, s.client_id, s.admin.id);
+    let draft = invoicing::create_draft_with_expenses(
+        firm,
+        client,
+        &[entry],
+        &[expense],
+        "2027-06-01",
+        false,
+        None,
+        None,
+        admin,
+    )
+    .await?;
+    let notes = s.preview(draft).await?.withholding_notes.join("\n");
+    assert!(notes.contains("O reembolso de despesas ficou fora"), "{notes}");
+    s.emit(draft, "2027-06-05").await?;
+    assert_eq!(stored(draft).await?, (48_000, 10_000, 0, None, 942_000 + 25_000));
+    let html = client_pdf(&app, &s, draft).await;
+    assert!(html.contains("O reembolso de despesas ficou fora"), "{html}");
+    Ok(())
+}
+
+/// The draft says "public body" and nobody said which one: ActaZ asks, and the draft itself takes the answer.
+#[laravel::test]
+async fn a_missing_answer_stops_the_invoice_and_the_draft_takes_it(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    let entry = approved_entry(s.firm_id, s.admin.id, s.case_id, 1_000_000).await?;
+    let (firm, client, admin) = (s.firm_id, s.client_id, s.admin.id);
+    let draft = invoicing::create_draft(firm, client, &[entry], "2027-06-01", true, None, None, admin).await?;
+    let refused = s.emit(draft, "2027-06-05").await.expect_err("which government");
+    assert!(message(&refused).contains("de qual governo ele é"));
+
+    let save = |fields: &[(&'static str, &'static str)]| {
+        app.patch(answer_url(client)).acting_as(&s.admin).form(fields.to_vec())
+    };
+    save(&[("payer", "2")]).await.assert_invalid(&["document"]);
+    save(&[("payer", ""), ("document", CNPJ)])
+        .await
+        .assert_invalid(&["payer"]);
+    save(&[("payer", "7"), ("document", CNPJ)])
+        .await
+        .assert_invalid(&["public_body_level"]);
+    save(&[("payer", "2"), ("document", "11111111111111")])
+        .await
+        .assert_invalid(&["document"]);
+    assert_eq!(answers(client).await?, Answers::default());
+
+    answer(&app, &s, "2", "").await;
+    let refused = s.emit(draft, "2027-06-05").await.expect_err("agreement");
+    assert!(message(&refused).contains("tem convênio com a União"));
+    // The CNPJ is known now, so the form does not send it again.
+    save(&[("payer", "2"), ("csll_agreement", "sim")])
+        .await
+        .assert_redirect();
+    s.emit(draft, "2027-06-05").await?;
+    assert_eq!(stored(draft).await?, (48_000, 10_000, 0, None, 942_000));
+    Ok(())
+}
+
+/// The box of the draft and the client's answer say opposite things: neither one wins in silence.
+#[laravel::test]
+async fn the_box_and_a_private_client_do_not_go_together(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    answer(&app, &s, "0", "").await;
+    let entry = approved_entry(s.firm_id, s.admin.id, s.case_id, 1_000_000).await?;
+    let (firm, client, admin) = (s.firm_id, s.client_id, s.admin.id);
+    let draft = invoicing::create_draft(firm, client, &[entry], "2027-06-01", true, None, None, admin).await?;
+    let refused = s.emit(draft, "2027-06-05").await.expect_err("opposite answers");
+    assert!(message(&refused).contains("os dados do cliente dizem que ele não é um"));
+    Ok(())
+}
+
+/// A typed amount replaces IRRF and CSLL, so no answer about the payer is missing for it (#485).
+#[laravel::test]
+async fn a_typed_amount_still_replaces_the_calculation(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    let entry = approved_entry(s.firm_id, s.admin.id, s.case_id, 1_000_000).await?;
+    let (firm, client, admin) = (s.firm_id, s.client_id, s.admin.id);
+    let unknown = invoicing::create_draft(firm, client, &[entry], "2027-06-01", true, None, None, admin).await?;
+    s.type_amount(unknown, "580,00").await?;
+    s.emit(unknown, "2027-06-05").await?;
+
+    answer(&app, &s, "estatal_federal", "").await;
+    let company = s.draft(&[1_000_000], "2027-06-01").await?;
+    assert_eq!(s.preview(company).await?.typed_field, Some("orgao_publico"));
+    s.type_amount(company, "580,00").await?;
+    s.emit(company, "2027-06-05").await?;
+    for invoice in [unknown, company] {
+        assert_eq!(stored(invoice).await?, (0, 0, 0, Some(58_000), 942_000));
+        assert_eq!(rule(invoice).await?, None);
+    }
+    Ok(())
+}
+
+/// Only the rules from the start date on are calculated: an earlier invoice keeps its amounts and the warning.
+#[laravel::test]
+async fn before_the_start_nothing_changes(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    for (payer, month) in [("1", "2027-01-01"), ("estatal_federal", "2027-01-01")] {
+        answer(&app, &s, payer, "").await;
+        let draft = s.draft(&[1_000_000], month).await?;
+        assert_eq!(s.preview(draft).await?.typed_field, Some("orgao_publico"));
+        s.emit(draft, "2027-01-20").await?;
+        assert_eq!(stored(draft).await?, (15_000, 0, 0, None, 985_000));
+        assert_eq!(rule(draft).await?, None);
+        assert!(client_pdf(&app, &s, draft).await.contains(OLD_WARNING));
+    }
+    Ok(())
+}
+
+/// An issued invoice keeps the rule it was issued with, whatever the client answers later.
+#[laravel::test]
+async fn an_issued_invoice_keeps_its_rule(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    answer(&app, &s, "2", "nao").await;
+    let draft = s.draft(&[1_000_000], "2027-06-01").await?;
+    s.emit(draft, "2027-06-05").await?;
+    let before = client_pdf(&app, &s, draft).await;
+    answer(&app, &s, "1", "").await;
+    assert_eq!(client_pdf(&app, &s, draft).await, before);
+    assert_eq!(stored(draft).await?, (48_000, 0, 0, None, 952_000));
+    let changed = query!("UPDATE invoices SET withholding_rule='uniao' WHERE id={draft}")
+        .update()
+        .await;
+    assert!(changed.is_err(), "the rule is immutable");
+    Ok(())
+}
+
+/// The answers belong to the CNPJ and to the level they were given for.
+#[laravel::test]
+async fn another_government_or_cnpj_starts_without_the_old_answers(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    let level = |level: &str| Some(level.to_owned());
+    answer(&app, &s, "2", "sim").await;
+    assert_eq!(answers(s.client_id).await?, (level("2"), None, Some(true)));
+    answer(&app, &s, "2", "").await;
+    assert_eq!(
+        answers(s.client_id).await?,
+        (level("2"), None, Some(true)),
+        "blank keeps it"
+    );
+    answer(&app, &s, "4", "").await;
+    assert_eq!(answers(s.client_id).await?, (level("4"), None, None));
+    answer(&app, &s, "estatal_federal", "sim").await;
+    assert_eq!(answers(s.client_id).await?, (level("0"), Some(true), None));
+    answer(&app, &s, "0", "").await;
+    assert_eq!(answers(s.client_id).await?, (level("0"), Some(false), None));
+
+    answer(&app, &s, "estatal_federal", "").await;
+    let member = member_id(s.firm_id, s.admin.id).await?;
+    payments::save_payer_document(s.firm_id, s.client_id, "cnpj", "12ABC34501DE35", member, s.admin.id).await?;
+    assert_eq!(answers(s.client_id).await?, Answers::default());
+    Ok(())
+}
+
+/// In a merge of the same CNPJ the agreement comes only with the level it was answered for.
+#[laravel::test]
+async fn a_merge_never_mixes_the_answers_of_two_governments(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    let member = member_id(s.firm_id, s.admin.id).await?;
+    for (target_level, expected) in [
+        (None, (Some("2".to_owned()), None, Some(true))),
+        (Some("2"), (Some("2".to_owned()), None, Some(true))),
+        (Some("4"), (Some("4".to_owned()), None, None)),
+    ] {
+        let source = create!(Contact::factory() { firm_id: s.firm_id, contact_type: "client", status: "active", name: "Origem" }).await?;
+        let target = create!(Contact::factory() { firm_id: s.firm_id, contact_type: "client", status: "active", name: "Destino" }).await?;
+        for (contact, level, agreement) in [(source.id, Some("2"), Some(true)), (target.id, target_level, None)] {
+            payments::save_payer_document(s.firm_id, contact, "cnpj", CNPJ, member, s.admin.id).await?;
+            let mut details = nfse::ClientDetails::default();
+            details.set_payer(level, agreement)?;
+            nfse::save_client_details(s.firm_id, contact, s.admin.id, details).await?;
+        }
+        contact_merge::merge(&s.admin, s.firm_id, source.id, target.id).await?;
+        assert_eq!(answers(target.id).await?, expected, "{target_level:?}");
+    }
+    Ok(())
+}
+
+/// A public body is never an individual, even when the contact was saved as one.
+#[laravel::test]
+async fn a_government_withholds_although_the_contact_is_no_company(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    query!("UPDATE contacts SET is_company=false,is_simples_nacional=NULL WHERE id={s.client_id}")
+        .update()
+        .await?;
+    answer(&app, &s, "4", "nao").await;
+    let draft = s.draft(&[1_000_000], "2027-06-01").await?;
+    s.emit(draft, "2027-06-05").await?;
+    assert_eq!(stored(draft).await?, (48_000, 0, 0, None, 952_000));
+    Ok(())
+}
+
+#[laravel::test]
+async fn only_finance_managers_answer_and_only_for_their_clients(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    let form = || [("payer", "1"), ("document", CNPJ)];
+    let member = create!(User::factory() {}).await?;
+    let refused = app.patch(answer_url(s.client_id)).acting_as(&member).form(form()).await;
+    assert!(matches!(refused.status().as_u16(), 403 | 404), "{}", refused.status());
+
+    let lead = create!(Contact::factory() { firm_id: s.firm_id, contact_type: "lead", status: "active", name: "Lead" })
+        .await?;
+    let other = create!(Firm::factory() {}).await?;
+    let foreign =
+        create!(Contact::factory() { firm_id: other.id, contact_type: "client", status: "active", name: "Outro" })
+            .await?;
+    for contact in [lead.id, foreign.id, 9_999_999] {
+        app.patch(answer_url(contact))
+            .acting_as(&s.admin)
+            .form(form())
+            .await
+            .assert_not_found();
+        assert_eq!(answers(contact).await?, Answers::default());
+    }
+    query!("UPDATE contacts SET anonymized_at=now() WHERE id={s.client_id}")
+        .update()
+        .await?;
+    app.patch(answer_url(s.client_id))
+        .acting_as(&s.admin)
+        .form(form())
+        .await
+        .assert_not_found();
+    Ok(())
+}

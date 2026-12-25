@@ -3,6 +3,7 @@
 use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 
+use super::client_details::load_taker_data;
 use super::contract::{EmissionCheck, ExpectedNoteIdentity};
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
 use super::issuance_close::AttemptRef;
@@ -13,7 +14,7 @@ use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
 use super::issuance_unsettled::{mark_not_sent, mark_uncertain};
 use super::national_fields::{GovernmentPurchase, NationalFields, national_fields};
 use super::preview::{
-    InvoiceForNfse, NfseDocumentSummary, emission_check, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
+    InvoiceForNfse, NfseDocumentSummary, emission_check, load_doc_summary_by_id, load_emitted_invoice,
     preview_for_invoice, resolved_service_description,
 };
 use super::provider::{

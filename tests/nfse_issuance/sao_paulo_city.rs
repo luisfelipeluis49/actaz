@@ -285,7 +285,7 @@ pub(super) fn city_client() -> ClientDetails {
     ClientDetails {
         address: Some(client_address()),
         personal_use: Some(false),
-        public_body_level: None,
+        ..ClientDetails::default()
     }
 }
 
@@ -298,6 +298,8 @@ fn client() -> TakerData {
         address: Some(client_address()),
         personal_use: Some(false),
         public_body_level: None,
+        federal_state_company: None,
+        csll_agreement: None,
     }
 }
 
