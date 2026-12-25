@@ -5,6 +5,8 @@
 - **Issue:** [#505](https://github.com/luisfelipeluis49/actaz/issues/505)
 - **Related:** [ADR 0002](0002-stack-and-pinned-laravel-rust.md) (pinned version), [ADR 0074](0074-laravel-rust-0-3-0-upgrade.md) (the upgrade before)
 
+> **Deploy this version only together with [#491](https://github.com/luisfelipeluis49/actaz/issues/491) (ADR 0093).** From this version on, ActaZ offers a post-quantum key exchange to every server it calls, and only #491 has the switch that turns it off for old government servers.
+
 ## Context
 
 The project was pinned to `laravel-rust =0.3.0`. 0.4.0 came out on 2026-12-16 and 0.5.0 on 2026-12-22. Both have breaking changes. The upgrade is one PR with one commit per version.
@@ -51,9 +53,16 @@ When a connection is lost during a query outside a transaction, 0.5.0 opens a ne
 - **Counters of attempts:** may count one more, which only makes a limit stricter.
 - **Outgoing webhooks of a firm** (`outbound_webhook_deliveries`) have no unique key: the receiver could get one event twice, with the
   same `delivery_id`, by which it can drop the second.
+- **Queued jobs** (`QUEUE_CONNECTION=database`): a push is a plain insert, so one job can be in the queue twice. Jobs that work on a list (e-mails, webhooks) claim each row, and an agent run is claimed once, so the second finds nothing to do. Transcribing a Vault document only looked for a stored transcript, so two workers could pay for two AI calls. It now holds a lock per document, and the second job waits for the first (`transcribe_vault_document_once`, with a test). The lock needs a cache store that all workers share (`CACHE_STORE=database`). Two jobs still have the small risk of a second paid call, but not of a second result: checking a document requirement (`document_validation.run`) and indexing a source (its embeddings).
 - **What else can be doubled:** a line in a log (`activity_log`, certificate use) and a plain record that a person creates in a form, such as a task or a hearing. Before, the person saw an error page and usually sent the form again, with the same result.
 
-So no write was changed. **Rule for new code:** a write that must not happen twice belongs in `db::transaction` or needs a unique key.
+**A repeat that looks already done.** A unique key or a status check stops the double, but the repeated query then answers "nothing changed", as if somebody else had done the work:
+
+- An agent run (`agent_runtime/runner/lifecycle.rs`, `persist_run_start`) stays `running` without a worker until `agent_runtime.sweep_stalled` marks it as failed. The person can start it again.
+- A scheduled report (`reports/schedules/delivery.rs`) is not sent that day. The log now has a warning. It also appears when somebody changes a schedule that already ran that day.
+- A cache lock or a scheduled command `without_overlapping` can look taken until its time is over. That run is left out; the next one works.
+
+**Rule for new code:** a write that must not happen twice belongs in `db::transaction` or needs a unique key, and a claim that finds nothing says so.
 
 ### Raw SQL audit
 

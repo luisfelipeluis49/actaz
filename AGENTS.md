@@ -230,7 +230,7 @@ Every implementer and Vetto must check these.
 - Concurrent edits: `FOR UPDATE` plus revision checks. Job claims are atomic.
 - Never double `AT TIME ZONE`.
 - Reject replays of terminal states.
-- A write that must not happen twice runs in `db::transaction` or has a unique key: after a lost connection, the framework sends a query outside a transaction again (ADR 0092).
+- A write that must not happen twice runs in `db::transaction` or has a unique key: after a lost connection, the framework sends a query outside a transaction again (ADR 0092). A unique key stops the double, but the repeat then looks as if somebody else had done the work: log it or let a sweep find it, never end in silence.
 - A route that reads its form with `secure_upload` gets `limit_secure_upload(<MB>)`, not `LimitUploads`. Otherwise every file above 2 MB is refused.
 
 **Privacy and security**
