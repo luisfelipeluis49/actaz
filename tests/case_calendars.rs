@@ -130,14 +130,15 @@ async fn a_name_that_is_not_one_known_place_only_asks(app: Application) -> larav
         assert_asked(&app, &w, &case, true).await;
         case.delete().await?;
     }
-    // On appeal the deadline runs at the seat of the tribunal, not in the comarca the case came from.
+    // On appeal the deadline runs at the seat of the tribunal, not in the comarca the case came from, so nobody
+    // is asked for one.
     let mut appeal = case_in(&w, Some("São Paulo")).await?;
     update!(appeal {
         instance: Some("second".to_string())
     })
     .await?;
     assert_counts(&app, &w, &appeal, NOWHERE, "second instance").await;
-    assert_asked(&app, &w, &appeal, true).await;
+    assert_asked(&app, &w, &appeal, false).await;
     Ok(())
 }
 
