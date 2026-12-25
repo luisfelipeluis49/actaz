@@ -71,6 +71,12 @@ export function RetentionSettings({ open, setOpen, canManage, note, onSubmit }: 
     );
 }
 
+/** Another number drops the address and the tax answers, which belong to the old one, so the field says it before. */
+function documentHint(stored: string | null) {
+    if (!stored) return 'Nenhum documento informado. O número é criptografado.';
+    return `Documento atual: ${stored}. Outro número apaga o endereço e as respostas para a NFS-e, que são do atual.`;
+}
+
 /** Errors stay at the field of the client they belong to; what was typed stays too. */
 function ClientForm({ client }: { client: RetentionClient }) {
     const form = useForm({ contract_mandate_ended_on: client.contract_mandate_ended_on ?? '', tax_document: '' });
@@ -94,7 +100,7 @@ function ClientForm({ client }: { client: RetentionClient }) {
             </FormField>
             <FormField
                 label="CPF ou CNPJ"
-                hint={`Documento atual: ${client.tax_document_masked ?? 'não informado'}. O novo documento é criptografado.`}
+                hint={documentHint(client.tax_document_masked)}
                 error={form.errors.tax_document}
                 id={`retention-document-input-${client.contact_id}`}
             >
