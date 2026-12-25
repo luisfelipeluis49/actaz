@@ -20,8 +20,9 @@ const ADM_WHATSAPP_PATH: &str = "/adm/whatsapp";
 #[laravel::input]
 #[serde(deny_unknown_fields)]
 pub struct WhatsappConnectionInput {
-    waba_id: String,
-    phone_number_id: String,
+    // Optional in the type so that an empty field is refused by the rules below, in Portuguese.
+    waba_id: Option<String>,
+    phone_number_id: Option<String>,
     display_phone_number: Option<String>,
     access_token: Option<String>,
     verify_token: Option<String>,
@@ -120,8 +121,8 @@ struct ConnectionFields {
 impl ConnectionFields {
     fn from_form(form: &WhatsappConnectionInput) -> Self {
         Self {
-            waba_id: form.waba_id.trim().to_string(),
-            phone_number_id: form.phone_number_id.trim().to_string(),
+            waba_id: form.waba_id.as_deref().unwrap_or_default().trim().to_string(),
+            phone_number_id: form.phone_number_id.as_deref().unwrap_or_default().trim().to_string(),
             display_phone: form
                 .display_phone_number
                 .as_deref()

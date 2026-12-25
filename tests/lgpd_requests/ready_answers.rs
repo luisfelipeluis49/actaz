@@ -78,7 +78,7 @@ async fn a_refused_request_is_not_answered_as_an_erasure(app: Application) -> la
             ("reason", "Processo em andamento".to_string()),
         ])
         .await
-        .assert_redirect_to(&format!("/adm/lgpd/{request_id}"));
+        .assert_redirect_to(format!("/adm/lgpd/{request_id}"));
 
     let decided = request_view(&app, &f, request_id).await;
     let answer = decided["response_text"].as_str().unwrap_or_default();
