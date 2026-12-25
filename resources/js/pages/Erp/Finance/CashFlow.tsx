@@ -9,6 +9,7 @@ import {
     flowSummary,
     LateTitles,
     LowBalance,
+    StartsLater,
     useFlowFilters,
 } from '../../../components/finance/part-b/cash-flow/FlowHead';
 import { FlowTable } from '../../../components/finance/part-b/cash-flow/FlowTable';
@@ -35,9 +36,12 @@ function NoMovement({ filters }: { filters: Filters }) {
 }
 
 export default function CashFlow(page: FlowPage) {
-    const { firm, rows, accounts, filters: shown } = page;
+    const { firm, rows, accounts, filters: shown, starting_balance_cents } = page;
     const now = today();
-    const flow = useMemo(() => flowOf({ rows, filters: shown }, now), [rows, shown, now]);
+    const flow = useMemo(
+        () => flowOf({ rows, filters: shown, starting_balance_cents }, now),
+        [rows, shown, starting_balance_cents, now],
+    );
     const choices = useFlowFilters(shown, now);
     const exportButton = (
         <a href={csvAddress(shown)} download className={buttonClasses('secondary')}>
@@ -55,7 +59,8 @@ export default function CashFlow(page: FlowPage) {
             <div className="space-y-6">
                 <LowBalance flow={flow} grouping={shown.grouping} />
                 <FlowFilterBar accounts={accounts} {...choices} />
-                {flow.balanceToday === null ? (
+                <StartsLater flow={flow} from={shown.from} />
+                {rows.length === 0 || flow.startingBalance === null ? (
                     <NoMovement filters={choices.filters} />
                 ) : (
                     <>
@@ -63,7 +68,7 @@ export default function CashFlow(page: FlowPage) {
                             <FlowChart flow={flow} grouping={shown.grouping} now={now} />
                             <LateTitles overdue={flow.overdue} />
                         </Section>
-                        <FlowTable page={page} balanceToday={flow.balanceToday} now={now} />
+                        <FlowTable page={page} startingBalance={flow.startingBalance} now={now} />
                     </>
                 )}
             </div>

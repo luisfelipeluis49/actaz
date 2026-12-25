@@ -4,19 +4,31 @@ use serde_json::json;
 
 use super::*;
 
+/// The form field with which a person says that money out on an income category is money given back.
+pub const INCOME_REFUND_FIELD: &str = "income_refund";
+
 /// Creates an append-only ledger row. Rule 8 separation and same-firm links are checked before commit.
 pub async fn create_entry(firm_id: i64, input: NewEntry<'_>) -> laravel::Result<i64> {
+    create_manual_entry(firm_id, input, false).await
+}
+
+/// [`create_entry`] with the answer of the person: `income_refund` is true when they confirmed that this money out on
+/// an income category gives income back to who paid it.
+pub async fn create_manual_entry(firm_id: i64, input: NewEntry<'_>, income_refund: bool) -> laravel::Result<i64> {
     db::transaction(async |tx| {
-        ensure_manual_entry_category_allowed(tx, firm_id, input.category_id).await?;
+        ensure_manual_entry_allowed(tx, firm_id, input.category_id, (input.direction, income_refund)).await?;
         create_entry_tx(tx, firm_id, input).await
     })
     .await
 }
 
-pub(crate) async fn ensure_manual_entry_category_allowed(
+/// What a person may book by hand: no category that belongs to a linked flow, and no money out on an income category by
+/// mistake, because it lowers the revenue and the estimated taxes. Reversals do not pass here.
+pub(crate) async fn ensure_manual_entry_allowed(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     category_id: i64,
+    (direction, income_refund): (&str, bool),
 ) -> laravel::Result<()> {
     let (code, nature) = tx
         .query("SELECT code,nature FROM finance_categories WHERE firm_id=$1 AND id=$2")
@@ -34,6 +46,12 @@ pub(crate) async fn ensure_manual_entry_category_allowed(
         return Err(invalid_field(
             "category_id",
             "Esta categoria é reservada a fluxos financeiros vinculados e não pode ser lançada manualmente.",
+        ));
+    }
+    if nature == "receita" && direction == "saida" && !income_refund {
+        return Err(invalid_field(
+            INCOME_REFUND_FIELD,
+            "Uma saída em categoria de receita diminui a receita e os impostos estimados. Se for um gasto, escolha uma categoria de despesa. Se for devolução de receita, confirme.",
         ));
     }
     Ok(())

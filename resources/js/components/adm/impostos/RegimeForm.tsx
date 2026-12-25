@@ -1,10 +1,14 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 
-import { financeText as text } from '../../../../i18n/finance';
-import { FormField, Select, useToast } from '../../../ui';
-import { bind } from '../forms/bind';
-import { FormDialog, WIDE } from '../forms/FormDialog';
-import { type FiscalSettings, LEDGER_URL } from '../ledger-types';
+import type { FormEvent } from 'react';
+
+import { financeText as text } from '../../../i18n/finance';
+import { bind } from '../../finance/part-b/forms/bind';
+import { type FiscalSettings, LEDGER_URL } from '../../finance/part-b/ledger-types';
+import { Button, FormField, Select } from '../../ui';
+import { SectionCard } from '../AdmUi';
+
+/** Legal form, tax regime and recognition of revenue, on /erp/adm/impostos/config. */
 
 type FiscalForm = InertiaFormProps<FiscalSettings>;
 
@@ -54,14 +58,14 @@ function Fields({ form }: { form: FiscalForm }) {
     const autonomous = data.legal_form === 'autonomo_pf';
     return (
         <>
-            <FormField label={text.ui.legalForm} error={errors.legal_form} className={WIDE}>
+            <FormField label={text.ui.legalForm} error={errors.legal_form}>
                 <Select
                     value={data.legal_form}
                     onChange={(event) => form.setData(nextForLegalForm(data, event.target.value))}
                     options={LEGAL_FORMS}
                 />
             </FormField>
-            <FormField label={text.ui.taxRegime} error={errors.tax_regime} className={WIDE}>
+            <FormField label={text.ui.taxRegime} error={errors.tax_regime}>
                 <Select
                     value={data.tax_regime}
                     onChange={(event) => form.setData(nextForRegime(data, event.target.value))}
@@ -72,7 +76,6 @@ function Fields({ form }: { form: FiscalForm }) {
                 label={text.ui.recognition}
                 hint={autonomous ? 'O autônomo registra pelo regime de caixa.' : undefined}
                 error={errors.revenue_recognition}
-                className={WIDE}
             >
                 <Select {...bind(form, 'revenue_recognition')} disabled={autonomous} options={RECOGNITIONS} />
             </FormField>
@@ -80,30 +83,24 @@ function Fields({ form }: { form: FiscalForm }) {
     );
 }
 
-export function FiscalDialog({ fiscal, onClose }: { fiscal: FiscalSettings; onClose: () => void }) {
+export function RegimeForm({ fiscal }: { fiscal: FiscalSettings }) {
     const form = useForm<FiscalSettings>(fiscal);
-    const { notify } = useToast();
-    const saved = () => {
-        notify({ tone: 'success', title: 'Perfil fiscal salvo' });
-        onClose();
-    };
-    const submit = () => {
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
         form.transform((data) => ({
             ...data,
             revenue_recognition: data.legal_form === 'autonomo_pf' ? 'caixa' : data.revenue_recognition,
         }));
-        form.patch(`${LEDGER_URL}/configuracoes`, { preserveScroll: true, onSuccess: saved });
+        form.patch(`${LEDGER_URL}/configuracoes`, { preserveScroll: true, preserveState: 'errors' });
     };
     return (
-        <FormDialog
-            title={text.fiscal}
-            size="sm"
-            form={form}
-            onSubmit={submit}
-            onClose={onClose}
-            submitLabel="Salvar perfil fiscal"
-        >
-            <Fields form={form} />
-        </FormDialog>
+        <SectionCard title={text.fiscal}>
+            <form className="grid max-w-xl gap-3" onSubmit={submit}>
+                <Fields form={form} />
+                <Button type="submit" variant="secondary" className="justify-self-start" disabled={form.processing}>
+                    {text.ui.saveFiscal}
+                </Button>
+            </form>
+        </SectionCard>
     );
 }

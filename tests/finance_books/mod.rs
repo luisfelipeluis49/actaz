@@ -5,15 +5,24 @@ use app::services::{finance, invoicing, timesheets};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::query;
 use laravel::storage;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use sha2::Digest;
 
 mod budget_refusals;
 mod budgets;
 mod exports;
 mod receipts;
+mod recognition;
 mod reports;
 mod retention;
 mod withholding;
+
+/// With the clock after the movements of the test: a later one would be forecast.
+async fn setup_on(app: &Application, day: &str) -> laravel::Result<(Firm, User, User)> {
+    app.travel_to(format!("{day}T15:00:00Z").parse::<Timestamp>()?);
+    setup().await
+}
 
 async fn setup() -> laravel::Result<(Firm, User, User)> {
     let firm = Firm::query()

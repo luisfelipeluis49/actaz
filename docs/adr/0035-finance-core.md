@@ -28,6 +28,10 @@ A transfer writes two same-value, opposite-direction entries against different a
 
 Both the application service and the database trigger block `despesa_pessoal` entries for `sociedade` and `sociedade_unipessoal`. The error directs the user to pró-labore, distribution of profits or advance distribution. For `autonomo_pf`, personal expenses are allowed in management records with a visible warning; the cash-book query excludes them. Changing a firm from PF to a society does not rewrite historical entries, but subsequent personal expense entries are blocked.
 
+The balance of an account is what it holds at the end of today (São Paulo). An entry dated later is accepted, appears in the forecast (ADR 0040) and changes the balance on its day (#519). `accounts.csv` follows the same rule.
+
+A person cannot book money out on a category of income by accident: the entry form and the entry from a bank line refuse it unless the person confirms that income is given back (`income_refund`), because it lowers the revenue and the estimated taxes. Reversals are booked by the system on the category of the entry they undo and do not ask (#519).
+
 The admin-only Livro-Caixa page and CSV use movement date (cash basis), aggregate entries by category and direction, return integer cents, and exclude transfers, third-party liabilities and personal spending. The page shows receipt and payment totals plus category rows. The broader regular bookkeeping export and other accounting reports remain in follow-up issue #50.
 
 ### Access, audit and UI
@@ -40,7 +44,7 @@ CSV output prefixes text cells beginning with `=`, `+`, `-`, `@`, tab or carriag
 
 The insert trigger and service take shared locks in this order: firm finance settings (`firms`), category, account or accounts in ascending id order, then entry rows. Legal-form and tax-regime changes take an exclusive lock on the firm row. Category-nature changes take exclusive locks on the same firm row followed by the category row. Title settlement, title-settlement undo and provider-receipt settlement take the exclusive firm lock before acquiring title or settlement locks, so they do not upgrade a shared firm lock later in the transaction. This serializes a category or fiscal-profile change against entry creation, preventing both conflicting operations from committing. A direct SQL category update can hold its tuple lock before its trigger requests the firm lock; PostgreSQL aborts a deadlock participant, so no conflicting changes both commit.
 
-The pt-BR Financeiro UI provides fiscal settings, accounts, categories, entries and their filters, one-time entry reversal, paired account transfers and Livro-Caixa CSV export. Entry descriptions warn that the accountant may see them. Tables scroll in their own containers on narrow screens, with labels and associated validation messages.
+The fiscal settings are on the page "Configurações fiscais" (ADR 0072). The pt-BR Financeiro UI provides accounts, categories, entries and their filters, one-time entry reversal, paired account transfers and Livro-Caixa CSV export. Entry descriptions warn that the accountant may see them. Tables scroll in their own containers on narrow screens, with labels and associated validation messages.
 
 ## Consequences
 

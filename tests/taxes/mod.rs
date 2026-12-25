@@ -20,6 +20,7 @@ mod presumido;
 mod preview;
 mod profile;
 mod revenue;
+mod settings_page;
 mod simples;
 
 // ---------------------------------------------------------------------------------------------------------------------

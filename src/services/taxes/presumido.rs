@@ -4,15 +4,15 @@ use laravel::time::civil::Date;
 
 use super::calc::{self, PresumidoRates, PresumptionIncrease, Quarter};
 use super::computation::{Credits, Draft, TaxLine, TaxMonth, line, next_month};
-use super::revenue::{first_revenue_month, revenue, withholding_warnings};
+use super::revenue::{Revenue, first_revenue_month, revenue, withholding_warnings};
 use crate::services::nfse::fee_rules::{FeeFacts, MissingAnswer};
 use crate::services::nfse::{SplitRules, split_fee};
 
 /// IRPJ, CSLL, CBS, IBS and ISS, less what clients withheld.
 ///
-/// CBS and IBS follow the services of the month even when the firm recognizes revenue by cash (LC 214/2025 art. 10).
-/// The revenue is split like one fee, with the same rules as the note. A sale to a public body has other rates, which
-/// this estimate does not separate.
+/// CBS, IBS and ISS follow the services of the month even when the firm recognizes revenue by cash: the basis chosen
+/// for IRPJ and CSLL does not move them (LC 214/2025 art. 10; LC 116/2003 art. 1). The revenue is split like one fee,
+/// with the same rules as the note. A sale to a public body has other rates, which this estimate does not separate.
 // TODO(legal): no act of the Receita Federal takes the CBS and IBS of the note out of the base of IRPJ and CSLL. The
 // full revenue never understates them, and the page says so.
 pub(super) async fn draft(input: &TaxMonth<'_>) -> laravel::Result<Draft> {
@@ -38,15 +38,20 @@ pub(super) async fn draft(input: &TaxMonth<'_>) -> laravel::Result<Draft> {
     }
     let (excess_cents, year_end_check) = excess_of_month(input).await?;
     let increase = PresumptionIncrease::on(input.month, excess_cents);
+    let services = services_of_month(input).await?;
     let mut lines = Vec::from(income_lines(input, increase));
-    lines.extend(consumption_lines(input, &rules).await?);
-    lines.push(iss_line(input, &rules, fixed_iss_cents));
-    apply_credits(&mut lines, &input.credits);
+    lines.extend(service_lines(input, &rules, services.gross_cents, fixed_iss_cents));
+    let credits = Credits {
+        iss_cents: services.credits.iss_cents,
+        ..input.credits.clone()
+    };
+    apply_credits(&mut lines, &credits);
     Ok(Draft {
         lines,
-        credits: input.credits.clone(),
+        credits,
         warnings: warnings(input, excess_cents, year_end_check).await?,
         presumption_increase: (excess_cents > 0).then_some(increase),
+        services_cents: (input.basis == "caixa").then_some(services.gross_cents),
         ..Draft::default()
     })
 }
@@ -88,43 +93,53 @@ fn income_lines(input: &TaxMonth<'_>, increase: PresumptionIncrease) -> [TaxLine
     ]
 }
 
-/// CBS and IBS on the services of the month, due on the last business day of the next one (Resolução CGIBS 6/2026 and
-/// Decreto 12.955/2026, art. 45).
-async fn consumption_lines(input: &TaxMonth<'_>, rules: &SplitRules<'_>) -> laravel::Result<[TaxLine; 2]> {
-    let services = if input.basis == "competencia" {
-        input.gross_cents
-    } else {
-        revenue(input.firm_id, "competencia", input.month, next_month(input.month)?)
-            .await?
-            .gross_cents
-    };
-    let split = split_fee(services, rules);
+/// The services done in the month and the taxes withheld on them, paid or not.
+async fn services_of_month(input: &TaxMonth<'_>) -> laravel::Result<Revenue> {
+    if input.basis == "competencia" {
+        return Ok(Revenue {
+            gross_cents: input.gross_cents,
+            credits: input.credits.clone(),
+        });
+    }
+    let services = revenue(input.firm_id, "competencia", input.month, next_month(input.month)?).await?;
+    Ok(Revenue {
+        gross_cents: services.gross_cents.max(0),
+        ..services
+    })
+}
+
+/// CBS, IBS and ISS on the services of the month, split as the note splits them. CBS and IBS are due on the last
+/// business day of the next month (Resolução CGIBS 6/2026 and Decreto 12.955/2026, art. 45).
+fn service_lines(
+    input: &TaxMonth<'_>,
+    rules: &SplitRules<'_>,
+    services_cents: i64,
+    fixed_iss_cents: i64,
+) -> [TaxLine; 3] {
+    let split = split_fee(services_cents, rules);
     let base = split.service_cents - split.iss_cents;
     let (cbs_ppm, ibs_ppm) = rules.rates_ppm();
     let due = calc::due_date(input.month, 31);
-    Ok([
+    let iss_due = calc::due_date(input.month, input.profile.iss_due_day);
+    let iss = match rules.iss_rate_bps {
+        Some(bps) => line(
+            "iss",
+            split.service_cents,
+            i64::from(bps) * 100,
+            split.iss_cents,
+            iss_due,
+        ),
+        None => line("iss", 0, 0, fixed_iss_cents, iss_due),
+    };
+    [
         line("cbs", base, cbs_ppm, split.cbs_cents, due),
         line("ibs", base, ibs_ppm, split.ibs_cents(), due),
-    ])
+        iss,
+    ]
 }
 
-/// ISS on the service value, as the note calculates it, or the fixed amount.
-fn iss_line(input: &TaxMonth<'_>, rules: &SplitRules<'_>, fixed_cents: i64) -> TaxLine {
-    let due: Option<Date> = calc::due_date(input.month, input.profile.iss_due_day);
-    let Some(rate_bps) = rules.iss_rate_bps else {
-        return line("iss", 0, 0, fixed_cents, due);
-    };
-    let split = split_fee(input.gross_cents, rules);
-    line(
-        "iss",
-        split.service_cents,
-        i64::from(rate_bps) * 100,
-        split.iss_cents,
-        due,
-    )
-}
-
-/// Withheld taxes: IRRF against IRPJ and its additional, CSLL against CSLL, ISS against ISS. PIS and COFINS withheld
+/// Withheld taxes: IRRF against IRPJ and its additional, CSLL against CSLL, ISS against ISS (withheld on the services
+/// of the month, like the ISS itself). PIS and COFINS withheld
 /// on an old invoice have no tax left to reduce, so they are shown as excess. An excess is not carried to the next
 /// month (known gap).
 fn apply_credits(lines: &mut [TaxLine], credits: &Credits) {

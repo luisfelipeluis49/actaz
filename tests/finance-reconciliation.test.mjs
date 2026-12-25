@@ -161,8 +161,22 @@ await test('reconciliation: a line the books do not have becomes an entry, with 
     assert.deepEqual(options.slice(1), ['Tarifas bancárias', 'Honorários'], 'clients’ money has its own screens');
     await fill(field('Categoria', dialog()), '7');
     await submit();
-    assert.deepEqual(takeCalls(), [['post', `${URL}/linhas/2/lancamento`, { category_id: 7 }], ['reload']]);
+    const saved = { category_id: 7, income_refund: false };
+    assert.deepEqual(takeCalls(), [['post', `${URL}/linhas/2/lancamento`, saved], ['reload']]);
     assert.equal(isThere(dialog()), false);
+    await dismissToasts();
+});
+
+await test('reconciliation: money that left on an income category asks whether it is a refund', async () => {
+    const { container } = await open();
+    await press('Lançar TARIFA', container);
+    const refund = () => dialog().querySelector('input[type="checkbox"]');
+    assert.equal(isThere(refund()), false);
+    await fill(field('Categoria', dialog()), '5');
+    await act(() => refund().click());
+    await submit();
+    const saved = { category_id: 5, income_refund: true };
+    assert.deepEqual(takeCalls()[0], ['post', `${URL}/linhas/2/lancamento`, saved]);
     await dismissToasts();
 });
 
