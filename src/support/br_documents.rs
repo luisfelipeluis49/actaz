@@ -66,6 +66,14 @@ pub fn format_cnpj(digits: &str) -> String {
     )
 }
 
+/// `000.000.000-00`.
+pub fn format_cpf(digits: &str) -> String {
+    if digits.len() != 11 {
+        return digits.to_string();
+    }
+    format!("{}.{}.{}-{}", &digits[..3], &digits[3..6], &digits[6..9], &digits[9..])
+}
+
 /// A CPF shown with only its last two digits: `***.***.***-12`.
 pub fn mask_cpf(hint: &str) -> String {
     format!("***.***.***-{hint}")
@@ -135,6 +143,7 @@ mod tests {
         assert_eq!(parse_cnpj("11.222.333/0001-80"), None);
         assert_eq!(parse_cnpj("00.000.000/0000-00"), None);
         assert_eq!(format_cnpj("11222333000181"), "11.222.333/0001-81");
+        assert_eq!(format_cpf("52998224725"), "529.982.247-25");
         assert_eq!(mask_cpf("25"), "***.***.***-25");
     }
 }

@@ -58,11 +58,12 @@ Each row says which side matched (`side`), where (`source`) and the case, contac
 of one person have the same `group`, and the screen shows the person once. A person is a contact, or, for opposing parties,
 an equal name. Two contacts with the same name stay two people, because they may be homonyms.
 
-Screening pages through candidates by ID. The guard of daily work is the time: two seconds
+Screening pages through candidates by ID. The guard of daily work is the time: five seconds
 (`CRM_CONFLICT_TIME_LIMIT_MS`), because other intakes of the firm wait for the lock. The other limits only stop a firm of a
 size that nobody planned for: 200,000 rows for each source (`CRM_CONFLICT_MAX_ROWS`), 20 million pairs of names, 200,000
 documents and 10,000 matches. Before, one limit of 10,000 rows was shared by all eight sources, so an ordinary firm never
-got an answer.
+got an answer. A firm with 10,000 cases, 5,000 clients and 5,000 leads has about 45,000 names. Optimized code compares them
+in 0.2 seconds on a development machine; the server is smaller, which is why the limit is well above that.
 
 An incomplete check returns no partial results or clearance token and blocks winning with “Verificação de conflitos não
 concluída.” Any error during the check has the same outcome, and the log gets the IDs and the error code of the database
@@ -71,7 +72,7 @@ without values. So a check never stops the saving of a case.
 A stored name or number that no key opens is skipped, with a warning in the log (IDs only). Everybody else is compared,
 and the page says that one record could not be compared.
 
-Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. A number that is only in the older column `contacts.tax_document_encrypted` is not compared until #525 moves it to `finance_contact_documents`. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
+Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. A number that waits for a person in the older column `contacts.tax_document_encrypted` ([ADR 0096](0096-client-registration-and-document.md)) is not compared: it is wrong, or differs from the one in use. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
 
 ## Conversion and clearance
 

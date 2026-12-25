@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { normalizeSearch } from './command-filter';
 
-export type RecordKind = 'case' | 'contact';
+export type RecordKind = 'case' | 'contact' | 'city';
 
 export type RecordOption = {
     id: number;
@@ -15,6 +15,7 @@ export type RecordOption = {
 const ADDRESSES: Record<RecordKind, string> = {
     case: '/erp/opcoes/processos',
     contact: '/erp/opcoes/contatos',
+    city: '/erp/opcoes/municipios',
 };
 
 /** Typing asks the server when it pauses. */
