@@ -84,6 +84,7 @@ async fn record_opponent_receipt_tx(
     amount_cents: i64,
 ) -> laravel::Result<i64> {
     ensure_can_receive_tx(tx, receipt).await?;
+    finance::ensure_open_tx(tx, receipt.firm_id, "received_on", receipt.received_on).await?;
     let plan = plan_receipt_tx(tx, receipt, amount_cents).await?;
     let split = post_receipt_entries_tx(tx, receipt, &plan).await?;
     insert_opponent_reimbursement_tx(tx, receipt, amount_cents, &split).await?;

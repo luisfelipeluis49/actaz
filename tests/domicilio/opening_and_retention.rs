@@ -176,10 +176,10 @@ pub(super) async fn seed_djen_deadline(w: &World) -> laravel::Result<Deadline> {
     let djen = create_deadline_for_case_by(
         &w.case_a,
         None,
-        NewDeadline {
-            title: "Prazo da publicação".to_string(),
-            assignee_id: Some(w.autonomous.id),
-            request: DeadlineRequest {
+        NewDeadline::typed(
+            "Prazo da publicação".to_string(),
+            Some(w.autonomous.id),
+            DeadlineRequest {
                 kind: DeadlineKind::Procedural,
                 trigger_kind: TriggerKind::Availability,
                 trigger_date: date(2027, 3, 8),
@@ -190,8 +190,9 @@ pub(super) async fn seed_djen_deadline(w: &World) -> laravel::Result<Deadline> {
                 court: CourtRef::parse("8.26").expect("court"),
                 soft_offset_days: 2,
                 alternate_trigger: None,
+                recess: None,
             },
-        },
+        ),
     )
     .await?;
     assert_eq!(djen.fatal_deadline, date(2027, 4, 1));

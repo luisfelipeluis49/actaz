@@ -84,7 +84,8 @@ async fn assert_deadline_linked(
         .first()
         .await?
         .expect("deadline");
-    assert_eq!(deadline.court_ref, None);
+    // Neither the publication nor the case has a number: the tribunal that published is the court (#519).
+    assert_eq!(deadline.court_ref.as_deref(), Some("8.26"));
     let link = PublicationDeadline::query()
         .filter(PublicationDeadline::publication_id.eq(publication.id))
         .first()

@@ -1,4 +1,5 @@
 use super::*;
+use crate::support::key_rotation::rewrap;
 
 pub async fn purge_source_in(
     tx: &mut Transaction<'_>,
@@ -114,15 +115,15 @@ pub async fn purge_firm(firm_id: i64) -> laravel::Result<u64> {
 struct EncryptedContentRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
-    pub(super) content_encrypted: Encrypted<String>,
+    pub(super) content_encrypted: String,
 }
 
 #[derive(FromRow)]
 struct EncryptedFirmMemoryRow {
     pub(super) id: i64,
     pub(super) firm_id: i64,
-    pub(super) title_encrypted: Encrypted<String>,
-    pub(super) content_encrypted: Encrypted<String>,
+    pub(super) title_encrypted: String,
+    pub(super) content_encrypted: String,
 }
 
 /// Re-encrypts `rag_chunks.content_encrypted` and `firm_memories` (`title_encrypted`, `content_encrypted`) after `APP_KEY` rotation.
@@ -186,8 +187,8 @@ async fn rotate_memories_batch(last_id: i64) -> laravel::Result<(Option<i64>, u6
 
 /// Re-encrypts the fields of one memory that still use the previous key; true when updated.
 async fn rotate_memory_row(tx: &mut Transaction<'_>, row: &EncryptedFirmMemoryRow) -> laravel::Result<bool> {
-    let new_title = reencrypt_if_stale(&row.title_encrypted)?;
-    let new_content = reencrypt_if_stale(&row.content_encrypted)?;
+    let new_title = rewrap("firm_memories", row.id, Some(&row.title_encrypted))?;
+    let new_content = rewrap("firm_memories", row.id, Some(&row.content_encrypted))?;
     if new_title.is_none() && new_content.is_none() {
         return Ok(false);
     }
@@ -206,13 +207,6 @@ async fn rotate_memory_row(tx: &mut Transaction<'_>, row: &EncryptedFirmMemoryRo
     Ok(true)
 }
 
-fn reencrypt_if_stale(field: &Encrypted<String>) -> laravel::Result<Option<String>> {
-    if !field.uses_previous_key() {
-        return Ok(None);
-    }
-    Ok(Some(crypt::encrypt_string(field.as_str())?))
-}
-
 async fn rotate_content_batch(
     select_sql: &'static str,
     update_sql: &'static str,
@@ -225,7 +219,7 @@ async fn rotate_content_batch(
         };
         let mut rotated = 0_u64;
         for row in rows {
-            let Some(reencrypted) = reencrypt_if_stale(&row.content_encrypted)? else {
+            let Some(reencrypted) = rewrap("rag_chunks", row.id, Some(&row.content_encrypted))? else {
                 continue;
             };
             tx.query(update_sql)

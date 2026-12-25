@@ -23,6 +23,8 @@ struct EntryInput {
     /// Money out on an income category: the person confirms that it gives income back.
     #[serde(default)]
     income_refund: bool,
+    /// The closed month that this entry corrects.
+    corrects_month: Option<String>,
 }
 
 #[laravel::input]
@@ -76,6 +78,14 @@ fn check_entry_input(input: &EntryInput) -> laravel::Result<i64> {
     }
 }
 
+fn corrected_month(input: &EntryInput) -> laravel::Result<Option<&str>> {
+    let month = input.corrects_month.as_deref().filter(|month| !month.is_empty());
+    if month.is_some_and(|month| !valid_competence_month(month)) {
+        return Err(field_error("corrects_month", "Escolha um mês válido."));
+    }
+    Ok(month)
+}
+
 pub(super) async fn create_entry(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -105,7 +115,10 @@ pub(super) async fn create_entry(
             created_by: ctx.membership.id,
             audit_user_id: user.id,
         },
-        input.income_refund,
+        finance::ManualEntry {
+            income_refund: input.income_refund,
+            corrects_month: corrected_month(&input)?,
+        },
     )
     .await?;
     Ok(Redirect::to(PATH))

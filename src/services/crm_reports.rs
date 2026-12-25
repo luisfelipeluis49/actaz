@@ -8,6 +8,7 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 
 use crate::models::opportunity::{LOSS_REASONS, PRACTICE_AREAS};
+use crate::support::pseudonym::readable_name;
 
 /// Filter months are inclusive and capped at this span.
 pub const MAX_MONTHS: i32 = 36;
@@ -244,10 +245,13 @@ pub async fn summary(firm_id: i64, filters: &Filters) -> laravel::Result<Summary
     )
     .select_as::<ReportRow>()
     .await?;
-    let members =
+    let mut members =
         query!("SELECT fu.id, u.name FROM firm_user fu JOIN users u ON u.id = fu.user_id WHERE fu.firm_id = {firm_id}")
             .select_as::<MemberRow>()
             .await?;
+    for member in &mut members {
+        member.name = readable_name(&member.name);
+    }
     Ok(fold(filters, &rows, &members))
 }
 

@@ -1,10 +1,12 @@
-import { monthName, shortDate } from '../dates';
+import { bookedLater, monthName, shortDate } from '../dates';
 import type { LedgerCategory } from '../ledger-types';
 
-/** An entry of the books with the same amount, up to three days away. */
+/** An entry of the books with the same amount, up to three days away; for a line of a closed month also a later one. */
 export type Suggestion = {
     entry_id: number;
     occurred_on: string;
+    /** The day the client paid, when the payment was booked later because that month was closed. */
+    paid_on?: string | null;
     amount_cents: string;
     direction: string;
     description: string;
@@ -70,7 +72,9 @@ export function periodText({ from, until }: Months, now: string): string {
 }
 
 /** "Mesma data" or "1 dia antes, em 03/12": how far the entry is from the line. */
-export function distanceText({ occurred_on: entry, date_distance: days }: Suggestion, line: StatementLine): string {
+export function distanceText(suggestion: Suggestion, line: StatementLine): string {
+    const { occurred_on: entry, paid_on: paid, date_distance: days } = suggestion;
+    if (paid) return bookedLater(paid, entry);
     if (days === 0) return 'Mesma data';
     const side = entry < line.posted_on ? 'antes' : 'depois';
     return `${days === 1 ? '1 dia' : `${days} dias`} ${side}, em ${shortDate(entry, line.posted_on)}`;

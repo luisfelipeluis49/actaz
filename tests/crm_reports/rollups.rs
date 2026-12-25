@@ -262,3 +262,38 @@ async fn lawyer_rows_cover_unassigned_and_removed_members(app: Application) -> l
         );
     Ok(())
 }
+
+/// Somebody who left keeps their won and lost opportunities, under a name that says so (#519).
+#[laravel::test]
+async fn the_work_of_a_removed_member_stays_in_the_report(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = user("admin").await?;
+    let lawyer = app::models::FirmUser::active_in_firm(user("autonomo").await?.id, firm_id)
+        .await?
+        .unwrap();
+    let won = Spec {
+        responsible: Some(lawyer.id),
+        ..Spec::new("won", "manual", "2027-05-10 12:00+00", "2027-05-11 12:00+00")
+    };
+    opportunity(firm_id, won).await?;
+    app::services::member_removal::remove(admin.id, &lawyer, &Default::default()).await?;
+
+    let page = app
+        .get(format!("{PATH}?de=2027-05&ate=2027-05"))
+        .acting_as(&admin)
+        .await
+        .assert_inertia();
+    let row = page
+        .prop("report.by_lawyer")
+        .map(|rows| rows[0].clone())
+        .expect("a row");
+    assert_eq!((&row["kind"], &row["won"]), (&json!("member"), &json!(1)));
+    assert!(
+        row["name"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("Usuário removido ("),
+        "{row}"
+    );
+    Ok(())
+}

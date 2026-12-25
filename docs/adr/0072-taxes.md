@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-09 (updated 2026-12-23 for 2027 rules, [#473](https://github.com/luisfelipeluis49/actaz/issues/473); 2026-12-25 for the presumption increase and the end of the Simples cash basis, [#506](https://github.com/luisfelipeluis49/actaz/issues/506), and for ISS on the services and one settings page, [#519](https://github.com/luisfelipeluis49/actaz/issues/519))
 - **Issue:** [#72](https://github.com/luisfelipeluis49/actaz/issues/72), [#473](https://github.com/luisfelipeluis49/actaz/issues/473), [#506](https://github.com/luisfelipeluis49/actaz/issues/506)
-- **Related:** [ADR 0035](0035-finance-core.md) (fiscal settings, ledger), [ADR 0037](0037-finance-payables-receivables.md) (titles and settlements), [ADR 0039](0039-consolidated-invoicing.md) (invoices and withholding), [ADR 0044](0044-finance-budgets-books-and-retention.md) (recognition-basis books, accountant CSVs), [ADR 0062](0062-user-lifecycle-revocation-sod.md) (SoD, member removal), [ADR 0086](0086-nfse-issuance.md) (NFS-e issuance, CBS/IBS rates and `tax_start`), #69 (client-facing calculators, out of scope), #81 (legal review round)
+- **Related:** [ADR 0035](0035-finance-core.md) (fiscal settings, ledger), [ADR 0037](0037-finance-payables-receivables.md) (titles and settlements), [ADR 0039](0039-consolidated-invoicing.md) (invoices and withholding), [ADR 0044](0044-finance-budgets-books-and-retention.md) (recognition-basis books, accountant CSVs), [ADR 0062](0062-user-lifecycle-revocation-sod.md) (SoD, member removal), [ADR 0086](0086-nfse-issuance.md) (NFS-e issuance, CBS/IBS rates and `tax_start`), #69 (client-facing calculators, out of scope), #81 (legal review round), [ADR 0100](0100-closing-a-month.md) (a closed month is read-only)
 
 ## Context
 

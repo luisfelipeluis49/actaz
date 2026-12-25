@@ -8,7 +8,7 @@ import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { Button, Card, FormField, Input, useConfirm } from '../../../ui';
 import { isZero, parseBrlCents, UNCLEAR_AMOUNT } from '../../part-b/money';
 import { checkboxClass, SectionTitle } from '../shared';
-import { AccountSelect, CaseSelect, ClientSelect, SelectField } from './FundsFields';
+import { AccountSelect, CaseSelect, ClientSelect, Refusals, SelectField } from './FundsFields';
 import { type ClientFundsProps, path } from './funds-types';
 import type { StatementBuilder } from './useStatementBuilder';
 
@@ -103,7 +103,7 @@ function AmountDateFields({ form }: { form: ReceiptFormState }) {
                     onChange={(event) => form.setData('gross_brl', event.target.value)}
                 />
             </FormField>
-            <FormField label={text.clearedOn}>
+            <FormField label={text.clearedOn} error={form.errors.cleared_on}>
                 <Input
                     type="date"
                     required
@@ -196,7 +196,7 @@ function ReceiptFields({ props, builder, form }: Props & { form: ReceiptFormStat
             <OriginSelect form={form} />
             <AmountDateFields form={form} />
             <CustodyAccountField props={props} form={form} />
-            <FormField label={text.description} className="sm:col-span-2">
+            <FormField label={text.description} error={form.errors.description} className="sm:col-span-2">
                 <Input
                     maxLength={240}
                     required
@@ -208,6 +208,9 @@ function ReceiptFields({ props, builder, form }: Props & { form: ReceiptFormStat
     );
 }
 
+/** Refusals of these show at their field. */
+const SHOWN = ['gross_brl', 'gross_cents', 'cleared_on', 'description'];
+
 /** Registers money received on behalf of a client (managers only). */
 export function ReceiptFormSection({ props, builder }: Props) {
     const { receiptForm, submitReceipt, sending } = useReceiptForm(props);
@@ -218,6 +221,7 @@ export function ReceiptFormSection({ props, builder }: Props) {
             </SectionTitle>
             <form onSubmit={submitReceipt} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <ReceiptFields props={props} builder={builder} form={receiptForm} />
+                <Refusals errors={receiptForm.errors} shown={SHOWN} />
                 <Button type="submit" disabled={receiptForm.processing || sending}>
                     {text.registerReceipt}
                 </Button>

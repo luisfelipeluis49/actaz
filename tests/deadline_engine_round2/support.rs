@@ -16,6 +16,7 @@ pub(super) fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32, 
         court: CourtRef::parse(court_code).expect("valid court"),
         soft_offset_days: 0,
         alternate_trigger: None,
+        recess: None,
     }
 }
 

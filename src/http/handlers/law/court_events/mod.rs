@@ -260,6 +260,8 @@ pub struct DossierSection {
     hearing_rules: Vec<HearingRuleOption>,
     can_manage: bool,
     can_create_deadlines: bool,
+    /// These rules are the ones of the CPC, so in a criminal case the page sends people to "Novo prazo" (#519).
+    criminal: bool,
 }
 
 /// A deadline counted back from a hearing (#103, F4).
@@ -323,6 +325,7 @@ pub async fn dossier_section(user: &User, legal_case: &LegalCase) -> laravel::Re
         hearing_rules: hearing_rule_options(),
         can_manage: can_see && ExpertExaminationPolicy::create(user, firm_id).await,
         can_create_deadlines: can_see && DeadlinePolicy::create(user, firm_id).await,
+        criminal: legal_case.is_criminal(),
     })
 }
 

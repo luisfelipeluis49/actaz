@@ -26,11 +26,11 @@ async fn unit(external_code: &str) -> laravel::Result<CourtUnit> {
         .expect("seeded unit"))
 }
 
-async fn court_ref(external_code: &str) -> laravel::Result<String> {
+pub(super) async fn court_ref(external_code: &str) -> laravel::Result<String> {
     Ok(format!("8.26/{}", unit(external_code).await?.id))
 }
 
-async fn publication_from(w: &World, source_id: &str, organ: &str) -> laravel::Result<Publication> {
+pub(super) async fn publication_from(w: &World, source_id: &str, organ: &str) -> laravel::Result<Publication> {
     create!(Publication::factory() {
         firm_id: w.firm_a.id,
         source_id: source_id,
@@ -179,7 +179,13 @@ async fn counting_backwards_the_warning_says_the_date_may_be_late(app: Applicati
 }
 
 /// Files a deadline of `length` business days from the publication, choosing `court` when given.
-async fn file(app: &Application, w: &World, publication: &Publication, length: u32, court: Option<&str>) -> Deadline {
+pub(super) async fn file(
+    app: &Application,
+    w: &World,
+    publication: &Publication,
+    length: u32,
+    court: Option<&str>,
+) -> Deadline {
     let mut form = deadline_form();
     form.retain(|(key, _)| *key != "length");
     form.push(("length", length.to_string()));
@@ -221,7 +227,7 @@ async fn saving_keeps_the_chosen_unit_and_never_adds_one(app: Application) -> la
     Ok(())
 }
 
-async fn court_units(app: &Application, w: &World, publication: &Publication) -> Value {
+pub(super) async fn court_units(app: &Application, w: &World, publication: &Publication) -> Value {
     let page = app.get(path(publication)).acting_as(&w.admin_a).await;
     page.assert_ok().assert_inertia().page().props["court_units"].clone()
 }
@@ -261,6 +267,30 @@ async fn only_the_exact_name_of_one_unit_fills_it_in(app: Application) -> larave
     .await?;
     assert!(court_units(&app, &w, &exact).await["suggested"].is_null());
 
+    Ok(())
+}
+
+/// The comarca of the case fills the field in, but not for an organ of the tribunal, which sits elsewhere (#519).
+#[laravel::test]
+async fn the_comarca_of_the_case_fills_it_in_for_the_first_instance(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let mut case = w.case_a.clone();
+    update!(case {
+        district: Some("Santos".to_string())
+    })
+    .await?;
+    let santos = court_ref("tjsp-santos").await?;
+    for (source_id, organ, filled) in [
+        ("900000107", "1ª Vara Cível", true),
+        ("900000108", "3ª Câmara", false),
+        ("900000109", "Turma Recursal do Juizado Especial Cível", false),
+        ("900000110", "Secretaria Judiciária", false),
+    ] {
+        let publication = publication_from(&w, source_id, organ).await?;
+        let suggested = court_units(&app, &w, &publication).await["suggested"].clone();
+        assert_eq!(suggested["code"] == santos.as_str(), filled, "{organ}");
+        assert!(suggested["organ"].is_null());
+    }
     Ok(())
 }
 

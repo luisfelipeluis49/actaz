@@ -35,6 +35,7 @@ There is no delete route. A case leaves the active list by moving to `closed` or
 | `case_type` | text, default `judicial` | `judicial` or `extrajudicial` |
 | `case_number` (existing) | text | CNJ number, stored masked; judicial only; optional (pre-filing) |
 | `court` (existing), `court_unit`, `district`, `state`, `instance`, `phase` | text | Judicial only. `court_unit` = vara/órgão julgador, `district` = comarca/foro, `state` = UF |
+| `calendar_ref` | text | The court calendar a person chose for the case (`J.TR[/unit]`), asked once by "Novo prazo", shown and changed on the case page (`PUT /erp/juridico/cases/{id}/calendario`; empty takes it away) ([ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). Read it through `models::case_court` |
 | `subject` | text | Required for extrajudicial matters (negotiation, consultancy, administrative proceeding) |
 | `opposing_party` | text | Free text |
 | `cause_value_cents` | bigint | Valor da causa in BRL cents (ADR 0008) |
@@ -198,6 +199,15 @@ see the case again when that changes.
 - `case_members` holds the team and also the allow-list of a sealed case. A team stays when the case is sealed, and an
   allow-list becomes the team when the secrecy is lifted.
 
+### An edit page that is no longer current (#519)
+
+The edit page sends back the `updated_at` of the case it was opened with. `update` compares it with the stored one, first
+when it reads the case and again on the locked row, and refuses the save on the field `updated_at` when somebody else, a
+hand-over or a job changed the case in between: saving would put back the older value of every field. The page keeps what
+was typed, says so and links to the current version in another tab. It goes on sending the version it was opened with,
+although a refused save brings fresh values, so pressing "Salvar" again doesn't overwrite either. A request without the
+field isn't compared. (`revision` is another check, for the outcome only.)
+
 ### Two cases with one CNJ number (#519)
 
 An appeal or an incident can share the number of the main case, so ActaZ warns and lets the person confirm. The form asks
@@ -281,7 +291,6 @@ non-sealed cases. Statistics over them: [ADR 0071](../adr/0071-jurimetrics-and-c
 
 ## Known limits
 
-- Court, vara and comarca are free text. A structured court reference (CNJ segment J + tribunal TR +
-  unit) comes with the court calendar in #25.
+- Court, vara and comarca are free text. `models::case_court` reads the court calendar from them (#519).
 - Several parties per side and lawyer-by-party records are out of scope. `opposing_party` is free text.
 - A sealed case is searchable only by exact CNJ number and client name (its text is encrypted, #28).

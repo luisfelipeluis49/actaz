@@ -2,12 +2,15 @@ import { Reveal } from '../../motion';
 import { FormField, Input, Select } from '../../ui';
 import { DOUBLING } from '../DeadlineFields';
 import { MoreOptions, WIDE } from '../FormDialog';
-import { type CourtOption, PORTAL_TRIGGERS } from './options';
+import { type CourtOption, portalTriggers } from './options';
 import type { DeadlineFactsForm } from './useDeadlineCreateForm';
 
 /** The fields few deadlines need: the court, doubled time and the portal intimation of the same act. */
 
 type Props = { f: DeadlineFactsForm };
+
+const CRIMINAL_DOUBLING_HINT =
+    'No processo penal só a Defensoria Pública conta prazo em dobro, a partir da intimação pessoal (LC 80/1994, arts. 44, I, 89, I, e 128, I). As hipóteses do CPC não se aplicam.';
 
 const DOUBLING_HINT =
     'Escolha apenas quando a contagem em dobro se aplicar ao caso; o sistema nunca presume. As hipóteses não se acumulam (o prazo é dobrado uma única vez) e não valem nos Juizados Especiais nem quando a lei fixa prazo próprio.';
@@ -41,19 +44,20 @@ function CourtField({ f, courts }: Props & { courts: CourtOption[] }) {
 
 function DoublingField({ f }: Props) {
     const { data, setData, errors } = f.form;
+    const hint = data.kind === 'criminal' ? CRIMINAL_DOUBLING_HINT : DOUBLING_HINT;
     return (
         <Reveal className={WIDE}>
             <FormField
                 id="doubled_reason"
                 label="Prazo em dobro"
                 error={errors.doubled_reason}
-                hint={data.doubled_reason === '' ? undefined : DOUBLING_HINT}
+                hint={data.doubled_reason === '' ? undefined : hint}
             >
                 <Select
                     value={data.doubled_reason}
                     onChange={(e) => setData('doubled_reason', e.target.value)}
                     className="truncate"
-                    options={DOUBLING}
+                    options={DOUBLING[data.kind]}
                 />
             </FormField>
         </Reveal>
@@ -78,7 +82,7 @@ function PortalFields({ f }: Props) {
                         value={data.alternate_trigger_kind}
                         onChange={(e) => setData('alternate_trigger_kind', e.target.value)}
                         placeholder="Não houve"
-                        options={PORTAL_TRIGGERS}
+                        options={portalTriggers(data.kind)}
                     />
                 </FormField>
                 <FormField id="alternate_trigger_date" label="Data no portal" error={errors.alternate_trigger_date}>
@@ -98,7 +102,7 @@ const RARE = ['court_ref', 'doubled_reason', 'alternate_trigger_kind', 'alternat
 export function RareFields({ f, courts }: Props & { courts: CourtOption[] }) {
     const { data, errors } = f.form;
     const holds = RARE.some((field) => data[field] !== '' || Boolean(errors[field]));
-    const procedural = data.kind === 'procedural';
+    const procedural = data.kind !== 'substantive';
     return (
         <MoreOptions holds={holds} about={procedural ? 'tribunal, prazo em dobro, portal' : 'tribunal'}>
             <CourtField f={f} courts={courts} />

@@ -119,7 +119,7 @@ that doesn't exist.
 | --- | --- | --- |
 | Cases | `law::cases::index` (list, filters, counts) | `visible_to` |
 | Cases | `law::cases::index` search (`search_condition`) | plain columns of unsealed cases, the client's name and the CNJ blind index; under `visible_to` |
-| Search | `erp::search::store` (`POST /erp/busca`, command menu) | cases: `LegalCasePolicy::view_any`, `visible_to`, `search_condition`; documents: `disclosure_visibility`, `VaultDocument::is_visible_to`, and a shown document of a sealed case logs `SURFACE_VAULT` ([ADR 0095](../adr/0095-finding-records.md)) |
+| Search | `erp::search::store` (`POST /erp/busca`, command menu) | cases: `LegalCasePolicy::view_any`, `visible_to`, `search_condition`; documents: `disclosure_visibility`, `VaultDocument::is_visible_to`. A hit logs nothing; the Vault page it opens logs `SURFACE_VAULT` ([ADR 0095](../adr/0095-finding-records.md)) |
 | Start page | `erp::home::first_steps` (the step "first case" of a new firm) | `visible_to`: the tick follows what the case list shows |
 | Cases | `law::cases::show` (dossier: summary, deadlines, tasks, activity) | `find_visible` |
 | Cases | `law::cases::edit`, `law::cases::update` | `find_visible` (replaces `find_in_firm`) |
@@ -219,6 +219,7 @@ relaxes it.
 | `case_edit` | `law::cases::edit` |
 | `deadline` | `law::deadline_details::show` (#29) |
 | `filing_proof` | `law::filing_proofs::show` (download, #29) |
+| `search` | `law::vault::search` (Ctrl+K): titles of documents of the case were shown; one entry for each search (ADR 0095) |
 | `publication` | `law::publications::show`, when the linked case is sealed |
 | `publication_review` | `law::publication_reviews::show` (#91) |
 

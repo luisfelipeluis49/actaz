@@ -23,6 +23,10 @@ export function shortDate(date: string, near?: string): string {
     return near?.startsWith(year) ? `${day}/${month}` : `${day}/${month}/${year}`;
 }
 
+/** "Pago em 28/06/2027, registrado em 10/10": the month of the payment was closed. */
+export const bookedLater = (paid: string, booked: string) =>
+    `Pago em ${shortDate(paid)}, registrado em ${shortDate(booked, paid)}`;
+
 const MONTH = new Intl.DateTimeFormat('pt-BR', { month: 'long', timeZone: 'UTC' });
 
 /** `2026-12` or a date in it → "dezembro de 2026"; only "dezembro" in the year of `near`. */

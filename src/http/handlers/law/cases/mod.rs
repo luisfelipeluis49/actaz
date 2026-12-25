@@ -42,15 +42,18 @@ const SUBJECT_TYPE: &str = "LegalCase";
 const ACTIVITY_LIMIT: u64 = 100;
 
 mod attributes;
+mod calendar_place;
 mod helpers;
 mod input;
 mod level;
 mod missing_closing_dates;
 mod read;
 mod same_number;
+mod stale;
 mod views;
 mod write;
 use attributes::*;
+pub use calendar_place::{CalendarPlaceInput, update_calendar_place};
 use helpers::*;
 pub use input::*;
 pub use level::{UpdateCaseConfidentialityInput, update_confidentiality};

@@ -19,6 +19,7 @@ use serde_json::json;
 use crate::models::court::choose_unit;
 use crate::models::deadline::{calculate_or_invalid, request_for};
 use crate::models::deadline_change::{DeadlineChange, DeadlineChangeKind};
+use crate::models::deadline_kind_check::warn_counted_again;
 use crate::models::deadline_review::{REVIEW_WAITS, supersede_pending};
 use crate::models::{Deadline, FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, HandBasis, TriggerKind};
@@ -428,7 +429,8 @@ async fn confirmed_recalculation(
     request.court = recalculation_court(request.court, court_ref).await?;
 
     // Same rule as the stored deadline; only what the lawyer confirmed changes (#24 engine).
-    let calculation = calculate_or_invalid(firm_id, &request).await?;
+    let mut calculation = calculate_or_invalid(firm_id, &request).await?;
+    warn_counted_again(&mut calculation, &request, deadline).await?;
     if calculation.fatal_date != confirmed_fatal_deadline {
         return Err(invalid(
             "trigger_date",

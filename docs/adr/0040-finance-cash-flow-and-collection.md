@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Issue:** #48
-- **Related decisions:** [Finance core](0035-finance-core.md), [Payables and receivables](0037-finance-payables-receivables.md), [Bank reconciliation](0038-bank-reconciliation.md), [Finance legal rules](../domain/finance-legal-rules.md), rules 13–17.
+- **Related decisions:** [Finance core](0035-finance-core.md), [Payables and receivables](0037-finance-payables-receivables.md), [Bank reconciliation](0038-bank-reconciliation.md), [Finance legal rules](../domain/finance-legal-rules.md), rules 13–17, [ADR 0100](0100-closing-a-month.md) (a closed month is read-only).
 
 ## Context
 

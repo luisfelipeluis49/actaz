@@ -4,9 +4,11 @@ use laravel::time::civil;
 use serde_json::{Value, json};
 
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline::request_for;
+use crate::models::deadline::{calendar_for, request_for};
+use crate::models::deadline_kind_check::warn_counted_again;
 use crate::models::publication_review::recalculation_court;
-use crate::models::{PublicationReview, PublicationReviewPolicy, User};
+use crate::models::{Deadline, PublicationReview, PublicationReviewPolicy, User};
+use crate::support::deadlines::DeadlineRequest;
 use crate::support::legal_notes::shown_calculation;
 
 #[laravel::query]
@@ -39,20 +41,27 @@ pub async fn show(
     request.trigger_date = trigger_date;
     request.court = recalculation_court(request.court, query.court_ref.as_deref()).await?;
 
+    counted(&deadline, &request).await.map(Json)
+}
+
+async fn counted(deadline: &Deadline, request: &DeadlineRequest) -> laravel::Result<Value> {
     // Loaded from the request, so a portal trigger (#103, F3) or a backward deadline (#103, F4) gets its days too.
-    let calendar = crate::models::deadline::calendar_for(ctx.firm.id, &request).await?;
+    let calendar = calendar_for(deadline.firm_id, request).await?;
     // What the new date would replace now: somebody may have changed the deadline since the page was opened (#519).
     let current = json!({
         "fatal_deadline": deadline.fatal_deadline,
         "hand_basis": deadline.hand_basis,
         "revision": deadline.revision(),
     });
-    Ok(Json(match calendar.calculate(&request) {
-        Ok(calculation) => json!({
-            "ready": true,
-            "current": current,
-            "calculation": shown_calculation(serde_json::to_value(calculation)?),
-        }),
+    Ok(match calendar.calculate(request) {
+        Ok(mut calculation) => {
+            warn_counted_again(&mut calculation, request, deadline).await?;
+            json!({
+                "ready": true,
+                "current": current,
+                "calculation": shown_calculation(serde_json::to_value(calculation)?),
+            })
+        }
         Err(error) => json!({ "ready": true, "error": error.to_string() }),
-    }))
+    })
 }

@@ -149,6 +149,7 @@ pub async fn move_to_stage(
     }
     let (firm_id, contact_id) = (opportunity.firm_id, opportunity.contact_id);
     let status = stage.kind.as_str();
+    let reopened = status == "open" && opportunity.status != "open";
     // Lock order: firm (lock_funnel), then contact. Consent revocation locks the same contact row, so a
     // conversion or its reversal and a revocation never see each other half done.
     query!("SELECT id FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id} FOR UPDATE")
@@ -164,6 +165,9 @@ pub async fn move_to_stage(
             return Ok(Some(screening.report));
         }
     }
+    if reopened {
+        release_from_ineligible_person(&opportunity, actor.id).await?;
+    }
     update_stage(&opportunity, &stage, loss_reason).await?;
     if status == "won" {
         convert_contact(&opportunity, actor.id).await?;
@@ -172,6 +176,55 @@ pub async fn move_to_stage(
     }
     announce_stage_change(&opportunity, &stage, actor.id).await?;
     Ok(None)
+}
+
+/// The member, if they may be responsible for an open opportunity: active, and a lawyer by profile (EOAB art. 1º II).
+/// Holds the membership until the commit, so that the end of it waits and then finds the opportunity open.
+pub async fn hold_eligible_member(firm_id: i64, member_id: Option<i64>) -> laravel::Result<Option<i64>> {
+    query!(
+        "SELECT member.id FROM firm_user AS member JOIN profiles ON profiles.id = member.profile_id
+         WHERE member.firm_id = {firm_id} AND member.id = {member_id} AND member.active
+            AND profiles.name IN ('Administrator', 'AutonomousLawyer')
+         FOR SHARE OF member"
+    )
+    .scalar::<i64>()
+    .await
+}
+
+/// A closed opportunity keeps its person, also one who has left. Reopened, it is work again and needs somebody who can
+/// do it, so it comes back without a person (#519).
+async fn release_from_ineligible_person(opportunity: &Opportunity, actor_user_id: i64) -> laravel::Result<()> {
+    let (firm_id, opportunity_id, member_id) = (opportunity.firm_id, opportunity.id, opportunity.responsible_member_id);
+    if member_id.is_none() || hold_eligible_member(firm_id, member_id).await?.is_some() {
+        return Ok(());
+    }
+    query!(
+        "UPDATE opportunities SET responsible_member_id = NULL, updated_at = now()
+            WHERE firm_id = {firm_id} AND id = {opportunity_id}"
+    )
+    .update()
+    .await?;
+    log_reassigned(firm_id, actor_user_id, opportunity_id, member_id, None).await
+}
+
+/// Records that an opportunity went to another person, or to nobody.
+pub async fn log_reassigned(
+    firm_id: i64,
+    actor_user_id: i64,
+    opportunity_id: i64,
+    from: Option<i64>,
+    to: Option<i64>,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(actor_user_id),
+        "opportunity.reassigned",
+        Some("Opportunity"),
+        Some(opportunity_id),
+        json!({ "from_responsible_member_id": from, "to_responsible_member_id": to }),
+    )
+    .await?;
+    Ok(())
 }
 
 async fn update_stage(

@@ -73,6 +73,7 @@ pub(crate) async fn reverse_entry_tx_with_text(
             "Informe um motivo para o estorno (até 160 caracteres).",
         ));
     }
+    ensure_open_tx(tx, firm_id, "occurred_on", occurred_on).await?;
     let snapshot = reversal_snapshot_tx(tx, firm_id, id).await?;
     ensure_not_client_fund_entry_tx(tx, firm_id, id).await?;
     lock_reversal_rows_tx(tx, firm_id, &snapshot).await?;
@@ -239,7 +240,7 @@ async fn load_originals_tx(
     Ok(originals)
 }
 
-/// A reversal needs no live title settlement, no earlier reversal and no bank reconciliation match.
+/// A reversal needs no live title settlement, no earlier reversal and no bank match in an open month.
 async fn ensure_reversible_tx(tx: &mut Transaction<'_>, firm_id: i64, originals: &[Original]) -> laravel::Result<()> {
     let settled = "SELECT EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = $1 AND entry_id = $2 AND reversed_by_entry_id IS NULL)";
     if any_original_tx(tx, firm_id, originals, settled).await? {
@@ -252,12 +253,34 @@ async fn ensure_reversible_tx(tx: &mut Transaction<'_>, firm_id: i64, originals:
     if any_original_tx(tx, firm_id, originals, reversed).await? {
         return Err(invalid_field("reason", "Este lançamento já foi estornado."));
     }
-    let matched = "SELECT EXISTS (SELECT 1 FROM bank_reconciliation_matches WHERE firm_id = $1 AND entry_id = $2 AND unmatched_at IS NULL)";
-    if any_original_tx(tx, firm_id, originals, matched).await? {
-        return Err(invalid_field(
-            "reason",
-            "Desfaça a conciliação bancária antes de estornar este lançamento.",
-        ));
+    for (original_id, ..) in originals {
+        ensure_unmatched_tx(tx, firm_id, *original_id, "reason").await?;
+    }
+    Ok(())
+}
+
+/// A reconciled entry is reversed after its match is undone. A match with a line of a closed month stays: the entry did
+/// pass through the bank, and its reversal is the correction (ADR 0100).
+pub(super) async fn ensure_unmatched_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    entry_id: i64,
+    field: &str,
+) -> laravel::Result<()> {
+    let matched = tx
+        .query(
+            "SELECT EXISTS (SELECT 1 FROM bank_reconciliation_matches m
+                 JOIN bank_statement_lines l ON l.firm_id = m.firm_id AND l.id = m.line_id
+                 WHERE m.firm_id = $1 AND m.entry_id = $2 AND m.unmatched_at IS NULL
+                   AND NOT finance_month_is_closed(m.firm_id, l.posted_on))",
+        )
+        .bind(firm_id)
+        .bind(entry_id)
+        .scalar::<bool>()
+        .await?;
+    if matched.unwrap_or(false) {
+        let said = "Desfaça a conciliação bancária antes de estornar este lançamento.";
+        return Err(invalid_field(field, said));
     }
     Ok(())
 }
@@ -297,8 +320,9 @@ async fn insert_reversals_tx(
             .query(
                 "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
                  occurred_on, competence_month, description, created_by, reverses_entry_id,
-                 reversal_reason_encrypted, transfer_group_id)
-                 VALUES ($1, $2, $3, $4, $5, $6::date, date_trunc('month', $6::date)::date, $7, $8, $9, $10, $11::uuid)
+                 reversal_reason_encrypted, transfer_group_id, corrects_month)
+                 VALUES ($1, $2, $3, $4, $5, $6::date, date_trunc('month', $6::date)::date, $7, $8, $9, $10, $11::uuid,
+                     closed_month_of_entry($1, $9))
                  RETURNING id",
             )
             .bind(reversal.firm_id)

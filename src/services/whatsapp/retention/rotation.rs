@@ -1,8 +1,8 @@
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 
-use crate::models::{WhatsappConnection, WhatsappMessage};
 use crate::services::whatsapp::webhook::{NormalizedWebhookMessage, normalize_whatsapp_phone, phone_hash_for_firm};
+use crate::support::key_rotation::{Fault, open, rewrap, rotate_column_in_batches, skip_for};
 
 const BATCH_SIZE: i64 = 100;
 const ERASED_HASH_PREFIX: &str = "erased:";
@@ -12,9 +12,9 @@ struct ThreadRotateRow {
     id: i64,
     firm_id: i64,
     phone_hash: String,
-    phone_encrypted: Encrypted<String>,
-    contact_name_encrypted: Option<Encrypted<String>>,
-    ai_intake_state_encrypted: Option<Encrypted<String>>,
+    phone_encrypted: String,
+    contact_name_encrypted: Option<String>,
+    ai_intake_state_encrypted: Option<String>,
 }
 
 #[derive(FromRow)]
@@ -22,7 +22,7 @@ struct EventRotateRow {
     id: i64,
     firm_id: i64,
     phone_hash: Option<String>,
-    payload_encrypted: Encrypted<String>,
+    payload_encrypted: String,
 }
 
 /// Re-wraps all encrypted WhatsApp fields and recomputes `phone_hash` blind indexes after `APP_KEY` rotation
@@ -43,25 +43,22 @@ pub async fn recompute_phone_hashes() -> laravel::Result<(u64, u64)> {
     Ok((threads, events))
 }
 
-async fn ensure_no_thread_hash_collision(
+/// Another thread of the firm that already has this hash. It exists when somebody wrote again while the older thread
+/// still had the hash of the old key.
+async fn thread_with_hash(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     thread_id: i64,
     new_hash: &str,
-) -> laravel::Result<()> {
-    let conflict = tx
+) -> laravel::Result<Option<i64>> {
+    let other = tx
         .query("SELECT id FROM whatsapp_threads WHERE firm_id = $1 AND phone_hash = $2 AND id <> $3 LIMIT 1")
         .bind(firm_id)
         .bind(new_hash)
         .bind(thread_id)
         .select_one_as::<(i64,)>()
         .await?;
-    if let Some((existing_id,)) = conflict {
-        return Err(laravel::Error::msg(format!(
-            "whatsapp_threads phone_hash collision in firm {firm_id}: thread {thread_id} conflicts with thread {existing_id}"
-        )));
-    }
-    Ok(())
+    Ok(other.map(|(id,)| id))
 }
 
 async fn recompute_thread_hashes() -> laravel::Result<u64> {
@@ -83,15 +80,21 @@ async fn recompute_thread_hash_batch(tx: &mut Transaction<'_>, after_id: i64) ->
     let mut updated = 0_u64;
     for row in rows {
         last_id = Some(row.id);
-        let Some(new_hash) =
-            desired_thread_phone_hash(row.firm_id, row.id, &row.phone_hash, row.phone_encrypted.as_str())?
-        else {
+        let Some(phone) = open("whatsapp_threads", row.id, Some(&row.phone_encrypted))? else {
+            continue;
+        };
+        let Some(new_hash) = desired_thread_phone_hash(row.firm_id, row.id, &row.phone_hash, &phone.text)? else {
             continue;
         };
         if row.phone_hash == new_hash {
             continue;
         }
-        ensure_no_thread_hash_collision(tx, row.firm_id, row.id, &new_hash).await?;
+        if let Some(other) = thread_with_hash(tx, row.firm_id, row.id, &new_hash).await? {
+            return Err(laravel::Error::msg(format!(
+                "whatsapp_threads phone_hash collision in firm {}: thread {} conflicts with thread {other}",
+                row.firm_id, row.id
+            )));
+        }
         tx.query("UPDATE whatsapp_threads SET phone_hash = $1 WHERE firm_id = $2 AND id = $3")
             .bind(new_hash)
             .bind(row.firm_id)
@@ -122,12 +125,10 @@ async fn recompute_event_hash_batch(tx: &mut Transaction<'_>, after_id: i64) -> 
     let mut updated = 0_u64;
     for row in rows {
         last_id = Some(row.id);
-        let Some(new_hash) = desired_event_phone_hash(
-            row.firm_id,
-            row.id,
-            row.phone_hash.as_deref(),
-            row.payload_encrypted.as_str(),
-        )?
+        let Some(payload) = open("whatsapp_webhook_events", row.id, Some(&row.payload_encrypted))? else {
+            continue;
+        };
+        let Some(new_hash) = desired_event_phone_hash(row.firm_id, row.id, row.phone_hash.as_deref(), &payload.text)?
         else {
             continue;
         };
@@ -242,23 +243,38 @@ fn desired_event_phone_hash(
 }
 
 async fn rotate_connections() -> laravel::Result<u64> {
-    let mut rotated = 0_u64;
-    for c in WhatsappConnection::query().get().await? {
-        if !c.access_token_encrypted.uses_previous_key() && !c.verify_token_encrypted.uses_previous_key() {
-            continue;
+    db::transaction(async |tx| {
+        let connections = tx
+            .query(
+                "SELECT id, firm_id, access_token_encrypted, verify_token_encrypted
+                 FROM whatsapp_connections ORDER BY id FOR UPDATE",
+            )
+            .select_as::<(i64, i64, String, String)>()
+            .await?;
+        let mut rotated = 0_u64;
+        for (id, firm_id, access, verify) in connections {
+            let access = rewrap("whatsapp_connections", id, Some(&access))?;
+            let verify = rewrap("whatsapp_connections", id, Some(&verify))?;
+            if access.is_none() && verify.is_none() {
+                continue;
+            }
+            tx.query(
+                "UPDATE whatsapp_connections
+                 SET access_token_encrypted = COALESCE($1, access_token_encrypted),
+                     verify_token_encrypted = COALESCE($2, verify_token_encrypted)
+                 WHERE firm_id = $3 AND id = $4",
+            )
+            .bind(access)
+            .bind(verify)
+            .bind(firm_id)
+            .bind(id)
+            .update()
+            .await?;
+            rotated += 1;
         }
-        let access = crypt::encrypt_string(c.access_token_encrypted.as_str())?;
-        let verify = crypt::encrypt_string(c.verify_token_encrypted.as_str())?;
-        db::query!(
-            "UPDATE whatsapp_connections
-             SET access_token_encrypted = {access}, verify_token_encrypted = {verify}
-             WHERE firm_id = {c.firm_id} AND id = {c.id}"
-        )
-        .update()
-        .await?;
-        rotated += 1;
-    }
-    Ok(rotated)
+        Ok(rotated)
+    })
+    .await
 }
 
 async fn rotate_webhook_events() -> laravel::Result<u64> {
@@ -280,60 +296,32 @@ async fn rotate_webhook_event_batch(tx: &mut Transaction<'_>, after_id: i64) -> 
     let mut rotated = 0_u64;
     for ev in rows {
         last_id = Some(ev.id);
-        let stale = ev.payload_encrypted.uses_previous_key();
-        let new_hash = desired_event_phone_hash(
-            ev.firm_id,
-            ev.id,
-            ev.phone_hash.as_deref(),
-            ev.payload_encrypted.as_str(),
-        )?;
-        let hash_changed = new_hash.as_deref().is_some_and(|h| ev.phone_hash.as_deref() != Some(h));
-        if !stale && !hash_changed {
+        let Some(payload) = open("whatsapp_webhook_events", ev.id, Some(&ev.payload_encrypted))? else {
+            continue;
+        };
+        let new_hash = desired_event_phone_hash(ev.firm_id, ev.id, ev.phone_hash.as_deref(), &payload.text)?
+            .filter(|hash| ev.phone_hash.as_deref() != Some(hash));
+        if !payload.stale && new_hash.is_none() {
             continue;
         }
-        update_rotated_event(tx, &ev, stale, new_hash.as_deref()).await?;
+        let rewrapped = payload
+            .stale
+            .then(|| crypt::encrypt_string(&payload.text))
+            .transpose()?;
+        tx.query(
+            "UPDATE whatsapp_webhook_events
+             SET payload_encrypted = COALESCE($1, payload_encrypted), phone_hash = COALESCE($2, phone_hash)
+             WHERE firm_id = $3 AND id = $4",
+        )
+        .bind(rewrapped)
+        .bind(new_hash)
+        .bind(ev.firm_id)
+        .bind(ev.id)
+        .update()
+        .await?;
         rotated += 1;
     }
     Ok((last_id, rotated))
-}
-
-async fn update_rotated_event(
-    tx: &mut Transaction<'_>,
-    ev: &EventRotateRow,
-    stale: bool,
-    new_hash: Option<&str>,
-) -> laravel::Result<()> {
-    let hash = new_hash.or(ev.phone_hash.as_deref());
-    if stale {
-        let payload = crypt::encrypt_string(ev.payload_encrypted.as_str())?;
-        tx.query(
-            "UPDATE whatsapp_webhook_events SET payload_encrypted = $1, phone_hash = $2 WHERE firm_id = $3 AND id = $4",
-        )
-        .bind(payload)
-        .bind(hash)
-        .bind(ev.firm_id)
-        .bind(ev.id)
-        .update()
-        .await?;
-        return Ok(());
-    }
-    tx.query("UPDATE whatsapp_webhook_events SET phone_hash = $1 WHERE firm_id = $2 AND id = $3")
-        .bind(hash)
-        .bind(ev.firm_id)
-        .bind(ev.id)
-        .update()
-        .await?;
-    Ok(())
-}
-
-fn thread_has_previous_key(t: &ThreadRotateRow) -> bool {
-    t.phone_encrypted.uses_previous_key()
-        || t.contact_name_encrypted
-            .as_ref()
-            .is_some_and(Encrypted::uses_previous_key)
-        || t.ai_intake_state_encrypted
-            .as_ref()
-            .is_some_and(Encrypted::uses_previous_key)
 }
 
 async fn rotate_threads() -> laravel::Result<u64> {
@@ -355,59 +343,44 @@ async fn rotate_thread_batch(tx: &mut Transaction<'_>, after_id: i64) -> laravel
     let mut rotated = 0_u64;
     for t in rows {
         last_id = Some(t.id);
-        let stale = thread_has_previous_key(&t);
-        let new_hash = desired_thread_phone_hash(t.firm_id, t.id, &t.phone_hash, t.phone_encrypted.as_str())?;
-        let hash_changed = new_hash.as_deref().is_some_and(|h| t.phone_hash != h);
-        if !stale && !hash_changed {
-            continue;
-        }
-        if hash_changed {
-            ensure_no_thread_hash_collision(tx, t.firm_id, t.id, new_hash.as_deref().unwrap_or(&t.phone_hash)).await?;
-        }
-        update_rotated_thread(tx, &t, stale, new_hash.as_deref()).await?;
-        rotated += 1;
+        rotated += u64::from(rotate_thread(tx, &t).await?);
     }
     Ok((last_id, rotated))
 }
 
-fn reencrypt_thread_fields(t: &ThreadRotateRow) -> laravel::Result<(String, Option<String>, Option<String>)> {
-    let phone = crypt::encrypt_string(t.phone_encrypted.as_str())?;
-    let name = t
-        .contact_name_encrypted
-        .as_deref()
-        .map(|v| crypt::encrypt_string(v))
-        .transpose()?;
-    let state = t
-        .ai_intake_state_encrypted
-        .as_deref()
-        .map(|v| crypt::encrypt_string(v))
-        .transpose()?;
-    Ok((phone, name, state))
-}
-
-async fn update_rotated_thread(
-    tx: &mut Transaction<'_>,
-    t: &ThreadRotateRow,
-    stale: bool,
-    new_hash: Option<&str>,
-) -> laravel::Result<()> {
-    let hash = new_hash.unwrap_or(&t.phone_hash);
-    if !stale {
-        tx.query("UPDATE whatsapp_threads SET phone_hash = $1 WHERE firm_id = $2 AND id = $3")
-            .bind(hash)
-            .bind(t.firm_id)
-            .bind(t.id)
-            .update()
-            .await?;
-        return Ok(());
+/// Each field is written on its own, so an unreadable phone keeps its hash and does not hold back the other two. A hash
+/// that another thread has already stays out too: the hash is unique, and the rest of the rotation goes on.
+async fn rotate_thread(tx: &mut Transaction<'_>, t: &ThreadRotateRow) -> laravel::Result<bool> {
+    let phone = open("whatsapp_threads", t.id, Some(&t.phone_encrypted))?;
+    let mut new_hash = match &phone {
+        Some(phone) => desired_thread_phone_hash(t.firm_id, t.id, &t.phone_hash, &phone.text)?,
+        None => None,
     }
-    let (phone, name, state) = reencrypt_thread_fields(t)?;
+    .filter(|hash| *hash != t.phone_hash);
+    if let Some(hash) = &new_hash
+        && thread_with_hash(tx, t.firm_id, t.id, hash).await?.is_some()
+    {
+        skip_for(Fault::Duplicate, "whatsapp_threads", t.id)?;
+        new_hash = None;
+    }
+    let phone = phone
+        .filter(|phone| phone.stale)
+        .map(|phone| crypt::encrypt_string(&phone.text))
+        .transpose()?;
+    let name = rewrap("whatsapp_threads", t.id, t.contact_name_encrypted.as_deref())?;
+    let state = rewrap("whatsapp_threads", t.id, t.ai_intake_state_encrypted.as_deref())?;
+    if new_hash.is_none() && phone.is_none() && name.is_none() && state.is_none() {
+        return Ok(false);
+    }
     tx.query(
         "UPDATE whatsapp_threads
-         SET phone_hash = $1, phone_encrypted = $2, contact_name_encrypted = $3, ai_intake_state_encrypted = $4
+         SET phone_hash = COALESCE($1, phone_hash),
+             phone_encrypted = COALESCE($2, phone_encrypted),
+             contact_name_encrypted = COALESCE($3, contact_name_encrypted),
+             ai_intake_state_encrypted = COALESCE($4, ai_intake_state_encrypted)
          WHERE firm_id = $5 AND id = $6",
     )
-    .bind(hash)
+    .bind(new_hash)
     .bind(phone)
     .bind(name)
     .bind(state)
@@ -415,20 +388,18 @@ async fn update_rotated_thread(
     .bind(t.id)
     .update()
     .await?;
-    Ok(())
+    Ok(true)
 }
 
 async fn rotate_messages() -> laravel::Result<u64> {
-    let mut rotated = 0_u64;
-    for m in WhatsappMessage::query().get().await? {
-        if !m.body_encrypted.uses_previous_key() {
-            continue;
-        }
-        let body = crypt::encrypt_string(m.body_encrypted.as_str())?;
-        db::query!("UPDATE whatsapp_messages SET body_encrypted = {body} WHERE firm_id = {m.firm_id} AND id = {m.id}")
-            .update()
-            .await?;
-        rotated += 1;
-    }
-    Ok(rotated)
+    db::transaction(async |tx| {
+        rotate_column_in_batches(
+            tx,
+            "whatsapp_messages",
+            "SELECT id, firm_id, body_encrypted FROM whatsapp_messages WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE whatsapp_messages SET body_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
+    })
+    .await
 }

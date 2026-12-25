@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::{contact_interactions, follow_ups, funnel, intake_checklists};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::contact::{can_perform_legal_triage, find_contact};
+use crate::models::contact::{can_perform_legal_triage, find_contact, search_condition};
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
@@ -447,10 +447,6 @@ async fn triage_contact(user: &User, firm_id: i64, id: i64, request: Request) ->
     )
     .await?;
     Ok(contact_id)
-}
-
-fn search_condition(term: &str) -> db::Condition {
-    Contact::name.contains(term) | Contact::email.contains(term) | Contact::phone.contains(term)
 }
 
 /// Firm scope plus the list filters shared by the contacts page and its CSV export.
