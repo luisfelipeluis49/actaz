@@ -23,6 +23,7 @@ struct StoredEntry {
     reverses_entry_id: Option<i64>,
     reversal_reason: Option<Encrypted<String>>,
     active_title_settlement_id: Option<i64>,
+    corrects_month: Option<String>,
     transfer_group_id: Option<String>,
 }
 
@@ -61,7 +62,7 @@ pub async fn entries(firm_id: i64) -> laravel::Result<Vec<Entry>> {
         c.nature, e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,
         e.competence_month::text AS competence_month, e.description,
         l.contact_id, l.legal_case_id, e.reverses_entry_id, e.reversal_reason_encrypted AS reversal_reason,
-        ts.id AS active_title_settlement_id, e.transfer_group_id::text AS transfer_group_id
+        ts.id AS active_title_settlement_id, e.corrects_month::text AS corrects_month, e.transfer_group_id::text AS transfer_group_id
         FROM finance_entries e JOIN finance_accounts a ON a.firm_id = e.firm_id AND a.id = e.account_id
         JOIN finance_categories c ON c.firm_id = e.firm_id AND c.id = e.category_id
         LEFT JOIN finance_entry_links l ON l.firm_id = e.firm_id AND l.entry_id = e.id
@@ -94,6 +95,7 @@ fn to_entry(row: StoredEntry) -> Entry {
         reverses_entry_id: row.reverses_entry_id,
         reversal_reason: row.reversal_reason.map(|value| value.as_str().to_owned()),
         active_title_settlement_id: row.active_title_settlement_id,
+        corrects_month: row.corrects_month,
         transfer_group_id: row.transfer_group_id,
     }
 }
@@ -169,6 +171,9 @@ async fn create_account_tx(
     last4: Option<String>,
 ) -> laravel::Result<i64> {
     lock_firm_tx(tx, firm_id).await?;
+    if input.opening_balance_cents != 0 {
+        ensure_open_tx(tx, firm_id, "opened_on", input.opened_on).await?;
+    }
     let id = insert_account_tx(tx, firm_id, input, encrypted, last4).await?;
     audit_tx(
         tx,

@@ -114,13 +114,14 @@ async fn rotate_firm_records() -> laravel::Result<String> {
 
 async fn rotate_assistant_records() -> laravel::Result<String> {
     let tax_proceeding_note_count = crate::services::finance_books::rotate_encrypted_fields().await?;
+    let reopening_count = crate::services::month_closing::rotate_encrypted_fields().await?;
     let case_fee_count = crate::services::case_fees::rotate_encrypted_fields().await?;
     let (rag_chunk_count, firm_memory_count) = crate::services::rag::rotate_encrypted_fields().await?;
     let agent_runtime_count = Box::pin(crate::services::agent_runtime::rotate_encrypted_fields()).await?;
     let connector_count = crate::services::connectors::rotation::rotate_encrypted_fields().await?;
     let doc_validation_count = crate::services::document_validation::rotate_encrypted_fields().await?;
     Ok(format!(
-        "{tax_proceeding_note_count} notas de processo fiscal, documentos fiscais de clientes, {case_fee_count} referências de honorários, \
+        "{tax_proceeding_note_count} notas de processo fiscal, {reopening_count} motivos de reabertura de mês, documentos fiscais de clientes, {case_fee_count} referências de honorários, \
          {rag_chunk_count} fragmentos RAG, {firm_memory_count} memórias do escritório, {agent_runtime_count} registros do Assistente, \
          {connector_count} tokens de conectores, {doc_validation_count} registros de validação documental e "
     ))

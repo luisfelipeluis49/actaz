@@ -186,6 +186,21 @@ await test('titles: a paid title has its history in place, and undoing a payment
     assert.deepEqual(takeCalls()[0].slice(0, 2), ['post', '/erp/financeiro/baixas/8/estornos']);
 });
 
+await test('titles: a payment of a closed month says both days, and a refused undo is read', async () => {
+    const settled = { ...TITLE, status: 'quitado', overdue: false, outstanding_cents: '0' };
+    const paid = { ...PAID, paid_on: '2026-12-10', provider_paid_on: '2026-11-28', reversed: false };
+    const container = await open({ titles: [settled], settlements: [paid] });
+    await press('Ações de Honorários de dezembro', container);
+    await press('Histórico de baixas');
+    assert.match(container.querySelector('tbody').textContent, /Pago em 28\/11\/2026, registrado em 10\/12/);
+    globalThis.__INERTIA_ERRORS__ = { settlement_id: 'Desfaça a conciliação bancária antes.' };
+    await press('Estornar', container.querySelector('tbody'));
+    await press('Estornar baixa', dialog());
+    takeCalls();
+    assert.match(document.body.textContent, /A baixa não foi estornadaDesfaça a conciliação bancária antes\./);
+    await dismissToasts();
+});
+
 await test('titles: filters that hide everything can be cleared, and keep the kind of list', async () => {
     const container = await open({ titles: [], filters: { ...NO_FILTERS, status: 'quitado', contact_id: 7 } });
     assert.match(container.textContent, /Nenhum título com estes filtros/);

@@ -11,6 +11,7 @@
 pub mod calc;
 
 mod cash_basis_end;
+mod closed;
 mod computation;
 mod confirmations;
 mod presumido;
@@ -19,6 +20,8 @@ mod revenue;
 mod simples;
 
 pub use cash_basis_end::{Unreceived2026, unreceived_2026};
+pub use closed::{Estimate, estimate};
+pub(crate) use closed::{confirm_closing_tx, stored_estimate};
 pub use computation::{
     Credits, Rbt12, SimplesInfo, TaxComputation, TaxLine, compute, current_month, month_label, parse_month, today,
 };

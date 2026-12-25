@@ -114,6 +114,7 @@ async fn post_payment_tx(
     input: &NewExpense<'_>,
     posting: &PaymentPosting<'_>,
 ) -> laravel::Result<()> {
+    finance::ensure_open_tx(tx, firm_id, "paid_on", posting.occurred_on).await?;
     let entry_id = finance::create_entry_tx(
         tx,
         firm_id,

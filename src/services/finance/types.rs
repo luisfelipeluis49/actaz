@@ -48,6 +48,8 @@ pub struct Entry {
     pub reverses_entry_id: Option<i64>,
     pub reversal_reason: Option<String>,
     pub active_title_settlement_id: Option<i64>,
+    /// The closed month that it corrects, as its first day.
+    pub corrects_month: Option<String>,
     pub transfer_group_id: Option<String>,
 }
 

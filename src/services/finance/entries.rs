@@ -9,15 +9,33 @@ pub const INCOME_REFUND_FIELD: &str = "income_refund";
 
 /// Creates an append-only ledger row. Rule 8 separation and same-firm links are checked before commit.
 pub async fn create_entry(firm_id: i64, input: NewEntry<'_>) -> laravel::Result<i64> {
-    create_manual_entry(firm_id, input, false).await
+    create_manual_entry(firm_id, input, ManualEntry::default()).await
 }
 
-/// [`create_entry`] with the answer of the person: `income_refund` is true when they confirmed that this money out on
-/// an income category gives income back to who paid it.
-pub async fn create_manual_entry(firm_id: i64, input: NewEntry<'_>, income_refund: bool) -> laravel::Result<i64> {
+/// What the person says about an entry of their own, besides the entry.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ManualEntry<'a> {
+    /// Money out on an income category: it gives income back to who paid it.
+    pub income_refund: bool,
+    /// First day of the closed month that this entry of an open month corrects.
+    pub corrects_month: Option<&'a str>,
+}
+
+/// [`create_entry`] with the answers of the person.
+pub async fn create_manual_entry(firm_id: i64, input: NewEntry<'_>, answers: ManualEntry<'_>) -> laravel::Result<i64> {
     db::transaction(async |tx| {
-        ensure_manual_entry_allowed(tx, firm_id, input.category_id, (input.direction, income_refund)).await?;
-        create_entry_tx(tx, firm_id, input).await
+        ensure_manual_entry_allowed(tx, firm_id, input.category_id, (input.direction, answers.income_refund)).await?;
+        ensure_open_tx(tx, firm_id, "occurred_on", input.occurred_on).await?;
+        ensure_open_tx(tx, firm_id, "competence_month", input.competence_month).await?;
+        if let Some(month) = answers.corrects_month
+            && !is_closed_tx(tx, firm_id, month).await?
+        {
+            return Err(invalid_field(
+                "corrects_month",
+                "Escolha um mês fechado, ou deixe em branco.",
+            ));
+        }
+        post_entry_tx(tx, firm_id, input, answers.corrects_month).await
     })
     .await
 }
@@ -57,14 +75,31 @@ pub(crate) async fn ensure_manual_entry_allowed(
     Ok(())
 }
 
+/// An entry that ActaZ makes from another record. The money moves on its own day, which must be open; when only the month
+/// it belongs to is closed, it counts in the month of the payment and refers to the closed one.
 pub(crate) async fn create_entry_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     input: NewEntry<'_>,
 ) -> laravel::Result<i64> {
+    ensure_open_tx(tx, firm_id, "occurred_on", input.occurred_on).await?;
+    let booking = booking_month_tx(tx, firm_id, input.competence_month, input.occurred_on).await?;
+    let entry = NewEntry {
+        competence_month: &booking.month,
+        ..input
+    };
+    post_entry_tx(tx, firm_id, entry, booking.corrects.as_deref()).await
+}
+
+pub(crate) async fn post_entry_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: NewEntry<'_>,
+    corrects_month: Option<&str>,
+) -> laravel::Result<i64> {
     let encrypted = crypt::encrypt_string(input.description)?;
     ensure_entry_postable_tx(tx, firm_id, &input).await?;
-    let id = insert_entry_row_tx(tx, firm_id, &input, &encrypted).await?;
+    let id = insert_entry_row_tx(tx, firm_id, &input, (&encrypted, corrects_month)).await?;
     link_entry_tx(tx, firm_id, id, &input).await?;
     let event = AuditEvent {
         firm_id,
@@ -83,12 +118,12 @@ async fn insert_entry_row_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     input: &NewEntry<'_>,
-    encrypted: &str,
+    (encrypted, corrects_month): (&str, Option<&str>),
 ) -> laravel::Result<i64> {
     tx.query(
         "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
-             occurred_on, competence_month, description, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9) RETURNING id",
+             occurred_on, competence_month, description, created_by, corrects_month)
+             VALUES ($1, $2, $3, $4, $5, $6::date, $7::date, $8, $9, $10::date) RETURNING id",
     )
     .bind(firm_id)
     .bind(input.account_id)
@@ -99,6 +134,7 @@ async fn insert_entry_row_tx(
     .bind(input.competence_month)
     .bind(encrypted)
     .bind(input.created_by)
+    .bind(corrects_month)
     .insert_returning_id()
     .await?
     .ok_or_else(|| laravel::abort(500))
@@ -166,6 +202,8 @@ pub async fn transfer(firm_id: i64, input: NewTransfer<'_>) -> laravel::Result<S
             .scalar::<String>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
+        ensure_open_tx(tx, firm_id, "occurred_on", input.occurred_on).await?;
+        ensure_open_tx(tx, firm_id, "competence_month", input.competence_month).await?;
         let category_id = transfer_category_tx(tx, firm_id).await?;
         ensure_two_active_accounts_tx(tx, firm_id, &input).await?;
         let group_id = tx

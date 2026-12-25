@@ -23,6 +23,7 @@ pub mod whatsapp;
 // Retention, erasure and member removal (#105)
 pub mod member_handover;
 pub mod member_removal;
+pub mod month_closing;
 pub mod retention;
 // Domicílio Judicial Eletrônico for client companies (#82)
 pub mod bank_reconciliation;

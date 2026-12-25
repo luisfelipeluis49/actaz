@@ -88,7 +88,8 @@ pub(super) async fn active_payment_entry(
     expense_id: i64,
 ) -> laravel::Result<Option<(i64, i64, i64, i64, String, String, Option<i64>, Option<i64>)>> {
     tx.query(
-        "SELECT e.id,e.account_id,e.category_id,e.amount_cents,e.occurred_on::text,e.competence_month::text,
+        "SELECT e.id,e.account_id,e.category_id,e.amount_cents,e.occurred_on::text,
+            COALESCE(e.corrects_month,e.competence_month)::text,
             l.contact_id,l.legal_case_id
          FROM case_expense_payment_links p
          JOIN finance_entries e ON e.firm_id=p.firm_id AND e.id=p.entry_id

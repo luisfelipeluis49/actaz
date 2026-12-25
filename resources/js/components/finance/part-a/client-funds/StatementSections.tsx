@@ -7,6 +7,7 @@ import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { Button, Card, FormField, Input, TableBody, TableCell, TableRow, Textarea, useConfirm } from '../../../ui';
 import { FinanceTable, HeadRow, rowHeaderClass, SectionTitle } from '../shared';
+import { Refusals } from './FundsFields';
 import {
     authorizationText,
     originLabel,
@@ -63,6 +64,7 @@ export function StatementReversalForm({ statementId }: { statementId: number }) 
                         onChange={(event) => form.setData('reason', event.target.value)}
                     />
                 </FormField>
+                <Refusals errors={form.errors} shown={['reversed_on', 'reason']} />
                 <Button type="submit" variant="danger" disabled={busy}>
                     {text.reverseStatement}
                 </Button>

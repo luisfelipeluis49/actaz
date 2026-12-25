@@ -5,6 +5,7 @@ use serde_json::Value;
 
 mod accounts;
 mod book;
+mod closed_months;
 mod entries;
 mod entry_reverse;
 mod forecast;
@@ -19,6 +20,7 @@ mod types;
 
 pub use accounts::*;
 pub use book::*;
+pub use closed_months::*;
 pub use entries::*;
 pub use entry_reverse::*;
 pub use forecast::*;

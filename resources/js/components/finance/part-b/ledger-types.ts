@@ -30,6 +30,8 @@ export type LedgerEntry = {
     reverses_entry_id: number | null;
     reversal_reason: string | null;
     active_title_settlement_id: number | null;
+    /** First day of the closed month that this entry corrects. */
+    corrects_month?: string | null;
     transfer_group_id: string | null;
 };
 export type FiscalSettings = { legal_form: string; tax_regime: string; revenue_recognition: string };
@@ -45,6 +47,8 @@ export type LedgerPage = {
     fiscal: FiscalSettings;
     personal_expense_warning: boolean;
     client_fund_overdue_count: number;
+    /** First days of the closed months, newest first. */
+    closed_months?: string[];
 };
 
 export const LEDGER_URL = '/erp/financeiro';
