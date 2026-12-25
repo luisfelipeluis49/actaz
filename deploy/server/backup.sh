@@ -58,8 +58,11 @@ SQL
 }
 
 run() {
-  local used
+  local used need
   rm -rf "${WORK:?}"
+  # The dump is not compressed, so that restic sends only what changed. A full disk would stop PostgreSQL.
+  need=$(($(sql postgres "SELECT pg_database_size('$DB')") * 2 / 1048576 + 512))
+  need_disk "$need"
   install -d -m 0711 "$WORK"
   install -d -m 0700 -o postgres -g postgres "$WORK/dump"
   trap 'rm -rf "${WORK:?}"' EXIT
@@ -83,10 +86,9 @@ run() {
 
 # Reads a backup into a new folder. Its size is checked first: a full disk would stop ActaZ.
 fetch() {
-  local id=${1:?} target=${2:?} need free
+  local id=${1:?} target=${2:?} need
   need=$(($(restic stats "$id" --json --mode restore-size | jq .total_size) * 2 / 1048576 + 512))
-  free=$(df -Pm "$DATA" | awk 'NR == 2 { print $4 }')
-  ((free > need)) || die "only $free MB of disk are free; this needs $need MB"
+  need_disk "$need"
   rm -rf "${target:?}"
   install -d -m 0711 "$target"
   restic restore "$id" --quiet --target "$target"
@@ -132,7 +134,8 @@ restore() {
     die "the dump could not be read; the old data is unchanged. ActaZ is stopped: actaz restart"
   # The old files are kept, not deleted.
   old=$DATA/replaced-files-$(date -u +%Y%m%d%H%M%S)
-  mv "$STORAGE/app" "$old"
+  # Missing only when an earlier restore was interrupted just here.
+  [[ ! -e $STORAGE/app ]] || mv "$STORAGE/app" "$old"
   mv "$INCOMING$STORAGE/app" "$STORAGE/app"
   chown -R actaz:actaz "$STORAGE/app"
   run_app "$release" migrate --force

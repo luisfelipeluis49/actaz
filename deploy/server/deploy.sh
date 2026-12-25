@@ -66,10 +66,9 @@ unpack() {
 }
 
 check_disk() {
-  local need free
+  local need
   need=$(($(sql postgres "SELECT pg_database_size('$DB')") * 3 / 1048576 + 512))
-  free=$(df -Pm "$DATA" | awk 'NR == 2 { print $4 }')
-  ((free > need)) || die "only $free MB of disk are free; this deploy needs $need MB"
+  need_disk "$need"
 }
 
 # Runs only while a deploy is not finished: puts back the database and the release from before.
@@ -169,6 +168,8 @@ rollback() {
   previous=$(env_value PREVIOUS "$LAST_DEPLOY") dump=$(env_value DUMP "$LAST_DEPLOY")
   migrated=$(env_value MIGRATED "$LAST_DEPLOY")
   [[ -n $previous && -d $previous ]] || die "there is no release before this one"
+  # Dumps are deleted after 30 days.
+  [[ $migrated == 0 || -s $dump ]] || die "the dump of the last deploy is gone, so there is no way back; nothing was changed"
   if [[ $migrated != 0 && ${1:-} != --lose-data ]]; then
     die "the last deploy changed the database, and ${previous##*/} cannot use it. \`actaz rollback --lose-data\` puts back
 the database of $(date -u -r "$dump" '+%d/%m/%Y %H:%M UTC'): everything entered since then disappears from ActaZ. A new

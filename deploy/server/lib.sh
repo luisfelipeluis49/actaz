@@ -22,6 +22,13 @@ warn() { echo "warning: $*" >&2; }
 die() { echo "error: $*" >&2; exit 1; }
 need_root() { [[ $EUID == 0 ]] || die "run this as root (sudo)"; }
 
+# Argument: MB that must be free.
+need_disk() {
+  local free
+  free=$(df -Pm "$DATA" | awk 'NR == 2 { print $4 }')
+  ((free > ${1:?})) || die "only $free MB of disk are free; this needs $1 MB"
+}
+
 # One deploy, backup, restore or drill at a time.
 take_lock() {
   exec 9> /run/actaz.lock
