@@ -1,6 +1,6 @@
-use super::{Office, assert_closed, emit, june_draft, office, open_account};
+use super::{ASK_ADMINISTRATOR, Office, assert_closed, draft, emit, june_draft, office, open_account};
 use crate::common::finance::category;
-use app::services::{bank_reconciliation, finance, invoicing};
+use app::services::{bank_reconciliation, finance, finance_books, invoicing};
 use laravel::db::{self, query};
 use laravel::testing::prelude::*;
 
@@ -57,7 +57,7 @@ async fn nobody_changes_the_entries_and_titles_of_a_closed_month(app: Applicatio
     assert_closed("reversal", "occurred_on", reversal);
     assert_closed("title", "competence_month", office.title("pagar", 1, JUNE).await);
     let cancelled = finance::cancel_title(firm, june.open_bill, "Erro", admin).await;
-    assert_closed("cancelled title", "reason", cancelled);
+    assert_eq!(assert_closed("cancelled title", "reason", cancelled), ASK_ADMINISTRATOR);
     assert_closed("payment", "paid_on", office.pay(june.open_bill, 30_000, 0, DAY).await);
     let undone = finance::undo_title_settlement(firm, june.settlement, member, admin, DAY).await;
     assert_closed("undone payment", "reversed_on", undone);
@@ -90,10 +90,57 @@ async fn nobody_issues_or_cancels_an_invoice_of_a_closed_month(app: Application)
     assert_closed("issued in june", "issued_on", emit(&office, june.draft, DAY).await);
     assert_closed("draft of june", "issued_on", emit(&office, june.draft, NOW).await);
     let cancelled = invoicing::cancel(office.firm.id, june.invoice, "Erro na fatura", office.admin.id).await;
-    assert_closed("cancelled invoice", "reason", cancelled);
+    assert_eq!(
+        assert_closed("cancelled invoice", "reason", cancelled),
+        ASK_ADMINISTRATOR
+    );
     // A draft is in no figure, so it can still be deleted.
     invoicing::delete_draft(office.firm.id, june.draft, office.admin.id).await?;
     assert_eq!(office.books("2027-06").await?, before);
+    Ok(())
+}
+
+/// The withheld taxes of an invoice belong to the month of its issue, also when its fee belongs to the next one.
+#[laravel::test]
+async fn an_invoice_issued_in_a_closed_month_is_not_cancelled(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let (firm, admin) = (office.firm.id, office.admin.id);
+    let invoice = draft(&office, "2027-07-01").await?;
+    emit(&office, invoice, "2027-06-28").await?;
+    office.close_june().await?;
+    let withheld = finance_books::books_report(firm, admin, "2027-06", "2027-06")
+        .await?
+        .withholding;
+    assert_eq!(withheld.len(), 1, "June has the withheld taxes of the invoice");
+    let cancelled = invoicing::cancel(firm, invoice, "Erro na fatura", admin).await;
+    assert_closed("issued in June", "reason", cancelled);
+    let raw = query!("UPDATE invoices SET status='cancelada',cancellation_reason_encrypted='x' WHERE id={invoice}");
+    assert_closed_by_the_database(raw.update().await);
+    Ok(())
+}
+
+fn assert_closed_by_the_database<T: std::fmt::Debug>(written: laravel::Result<T>) {
+    let refusal = written.expect_err("the database refuses").to_string();
+    assert!(refusal.contains("month 2027-06 is closed"), "{refusal}");
+}
+
+/// An invoice may also be stored as issued at once. A draft is in no figure.
+#[laravel::test]
+async fn an_issued_invoice_is_not_stored_in_a_closed_month(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let june = records(&office).await?;
+    office.close_june().await?;
+    let copy = async |id: i64, number: &str| {
+        query!(
+            "INSERT INTO invoices SELECT (jsonb_populate_record(i, jsonb_build_object('id',nextval('invoices_id_seq'),
+                'invoice_number',{number}::text,'receivable_title_id',NULL,'expense_receivable_title_id',NULL))).*
+             FROM invoices i WHERE i.id={id}"
+        )
+        .insert()
+        .await
+    };
+    assert_closed_by_the_database(copy(june.invoice, "2027/900").await);
+    june_draft(&office).await?;
     Ok(())
 }
 
@@ -112,11 +159,22 @@ async fn the_bank_statement_of_a_closed_month_keeps_what_was_decided(app: Applic
     office.close_june().await?;
 
     let undone = bank_reconciliation::unmatch(firm, matched, member, admin).await;
-    assert_closed("undone match", "line_id", undone);
+    let said = assert_closed("undone match", "line_id", undone);
+    assert!(said.contains("Estorne o lançamento em um mês aberto"), "{said}");
     let restored = bank_reconciliation::ignore_line(firm, ignored, "", false, admin).await;
-    assert_closed("restored line", "line_id", restored);
+    assert_eq!(assert_closed("restored line", "line_id", restored), ASK_ADMINISTRATOR);
     let hidden = bank_reconciliation::ignore_line(firm, pending, "Não é nossa", true, admin).await;
-    assert_closed("ignored line", "line_id", hidden);
+    assert_eq!(assert_closed("ignored line", "line_id", hidden), ASK_ADMINISTRATOR);
+
+    // The database says the same to a write that no service checked.
+    let unmatched = query!(
+        "UPDATE bank_reconciliation_matches SET unmatched_by={member},unmatched_at=now() WHERE line_id={matched}"
+    );
+    assert_closed_by_the_database(unmatched.update().await);
+    let raw = query!("UPDATE bank_statement_lines SET status='pendente',ignored_reason=NULL WHERE id={ignored}");
+    assert_closed_by_the_database(raw.update().await);
+    let raw = query!("UPDATE bank_statement_lines SET status='ignorado',ignored_reason='x' WHERE id={pending}");
+    assert_closed_by_the_database(raw.update().await);
     bank_reconciliation::confirm_match(firm, pending, late, member, admin).await?;
     Ok(())
 }

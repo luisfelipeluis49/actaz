@@ -8,37 +8,39 @@ use super::{TaxComputation, compute};
 
 /// The estimate that a page shows, and whether it is the stored one of a closed month.
 pub struct Estimate {
-    pub computation: TaxComputation,
+    /// `None` for a month that was closed while no estimate applied to the firm.
+    pub computation: Option<TaxComputation>,
     pub stored: bool,
 }
 
 pub async fn estimate(firm_id: i64, month: Date) -> laravel::Result<Estimate> {
-    if let Some(computation) = stored_estimate(firm_id, month).await? {
-        return Ok(Estimate {
-            computation,
-            stored: true,
-        });
+    if let Some(stored) = stored_estimate(firm_id, month).await? {
+        return Ok(stored);
     }
     Ok(Estimate {
-        computation: compute(firm_id, month).await?,
+        computation: Some(compute(firm_id, month).await?),
         stored: false,
     })
 }
 
-/// `None` while the month is open, and for a month closed when no estimate applied to the firm.
-pub(crate) async fn stored_estimate(firm_id: i64, month: Date) -> laravel::Result<Option<TaxComputation>> {
+/// `None` while the month is open.
+pub(crate) async fn stored_estimate(firm_id: i64, month: Date) -> laravel::Result<Option<Estimate>> {
     let month = month.to_string();
-    let stored = db::query!(
+    let closing = db::query!(
         "SELECT COALESCE(c.computed, t.computed)::text FROM finance_month_closures c
          LEFT JOIN tax_period_confirmations t ON t.firm_id = c.firm_id AND t.id = c.tax_confirmation_id
          WHERE c.firm_id = {firm_id} AND c.month = {month}::date AND c.reopened_at IS NULL"
     )
     .select_one_as::<(Option<String>,)>()
-    .await?
-    .and_then(|row| row.0);
-    stored
+    .await?;
+    let Some((computed,)) = closing else { return Ok(None) };
+    let computation = computed
         .map(|text| serde_json::from_str(&text).map_err(|_| laravel::abort(500)))
-        .transpose()
+        .transpose()?;
+    Ok(Some(Estimate {
+        computation,
+        stored: true,
+    }))
 }
 
 /// Closing confirms the estimate: the last snapshot when its values are the same, and otherwise a new one.

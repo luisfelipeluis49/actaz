@@ -29,6 +29,11 @@ export const closingText = {
         string
     >,
     income: 'Receitas',
+    payers: {
+        PF: 'Recebido de pessoas físicas',
+        PJ: 'Recebido de empresas',
+        'Não classificado': 'Recebido de quem não tem CPF ou CNPJ no cadastro',
+    } as Record<string, string>,
     expense: 'Despesas',
     net: 'Resultado',
     estimate: 'Estimativa de impostos',
@@ -70,6 +75,8 @@ export const closingText = {
     correctsHint: 'O lançamento conta no mês aberto e fica ligado ao mês que ele corrige.',
     correctsNote: (month: string) => `Corrige ${monthName(month)}`,
     taxNotice: 'Este mês está fechado. Estes são os valores guardados no fechamento.',
+    taxNoticeNone:
+        'Este mês está fechado, e não havia estimativa de impostos para o escritório quando ele foi fechado. Um regime escolhido depois não muda um mês fechado.',
     taxNoticePlain: 'Este mês está fechado.',
     goToClosing: 'Ver o fechamento',
     confirmedByClosing: 'O mês está fechado: a estimativa não muda e não precisa de nova conferência.',

@@ -75,11 +75,14 @@ const PREVIEW_BUTTON = 'Prévia e emissão de NFS-e';
 
 await test('cancelling the note of a closed month says first that the invoice stays', async () => {
     const issued = { status: 'autorizada', environment: 'producao', has_authorized_xml: true };
+    // Its fee is of November and it was issued in December: each of the two months stops the cancellation.
+    const invoices = [{ ...EMITTED_INVOICE, competence_month: '2026-11-01', issued_on: '2026-12-22' }];
     for (const [closed, warns] of [
-        [[EMITTED_INVOICE.competence_month], true],
-        [[], false],
+        [['2026-11-01'], true],
+        [['2026-12-01'], true],
+        [['2026-10-01'], false],
     ]) {
-        const props = nfsePage(issued, { closed_months: closed });
+        const props = nfsePage(issued, { invoices, closed_months: closed });
         const view = await render(props);
         await press('Cancelar NFS-e na autoridade fiscal', view.container);
         assert.equal(

@@ -4,7 +4,7 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
-use crate::services::finance_books::{self, MonthResult};
+use crate::services::finance_books::{self, AutonomoRow, MonthResult};
 use crate::services::signing::sha256_hex;
 use crate::services::taxes::{self, TaxComputation};
 use crate::support::pseudonym::readable_name;
@@ -53,6 +53,8 @@ pub struct MonthReview {
     pub month: String,
     pub closed: bool,
     pub result: MonthResult,
+    /// Who paid an autônomo, for the Carnê-Leão. Empty for every other firm.
+    pub payer_split: Vec<AutonomoRow>,
     pub estimate: Option<Estimate>,
     /// Bank lines of the month that are not reconciled.
     pub pending_lines: i64,
@@ -66,6 +68,7 @@ pub struct MonthReview {
 /// The figures that closing a month freezes.
 pub(super) struct Figures {
     pub(super) result: MonthResult,
+    pub(super) payer_split: Option<Vec<AutonomoRow>>,
     pub(super) computation: Option<TaxComputation>,
 }
 
@@ -77,11 +80,15 @@ impl Figures {
             .map(TaxComputation::digest)
             .unwrap_or_default();
         let result = &self.result;
+        let split = self.payer_split.iter().flatten();
+        let split = split.map(|row| format!("{}:{}:{}", row.payer_type, row.direction, row.total_cents));
+        let split = split.collect::<Vec<_>>().join(",");
         let text = [
             &result.month,
             &result.recognition,
             &result.income_cents,
             &result.expense_cents,
+            &split,
             &tax,
         ]
         .map(String::as_str)
@@ -96,17 +103,16 @@ pub(super) async fn has_estimate(firm_id: i64) -> laravel::Result<bool> {
 }
 
 pub(super) async fn figures(firm_id: i64, month: Date) -> laravel::Result<Figures> {
-    let result = finance_books::month_result(firm_id, &taxes::month_label(month)).await?;
-    if !has_estimate(firm_id).await? {
-        return Ok(Figures {
-            result,
-            computation: None,
-        });
-    }
-    let estimate = taxes::estimate(firm_id, month).await?;
+    let label = taxes::month_label(month);
+    let computation = if has_estimate(firm_id).await? {
+        taxes::estimate(firm_id, month).await?.computation
+    } else {
+        None
+    };
     Ok(Figures {
-        result,
-        computation: Some(estimate.computation),
+        result: finance_books::month_result(firm_id, &label).await?,
+        payer_split: finance_books::payer_split(firm_id, &label).await?,
+        computation,
     })
 }
 
@@ -114,12 +120,12 @@ pub(super) async fn figures(firm_id: i64, month: Date) -> laravel::Result<Figure
 async fn stored_figures(firm_id: i64, month: Date) -> laravel::Result<Option<Figures>> {
     let day = month.to_string();
     let stored = db::query!(
-        "SELECT recognition, income_cents, expense_cents FROM finance_month_closures
+        "SELECT recognition, income_cents, expense_cents, payer_split::text FROM finance_month_closures
          WHERE firm_id = {firm_id} AND month = {day}::date AND reopened_at IS NULL"
     )
-    .select_one_as::<(String, i64, i64)>()
+    .select_one_as::<(String, i64, i64, Option<String>)>()
     .await?;
-    let Some((recognition, income, expense)) = stored else {
+    let Some((recognition, income, expense, split)) = stored else {
         return Ok(None);
     };
     let result = MonthResult {
@@ -129,9 +135,14 @@ async fn stored_figures(firm_id: i64, month: Date) -> laravel::Result<Option<Fig
         expense_cents: expense.to_string(),
         result_cents: (i128::from(income) - i128::from(expense)).to_string(),
     };
+    let payer_split = split
+        .map(|rows| serde_json::from_str(&rows).map_err(|_| laravel::abort(500)))
+        .transpose()?;
+    let estimate = taxes::stored_estimate(firm_id, month).await?;
     Ok(Some(Figures {
         result,
-        computation: taxes::stored_estimate(firm_id, month).await?,
+        payer_split,
+        computation: estimate.and_then(|estimate| estimate.computation),
     }))
 }
 
@@ -176,6 +187,7 @@ pub async fn review(firm_id: i64, month: Date) -> laravel::Result<MonthReview> {
             calculated: computation.not_calculated.is_none(),
         }),
         result: figures.result,
+        payer_split: figures.payer_split.unwrap_or_default(),
         pending_lines,
         drafts,
         earlier_open: earlier_open(firm_id, &day).await?,

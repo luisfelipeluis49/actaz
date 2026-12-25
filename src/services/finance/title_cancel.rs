@@ -94,14 +94,7 @@ async fn ensure_title_month_open_tx(tx: &mut Transaction<'_>, firm_id: i64, titl
         .scalar::<String>()
         .await?;
     let Some(month) = month else { return Ok(()) };
-    if is_closed_tx(tx, firm_id, &month).await? {
-        return Err(closed_month_error(
-            "reason",
-            &month,
-            "Registre a correção em um mês aberto",
-        ));
-    }
-    Ok(())
+    ensure_open_or_tx(tx, firm_id, ("reason", &month), ASK_ADMINISTRATOR).await
 }
 
 /// Fee-event titles are cancelled with their event, unless that cancellation is the caller.
@@ -363,7 +356,8 @@ async fn lock_undo_rows_tx(
         .await?
         .first()
         .ok_or_else(|| laravel::abort(404))?;
-    ensure_entry_not_reversed_tx(tx, firm_id, snapshot.entry_id).await
+    ensure_entry_not_reversed_tx(tx, firm_id, snapshot.entry_id).await?;
+    ensure_unmatched_tx(tx, firm_id, snapshot.entry_id, "settlement_id").await
 }
 
 async fn ensure_entry_not_reversed_tx(tx: &mut Transaction<'_>, firm_id: i64, entry_id: i64) -> laravel::Result<()> {

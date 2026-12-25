@@ -18,6 +18,7 @@ const REVIEW = {
     month: '2027-06',
     closed: false,
     result: { recognition: 'competencia', income_cents: '1000000', expense_cents: '105000', result_cents: '895000' },
+    payer_split: [],
     estimate: { net_due_cents: '163805', calculated: true },
     pending_lines: 0,
     drafts: 0,
@@ -58,6 +59,25 @@ await test('closing: the page shows the figures, and closes the ones the person 
     assert.match(said(dialog()), /Fechar junho de 2027\?.*Só um administrador pode reabrir/);
     await press('Fechar mês', dialog());
     assert.deepEqual(takeCalls(), [['post', PATH, { month: '2027-06', digest: 'seen' }]]);
+});
+
+await test('closing: a self-employed lawyer sees who paid, because the closing keeps it', async () => {
+    const row = (payer_type, total_cents, direction = 'entrada') => ({
+        month: '2027-06',
+        payer_type,
+        direction,
+        total_cents,
+    });
+    const payer_split = [
+        row('PF', '90000'),
+        row('PF', '-10000', 'saida'),
+        row('PJ', '30000'),
+        row('—', '5000', 'saida'),
+    ];
+    const main = said(await open({ payer_split, estimate: null }));
+    assert.match(main, /Recebido de pessoas físicasR\$ 800,00Recebido de empresasR\$ 300,00Despesas/);
+    assert.doesNotMatch(main, /Recebido de quem não tem/);
+    assert.doesNotMatch(said(await open()), /Recebido de/, 'a firm has no such lines');
 });
 
 await test('closing: what is still open in the month is said first', async () => {

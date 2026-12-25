@@ -110,7 +110,7 @@ impl MonthFigures {
         }
         let estimate = taxes::estimate(firm_id, month).await?;
         Ok(Self {
-            computation: Some(estimate.computation),
+            computation: estimate.computation,
             stored: estimate.stored,
             confirmations: taxes::confirmations(firm_id, month).await?,
             profile: Some(taxes::profile(firm_id).await?),

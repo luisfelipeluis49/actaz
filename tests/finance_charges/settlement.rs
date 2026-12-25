@@ -354,5 +354,62 @@ async fn a_payment_of_a_closed_month_is_booked_in_the_open_one(app: Application)
         seen,
         "January stays"
     );
+    assert_real_day_is_shown(&fx, admin.id).await?;
+    assert_line_finds_the_payment(&fx, (membership_id, admin.id), "2027-01-20").await
+}
+
+/// The history of the title and the export for the accountant have the day that the client paid.
+async fn assert_real_day_is_shown(fx: &PixFixture, user: i64) -> laravel::Result<()> {
+    let settlements = finance::title_settlements(fx.firm_id, "receber").await?;
+    let paid = settlements
+        .iter()
+        .find(|row| row.title_id == fx.title_id)
+        .expect("the payment");
+    assert_eq!(
+        (paid.paid_on.as_str(), paid.provider_paid_on.as_deref()),
+        ("2027-02-10", Some("2027-01-20"))
+    );
+    let csv = finance_books::accountant_csv(fx.firm_id, user, "settlements", "2027-02", "2027-02").await?;
+    assert!(
+        csv.lines().next().unwrap().ends_with(",data_pagamento_provedor"),
+        "{csv}"
+    );
+    assert!(
+        csv.contains(",2027-02-10,") && csv.contains(",false,2027-01-20\r\n"),
+        "{csv}"
+    );
+    Ok(())
+}
+
+/// The statement has the money on the day that the client paid, not on the day it was booked.
+async fn assert_line_finds_the_payment(fx: &PixFixture, (member, user): (i64, i64), day: &str) -> laravel::Result<()> {
+    let statement = bank_reconciliation::ParsedStatement {
+        file_kind: "csv",
+        period_from: day.to_owned(),
+        period_to: day.to_owned(),
+        closing_balance_cents: None,
+        closing_balance_date: None,
+        currency: "BRL".to_owned(),
+        bank_account_id: None,
+        lines: vec![bank_reconciliation::StatementLine {
+            posted_on: day.to_owned(),
+            amount_cents: 10_000,
+            bank_txn_id: "pix-1".to_owned(),
+            memo: "PIX recebido".to_owned(),
+        }],
+    };
+    let (account, receipt) = query!(
+        "SELECT e.account_id,e.id FROM finance_charge_settlements s
+         JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+         WHERE s.firm_id={fx.firm_id} AND s.kind='receipt'"
+    )
+    .select_one_as::<(i64, i64)>()
+    .await?
+    .expect("the receipt");
+    let imported = bank_reconciliation::import_statement(fx.firm_id, account, statement, member, user).await?;
+    assert_eq!(imported.imported, 1);
+    let lines = bank_reconciliation::statement_lines(fx.firm_id, account, "pendente").await?;
+    let found = lines[0].suggestions.iter().map(|suggestion| suggestion.entry_id);
+    assert_eq!(found.collect::<Vec<_>>(), [receipt]);
     Ok(())
 }

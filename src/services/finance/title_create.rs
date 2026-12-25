@@ -10,7 +10,11 @@ pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result
     db::transaction(async |tx| {
         // The strong lock first: two people who already hold the weak one of the check would wait for each other.
         lock_firm_update_tx(tx, firm_id).await?;
-        ensure_open_tx(tx, firm_id, "competence_month", input.competence_month).await?;
+        // Clients' money is in no month of the books.
+        let (nature, _) = category_nature_tx(tx, firm_id, input.category_id).await?;
+        if nature != "passivo_terceiros" {
+            ensure_open_tx(tx, firm_id, "competence_month", input.competence_month).await?;
+        }
         create_titles_tx(tx, firm_id, input).await
     })
     .await

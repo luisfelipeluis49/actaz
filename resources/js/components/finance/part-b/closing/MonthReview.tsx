@@ -26,6 +26,17 @@ function estimateFact(review: Review): Fact | null {
     };
 }
 
+/** What companies and people paid: the Carnê-Leão counts only what people paid. */
+function payerFacts({ payer_split: rows }: Review) {
+    const types = [...new Set(rows.map((row) => row.payer_type))].filter((type) => type in text.payers);
+    return types.map((type) => {
+        const cents = rows
+            .filter((row) => row.payer_type === type)
+            .reduce((sum, row) => sum + BigInt(row.total_cents), 0n);
+        return { label: text.payers[type], cents: cents.toString() };
+    });
+}
+
 function Figures({ review }: { review: Review }) {
     const { result } = review;
     const amount = (label: string, cents: string) => ({
@@ -39,6 +50,7 @@ function Figures({ review }: { review: Review }) {
                 columns={2}
                 items={[
                     amount(text.income, result.income_cents),
+                    ...payerFacts(review).map(({ label, cents }) => amount(label, cents)),
                     amount(text.expense, result.expense_cents),
                     amount(text.net, result.result_cents),
                     estimateFact(review),

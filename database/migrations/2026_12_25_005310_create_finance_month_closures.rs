@@ -19,7 +19,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 const TABLES: [&str; 6] = [
     "ALTER TABLE tax_period_confirmations ADD CONSTRAINT tax_period_confirmations_firm_id_id_unique UNIQUE (firm_id, id)",
     // The result is stored, because it depends on settings of the firm that may change later (basis, legal form).
-    // `computed` is the estimate of a month that ActaZ does not calculate, which is never "conferido".
+    // `computed` is the estimate of a month that ActaZ does not calculate, which is never "conferido". `payer_split` is who
+    // paid an autônomo (PF or PJ), which follows the documents of the contacts.
     "CREATE TABLE finance_month_closures (
         id BIGSERIAL PRIMARY KEY,
         firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
@@ -29,6 +30,7 @@ const TABLES: [&str; 6] = [
         expense_cents BIGINT NOT NULL,
         tax_confirmation_id BIGINT,
         computed JSONB,
+        payer_split JSONB,
         closed_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
         closed_by_pseudonym VARCHAR(64),
         closed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -130,14 +132,19 @@ const LEDGER: [&str; 10] = [
         END; $$",
     "CREATE TRIGGER finance_titles_closed_month BEFORE INSERT OR UPDATE ON finance_titles
         FOR EACH ROW EXECUTE FUNCTION guard_closed_month_title()",
+    // The fee is in the month of the competence, and the withheld taxes are in the month of the issue. A draft is in none.
     "CREATE FUNCTION guard_closed_month_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
-            IF NEW.status IS NOT DISTINCT FROM OLD.status THEN RETURN NEW; END IF;
+            IF TG_OP = 'INSERT' THEN
+                IF NEW.status <> 'emitida' THEN RETURN NEW; END IF;
+            ELSIF NEW.status IS NOT DISTINCT FROM OLD.status THEN
+                RETURN NEW;
+            END IF;
             PERFORM refuse_closed_month(NEW.firm_id, NEW.competence_month);
-            IF NEW.status = 'emitida' THEN PERFORM refuse_closed_month(NEW.firm_id, NEW.issued_on); END IF;
+            IF NEW.issued_on IS NOT NULL THEN PERFORM refuse_closed_month(NEW.firm_id, NEW.issued_on); END IF;
             RETURN NEW;
         END; $$",
-    "CREATE TRIGGER invoices_closed_month BEFORE UPDATE ON invoices
+    "CREATE TRIGGER invoices_closed_month BEFORE INSERT OR UPDATE ON invoices
         FOR EACH ROW EXECUTE FUNCTION guard_closed_month_invoice()",
     "CREATE FUNCTION guard_closed_month_account() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
@@ -156,12 +163,26 @@ const LEDGER: [&str; 10] = [
 ];
 
 /// A pending line may still be matched, which changes no figure. What is reconciled or ignored stays, except for the
-/// match of a late correction, so that a wrong correction can be reversed.
-const BANK: [&str; 4] = [
+/// match with an entry of an open month or with a late correction, so that a wrong match can be undone.
+const BANK: [&str; 5] = [
+    // Replaces the function of 2026_12_01_001420: a match that a closed month keeps does not stop the reversal of its entry.
+    "CREATE OR REPLACE FUNCTION bank_reconciliation_block_matched_reversal() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NEW.reverses_entry_id IS NOT NULL THEN
+                PERFORM 1 FROM finance_entries WHERE firm_id = NEW.firm_id AND id = NEW.reverses_entry_id FOR UPDATE;
+            END IF;
+            IF NEW.reverses_entry_id IS NOT NULL AND EXISTS (
+                SELECT 1 FROM bank_reconciliation_matches m
+                JOIN bank_statement_lines l ON l.firm_id = m.firm_id AND l.id = m.line_id
+                WHERE m.firm_id = NEW.firm_id AND m.entry_id = NEW.reverses_entry_id AND m.unmatched_at IS NULL
+                  AND NOT finance_month_is_closed(m.firm_id, l.posted_on)
+            ) THEN RAISE EXCEPTION 'unmatch the bank statement line before reversing this entry'; END IF;
+            RETURN NEW;
+        END; $$",
     "CREATE FUNCTION guard_closed_month_unmatch() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF NOT EXISTS (SELECT 1 FROM finance_entries WHERE firm_id = NEW.firm_id AND id = NEW.entry_id
-                           AND corrects_month IS NOT NULL) THEN
+                           AND (corrects_month IS NOT NULL OR NOT finance_month_is_closed(firm_id, occurred_on))) THEN
                 PERFORM refuse_closed_month(NEW.firm_id, (SELECT posted_on FROM bank_statement_lines
                     WHERE firm_id = NEW.firm_id AND id = NEW.line_id));
             END IF;

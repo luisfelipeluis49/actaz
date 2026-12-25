@@ -88,12 +88,14 @@ async fn store_closing_tx(
             computed = Some(serde_json::to_string(computation).map_err(|_| laravel::abort(500))?);
         }
     }
+    let split = figures.payer_split.as_ref().map(serde_json::to_string).transpose();
+    let split = split.map_err(|_| laravel::abort(500))?;
     let result = &figures.result;
     let id = tx
         .query(
             "INSERT INTO finance_month_closures (firm_id, month, recognition, income_cents, expense_cents,
-                 tax_confirmation_id, computed, closed_by_user_id, closed_at)
-             VALUES ($1, $2::date, $3, $4::bigint, $5::bigint, $6, $7::jsonb, $8, $9) RETURNING id",
+                 tax_confirmation_id, computed, payer_split, closed_by_user_id, closed_at)
+             VALUES ($1, $2::date, $3, $4::bigint, $5::bigint, $6, $7::jsonb, $8::jsonb, $9, $10) RETURNING id",
         )
         .bind(firm_id)
         .bind(month)
@@ -102,6 +104,7 @@ async fn store_closing_tx(
         .bind(stored_cents(&result.expense_cents)?)
         .bind(confirmation_id)
         .bind(computed)
+        .bind(split)
         .bind(user_id)
         .bind(laravel::now().timestamp())
         .insert_returning_id()

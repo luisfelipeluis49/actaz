@@ -36,7 +36,8 @@ impl Statement<'_> {
     pub(super) async fn create_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<i64> {
         let (firm_id, input) = (self.firm_id, self.input);
         lock_firm(tx, firm_id).await?;
-        finance::ensure_open_tx(tx, firm_id, "transferred_on", input.transferred_on).await?;
+        let date = ("transferred_on", input.transferred_on);
+        finance::ensure_open_for_client_money_tx(tx, firm_id, date, "na referência do comprovante").await?;
         let receipts = self.load_receipts_tx(tx).await?;
         let contact_id = self.check_receipts(&receipts)?;
         let expenses = self.load_expenses_tx(tx, contact_id).await?;

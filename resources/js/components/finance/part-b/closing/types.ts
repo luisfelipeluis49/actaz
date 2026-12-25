@@ -4,6 +4,8 @@ export type Review = {
     month: string;
     closed: boolean;
     result: { recognition: string; income_cents: string; expense_cents: string; result_cents: string };
+    /** Self-employed lawyers: who paid, signed; what is spent has the type "—". */
+    payer_split: { payer_type: string; total_cents: string }[];
     estimate: { net_due_cents: string; calculated: boolean } | null;
     pending_lines: number;
     drafts: number;

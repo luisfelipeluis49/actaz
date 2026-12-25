@@ -79,11 +79,16 @@ function FixLink({ of: name, props }: { of: string; props: Props }) {
     );
 }
 
+function closedText({ stored_estimate: stored, computation }: Props) {
+    if (!stored) return closingText.taxNoticePlain;
+    return computation ? closingText.taxNotice : closingText.taxNoticeNone;
+}
+
 function ClosedNotice({ props }: { props: Props }) {
     if (!props.month_closed || props.selected) return null;
     return (
         <Notice tone="info" role="note">
-            {props.stored_estimate ? closingText.taxNotice : closingText.taxNoticePlain}{' '}
+            {closedText(props)}{' '}
             <Link className="ax-focus-ring rounded-control underline" href={`${CLOSING_PAGE}?month=${props.month}`}>
                 {closingText.goToClosing}
             </Link>
@@ -132,6 +137,17 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
     );
 }
 
+/** A month that was closed while no estimate applied to the firm, or a firm without one. */
+function NoReport({ props }: { props: Props }) {
+    if (!props.month_closed || !props.stored_estimate) return <EmptyState title={t.notApplicable} />;
+    return (
+        <>
+            <MonthPicker month={props.month} />
+            <ClosedNotice props={props} />
+        </>
+    );
+}
+
 export default function ImpostosIndex(props: Props) {
     const shown = props.selected?.computed ?? props.computation;
     const applicable = props.fiscal.regime !== null && shown !== null;
@@ -148,7 +164,7 @@ export default function ImpostosIndex(props: Props) {
                 <Notice tone="warning" role="note" className="font-semibold">
                     {t.disclaimer}
                 </Notice>
-                {applicable ? <Report props={props} shown={shown} /> : <EmptyState title={t.notApplicable} />}
+                {applicable ? <Report props={props} shown={shown} /> : <NoReport props={props} />}
             </div>
         </ErpLayout>
     );

@@ -4,6 +4,7 @@ use super::{
     ReconciliationEntry, StatementLinePage, StatementLineView, StoredReconciliationEntry, StoredStatementLine,
     StoredSuggestion, Suggestion,
 };
+use crate::services::finance;
 
 const PAGE_SIZE: i64 = 100;
 
@@ -105,37 +106,52 @@ async fn statement_line_views(firm_id: i64, rows: Vec<StoredStatementLine>) -> l
     Ok(result)
 }
 
+/// Unmatched entries with the amount and direction of the line, up to three days away. What belongs to a closed month is
+/// booked later, so a line of one also gets the later entries, those that correct its month first (ADR 0100).
 pub(super) async fn suggestions(firm_id: i64, line_id: i64) -> laravel::Result<Vec<Suggestion>> {
+    let today = finance::today()?;
     let rows = db::query!(
-        "SELECT e.id AS entry_id, e.occurred_on::text AS occurred_on, e.amount_cents::text AS amount_cents,
-        e.direction, e.description, abs(e.occurred_on - l.posted_on)::integer AS date_distance, efl.legal_case_id
+        "SELECT e.id AS entry_id, e.occurred_on::text AS occurred_on, paid.day::text AS paid_on,
+        e.amount_cents::text AS amount_cents, e.direction, e.description,
+        abs(COALESCE(paid.day, e.occurred_on) - l.posted_on)::integer AS date_distance, efl.legal_case_id
         FROM bank_statement_lines l JOIN finance_entries e ON e.firm_id = l.firm_id
         AND e.account_id = l.account_id AND e.amount_cents = abs(l.amount_cents)
         AND ((l.amount_cents > 0 AND e.direction = 'entrada') OR (l.amount_cents < 0 AND e.direction = 'saida'))
-        AND e.occurred_on BETWEEN l.posted_on - 3 AND l.posted_on + 3
+        LEFT JOIN LATERAL (SELECT min(cs.provider_paid_on) AS day FROM finance_charge_settlements cs
+            WHERE cs.firm_id = e.firm_id AND cs.entry_id = e.id) paid ON true
         LEFT JOIN finance_entry_links efl ON efl.firm_id = e.firm_id AND efl.entry_id = e.id
         WHERE l.firm_id = {firm_id} AND l.id = {line_id} AND l.status = 'pendente'
+        AND (COALESCE(paid.day, e.occurred_on) BETWEEN l.posted_on - 3 AND l.posted_on + 3
+            OR (paid.day IS NULL AND e.occurred_on > l.posted_on AND e.occurred_on <= {today}::date
+                AND EXISTS (SELECT 1 FROM finance_month_closures mc WHERE mc.firm_id = l.firm_id
+                    AND mc.month = date_trunc('month', l.posted_on)::date AND mc.reopened_at IS NULL)))
         AND e.reverses_entry_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM finance_entries r WHERE r.firm_id = e.firm_id AND r.reverses_entry_id = e.id)
         AND NOT EXISTS (SELECT 1 FROM bank_reconciliation_matches m WHERE m.firm_id = e.firm_id
             AND m.entry_id = e.id AND m.unmatched_at IS NULL)
-        ORDER BY abs(e.occurred_on - l.posted_on), e.id LIMIT 5"
+        ORDER BY abs(COALESCE(paid.day, e.occurred_on) - l.posted_on) > 3,
+            e.corrects_month IS NOT DISTINCT FROM date_trunc('month', l.posted_on)::date DESC,
+            abs(COALESCE(paid.day, e.occurred_on) - l.posted_on), e.id LIMIT 5"
     )
     .select_as::<StoredSuggestion>()
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| Suggestion {
+    Ok(rows.into_iter().map(Suggestion::from).collect())
+}
+
+impl From<StoredSuggestion> for Suggestion {
+    fn from(row: StoredSuggestion) -> Self {
+        Self {
             entry_id: row.entry_id,
             occurred_on: row.occurred_on,
+            paid_on: row.paid_on,
             amount_cents: row.amount_cents,
             direction: row.direction,
             description: row.description.as_str().to_owned(),
             date_distance: row.date_distance,
             legal_case_id: row.legal_case_id,
             case_reference: None,
-        })
-        .collect())
+        }
+    }
 }
 
 pub async fn reconciliation_entry(firm_id: i64, entry_id: i64) -> laravel::Result<Option<ReconciliationEntry>> {

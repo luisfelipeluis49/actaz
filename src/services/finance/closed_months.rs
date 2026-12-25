@@ -56,6 +56,9 @@ pub(crate) async fn is_closed_tx(tx: &mut Transaction<'_>, firm_id: i64, day: &s
     Ok(closed.unwrap_or(false))
 }
 
+/// The only way out for what belongs to its month and has no date to choose.
+pub(crate) const ASK_ADMINISTRATOR: &str = "Peça a um administrador para reabrir o mês.";
+
 /// Refuses a date of a closed month at the field of the form.
 pub(crate) async fn ensure_open_tx(
     tx: &mut Transaction<'_>,
@@ -63,10 +66,34 @@ pub(crate) async fn ensure_open_tx(
     field: &str,
     day: &str,
 ) -> laravel::Result<()> {
+    let way_out = "Use um mês aberto ou peça a um administrador para reabrir o mês.";
+    ensure_open_or_tx(tx, firm_id, (field, day), way_out).await
+}
+
+/// As [`ensure_open_tx`], with another way out.
+pub(crate) async fn ensure_open_or_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    (field, day): (&str, &str),
+    way_out: &str,
+) -> laravel::Result<()> {
     if is_closed_tx(tx, firm_id, day).await? {
-        return Err(closed_month_error(field, day, "Use um mês aberto"));
+        return Err(closed_month_error(field, day, way_out));
     }
     Ok(())
+}
+
+/// Clients' money is posted on the day it moved. In a closed month the real day goes to `note`, a text of the form.
+pub(crate) async fn ensure_open_for_client_money_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    (field, day): (&str, &str),
+    note: &str,
+) -> laravel::Result<()> {
+    let way_out = format!(
+        "Use uma data de um mês aberto e escreva a data real {note}, ou peça a um administrador para reabrir o mês."
+    );
+    ensure_open_or_tx(tx, firm_id, (field, day), &way_out).await
 }
 
 /// The fee of an invoice belongs to its competence month, and the withheld taxes to the day of issue.
@@ -77,21 +104,15 @@ pub(crate) async fn ensure_emission_open_tx(
     issued_on: &str,
 ) -> laravel::Result<()> {
     ensure_open_tx(tx, firm_id, "issued_on", issued_on).await?;
-    if is_closed_tx(tx, firm_id, competence_month).await? {
-        let way_out = "Faça o rascunho com um mês aberto";
-        return Err(closed_month_error("issued_on", competence_month, way_out));
-    }
-    Ok(())
+    let way_out = "Faça o rascunho com um mês aberto ou peça a um administrador para reabrir o mês.";
+    ensure_open_or_tx(tx, firm_id, ("issued_on", competence_month), way_out).await
 }
 
-/// "Junho de 2027 está fechado. {way_out} ou peça a um administrador para reabrir o mês."
+/// "Junho de 2027 está fechado.", and what the person can do.
 pub(crate) fn closed_month_error(field: &str, day: &str, way_out: &str) -> laravel::Error {
     let name = month_name(day);
     let (first, rest) = name.split_at(name.chars().next().map_or(0, char::len_utf8));
-    let message = format!(
-        "{}{rest} está fechado. {way_out} ou peça a um administrador para reabrir o mês.",
-        first.to_uppercase()
-    );
+    let message = format!("{}{rest} está fechado. {way_out}", first.to_uppercase());
     invalid_field(field, &message)
 }
 

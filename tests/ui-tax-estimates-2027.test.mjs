@@ -639,3 +639,15 @@ await test('a closed month shows the stored estimate, the way to the closing and
     assert.doesNotMatch(live.container.textContent, /Este mês está fechado/);
     await live.unmount();
 });
+
+await test('a month that was closed without an estimate says so, and shows no amounts', async () => {
+    const closed = await render(
+        ImpostosIndex,
+        indexProps({ month_closed: true, stored_estimate: true, computation: null, computed_sha256: null }),
+    );
+    const said = spaces(closed.container.textContent);
+    assert.match(said, /não havia estimativa de impostos para o escritório quando ele foi fechado/);
+    assert.doesNotMatch(said, /R\$|não se aplicam/);
+    assert.ok(closed.container.querySelector('input[type="month"], select'), 'another month can be chosen');
+    await closed.unmount();
+});

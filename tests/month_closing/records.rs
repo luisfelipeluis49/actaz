@@ -1,6 +1,6 @@
 //! Entries and titles that ActaZ books from another record of a closed month: a case expense, a fee event.
 
-use super::{Office, assert_closed, office};
+use super::{ASK_ADMINISTRATOR, Office, assert_closed, office};
 use crate::common::finance::category;
 use app::models::{Contact, LegalCase};
 use app::services::{case_expenses, case_fees};
@@ -11,17 +11,18 @@ use laravel::testing::prelude::*;
 const DAY: &str = "2027-06-15";
 const NOW: &str = "2027-10-05";
 
-async fn case_of_a_client(office: &Office) -> laravel::Result<i64> {
+/// A case and its client.
+pub(super) async fn case_of_a_client(office: &Office) -> laravel::Result<(i64, i64)> {
     let firm_id = office.firm.id;
     let client =
         create!(Contact::factory() { firm_id, contact_type: "client", status: "active", name: "Cliente do caso" })
             .await?;
     let case = create!(LegalCase::factory() { firm_id, contact_id: Some(client.id), title: "Caso de junho" }).await?;
-    Ok(case.id)
+    Ok((case.id, client.id))
 }
 
 /// Court costs of June, paid from the account of the firm on `paid_on`.
-async fn costs(
+pub(super) async fn costs(
     office: &Office,
     case: i64,
     cents: i64,
@@ -58,7 +59,7 @@ fn booked(day: &str, month: &str, corrects: Option<&str>) -> (String, String, Op
 async fn a_case_expense_of_a_closed_month_is_corrected_in_the_open_one(app: Application) -> laravel::Result<()> {
     let office = office(&app).await?;
     let (firm, member, admin) = (office.firm.id, office.member, office.admin.id);
-    let case = case_of_a_client(&office).await?;
+    let (case, _) = case_of_a_client(&office).await?;
     let expense = case_expenses::create(firm, costs(&office, case, 9_000, DAY).await?).await?;
     office.close_june().await?;
     let june = office.books("2027-06").await?;
@@ -85,12 +86,9 @@ async fn a_case_expense_of_a_closed_month_is_corrected_in_the_open_one(app: Appl
     Ok(())
 }
 
-#[laravel::test]
-async fn the_fees_of_an_event_of_a_closed_month_belong_to_the_open_one(app: Application) -> laravel::Result<()> {
-    let office = office(&app).await?;
-    let (firm, member, admin) = (office.firm.id, office.member, office.admin.id);
-    let event = case_fees::NewFeeEvent {
-        case_id: case_of_a_client(&office).await?,
+fn contract_fees(case_id: i64, membership_id: i64, actor_id: i64) -> case_fees::NewFeeEvent<'static> {
+    case_fees::NewFeeEvent {
+        case_id,
         agreement_id: None,
         kind: "contratual",
         amount_cents: 50_000,
@@ -99,9 +97,16 @@ async fn the_fees_of_an_event_of_a_closed_month_belong_to_the_open_one(app: Appl
         opposing_contact_id: None,
         responsible_membership_id: None,
         evidence_reference: Some("Contrato 12"),
-        membership_id: member,
-        actor_id: admin,
-    };
+        membership_id,
+        actor_id,
+    }
+}
+
+#[laravel::test]
+async fn the_fees_of_an_event_of_a_closed_month_belong_to_the_open_one(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let (firm, member, admin) = (office.firm.id, office.member, office.admin.id);
+    let event = contract_fees(case_of_a_client(&office).await?.0, member, admin);
     let event = case_fees::create_event(firm, event).await?;
     office.close_june().await?;
     let june = office.books("2027-06").await?;
@@ -115,5 +120,23 @@ async fn the_fees_of_an_event_of_a_closed_month_belong_to_the_open_one(app: Appl
     assert_eq!(row, Some(("2027-10-01".to_owned(), Some("2027-06-01".to_owned()))));
     assert_eq!(office.books("2027-06").await?, june);
     assert_eq!(office.books("2027-10").await?.0, "50000");
+    Ok(())
+}
+
+/// The fees of a closed month are not taken back from the event either.
+#[laravel::test]
+async fn an_event_with_fees_of_a_closed_month_is_not_cancelled(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let (firm, member, admin) = (office.firm.id, office.member, office.admin.id);
+    let event = case_fees::create_event(firm, contract_fees(case_of_a_client(&office).await?.0, member, admin)).await?;
+    let move_to = async |stage: &str, reason: Option<&str>| {
+        case_fees::transition_event(firm, event, stage, DAY, "Contrato 12", reason, member, admin).await
+    };
+    move_to("a_receber", None).await?;
+    office.close_june().await?;
+    let june = office.books("2027-06").await?;
+    let cancelled = move_to("cancelado", Some("Contrato desfeito")).await;
+    assert_eq!(assert_closed("cancelled event", "reason", cancelled), ASK_ADMINISTRATOR);
+    assert_eq!(office.books("2027-06").await?, june);
     Ok(())
 }

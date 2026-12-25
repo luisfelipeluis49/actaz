@@ -11,10 +11,14 @@ use laravel::time::Timestamp;
 use laravel::time::civil::Date;
 use laravel::validation::InvalidInput;
 
+mod client_money;
 mod corrections;
 mod figures;
 mod history;
+mod locks;
+mod maintenance;
 mod page;
+mod reconciled;
 mod records;
 mod refusals;
 
@@ -103,6 +107,24 @@ impl Office {
         finance::create_manual_entry(self.firm.id, entry, answers).await
     }
 
+    /// Fees that a client paid on the tenth of `month` (`YYYY-MM`).
+    async fn fees_from(&self, client: i64, cents: i64, month: &str) -> laravel::Result<i64> {
+        let entry = finance::NewEntry {
+            account_id: self.bank,
+            category_id: category(self.firm.id, "honorarios_contratuais").await?,
+            amount_cents: cents,
+            direction: "entrada",
+            occurred_on: &format!("{month}-10"),
+            competence_month: &format!("{month}-01"),
+            description: "Honorários",
+            contact_id: Some(client),
+            legal_case_id: None,
+            created_by: self.member,
+            audit_user_id: self.admin.id,
+        };
+        finance::create_manual_entry(self.firm.id, entry, finance::ManualEntry::default()).await
+    }
+
     /// Fees to receive, or a bill of rent, that belong to `month`.
     async fn title(&self, kind: &str, cents: i64, month: &str) -> laravel::Result<i64> {
         let code = if kind == "pagar" {
@@ -161,8 +183,11 @@ impl Office {
     }
 }
 
+/// What cannot be written again in an open month has one way out.
+const ASK_ADMINISTRATOR: &str = "Junho de 2027 está fechado. Peça a um administrador para reabrir o mês.";
+
 /// The refusal names the closed month, at the field of the form.
-fn assert_closed<T: std::fmt::Debug>(name: &str, field: &str, result: laravel::Result<T>) {
+fn assert_closed<T: std::fmt::Debug>(name: &str, field: &str, result: laravel::Result<T>) -> String {
     let error = result.expect_err(name);
     let invalid = error
         .downcast_ref::<InvalidInput>()
@@ -170,14 +195,19 @@ fn assert_closed<T: std::fmt::Debug>(name: &str, field: &str, result: laravel::R
     let said = invalid.errors().get(field).map(|messages| messages.join(" "));
     let said = said.unwrap_or_else(|| panic!("{name}: {:?}", invalid.errors()));
     assert!(said.starts_with("Junho de 2027 está fechado."), "{name}: {said}");
+    said
 }
 
 fn status_of<T: std::fmt::Debug>(result: laravel::Result<T>) -> u16 {
     result.expect_err("a refusal").status().as_u16()
 }
 
-/// A client with a case and a draft invoice of June over R$ 10.000,00.
 async fn june_draft(office: &Office) -> laravel::Result<i64> {
+    draft(office, "2027-06-01").await
+}
+
+/// A client with a case and a draft invoice of `month` over R$ 10.000,00.
+async fn draft(office: &Office, month: &str) -> laravel::Result<i64> {
     let (firm_id, admin) = (office.firm.id, &office.admin);
     let client =
         create!(Contact::factory() { firm_id, contact_type: "client", status: "active", name: "Cliente de junho" })
@@ -192,7 +222,7 @@ async fn june_draft(office: &Office) -> laravel::Result<i64> {
     let time = query!("INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
         VALUES ({firm_id},{office.member},{case.id},'2027-06-01',60,{text},true,'aprovado',1000000,'associado_pleno') RETURNING id")
         .scalar::<i64>().await?.expect("a time entry");
-    app::services::invoicing::create_draft(firm_id, client.id, &[time], "2027-06-01", false, None, None, admin.id).await
+    app::services::invoicing::create_draft(firm_id, client.id, &[time], month, false, None, None, admin.id).await
 }
 
 async fn emit(office: &Office, draft: i64, day: &str) -> laravel::Result<()> {
@@ -203,5 +233,5 @@ async fn emit(office: &Office, draft: i64, day: &str) -> laravel::Result<()> {
 
 async fn estimate_digest(office: &Office) -> laravel::Result<(String, bool)> {
     let shown = taxes::estimate(office.firm.id, june()).await?;
-    Ok((shown.computation.digest(), shown.stored))
+    Ok((shown.computation.expect("an estimate").digest(), shown.stored))
 }

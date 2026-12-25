@@ -35,12 +35,17 @@ closed month. The books calculate from the ledger, which no longer changes, but 
 firm that changes from cash to accrual sees another result for the same entries there. So the closing is the record of
 what the person saw.
 
+For a self-employed lawyer the closing also stores who paid (`payer_split`: people, companies, not classified). That
+follows the documents of the contacts, which may be corrected later. The books show the stored split for a closed month,
+and so does their yearly summary.
+
 ### The tax estimate
 
 Closing computes the figures again in its transaction and refuses when they differ from what the person saw. A calculated
 month becomes a `tax_period_confirmations` row (or uses the last one, when equal), and the closing points to it. A month
-that ActaZ does not calculate keeps its computation on the closing itself; a self-employed lawyer has none. While the
-month is closed, the tax page and its CSV show this stored estimate, so a new rate or regime does not change it, and
+that ActaZ does not calculate keeps its computation on the closing itself; a self-employed lawyer has none, and a regime
+chosen later does not give the closed month one: the tax page and the CSV say that there was no estimate. While the month
+is closed, the tax page and its CSV show this stored estimate, so a new rate or regime does not change it, and
 "Conferir" is refused. It stays an estimate: closing sends nothing to a tax authority.
 
 ### What a closed month refuses, for everybody
@@ -49,9 +54,10 @@ month is closed, the tax page and its CSV show this stored estimate, so a new ra
 | --- | --- |
 | Entry, transfer, reversal | `occurred_on` in a closed month is refused. `competence_month` too, except for the payment of a title: the accrual basis recognizes the title, not its payment, so a bill of June can be paid in July. |
 | Title | New, cancelled, or with another amount, kind, category or month: refused when the competence month is closed. Titles of clients' money (`passivo_terceiros`) are outside the books and are not checked. Due date, reminders and description stay free. |
-| Invoice | Issue: refused when the competence or the issue date is in a closed month. Cancellation: when the competence is. The number of an NFS-e may still be recorded, because it changes no figure. |
+| Invoice | Issue, and an invoice that is stored as issued at once: refused when the competence or the issue date is in a closed month. Cancellation: the same two months, because the fee is in the first and the withheld taxes are in the second. A draft is in no figure. The number of an NFS-e may still be recorded. |
 | Case expense | A change that needs another entry in a closed month is refused at the date of payment. Cancelling reverses the entry today, with the reference. |
-| Bank reconciliation | A pending line may still be matched, which changes no figure. What was reconciled, ignored or restored stays, except for the match of a late correction. An import that spans a closed month keeps all its lines. |
+| Clients' money | Receipt, statement and reversal dated in a closed month are refused at the date. The real day goes to the description, the reference of the proof or the reason. What the opponent pays back is refused at its date too. |
+| Bank reconciliation | A pending line may still be matched, which changes no figure. What was reconciled, ignored or restored stays. Only the match with an entry of an open month, or with a late correction, can be undone, because it changes no figure of the closed month. An import that spans a closed month keeps all its lines. |
 | Bank account | An opening balance dated in a closed month is refused. |
 
 ### Late corrections
@@ -59,6 +65,11 @@ month is closed, the tax page and its CSV show this stored estimate, so a new ra
 - An entry may name the closed month that it corrects (`corrects_month`). Its own dates are in an open month, and only a
   closed month can be named.
 - The reversal of an entry of a closed month is dated in an open month and gets the reference by itself.
+- A reconciled entry of a closed month can be reversed, although its match stays: the money did pass through the bank. While
+  the month of the bank line is open, the match is undone first, as before (ADR 0038).
+- A line of a closed month also suggests the later entries with its amount and direction, those that correct its month
+  first, and a payment by the day that the provider told. "Lançar" warns when there is one, so the same money is not booked
+  twice.
 - What ActaZ books from another record (reimbursement, fee event, line of a statement, fee of the payment provider) goes
   to the open month with the reference when its own month is closed.
 - To cancel an invoice or a title of a closed month, an administrator reopens the month. ActaZ books no negative invoice
@@ -80,8 +91,8 @@ month is closed, the tax page and its CSV show this stored estimate, so a new ra
 ### Jobs
 
 The job of the payment webhooks books money. A payment whose date is in a closed month is booked today, and
-`finance_charge_settlements.provider_paid_on` keeps the real date. One closed month does not stop the other payments of
-the firm.
+`finance_charge_settlements.provider_paid_on` keeps the real date, which the history of the title and `settlements.csv`
+show. One closed month does not stop the other payments of the firm.
 
 ### Personal data
 

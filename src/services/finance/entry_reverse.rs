@@ -240,7 +240,7 @@ async fn load_originals_tx(
     Ok(originals)
 }
 
-/// A reversal needs no live title settlement, no earlier reversal and no bank reconciliation match.
+/// A reversal needs no live title settlement, no earlier reversal and no bank match that can still be undone.
 async fn ensure_reversible_tx(tx: &mut Transaction<'_>, firm_id: i64, originals: &[Original]) -> laravel::Result<()> {
     let settled = "SELECT EXISTS (SELECT 1 FROM finance_title_settlements WHERE firm_id = $1 AND entry_id = $2 AND reversed_by_entry_id IS NULL)";
     if any_original_tx(tx, firm_id, originals, settled).await? {
@@ -253,12 +253,34 @@ async fn ensure_reversible_tx(tx: &mut Transaction<'_>, firm_id: i64, originals:
     if any_original_tx(tx, firm_id, originals, reversed).await? {
         return Err(invalid_field("reason", "Este lançamento já foi estornado."));
     }
-    let matched = "SELECT EXISTS (SELECT 1 FROM bank_reconciliation_matches WHERE firm_id = $1 AND entry_id = $2 AND unmatched_at IS NULL)";
-    if any_original_tx(tx, firm_id, originals, matched).await? {
-        return Err(invalid_field(
-            "reason",
-            "Desfaça a conciliação bancária antes de estornar este lançamento.",
-        ));
+    for (original_id, ..) in originals {
+        ensure_unmatched_tx(tx, firm_id, *original_id, "reason").await?;
+    }
+    Ok(())
+}
+
+/// A reconciled entry is reversed after its match is undone. The match with a line of a closed month cannot be undone,
+/// and stays: the entry did pass through the bank, and its reversal is the correction (ADR 0100).
+pub(super) async fn ensure_unmatched_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    entry_id: i64,
+    field: &str,
+) -> laravel::Result<()> {
+    let matched = tx
+        .query(
+            "SELECT EXISTS (SELECT 1 FROM bank_reconciliation_matches m
+                 JOIN bank_statement_lines l ON l.firm_id = m.firm_id AND l.id = m.line_id
+                 WHERE m.firm_id = $1 AND m.entry_id = $2 AND m.unmatched_at IS NULL
+                   AND NOT finance_month_is_closed(m.firm_id, l.posted_on))",
+        )
+        .bind(firm_id)
+        .bind(entry_id)
+        .scalar::<bool>()
+        .await?;
+    if matched.unwrap_or(false) {
+        let said = "Desfaça a conciliação bancária antes de estornar este lançamento.";
+        return Err(invalid_field(field, said));
     }
     Ok(())
 }

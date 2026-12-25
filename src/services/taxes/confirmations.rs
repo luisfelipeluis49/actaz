@@ -272,7 +272,12 @@ const MONTH_CSV_HEADER: &str = "periodo,regime,base_reconhecimento,tributo,base_
 
 /// CSV of the month's computation, in cents. Every text cell goes through the formula-neutralising cell writer.
 pub async fn month_csv(firm_id: i64, month: Date) -> laravel::Result<(String, usize)> {
-    let computation = estimate(firm_id, month).await?.computation;
+    let Some(computation) = estimate(firm_id, month).await?.computation else {
+        return Ok((
+            format!("{MONTH_CSV_HEADER}{}", closed_without_estimate_csv_row(month)),
+            1,
+        ));
+    };
     let latest = confirmations(firm_id, month).await?.into_iter().next();
     let conferido = confirmation_status(latest.as_ref(), &computation);
     let mut csv = String::from(MONTH_CSV_HEADER);
@@ -284,6 +289,18 @@ pub async fn month_csv(firm_id: i64, month: Date) -> laravel::Result<(String, us
         return Ok((csv, 1));
     }
     Ok((csv, computation.lines.len()))
+}
+
+/// The month was closed while the firm had no estimate (Carnê-Leão). A regime chosen later does not change it.
+fn closed_without_estimate_csv_row(month: Date) -> String {
+    let cell = crate::services::export_guard::csv_cell;
+    let period = cell(&super::month_label(month));
+    let note = cell("o mês foi fechado sem estimativa de impostos para o escritório");
+    format!(
+        "{period},,,{},,,,,,,{},{note}\r\n",
+        cell("sem estimativa"),
+        cell("mês fechado")
+    )
 }
 
 fn confirmation_status(latest: Option<&ConfirmationRow>, computation: &TaxComputation) -> String {

@@ -63,10 +63,15 @@ export function CancelDialog({ invoiceId, onClose, notice }: CancelDialogProps) 
     );
 }
 
-/** The note of a closed month can be cancelled, but its invoice cannot: said before the note is gone. */
-function useClosedMonthNotice(month: string) {
+type ClosedInvoice = Pick<Invoice, 'competence_month' | 'issued_on'>;
+
+/**
+ * The invoice cannot be cancelled while the month of its fee or of its issue is closed: said before the note is gone.
+ */
+function useClosedMonthNotice({ competence_month: fee, issued_on: issued }: ClosedInvoice) {
     const { closed_months: closed = [] } = usePage<{ closed_months?: string[] }>().props;
-    return closed.includes(month) ? closingText.cancelNoteOfClosedMonth(month) : undefined;
+    const month = [fee, issued && `${issued.slice(0, 7)}-01`].find((day) => day && closed.includes(day));
+    return month ? closingText.cancelNoteOfClosedMonth(month) : undefined;
 }
 
 export function NfseCancelSection({
@@ -74,12 +79,12 @@ export function NfseCancelSection({
     canCancel,
     onClosed,
 }: {
-    invoice: Pick<Invoice, 'id' | 'competence_month'>;
+    invoice: Pick<Invoice, 'id'> & ClosedInvoice;
     canCancel: boolean;
     onClosed: () => void;
 }) {
     const [open, setOpen] = useState(false);
-    const notice = useClosedMonthNotice(invoice.competence_month);
+    const notice = useClosedMonthNotice(invoice);
     const close = () => {
         setOpen(false);
         onClosed();

@@ -143,7 +143,8 @@ async fn create_entry_for_line_tx(
     .await
 }
 
-/// What is ignored or reconciled in a closed month stays, except for the match of a late correction.
+/// What is ignored or reconciled in a closed month stays. The match with an entry that is in an open month, or that
+/// corrects a closed one, can be undone: it was made after the closing, and changes no figure of it.
 async fn ensure_line_month_open_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -154,7 +155,8 @@ async fn ensure_line_month_open_tx(
         .query(
             "SELECT posted_on::text FROM bank_statement_lines l WHERE firm_id = $1 AND id = $2
              AND NOT EXISTS (SELECT 1 FROM finance_entries e
-                 WHERE e.firm_id = l.firm_id AND e.id = $3 AND e.corrects_month IS NOT NULL)",
+                 WHERE e.firm_id = l.firm_id AND e.id = $3
+                   AND (e.corrects_month IS NOT NULL OR NOT finance_month_is_closed(e.firm_id, e.occurred_on)))",
         )
         .bind(firm_id)
         .bind(line_id)
@@ -162,11 +164,12 @@ async fn ensure_line_month_open_tx(
         .scalar::<String>()
         .await?;
     let Some(posted_on) = posted_on else { return Ok(()) };
-    if finance::is_closed_tx(tx, firm_id, &posted_on).await? {
-        let way_out = "Registre a correção com um lançamento em mês aberto";
-        return Err(finance::closed_month_error("line_id", &posted_on, way_out));
-    }
-    Ok(())
+    let way_out = if entry_id.is_some() {
+        "Estorne o lançamento em um mês aberto ou peça a um administrador para reabrir o mês."
+    } else {
+        finance::ASK_ADMINISTRATOR
+    };
+    finance::ensure_open_or_tx(tx, firm_id, ("line_id", &posted_on), way_out).await
 }
 
 pub async fn ignore_line(
