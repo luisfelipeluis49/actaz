@@ -224,31 +224,51 @@ function InstalmentTotals({ form, left }: { form: PlanForm; left: bigint }) {
     );
 }
 
-/** What an earlier fee left owed. It is billed as it is, or given up. */
+type GiveUpProps = { chosen: number[]; id: number; onChoose: (chosen: number[]) => void; children: string };
+
+function GiveUp({ chosen, id, onChoose, children }: GiveUpProps) {
+    const toggle = (checked: boolean) => onChoose(checked ? [...chosen, id] : chosen.filter((item) => item !== id));
+    return (
+        <label className="flex min-h-11 items-center gap-3 text-sm tabular-nums">
+            <input
+                className="ax-focus-ring size-5 shrink-0 accent-primary"
+                type="checkbox"
+                checked={chosen.includes(id)}
+                onChange={(event) => toggle(event.target.checked)}
+            />
+            {children}
+        </label>
+    );
+}
+
+/** What another fee left owed. It is billed as it is, or given up. */
 function EarlierInstalments({ form, plan }: FieldsProps) {
     const earlier = plan.instalments.filter(({ hold }) => hold === 'anterior');
-    if (earlier.length === 0) return null;
-    const { given_up: givenUp } = form.data;
-    const toggle = (id: number, checked: boolean) =>
-        form.setData('given_up', checked ? [...givenUp, id] : givenUp.filter((item) => item !== id));
+    if (earlier.length + plan.unplanned.length === 0) return null;
+    const { data, setData } = form;
     return (
         <fieldset className="grid gap-2">
             <legend className="mb-1 text-sm font-semibold text-foreground">{text.earlier}</legend>
             <p className="text-sm text-foreground-muted">{text.earlierHint}</p>
             {earlier.map((part) => (
-                <label key={part.id} className="flex min-h-11 items-center gap-3 text-sm tabular-nums">
-                    <input
-                        className="ax-focus-ring size-5 shrink-0 accent-primary"
-                        type="checkbox"
-                        checked={givenUp.includes(part.id)}
-                        onChange={(event) => toggle(part.id, event.target.checked)}
-                    />
-                    {text.giveUp(
-                        text.instalmentNumber(part.number, part.total),
-                        money(part.amount_cents),
-                        datePt(part.due_on),
-                    )}
-                </label>
+                <GiveUp
+                    key={part.id}
+                    id={part.id}
+                    chosen={data.given_up}
+                    onChoose={(chosen) => setData('given_up', chosen)}
+                >
+                    {text.giveUp(text.instalmentNumber(part), money(part.amount_cents), datePt(part.due_on))}
+                </GiveUp>
+            ))}
+            {plan.unplanned.map((rest) => (
+                <GiveUp
+                    key={`rest-${rest.version}`}
+                    id={rest.version}
+                    chosen={data.given_up_rests}
+                    onChoose={(chosen) => setData('given_up_rests', chosen)}
+                >
+                    {text.giveUpRest(money(rest.amount_cents), rest.client)}
+                </GiveUp>
             ))}
         </fieldset>
     );
@@ -259,6 +279,7 @@ function InstalmentFields({ form, plan }: FieldsProps) {
     const left = leftCents(plan, form.data.charged_before_brl);
     return (
         <div className="grid gap-4">
+            {plan.fixed_client && <p className="text-sm">{text.plansOther(plan.fixed_client)}</p>}
             {fixed && <FixedFeeFields form={form} left={left} />}
             <ul className="grid gap-3">
                 {form.data.instalments.map((part, index) => (

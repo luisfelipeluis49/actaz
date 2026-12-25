@@ -26,6 +26,7 @@ type Instalment = BillingPlan['instalments'][number];
 
 /** Whether something charges it, and what is left when that is only a part. */
 function instalmentState({ hold, amount_cents: price, rest_cents: rest }: Instalment) {
+    if (hold === 'desistida') return text.givenUp;
     if (BigInt(rest) === 0n) return text.billed;
     if (rest !== price) return text.openRest(money(rest));
     return hold === 'anterior' ? text.openEarlier : text.open;
@@ -46,7 +47,7 @@ function InstalmentTable({ plan }: { plan: BillingPlan }) {
             <TableBody>
                 {plan.instalments.map((part) => (
                     <TableRow key={part.id}>
-                        <TableCell className="tabular-nums">{text.instalmentNumber(part.number, part.total)}</TableCell>
+                        <TableCell className="tabular-nums">{text.instalmentNumber(part)}</TableCell>
                         <TableCell className="tabular-nums">{datePt(part.due_on)}</TableCell>
                         <TableCell className="tabular-nums">{money(part.amount_cents)}</TableCell>
                         <TableCell>{instalmentState(part)}</TableCell>
@@ -62,6 +63,7 @@ const warnings: Record<Exclude<MissingFee, 'sem_resposta'>, (plan: BillingPlan) 
     cobranca_diferente: (plan) => text.different(money(plan.left_cents ?? '0')),
     fora_do_periodo: () => text.outOfPeriod,
     parcelas_substituidas: () => text.replaced,
+    fixo_sem_cobranca: () => text.neverPlanned,
     abatimento_desfeito: () => text.undone,
 };
 
@@ -89,7 +91,7 @@ function PlanWarnings({ caseId, plan, agreements, canManage }: SectionProps) {
 function AgreedAmount({ plan }: { plan: BillingPlan }) {
     const amounts = [
         plan.monthly_cents && text.monthly(money(plan.monthly_cents)),
-        plan.fixed_cents && text.fixed(money(plan.fixed_cents)),
+        plan.fixed_cents && text.fixed(money(plan.fixed_cents), plan.fixed_client),
     ];
     return amounts.filter(Boolean).join(' · ') || null;
 }
@@ -106,6 +108,11 @@ export default function BillingPlanSection(props: SectionProps) {
                 {BigInt(plan.charged_before_cents) > 0n && (
                     <p className="text-sm tabular-nums">
                         {text.chargedOutside}: {money(plan.charged_before_cents)}
+                    </p>
+                )}
+                {BigInt(plan.given_up_cents) > 0n && (
+                    <p className="text-sm tabular-nums">
+                        {text.givenUpTotal}: {money(plan.given_up_cents)}
                     </p>
                 )}
                 {canManage ? (

@@ -18,10 +18,12 @@ export const agreedFeesText = {
     different: (left: string) =>
         `As parcelas não somam o que falta cobrar (${left}). Nenhuma entra na fila até você corrigir.`,
     replaced:
-        'Há parcelas que venceriam depois de outro honorário tomar o lugar do valor fixo, e por isso elas não entram na fila. Em “Alterar cobrança”, tire as que não são mais devidas. Para cobrar uma delas, acrescente um item manual à fatura.',
+        'Há parcelas que venceriam depois de outro honorário tomar o lugar do valor fixo, e por isso elas não entram na fila. Em “Alterar cobrança”, marque as que não são mais devidas. Para cobrar uma delas, acrescente um item manual à fatura.',
     outOfPeriod:
-        'Há um honorário mensal em vigor depois do último mês desta cobrança. Para ele entrar na fila, mude o último mês e registre uma pausa nos meses em que nada deve ser cobrado, senão eles também entram.',
-    undone: 'Uma fatura cobrou só o resto de um mês ou parcela, porque o restante tinha sido cobrado em um evento ou em uma prestação de contas. Essa cobrança foi cancelada depois. Registre um novo evento para essa diferença, ou cancele a fatura e faça outra.',
+        'Há um honorário mensal combinado para meses que ficam fora desta cobrança. Para eles entrarem na fila, mude o primeiro ou o último mês e registre uma pausa nos meses em que nada deve ser cobrado, senão eles também entram. Se eles não são devidos, salve a cobrança como está.',
+    neverPlanned:
+        'Um valor fixo foi substituído, e parte dele nunca entrou em uma cobrança. Em “Alterar cobrança”, marque o que o escritório não vai mais cobrar. Para cobrar essa parte, acrescente um item manual à fatura e depois marque-a.',
+    undone: 'Um mês ou parcela já faturado ainda tem uma diferença a cobrar: outra cobrança foi cancelada depois da fatura, ou um valor maior foi combinado para esse mês. Registre um evento de honorários para a diferença, ou cancele a fatura e faça outra.',
     otherKind: 'O acordo em vigor não é mensal nem fixo. Aqui aparece só o que ficou de um acordo anterior.',
     closedIn: (month: string) => `O processo foi encerrado em ${month}. Este é o último mês cobrado.`,
 
@@ -46,7 +48,7 @@ export const agreedFeesText = {
     changeEvent: 'Alterar mês ou parcela',
     saveEvent: 'Salvar resposta',
     monthly: (amount: string) => `${amount} por mês`,
-    fixed: (amount: string) => `Valor combinado: ${amount}`,
+    fixed: (amount: string, client: string | null) => `Valor combinado${client ? ` com ${client}` : ''}: ${amount}`,
     period: 'Período',
     periodFrom: (first: string, last: string | null) => (last ? `De ${first} a ${last}` : `Desde ${first}, sem fim`),
     pauses: 'Pausas',
@@ -56,14 +58,18 @@ export const agreedFeesText = {
     noneBilled: 'Nenhum',
     instalments: 'Parcelas',
     instalment: 'Parcela',
-    instalmentNumber: (number: number, total: number) => `${number} de ${total}`,
+    /** The client only when it is not the client of the case. */
+    instalmentNumber: ({ number, total, client }: { number: number; total: number; client: string | null }) =>
+        `${number} de ${total}${client ? `, de ${client}` : ''}`,
     amount: 'Valor',
     state: 'Situação',
     billed: 'Já cobrada',
     open: 'A faturar',
-    openEarlier: 'A faturar, de um honorário anterior',
+    openEarlier: 'A faturar, de outro honorário',
+    givenUp: 'Não será cobrada',
     openRest: (rest: string) => `Falta faturar ${rest}`,
     chargedOutside: 'Já cobrado sem parcela',
+    givenUpTotal: 'Não será mais cobrado',
 
     define: 'Definir cobrança',
     change: 'Alterar cobrança',
@@ -89,11 +95,15 @@ export const agreedFeesText = {
     instalmentAmount: (position: number) => `Valor da parcela ${position}`,
     addInstalment: 'Adicionar parcela',
     removeInstalment: (position: number) => `Remover parcela ${position}`,
-    earlier: 'Parcelas de um honorário anterior',
+    earlier: 'Parcelas de outro honorário',
     earlierHint:
         'Elas não fazem parte da soma acima. As que venceram antes da troca continuam na fila até serem cobradas. Marque só as que o escritório não vai mais cobrar.',
     giveUp: (number: string, amount: string, due: string) =>
         `Não cobrar mais a parcela ${number}, de ${amount}, com vencimento em ${due}`,
+    giveUpRest: (amount: string, client: string | null) =>
+        `Não cobrar mais ${amount} de um valor fixo anterior${client ? `, de ${client}` : ''}, que ficaram sem parcela`,
+    plansOther: (client: string) =>
+        `Estas parcelas são do valor combinado com ${client}, que não é mais o cliente do processo.`,
     left: 'Falta cobrar',
     sum: 'Soma das parcelas',
 };

@@ -115,7 +115,10 @@ const PLAN = {
     charged_before_cents: '0',
     billed_cents: '0',
     left_cents: '1000000',
+    given_up_cents: '0',
     kept_cents: '0',
+    fixed_client: null,
+    unplanned: [],
     missing: ['sem_cobranca'],
     unanswered_version: null,
     open_sources: [],
@@ -221,12 +224,15 @@ await test('the form names the open instalments that it takes over, and keeps th
 await test('the form keeps what an earlier fee left owed apart, and a person can give it up', async () => {
     const part = { number: 4, total: 6, due_on: '2027-04-10', amount_cents: '100000', rest_cents: '100000' };
     const instalments = [
-        { ...part, id: 4, hold: 'anterior' },
+        { ...part, id: 4, client: 'Clara Sato', hold: 'anterior' },
+        { ...part, id: 3, number: 3, hold: 'desistida' },
         { ...part, id: 5, number: 5, due_on: '2027-05-10', rest_cents: '50000', hold: 'cobrada' },
     ];
     const plan = { revision: 1, instalments, fixed_cents: '600000', left_cents: '600000', missing: [] };
     const container = await open(Fees, casePage(plan));
-    assert.match(plain(container), /A faturar, de um honorário anterior/);
+    assert.match(plain(container), /A faturar, de outro honorário/);
+    assert.match(plain(container), /4 de 6, de Clara Sato/);
+    assert.match(plain(container), /3 de 6.*Não será cobrada/);
     assert.match(plain(container), /Falta faturar R\$ 500,00/);
     await press('Alterar cobrança', container);
     assert.match(plain(container), /Falta cobrar: R\$ 6\.000,00 · Soma das parcelas: R\$ 6\.000,00/);
@@ -242,9 +248,31 @@ await test('the form keeps what an earlier fee left owed apart, and a person can
     assert.equal(data.instalments.length, 1);
 });
 
+await test('what is given up is not planned again, and the rest of a replaced fee can be given up', async () => {
+    const plan = {
+        revision: 1,
+        fixed_cents: '1000000',
+        fixed_client: 'Clara Sato',
+        billed_cents: '300000',
+        given_up_cents: '200000',
+        unplanned: [{ version: 2, amount_cents: '90000', client: null }],
+        missing: ['fixo_sem_cobranca'],
+    };
+    const container = await open(Fees, casePage(plan));
+    assert.match(plain(container), /parte dele nunca entrou em uma cobrança/);
+    assert.match(plain(container), /Não será mais cobrado: R\$ 2\.000,00/);
+    assert.match(plain(container), /Valor combinado com Clara Sato: R\$ 10\.000,00/);
+    await press('Alterar cobrança', container);
+    assert.match(plain(container), /Falta cobrar: R\$ 5\.000,00/);
+    assert.match(plain(container), /Não cobrar mais R\$ 900,00 de um valor fixo anterior, que ficaram sem parcela/);
+    await act(() => container.querySelector('input[type=checkbox]').click());
+    await send(container);
+    assert.deepEqual(takeCalls().at(-1)[2].given_up_rests, [2]);
+});
+
 await test('the text for a fee after the last month leads to the pause', async () => {
     const container = await open(Fees, casePage({ bills_months: true, missing: ['fora_do_periodo'] }));
-    assert.match(plain(container), /mude o último mês e registre uma pausa/);
+    assert.match(plain(container), /mude o primeiro ou o último mês e registre uma pausa/);
 });
 
 const JANUARY = {

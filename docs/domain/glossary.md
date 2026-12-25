@@ -64,6 +64,7 @@
 | Honorários Convencionados | `ContractedFee` | Fees agreed by contract with the client |
 | Cobrança do honorário | `services::fee_billing` / `case_fee_plans` | How a case bills its agreed fee: the months of a monthly fee (start, end, pauses) or the instalments of a fixed fee ([ADR 0099](../adr/0099-agreed-fees-and-the-client-invoice.md)) |
 | Parcela | `case_fee_instalments` | One dated part of a fixed fee; it goes on one invoice |
+| Parcela desistida | `case_fee_instalments.given_up` | An instalment, or the unplanned rest of a replaced fixed fee, that the firm no longer charges; it counts as done |
 | Conta das faturas | `finance_accounts.shown_on_invoices` | The one bank account and PIX key that the client's invoice shows |
 | Honorários de Sucumbência | `SuccumbenceFee` | Fees awarded by the court against the losing party |
 | Arbitramento Judicial | `CourtAssessedFee` | Fees fixed by judicial determination |

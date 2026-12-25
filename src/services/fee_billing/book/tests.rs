@@ -2,6 +2,8 @@ use super::super::claims::ChargedBy;
 use super::super::instalments::Hold;
 use super::*;
 
+mod corrections;
+
 fn day(text: &str) -> Date {
     text.parse().expect("day")
 }
@@ -26,6 +28,8 @@ fn monthly(from: &str) -> FeeBook {
         terms: vec![terms(1, MONTHLY, 100_000, from)],
         client_id: Some(1),
         revision: 1,
+        planned_version: 1,
+        planned_on: Some(day(from)),
         first_month: Some(month(from)),
         ..FeeBook::default()
     }
@@ -88,6 +92,7 @@ fn fixed(parts: Vec<Instalment>) -> FeeBook {
         client_id: Some(1),
         instalments: parts,
         revision: 1,
+        planned_version: 1,
         ..FeeBook::default()
     }
 }
@@ -107,7 +112,7 @@ fn a_monthly_fee_is_due_once_for_each_month_until_now() {
     let mut book = monthly("2026-12-15");
     let all = expected(&[("2026-12", 100_000), ("2027-01", 100_000), ("2027-02", 100_000)]);
     assert_eq!(due(&book, "2027-02-01"), all);
-    book.billed_months.insert(month("2026-12"), 0);
+    book.billed_months.insert(month("2026-12"), 100_000);
     assert_eq!(due(&book, "2027-02-28"), all[1..]);
 }
 
@@ -204,6 +209,11 @@ fn a_new_monthly_fee_after_the_end_of_the_plan_is_missing() {
     book.terms.push(terms(2, MONTHLY, 150_000, "2028-01-01"));
     assert_eq!(book.missing(day("2027-12-10")), []);
     assert_eq!(book.missing(day("2028-02-10")), [("fora_do_periodo", 150_000)]);
+    // Also when somebody saved the plan before the new fee began, when nothing was missing yet.
+    (book.planned_version, book.planned_on) = (2, Some(day("2027-12-10")));
+    assert_eq!(book.missing(day("2028-02-10")), [("fora_do_periodo", 150_000)]);
+    book.planned_on = Some(day("2028-02-10"));
+    assert_eq!(book.missing(day("2028-02-10")), [], "that person knew it");
 }
 
 #[test]
@@ -213,7 +223,7 @@ fn an_instalment_is_due_a_month_before_its_day() {
     assert_eq!(due(&book, "2027-01-11"), expected(&[("7", 60_000)]));
     let words = "Honorários contratuais — parcela 1 de 2";
     assert_eq!(book.due(day("2027-01-11"))[0].description, words);
-    book.billed_instalments.insert(7, 0);
+    book.billed_instalments.insert(7, 60_000);
     assert_eq!(due(&book, "2027-04-10"), expected(&[("8", 30_000)]));
     assert_eq!(book.missing(day("2027-04-10")), []);
 }
@@ -223,12 +233,19 @@ fn a_fixed_fee_is_never_billed_above_what_was_agreed() {
     let today = day("2027-02-01");
     let mut book = fixed(vec![part(7, 1, "2027-02-10", 90_000)]);
     assert_eq!(book.due(today).len(), 1);
-    (book.charged_before_cents, book.charged_before_version) = (10_000, 1);
+    book.charged_before.insert(1, 10_000);
     assert_eq!(book.due(today), []);
     assert_eq!(book.missing(today), [("cobranca_diferente", 80_000)]);
     assert_eq!(fixed(Vec::new()).missing(today), [("sem_cobranca", 90_000)]);
+    // More was agreed than what the instalments charge.
+    let mut higher = fixed(vec![part(7, 1, "2027-02-10", 90_000)]);
+    higher.terms[0].amount_cents = 100_000;
+    assert_eq!(
+        (higher.due(today), higher.missing(today)),
+        (vec![], vec![("cobranca_diferente", 100_000)])
+    );
     // A lower fee was agreed after more than it had been billed: there is nothing left to plan.
-    book.billed_instalments.insert(7, 0);
+    book.billed_instalments.insert(7, 90_000);
     book.terms[0].amount_cents = 10_000;
     assert_eq!((book.left_to_plan(today), book.missing(today)), (0, Vec::new()));
 }
@@ -239,7 +256,7 @@ fn a_second_fixed_fee_is_never_swallowed() {
     let today = day("2027-03-01");
     let mut book = fixed(vec![part(7, 1, "2027-02-10", 600_000)]);
     book.terms[0].amount_cents = 600_000;
-    book.billed_instalments.insert(7, 0);
+    book.billed_instalments.insert(7, 600_000);
     let second = terms(2, FIXED, 400_000, "2027-02-20");
     book.terms.push(Terms { adds: None, ..second });
     assert_eq!(book.missing(today), [("sem_resposta", 400_000)]);
@@ -263,7 +280,7 @@ fn instalments_until_another_kind_of_fee_stay_due() {
 fn a_fixed_fee_that_begins_again_counts_from_zero() {
     let today = day("2027-06-10");
     let mut book = fixed(vec![part(7, 1, "2027-02-10", 60_000)]);
-    book.billed_instalments.insert(7, 0);
+    book.billed_instalments.insert(7, 60_000);
     book.terms.push(terms(2, "hora", 0, "2027-03-01"));
     for adds in [true, false] {
         let mut book = book.clone();
@@ -272,7 +289,8 @@ fn a_fixed_fee_that_begins_again_counts_from_zero() {
             adds: Some(adds),
             ..again
         });
-        assert_eq!(book.missing(today), [("sem_cobranca", 50_000)], "adds: {adds}");
+        let missing = [("fixo_sem_cobranca", 30_000), ("sem_cobranca", 50_000)];
+        assert_eq!(book.missing(today), missing, "adds: {adds}");
     }
 }
 
@@ -301,7 +319,7 @@ fn a_part_that_an_invoice_left_out_comes_back_when_its_event_goes_away() {
     let january = Source::Month(month("2027-01"));
     let mut book = monthly("2027-01-01");
     book.claims = vec![event("2027-01-10", 40_000, Some(EventTarget::Fee(january)))];
-    book.billed_months.insert(month("2027-01"), 40_000);
+    book.billed_months.insert(month("2027-01"), 60_000);
     assert_eq!((book.due(today), book.missing(today)), (vec![], vec![]));
     assert!(book.charged_months().contains(&month("2027-01")));
     book.claims.clear();
@@ -321,11 +339,13 @@ fn what_was_typed_as_charged_belongs_to_the_fee_of_that_time() {
     let today = day("2027-06-10");
     let mut book = fixed(vec![part(7, 1, "2027-02-10", 200_000)]);
     book.terms[0].amount_cents = 1_200_000;
-    (book.charged_before_cents, book.charged_before_version) = (1_000_000, 1);
+    book.charged_before.insert(1, 1_000_000);
     assert_eq!(book.missing(today), []);
     book.terms.push(terms(2, "hora", 0, "2027-04-01"));
     book.terms.push(terms(3, FIXED, 600_000, "2027-06-01"));
-    assert_eq!((book.charged_before(today), book.left_to_plan(today)), (0, 600_000));
+    let fixed = book.fixed(today);
+    let typed: Vec<i64> = fixed.all().iter().map(|fee| fixed.charged_before(fee)).collect();
+    assert_eq!((typed, book.left_to_plan(today)), (vec![1_000_000, 0], 600_000));
     assert_eq!(book.missing(today), [("sem_cobranca", 600_000)]);
     assert_eq!(due(&book, "2027-06-10"), expected(&[("7", 200_000)]), "still owed");
 }
@@ -335,7 +355,7 @@ fn what_was_typed_as_charged_belongs_to_the_fee_of_that_time() {
 fn a_new_price_of_the_same_fixed_fee_keeps_what_was_charged() {
     let today = day("2027-06-10");
     let mut book = fixed(vec![part(7, 1, "2027-02-10", 30_000)]);
-    book.billed_instalments.insert(7, 0);
+    book.billed_instalments.insert(7, 30_000);
     book.terms.push(terms(2, FIXED, 120_000, "2027-06-01"));
     assert_eq!(book.left_to_plan(today), 90_000);
 }
@@ -347,7 +367,7 @@ fn instalments_stay_with_the_client_who_agreed_them() {
     let parts = (1..=12).map(|number| part(i64::from(number), number, &format!("2027-{number:02}-10"), 100_000));
     let mut book = fixed(parts.collect());
     book.terms[0].amount_cents = 1_200_000;
-    book.billed_instalments = BTreeMap::from([(1, 0), (2, 0), (3, 0)]);
+    book.billed_instalments = BTreeMap::from([(1, 100_000), (2, 100_000), (3, 100_000)]);
     let new = terms(2, FIXED, 500_000, "2027-06-15");
     book.terms.push(Terms {
         client_id: Some(2),
@@ -362,9 +382,9 @@ fn instalments_stay_with_the_client_who_agreed_them() {
         .collect();
     let own = |id: &str| (id.to_owned(), Some(1));
     assert_eq!(owed, [own("4"), own("5"), own("6")]);
-    assert_eq!(book.hold(&book.instalments[3], today_later), Hold::Earlier);
+    assert_eq!(book.fixed(today_later).hold(&book.instalments[3]), Hold::Earlier);
     assert_eq!(book.left_to_plan(today_later), 500_000);
-    assert_eq!(book.agreed(today).fixed_client, Some(1));
+    assert_eq!(book.fixed(today).planned().and_then(|fee| fee.client_id), Some(1));
 }
 
 /// The case was closed on 10/03 and opened again on 05/10.

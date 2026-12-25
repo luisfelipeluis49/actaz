@@ -171,6 +171,7 @@ async fn title_id_for_number(firm_id: i64, number: &str) -> laravel::Result<i64>
 }
 
 mod agreed_fee_changes;
+mod agreed_fee_corrections;
 mod agreed_fee_events;
 mod agreed_fee_guards;
 mod agreed_fee_masking;

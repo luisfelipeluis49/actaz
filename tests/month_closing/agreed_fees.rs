@@ -49,6 +49,7 @@ async fn plan(office: &Office, case_id: i64) -> laravel::Result<()> {
         open_instalments: &[],
         instalments: parts.into(),
         given_up: &[],
+        given_up_rests: &[],
         charged_before_cents: 0,
         membership_id: office.member,
         actor_id: office.admin.id,

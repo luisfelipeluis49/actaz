@@ -22,9 +22,10 @@ export const blockedWorkText = {
     noPlan: 'Ninguém disse ainda quando cobrar este honorário.',
     differentPlan: 'As parcelas não somam o que falta cobrar deste honorário.',
     unanswered: 'O novo valor combinado não diz se substitui o anterior ou se soma a ele.',
-    outOfPeriod: 'O honorário mensal em vigor começou depois do último mês da cobrança.',
+    outOfPeriod: 'O honorário mensal combinado vale para meses que ficam fora da cobrança.',
     replaced: 'Outro honorário tomou o lugar do valor fixo, e ainda há parcelas dele em aberto.',
-    undone: 'Uma fatura cobrou só o resto de um mês ou parcela, e a outra parte da cobrança foi cancelada depois.',
+    neverPlanned: 'Outro honorário tomou o lugar do valor fixo, e parte dele nunca entrou em uma cobrança.',
+    undone: 'Um mês ou parcela já faturado ainda tem uma diferença a cobrar.',
     openFees: 'Abrir honorários do processo',
     restricted: (count: number, amount: string) =>
         `Processo restrito · ${count === 1 ? '1 item' : `${count} itens`} · ${amount}. Quem tem acesso ao processo resolve o que falta.`,

@@ -16,8 +16,8 @@ const PLANS: &[&str] = &[
         legal_case_id BIGINT NOT NULL,
         first_month DATE CHECK (EXTRACT(DAY FROM first_month) = 1),
         last_month DATE CHECK (EXTRACT(DAY FROM last_month) = 1),
-        charged_before_cents BIGINT NOT NULL DEFAULT 0 CHECK (charged_before_cents >= 0),
-        charged_before_version INTEGER NOT NULL DEFAULT 0,
+        saved_on DATE NOT NULL,
+        agreement_version INTEGER NOT NULL,
         revision INTEGER NOT NULL DEFAULT 1,
         updated_by BIGINT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -37,6 +37,16 @@ const PLANS: &[&str] = &[
         FOREIGN KEY (firm_id, legal_case_id) REFERENCES case_fee_plans(firm_id, legal_case_id) ON DELETE RESTRICT
     )",
     "CREATE INDEX case_fee_pauses_case ON case_fee_pauses (firm_id, legal_case_id)",
+    // What a person typed as charged of a fixed fee without its instalments. A case can have more than one such fee, and
+    // each is known by the version with which it began.
+    "CREATE TABLE case_fee_charged_before (
+        firm_id BIGINT NOT NULL,
+        legal_case_id BIGINT NOT NULL,
+        agreement_version INTEGER NOT NULL,
+        amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
+        PRIMARY KEY (firm_id, legal_case_id, agreement_version),
+        FOREIGN KEY (firm_id, legal_case_id) REFERENCES case_fee_plans(firm_id, legal_case_id) ON DELETE RESTRICT
+    )",
     "CREATE TABLE case_fee_instalments (
         id BIGSERIAL PRIMARY KEY,
         firm_id BIGINT NOT NULL,
@@ -50,6 +60,7 @@ const PLANS: &[&str] = &[
         created_by BIGINT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
         removed_at TIMESTAMPTZ,
+        given_up BOOLEAN NOT NULL DEFAULT FALSE CHECK (NOT given_up OR removed_at IS NOT NULL),
         UNIQUE (firm_id, id),
         FOREIGN KEY (firm_id, legal_case_id) REFERENCES case_fee_plans(firm_id, legal_case_id) ON DELETE RESTRICT,
         FOREIGN KEY (firm_id, client_contact_id) REFERENCES contacts(firm_id, id) ON DELETE RESTRICT,
@@ -195,7 +206,9 @@ const ITEMS: &[&str] = &[
                      SELECT 1 FROM legal_cases lc JOIN invoices i ON i.firm_id=lc.firm_id AND i.id=NEW.invoice_id
                      WHERE lc.firm_id=NEW.firm_id AND lc.id=NEW.fee_case_id AND (i.client_contact_id=lc.contact_id
                        OR EXISTS (SELECT 1 FROM case_fee_agreements a WHERE a.firm_id=lc.firm_id AND a.legal_case_id=lc.id
-                         AND a.client_contact_id=i.client_contact_id)))
+                         AND a.client_contact_id=i.client_contact_id)
+                       OR EXISTS (SELECT 1 FROM case_fee_instalments part WHERE part.firm_id=lc.firm_id AND part.id=NEW.fee_instalment_id
+                         AND part.client_contact_id=i.client_contact_id)))
                    OR (NEW.fee_instalment_id IS NOT NULL AND NOT EXISTS (
                      SELECT 1 FROM case_fee_instalments part
                      WHERE part.firm_id=NEW.firm_id AND part.id=NEW.fee_instalment_id AND part.legal_case_id=NEW.fee_case_id
@@ -218,11 +231,12 @@ const ITEMS: &[&str] = &[
 ];
 
 const GUARDS: &[&str] = &[
+    // A removed instalment, and whether it was given up, never changes again.
     // An instalment that an invoice, an event or a statement of client money charges stays as it was charged.
     "CREATE FUNCTION guard_case_fee_instalment() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF TG_OP='DELETE' OR OLD.removed_at IS NOT NULL OR NEW.removed_at IS NULL
-               OR (to_jsonb(NEW) - 'removed_at') <> (to_jsonb(OLD) - 'removed_at') THEN
+               OR (to_jsonb(NEW) - 'removed_at' - 'given_up') <> (to_jsonb(OLD) - 'removed_at' - 'given_up') THEN
                 RAISE EXCEPTION 'fee instalments can only be taken out of the plan';
             END IF;
             IF EXISTS (SELECT 1 FROM invoice_items WHERE firm_id=OLD.firm_id AND fee_instalment_id=OLD.id AND reservation_active) THEN
