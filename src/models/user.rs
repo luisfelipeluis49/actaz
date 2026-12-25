@@ -14,8 +14,8 @@ pub struct User {
     pub password: PasswordHash,
     #[serde(skip)]
     pub remember_token: Option<RememberToken>,
-    /// Soft delete (#105): set when a removed member has no active membership left; the name and e-mail then hold
-    /// `usuario_removido_<uuid>` (`services::member_removal`).
+    /// Soft delete (#105): set when a removed member has no active membership left; the e-mail then holds
+    /// `usuario_removido_<uuid>` and the name the readable form of it (`support::pseudonym`).
     pub deleted_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

@@ -2,17 +2,14 @@ use laravel::auth::Authenticated;
 use laravel::db::{self, query};
 use laravel::http::Request;
 use laravel::prelude::*;
-use serde_json::json;
 
 use super::member_error;
 use crate::events::UserProfileUpdated;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::opportunity::PRACTICE_AREAS;
-use crate::models::profile::MEMBER_STATUS_REMOVED;
-use crate::models::{FirmUser, FirmUserPolicy, Profile, User, record_activity};
-use crate::services::member_removal::RemovalReport;
+use crate::models::{FirmUser, FirmUserPolicy, Profile, User};
 use crate::services::sod::{self};
-use crate::services::{crm_funnel, member_removal, user_lifecycle};
+use crate::services::{crm_funnel, user_lifecycle};
 use crate::support::i18n;
 
 #[laravel::input]
@@ -200,71 +197,6 @@ async fn profile_status_message(profile_id: i64) -> laravel::Result<String> {
             pairs.join("; ")
         )
     })
-}
-
-async fn load_membership(firm_id: i64, member_id: i64) -> laravel::Result<FirmUser> {
-    let Some(membership) = FirmUser::query()
-        .filter(FirmUser::id.eq(member_id) & FirmUser::firm_id.eq(firm_id))
-        .first()
-        .await?
-    else {
-        return Err(laravel::abort(404));
-    };
-    Ok(membership)
-}
-
-// Counts only: the removed person's name and e-mail are never logged.
-async fn record_removal(
-    user: &User,
-    firm_id: i64,
-    removed_user_id: i64,
-    report: &RemovalReport,
-) -> laravel::Result<()> {
-    record_activity(
-        Some(firm_id),
-        Some(user.id),
-        "firm_user.removed",
-        Some("User"),
-        Some(removed_user_id),
-        json!({
-            "credentials_deleted": report.credentials_deleted,
-            "allow_list_entries_removed": report.allow_list_entries_removed,
-            "oab_registrations_deactivated": report.oab_registrations_deactivated,
-            "views_pseudonymized": report.views_pseudonymized,
-            "activity_entries_pseudonymized": report.activity_entries_pseudonymized,
-            "user_pseudonymized": report.user_pseudonymized,
-        }),
-    )
-    .await?;
-    Ok(())
-}
-
-/// Removing a member (#105, ADR 0019): a soft delete with pseudonymization (`services::member_removal`). Another
-/// firm's member is a 404; removing yourself or the firm's last user manager is refused.
-pub async fn destroy(
-    Authenticated(user): Authenticated<User>,
-    Params(member_id): Params<i64>,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
-
-    let membership = load_membership(ctx.firm.id, member_id).await?;
-    if membership.removed_at.is_some() || membership.status == MEMBER_STATUS_REMOVED {
-        return Ok(Redirect::to("/adm/users"));
-    }
-    if membership.user_id == user.id {
-        return Err(member_error("Você não pode remover a si mesmo do escritório."));
-    }
-    user_lifecycle::ensure_not_last_active_admin(ctx.firm.id, &membership).await?;
-
-    let report = member_removal::remove(&membership).await?;
-
-    record_removal(&user, ctx.firm.id, membership.user_id, &report).await?;
-
-    Ok(Redirect::to("/adm/users").with(
-        "status",
-        "Membro removido. Os dados pessoais dele nos registros foram substituídos por um pseudônimo.",
-    ))
 }
 
 #[laravel::input]

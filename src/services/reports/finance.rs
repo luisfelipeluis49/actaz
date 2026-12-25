@@ -141,7 +141,7 @@ fn finance_columns() -> Vec<Column> {
             format: "int",
         },
         Column {
-            label: "Valor em aberto (centavos)",
+            label: "Valor em aberto",
             format: "brl",
         },
     ]

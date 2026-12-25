@@ -104,7 +104,7 @@ async fn assert_member_removal_keeps_findings(firm_id: i64, departed: &User, req
         .first()
         .await?
         .expect("membership");
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     let after_member = DocumentRequirement::find_or_fail(req_id).await?;
     assert_eq!(
         after_member.review_notes_encrypted.as_ref().unwrap().as_str(),

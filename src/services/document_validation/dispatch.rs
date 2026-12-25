@@ -23,7 +23,7 @@ pub(super) fn content_part_for_document(mime_type: &str, bytes: &[u8]) -> Option
 
 pub(super) const SEALED_CASE_MESSAGE: &str =
     "Processo em segredo de justiça: documentos não são enviados ao provedor de IA.";
-const AI_DISABLED_MESSAGE: &str = "IA no ERP desabilitada: validação manual necessária.";
+const AI_DISABLED_MESSAGE: &str = "Sem verificação automática: a IA não está disponível. Confira o documento.";
 
 /// Single entry point for document validation (#60).
 ///

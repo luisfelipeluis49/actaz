@@ -456,7 +456,7 @@ async fn remove_member_and_assert_erased(firm: &Firm, lawyer: &User, doc: &Vault
         .filter(app::models::FirmUser::firm_id.eq(firm.id) & app::models::FirmUser::user_id.eq(lawyer.id))
         .first_or_fail()
         .await?;
-    app::services::member_removal::remove(&membership).await?;
+    app::services::member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
 
     let erased_doc = VaultDocument::find_or_fail(doc.id).await?;
     assert!(erased_doc.erased_at.is_some());

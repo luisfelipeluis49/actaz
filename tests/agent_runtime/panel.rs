@@ -169,7 +169,7 @@ async fn a_run_carries_every_field_of_the_contract(app: Application) -> laravel:
     seed_proposal(&run, "Memória").await?;
 
     let listed = panel(&app, &admin).await;
-    assert_eq!(fields(&listed), "agent_types ai_enabled counts runs");
+    assert_eq!(fields(&listed), "agent_types ai_enabled ai_off counts runs");
     assert_eq!(fields(&listed["agent_types"][0]), "label value");
     let run = &listed["runs"][0];
     assert_eq!(fields(run), RUN_FIELDS);

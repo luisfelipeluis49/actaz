@@ -323,7 +323,7 @@ async fn member_removal_nulls_sealed_monitoring_actor_columns(_: Application) ->
     let opted = LegalCase::find_or_fail(lc.id).await?;
     process_monitoring::revoke_sealed_opt_in(w.firm.id, second_admin.id, opted.id, None, opted.revision).await?;
 
-    app::services::member_removal::remove(&membership).await?;
+    app::services::member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
 
     let refreshed = LegalCase::find_or_fail(lc.id).await?;
     assert_eq!(refreshed.sealed_monitoring_opted_in_by, None);

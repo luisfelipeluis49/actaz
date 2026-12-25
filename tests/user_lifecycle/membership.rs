@@ -9,6 +9,7 @@ use app::services::user_lifecycle;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::queue::dispatch;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 
 #[laravel::test]
@@ -322,5 +323,44 @@ async fn multi_firm_revocation_both_directions(app: Application) -> laravel::Res
         .await
         .assert_forbidden();
 
+    Ok(())
+}
+
+async fn page_after_losing_access(app: &Application, user: &User, firm: &Firm) -> TestResponse {
+    let request = app.get("/erp").with_session(json!({ "current_firm_id": firm.id }));
+    let page = request.acting_as(user).await;
+    page.assert_forbidden();
+    page.assert_dont_see(&firm.name);
+    page
+}
+
+/// The page says what happened in Portuguese and names nothing of the firm (#519).
+#[laravel::test]
+async fn a_person_without_access_reads_why(app: Application) -> laravel::Result<()> {
+    let (firm_a, _firm_b, admin_a, autonomous_a, ..) = setup().await?;
+    let member = FirmUser::active_in_firm(autonomous_a.id, firm_a.id).await?.unwrap();
+    user_lifecycle::suspend_member(firm_a.id, admin_a.id, member.id, member.revision, "Afastamento").await?;
+
+    page_after_losing_access(&app, &autonomous_a, &firm_a)
+        .await
+        .assert_dont_see("Afastamento")
+        .assert_inertia()
+        .component("Auth/AccessEnded")
+        .equals("suspended", true)
+        .equals("auth.user", json!(null));
+    app.get("/erp")
+        .acting_as(&autonomous_a)
+        .header("accept", "application/json")
+        .await
+        .assert_forbidden();
+
+    db::query!("UPDATE firm_user SET status = 'removido', removed_at = now() WHERE id = {member.id}")
+        .update()
+        .await?;
+    page_after_losing_access(&app, &autonomous_a, &firm_a)
+        .await
+        .assert_inertia()
+        .component("Auth/AccessEnded")
+        .equals("suspended", false);
     Ok(())
 }

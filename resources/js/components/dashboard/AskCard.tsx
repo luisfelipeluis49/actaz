@@ -2,8 +2,10 @@ import { useForm } from '@inertiajs/react';
 import { type FormEvent, type RefObject, useId, useRef } from 'react';
 
 import { inicioText } from '../../i18n/inicio';
+import { NotConfigured } from '../assistant/AiOffNotice';
+import { useAssistantState, useLink } from '../assistant/context';
 import { Swap } from '../motion';
-import { Spinner } from '../ui';
+import { Card, Spinner } from '../ui';
 
 const text = inicioText.assistant;
 
@@ -82,6 +84,19 @@ function PromptField({ value, onChange, field, sending, errorId }: FieldProps) {
 
 /** A request to the assistant, from where the day starts. It answers on its own page. */
 export function AskCard() {
+    const { available } = useLink();
+    const off = useAssistantState((state) => state.aiEnabled === false);
+    if (available && off) {
+        return (
+            <Card className="p-5">
+                <NotConfigured as="h2" />
+            </Card>
+        );
+    }
+    return <AskForm />;
+}
+
+function AskForm() {
     const { data, setData, post, processing, errors } = useForm({ prompt: '', routing_mode: 'automatico' });
     const field = useRef<HTMLInputElement>(null);
     const id = useId();
