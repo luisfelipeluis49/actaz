@@ -91,6 +91,7 @@ mod pii_redaction;
 mod pii_redaction_runtime;
 mod pii_redaction_services;
 mod pii_redaction_whatsapp;
+mod portuguese_messages;
 mod process_monitoring;
 mod production_start;
 mod public_api;
