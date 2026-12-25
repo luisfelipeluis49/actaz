@@ -18,6 +18,20 @@ export type ExpenseQueueItem = {
     incurred_on: string;
     amount_cents: string;
 };
+/** Approved work that cannot be billed yet, and the first thing it is missing. */
+export type BlockedItem = {
+    kind: 'tempo' | 'despesa';
+    id: number;
+    legal_case_id: number;
+    case_label: string;
+    client_id: number | null;
+    client_name: string | null;
+    missing: 'sem_contato' | 'contato_lead' | 'sem_comprovante';
+    done_on: string;
+    minutes: number | null;
+    amount_cents: string;
+};
+export type RestrictedBlocked = { count: number; amount_cents: string };
 export type Invoice = {
     id: number;
     client_contact_id: number;
@@ -44,7 +58,14 @@ export type Invoice = {
     nsfe_issued_on: string | null;
     has_nsfe_xml: boolean;
     has_free_text: boolean;
+    /** What was paid of an issued invoice; `null` for a draft and a cancelled one. */
+    payment_state?: PaymentState | null;
+    /** What is still to be received. */
+    outstanding_cents?: string;
 };
+export type PaymentState = 'aberta' | 'parcial' | 'vencida' | 'paga';
+/** Which part of the list is on screen. */
+export type InvoicePages = { page: number; per_page: number; total: number };
 export type DraftItem = {
     id: number;
     invoice_id: number;
@@ -101,7 +122,13 @@ export type RestrictedRow = {
     amount_cents: string;
 };
 export type RestrictedExpenseRow = { client_id: number; client_name: string; count: number; amount_cents: string };
-export type InvoicingFilters = { status: string | null; client_id: number | null; month: string | null };
+export type InvoicingFilters = {
+    status: string | null;
+    client_id: number | null;
+    /** Part of the client's name or of the invoice number. */
+    q?: string | null;
+    month: string | null;
+};
 
 export type ProviderRoute =
     | { kind: 'resolved'; provider: 'sefin_nacional' | 'sao_paulo'; reason: string }
@@ -305,8 +332,18 @@ export function nfseState({ enabled, environment }: Pick<FirmNfseSettings, 'enab
 }
 
 export const brDate = (value: string) => value.split('-').reverse().join('/');
-export const statusLabel = (status: string) =>
-    status === 'rascunho' ? text.draftStatus : status === 'emitida' ? text.issuedStatus : text.canceledStatus;
+const STATUS_LABELS: Record<string, string> = {
+    rascunho: text.draftStatus,
+    emitida: text.issuedStatus,
+    cancelada: text.canceledStatus,
+    aberta: text.openStatus,
+    parcial: text.partlyPaidStatus,
+    vencida: text.overdueStatus,
+    paga: text.paidStatus,
+};
+/** An issued invoice says how its payment stands, not only that it was issued. */
+export const stateOf = ({ status, payment_state: payment }: Invoice) => payment ?? status;
+export const statusLabel = (state: string) => STATUS_LABELS[state] ?? state;
 
 export function groupBy<T>(rows: T[], key: (row: T) => string | number): Record<string, T[]> {
     return rows.reduce<Record<string, T[]>>((groups, row) => {

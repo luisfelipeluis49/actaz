@@ -156,17 +156,16 @@ pub async fn list_unbilled_reimbursable(firm_id: i64, contact_id: i64) -> larave
     rows.into_iter().map(expense_from_row).collect()
 }
 
-/// What [`list_unbilled_reimbursable`] would list for every client, summed by case: (case, cents). No
-/// description or supplier is read.
+/// Every reimbursable expense that waits for an invoice, summed by case: (case, cents). That is what
+/// [`list_unbilled_reimbursable`] lists for every client, and what still lacks a client or a receipt, as
+/// `invoicing::blocked` shows it. No description or supplier is read.
 pub async fn unbilled_reimbursable_by_case(firm_id: i64) -> laravel::Result<Vec<(i64, i64)>> {
     db::query!(
         "SELECT e.legal_case_id, sum(case_expense_outstanding_cents(e.firm_id,e.id))::bigint
-         FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-         JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
+         FROM case_expenses e
          WHERE e.firm_id={firm_id} AND e.status='registrada' AND e.invoice_id IS NULL
            AND e.funding_state='adiantada_escritorio_pendente' AND e.reimbursable
            AND e.client_fund_statement_id IS NULL
-           AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
            AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
            AND case_expense_outstanding_cents(e.firm_id,e.id)>0
          GROUP BY e.legal_case_id"

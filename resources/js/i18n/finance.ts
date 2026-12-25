@@ -1,5 +1,38 @@
 export const financeText = {
     title: 'Financeiro',
+    ownTitle: {
+        settleTitle: { receber: 'Receber', pagar: 'Pagar' },
+        cancelTitle: 'Cancelar título',
+        reason: {
+            settle: 'Outra pessoa precisa registrar esta baixa',
+            cancel: 'Outra pessoa precisa cancelar este título',
+        },
+        rule: {
+            settle: 'Este título foi cadastrado por você, direto ou pela emissão de uma fatura. Pela segregação de funções, quem cadastra não dá baixa.',
+            cancel: 'Este título foi cadastrado por você. Pela segregação de funções, quem cadastra não cancela.',
+        },
+        nobodyElse: 'Hoje ninguém mais no escritório pode fazer isso.',
+        administratorWay:
+            'Como administrador, você pode flexibilizar a regra em Usuários & Perfis, na parte Segregação de Funções. O motivo fica registrado.',
+        askAdministrator:
+            'Fale com um administrador: ele pode fazer isso ou flexibilizar a regra em Usuários & Perfis, na parte Segregação de Funções.',
+        openRules: 'Abrir Usuários & Perfis',
+        understood: 'Entendi',
+    },
+    /** Titles that something else made: only that cancels them, whoever asks. */
+    linkedTitle: {
+        fatura: {
+            title: 'Cancele pela fatura',
+            text: 'Este título veio de uma fatura. Ao cancelar a fatura, o título é cancelado junto.',
+            open: 'Abrir a fatura',
+        },
+        honorario: {
+            title: 'Cancele pelo evento de honorários',
+            text: 'Este título veio de um evento de honorários do processo. Ao cancelar o evento, o título é cancelado junto.',
+            open: 'Abrir honorários do processo',
+        },
+        noAccess: 'Quem tem acesso ao processo pode fazer isso.',
+    },
     accounts: 'Contas financeiras',
     categories: 'Categorias do livro',
     entries: 'Lançamentos',

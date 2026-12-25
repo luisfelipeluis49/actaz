@@ -5,6 +5,7 @@ import { checkboxClass } from '../finance/part-a/shared';
 import { shortDate, today } from '../finance/part-b/dates';
 import { bind } from '../finance/part-b/forms/bind';
 import { FormDialog, WIDE } from '../finance/part-b/forms/FormDialog';
+import { staying } from '../finance/part-b/forms/staying';
 import { FormField, Input, Select, Textarea, useToast } from '../ui';
 import {
     type CaseOption,
@@ -29,6 +30,8 @@ type EntryForm = InertiaFormProps<EntryData>;
 export type EntryDialogProps = {
     entries: TimeEntry[];
     cases: CaseOption[];
+    /** Any day of the week on screen. */
+    week: string;
     /** The day that was pressed; today when nothing says otherwise. */
     date?: string;
     /** The hours to change; without them the dialog records new ones. */
@@ -45,16 +48,20 @@ const startOf = ({ entry, date }: EntryDialogProps): EntryData => ({
 });
 
 function useEntry(props: EntryDialogProps) {
-    const { entry, onClose } = props;
+    const { entry, week, onClose } = props;
     const { notify } = useToast();
     const form = useForm<EntryData>(startOf(props));
     const { worked_on: day } = form.data;
-    const onSuccess = () => {
+    const onSaved = () => {
         onClose();
         /* The page holds one week only: hours of another day would vanish without a word. */
-        if (weekOf(today()).includes(day)) return;
+        if (weekOf(week).includes(day)) return;
         const title = `Horas salvas em ${shortDate(day)}`;
-        notify({ tone: 'success', title, description: 'Esta tela mostra só a semana atual.' });
+        notify({
+            tone: 'success',
+            title,
+            description: 'Esse dia é de outra semana. Use os botões de semana para chegar até ele.',
+        });
     };
     const submit = () => {
         form.transform((data) => {
@@ -62,7 +69,7 @@ function useEntry(props: EntryDialogProps) {
             const length = minutes === null ? data.duration : duration(minutes);
             return { ...data, legal_case_id: Number(data.legal_case_id), duration: length };
         });
-        const options = { preserveScroll: true, onSuccess };
+        const options = staying(onSaved);
         if (entry) form.put(`${HOURS_URL}/${entry.id}`, options);
         else form.post(HOURS_URL, options);
     };

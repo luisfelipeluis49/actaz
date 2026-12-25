@@ -23,7 +23,7 @@ use crate::services::payments;
 use crate::services::pdf::{self, PdfRenderer};
 
 use super::nfse_settings_form::{NfseSettingsInput, into_settings_input};
-use super::{PATH, field_error, nfse_messages, yes_or_no};
+use super::{field_error, nfse_messages, yes_or_no};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -225,7 +225,7 @@ pub(super) async fn save_taker_document(
         user.id,
     )
     .await?;
-    Ok(Redirect::to(PATH).with("status", "CPF/CNPJ do tomador salvo para emissão de NFS-e."))
+    Ok(Redirect::back().with("status", "CPF/CNPJ do tomador salvo para emissão de NFS-e."))
 }
 
 async fn invoice_client(firm_id: i64, invoice_id: i64) -> laravel::Result<i64> {
@@ -263,7 +263,7 @@ pub(super) async fn save_client_details(
     };
     details.set_payer(input.public_body_level.as_deref(), csll_agreement)?;
     nfse::save_client_details(ctx.firm.id, contact_id, user.id, details).await?;
-    Ok(Redirect::to(PATH).with("status", "Dados do cliente salvos para a NFS-e."))
+    Ok(Redirect::back().with("status", "Dados do cliente salvos para a NFS-e."))
 }
 
 pub(super) async fn preview_nfse(
@@ -290,7 +290,7 @@ pub(super) async fn issue_nfse(
     let confirmation = parse_preview_confirmation(&input)?;
     let provider = resolve_firm_provider(ctx.firm.id).await?;
     let doc = nfse::issue_for_invoice(ctx.firm.id, id, &user, &confirmation, provider.as_ref()).await?;
-    Ok(Redirect::to(PATH).with("status", nfse_messages::after_issue(&doc)))
+    Ok(Redirect::back().with("status", nfse_messages::after_issue(&doc)))
 }
 
 fn parse_preview_confirmation(input: &IssueNfseInput) -> laravel::Result<PreviewConfirmation> {
@@ -340,7 +340,7 @@ pub(super) async fn query_nfse(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let doc = nfse::reconcile_uncertain_for(ctx.firm.id, id, input.document_id, &user).await?;
-    Ok(Redirect::to(PATH).with("status", nfse_messages::after_lookup(&doc)))
+    Ok(Redirect::back().with("status", nfse_messages::after_lookup(&doc)))
 }
 
 pub(super) async fn resolve_nfse_conflict(
@@ -351,7 +351,7 @@ pub(super) async fn resolve_nfse_conflict(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let confirm_not_ours = input.confirm_not_ours.unwrap_or(false);
     nfse::resolve_identity_conflict(&ctx.firm, id, &input.reason_text, confirm_not_ours, &user).await?;
-    Ok(Redirect::to(PATH).with(
+    Ok(Redirect::back().with(
         "status",
         "Tentativa com conflito encerrada. Configure uma série exclusiva de DPS/RPS que nenhum outro sistema utilize antes de emitir nova NFS-e.",
     ))
@@ -366,7 +366,7 @@ pub(super) async fn cancel_nfse(
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let (doc, outcome) =
         nfse::request_cancellation(ctx.firm.id, id, &input.reason_code, &input.reason_text, &user).await?;
-    Ok(Redirect::to(PATH).with("status", nfse_messages::after_cancellation(&doc, outcome)))
+    Ok(Redirect::back().with("status", nfse_messages::after_cancellation(&doc, outcome)))
 }
 
 pub(super) async fn download_nfse_danfse(

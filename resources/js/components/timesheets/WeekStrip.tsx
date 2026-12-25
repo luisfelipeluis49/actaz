@@ -1,6 +1,5 @@
 import { cn } from '../ui';
-import { monthName } from '../finance/part-b/dates';
-import { dayName, duration, spokenDuration, type TimeEntry, totalMinutes, weekOf } from './hours';
+import { dayName, duration, spokenDuration, type TimeEntry, totalMinutes, weekName, weekOf } from './hours';
 
 /** A bar as tall as the strip is a full working day, or the longest day when it goes beyond. */
 const WORKING_DAY = 8 * 60;
@@ -9,8 +8,8 @@ const LOOK = { billable: 'bg-primary', other: 'bg-border-strong' };
 
 type Day = { date: string; billable: number; other: number };
 
-function daysOf(entries: TimeEntry[], today: string): Day[] {
-    return weekOf(today).map((date) => {
+function daysOf(entries: TimeEntry[], week: string): Day[] {
+    return weekOf(week).map((date) => {
         const own = entries.filter(({ worked_on: day }) => day === date);
         const billable = totalMinutes(own.filter((entry) => entry.billable));
         return { date, billable, other: totalMinutes(own) - billable };
@@ -111,15 +110,7 @@ function Column(props: ColumnProps) {
     );
 }
 
-/** "Semana de 21 a 27 de dezembro". */
-function weekName(week: string[]): string {
-    const [first, last] = [week[0], week[6]];
-    const sameMonth = first.slice(0, 7) === last.slice(0, 7);
-    const start = `${Number(first.slice(8))}${sameMonth ? '' : ` de ${monthName(first, first)}`}`;
-    return `Semana de ${start} a ${Number(last.slice(8))} de ${monthName(last, last)}`;
-}
-
-function Totals({ days }: { days: Day[] }) {
+function Totals({ days, today }: { days: Day[]; today: string }) {
     const billable = days.reduce((total, day) => total + day.billable, 0);
     const other = days.reduce((total, day) => total + day.other, 0);
     const parts = [
@@ -128,7 +119,9 @@ function Totals({ days }: { days: Day[] }) {
     ];
     return (
         <div className="flex flex-col p-5">
-            <p className="text-[0.8125rem] text-foreground-muted">{weekName(days.map(({ date }) => date))}</p>
+            <p className="text-[0.8125rem] text-foreground-muted first-letter:uppercase">
+                {weekName(days[0].date, today)}
+            </p>
             <p className="mt-1.5 text-[2rem] leading-none font-semibold tracking-tight tabular-nums">
                 {duration(billable + other)}
             </p>
@@ -149,21 +142,23 @@ function Totals({ days }: { days: Day[] }) {
 
 type WeekStripProps = {
     entries: TimeEntry[];
+    /** Any day of the week on screen. */
+    week: string;
     today: string;
     /** A day takes new hours when it is pressed. */
     onAdd?: (date: string) => void;
 };
 
 /** The week at a glance: how long each day was, and what of it the client pays for. */
-export function WeekStrip({ entries, today, onAdd }: WeekStripProps) {
-    const days = daysOf(entries, today);
+export function WeekStrip({ entries, week, today, onAdd }: WeekStripProps) {
+    const days = daysOf(entries, week);
     const tallest = Math.max(WORKING_DAY, ...days.map(sum));
     return (
         <section
             aria-label="Resumo da semana"
             className="overflow-hidden rounded-card border border-border bg-surface shadow-elev-1 md:grid md:grid-cols-[15rem_minmax(0,1fr)]"
         >
-            <Totals days={days} />
+            <Totals days={days} today={today} />
             <ol className="grid grid-cols-7 border-t border-border md:border-t-0 md:border-l">
                 {days.map((day) => (
                     <li key={day.date} className="group relative">

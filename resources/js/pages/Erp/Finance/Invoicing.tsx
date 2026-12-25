@@ -1,18 +1,22 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import { BlockedWork } from '../../../components/finance/part-b/BlockedWork';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
 import { type DraftCreateData, QueueSection, type Selection } from '../../../components/finance/part-b/InvoicingQueue';
 import { TaxSettingsLinks } from '../../../components/finance/part-b/TaxSettingsLinks';
 import type {
+    BlockedItem,
     DraftItem,
     ExpenseQueueItem,
     FirmNfseSettings,
     Invoice,
+    InvoicePages,
     InvoicingCategory,
     InvoicingFilters,
     IssSettings,
     NfseDocumentSummary,
     QueueItem,
+    RestrictedBlocked,
     RestrictedExpenseRow,
     RestrictedRow,
     WithholdingPreview,
@@ -27,7 +31,11 @@ type Props = {
     expense_queue: ExpenseQueueItem[];
     restricted: RestrictedRow[];
     restricted_expenses: RestrictedExpenseRow[];
+    blocked: BlockedItem[];
+    restricted_blocked: RestrictedBlocked | null;
+    can_make_client: boolean;
     invoices: Invoice[];
+    pages: InvoicePages;
     drafts: Record<number, DraftItem[]>;
     withholding_previews?: Record<number, WithholdingPreview>;
     categories: InvoicingCategory[];
@@ -97,6 +105,7 @@ function InvoiceList({ props }: { props: Props }) {
     return (
         <InvoiceListSection
             invoices={props.invoices}
+            pages={props.pages}
             drafts={props.drafts}
             withholdingPreviews={props.withholding_previews}
             queue={props.queue}
@@ -148,6 +157,11 @@ export default function InvoicingPage(props: Props) {
                 <div className="grid gap-6">
                     <PageErrorsBanner />
                     {props.can_manage && <TaxSettingsLinks nfse={props.is_admin ? props.nfse_settings : undefined} />}
+                    <BlockedWork
+                        rows={props.blocked}
+                        restricted={props.restricted_blocked}
+                        canMakeClient={props.can_make_client}
+                    />
                     {props.can_manage && (
                         <QueueSection
                             queue={props.queue}
