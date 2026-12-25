@@ -55,15 +55,26 @@ function SuspendControls({ member, suspension }: { member: MemberRow; suspension
     );
 }
 
-type OpenDialog = 'removal' | 'twoFactor' | null;
+type OpenDialog = 'removal' | 'twoFactor';
+
+type DialogProps = { open: OpenDialog; member: MemberRow; askCode: boolean; onClose: () => void };
+
+/** The cell of the table is right-aligned, and a dialog inherits that. */
+function MemberDialog({ open, member, askCode, onClose }: DialogProps) {
+    return (
+        <div className="text-left">
+            {open === 'removal' && <RemoveMemberDialog member={member} onClose={onClose} />}
+            {open === 'twoFactor' && <ResetTwoFactorDialog member={member} askCode={askCode} onClose={onClose} />}
+        </div>
+    );
+}
 
 type Props = { member: MemberRow; suspension: Suspension; askCode: boolean };
 
 /** Suspend, reactivate, reset the second factor and remove. Hidden for removed members and for the current user. */
 export function MemberActions({ member, suspension, askCode }: Props) {
     const { submitting, run } = useGuardedVisit();
-    const [dialog, setDialog] = useState<OpenDialog>(null);
-    const close = () => setDialog(null);
+    const [dialog, setDialog] = useState<OpenDialog | null>(null);
     return (
         <div className="flex flex-col items-end gap-2">
             {member.status === 'ativo' && <SuspendControls member={member} suspension={suspension} />}
@@ -95,8 +106,7 @@ export function MemberActions({ member, suspension, askCode }: Props) {
             >
                 Remover
             </button>
-            {dialog === 'removal' && <RemoveMemberDialog member={member} onClose={close} />}
-            {dialog === 'twoFactor' && <ResetTwoFactorDialog member={member} askCode={askCode} onClose={close} />}
+            {dialog && <MemberDialog open={dialog} member={member} askCode={askCode} onClose={() => setDialog(null)} />}
         </div>
     );
 }
