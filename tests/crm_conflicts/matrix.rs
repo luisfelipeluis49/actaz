@@ -122,8 +122,8 @@ async fn assert_cells(
     firm_id: i64,
     admin: &User,
     (source, stored, typed): (&str, &str, &str),
+    (as_contact, as_party): (Option<&str>, Option<&str>),
 ) -> laravel::Result<()> {
-    let (as_contact, as_party) = expected(source);
     put_into(source, firm_id, stored).await?;
     let (_, by_contact) = opportunity(firm_id, typed).await?;
     let found = sources_of(&report(app, admin, by_contact).await);
@@ -148,7 +148,21 @@ async fn assert_cells(
 async fn every_cell_of_the_table_answers_as_decided(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, _) = seeded().await?;
     for source in SOURCES {
-        assert_cells(&app, firm.id, &admin, source).await?;
+        assert_cells(&app, firm.id, &admin, source, expected(source.0)).await?;
+    }
+    Ok(())
+}
+
+/// The same table with every person marked as a frequent opposing party. One cell changes: the opposing party of the
+/// subject against the opposing party of a registered case. A client, a lead and a former client stay conflicts.
+#[laravel::test]
+async fn a_mark_changes_one_cell_of_the_table_and_no_other(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    for source in SOURCES {
+        super::frequent::mark(firm.id, &admin, source.2).await?;
+        let (as_contact, as_party) = expected(source.0);
+        let cells = (as_contact, as_party.filter(|_| source.0 != "case_opponent"));
+        assert_cells(&app, firm.id, &admin, source, cells).await?;
     }
     Ok(())
 }

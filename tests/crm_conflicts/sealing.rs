@@ -68,6 +68,7 @@ fn matched_fixture(candidate: &Candidate) -> MatchedCandidate {
             kind: MatchKind::ExactName,
             side: Side::OpposingParty,
             cleared: false,
+            offers: Vec::new(),
         }],
     }
 }

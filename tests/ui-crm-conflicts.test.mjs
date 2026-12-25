@@ -128,3 +128,37 @@ await test('a win refused for a record that nobody could read says what to do', 
     await show([hit(0, 'client', 'Ana Lima', { cleared: true })], { unresolved: false, unreadable_record: true });
     assert.doesNotMatch(document.body.textContent, /pode ser movida para Ganho/);
 });
+
+await test('a frequent party is named with its count, and a row offers the mark only when the server does', async () => {
+    const rows = [
+        hit(0, 'case_opponent', 'Banco Aurora; Ana', { case_id: 1, title: 'Cobrança', markable: ['Ana'] }),
+        hit(1, 'case_opponent', 'Outra Parte', { case_id: 2, title: 'Despejo', markable: [] }),
+    ];
+    installDom();
+    setPage({});
+    const report = {
+        hits: rows,
+        snapshot: '',
+        unresolved: true,
+        similar_names_available: true,
+        can_clear: true,
+        message: null,
+        frequent: [{ name: 'Banco Aurora', cases: 12 }],
+    };
+    const offered = [];
+    const rowAction = (names) => {
+        offered.push(names);
+        return React.createElement('button', { type: 'button' }, 'Não avisar mais sobre esta parte');
+    };
+    const { container } = await mount(React.createElement(ConflictResults, { report, rowAction }));
+    assert.match(container.textContent, /Banco Aurora é parte contrária frequente: 12 processos não geram aviso\./);
+    assert.equal(container.querySelectorAll('button').length, 1);
+    assert.deepEqual(offered.at(-1), ['Ana']);
+});
+
+await test('one case and no case have their own words', async () => {
+    await show([], { unresolved: false, frequent: [{ name: 'Banco Aurora', cases: 1 }] });
+    assert.match(document.body.textContent, /: 1 processo não gera aviso\./);
+    await show([], { unresolved: false, frequent: [{ name: 'Banco Aurora', cases: 0 }] });
+    assert.match(document.body.textContent, /: processos contra essa parte não geram aviso\./);
+});

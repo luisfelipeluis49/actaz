@@ -109,6 +109,10 @@ pub async fn show(
     props.insert("firm", ctx.firm);
     props.insert("conflict_status", legal_case.conflict_status.clone());
     props.insert("conflict_client_merged", crm_conflicts::asks_again(&legal_case).await?);
+    props.insert(
+        "conflict_frequent_parties",
+        crm_conflicts::marked_in_case(&legal_case).await?,
+    );
     props.insert("legal_case", CaseView::from(legal_case));
     Ok(inertia::render("Erp/Law/Cases/Show", props)
         .without_ssr()
