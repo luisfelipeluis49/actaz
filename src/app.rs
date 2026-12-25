@@ -2,14 +2,16 @@ use std::sync::Arc;
 
 use laravel::container::Registrar;
 use laravel::foundation::ApplicationBuilder;
-use laravel::http::layer;
 use laravel::http::middleware::PreventRequestForgery;
+use laravel::http::{MiddlewareGroup, layer};
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
 use crate::config::services::Pdf;
 use crate::http::middleware::resolve_firm::redirect_marketing_www;
-use crate::http::middleware::{HandleInertiaRequests, cache_build_assets, ensure_active_membership};
+use crate::http::middleware::{
+    HandleInertiaRequests, cache_build_assets, ensure_active_membership, refuse_remember_me_under_limits,
+};
 use crate::models::User;
 use crate::routes;
 use crate::services::agent_runtime::RuntimeLlmOverride;
@@ -135,6 +137,13 @@ fn register_pdf_renderer(services: &mut Registrar, testing: bool) {
     services.instance_as(Arc::new(service) as Arc<dyn PdfRenderer>);
 }
 
+/// `HandleInertiaRequests` loads the user, which signs in with a remember cookie, so the refusal of that cookie is first.
+fn web_middleware(web: &mut MiddlewareGroup) {
+    web.append(refuse_remember_me_under_limits)
+        .append(inertia::middleware(HandleInertiaRequests))
+        .append(ensure_active_membership);
+}
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         // laravel-rust searches only this crate by itself (ADR 0089).
@@ -151,6 +160,7 @@ pub fn configure() -> ApplicationBuilder {
                 .web(routes::web::routes)
                 .api(routes::api::routes)
                 .routes(routes::mcp::routes)
+                .routes(routes::site_files::routes)
                 .routes(routes::webhooks::routes)
                 .channels(routes::channels::routes)
                 .health("/up");
@@ -166,10 +176,7 @@ pub fn configure() -> ApplicationBuilder {
                 .append(cache_build_assets)
                 .append(layer(CompressionLayer::new()));
             middleware.replace(PreventRequestForgery::new().except(CSRF_EXEMPT));
-            middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests))
-                    .append(ensure_active_membership);
-            });
+            middleware.web(web_middleware);
         })
         .with_services(register_services)
         // Runs once after every provider boots, before the first request; an error stops the app (ADR 0076).
