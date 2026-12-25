@@ -234,7 +234,7 @@ await test('a confidencial case offers the portal only, never WhatsApp', async (
     const form = await reviewFormOf(5);
     assert.ok($('input[name="publish_to_portal"]', form));
     assert.equal($('input[name="send_whatsapp"]', form), null);
-    assert.match(form.textContent, /não é enviada por WhatsApp/);
+    assert.match(form.textContent, /não é enviada por WhatsApp.+assistente responde com o que está liberado/);
     await act(() => buttonByText('Aprovar explicação', form).click());
     assert.equal(calls()[0][2].send_whatsapp, false);
 });

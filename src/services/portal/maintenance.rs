@@ -1,4 +1,5 @@
 use crate::models::{PortalAuditLog, PortalSession};
+use crate::services::mail_outbox;
 use crate::services::retention::{self, with_erasure};
 use laravel::crypt::{self, Encrypted};
 use laravel::db;
@@ -57,6 +58,7 @@ pub async fn scrub_for_contact(
     db::query!("DELETE FROM portal_accesses WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;
+    mail_outbox::erase_for_contact(firm_id, contact_id).await?;
 
     scrub_audit_logs_for_contact(firm_id, contact_id, erase_completely).await?;
 

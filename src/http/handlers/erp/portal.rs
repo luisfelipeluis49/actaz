@@ -6,12 +6,11 @@ use serde_json::json;
 use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
-    Contact, ContactPolicy, Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, PortalAccessPolicy, Publication,
-    User, record_activity,
+    Contact, ContactPolicy, Deadline, DocumentRequirement, Firm, LegalCase, LegalCasePolicy, PortalAccessPolicy,
+    Publication, User, record_activity,
 };
 use crate::services::crm_funnel::field_error;
-use crate::services::mail_delivery::mail_goes_to_the_log;
-use crate::services::portal;
+use crate::services::portal::{self, InvitationOutcome, RequestNotice};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -92,12 +91,6 @@ fn invitation_address(contact: &Contact) -> laravel::Result<&str> {
             "Cadastre um e-mail no contato antes de convidar para o portal.",
         ));
     };
-    if mail_goes_to_the_log(&laravel::config()) {
-        return Err(field_error(
-            "portal",
-            "O convite não foi enviado: o envio de e-mails ainda não está configurado neste sistema.",
-        ));
-    }
     Ok(email)
 }
 
@@ -121,7 +114,7 @@ async fn invite_contact(
         user_agent: ua.as_deref(),
         portal_origin: &origin,
     };
-    portal::invite_contact(&ctx.firm, &contact, email, invitation).await?;
+    let outcome = portal::invite_contact(&ctx.firm, &contact, email, invitation).await?;
     record_activity(
         Some(ctx.firm.id),
         Some(user.id),
@@ -132,10 +125,13 @@ async fn invite_contact(
     )
     .await?;
 
-    Ok(Redirect::to(format!("/erp/crm/contacts/{}", contact.id)).with(
-        "status",
-        "Acesso ao portal liberado. O convite vai por e-mail para o cliente.",
-    ))
+    let status = match outcome {
+        InvitationOutcome::Queued => "Acesso ao portal liberado. O convite vai por e-mail para o cliente.",
+        InvitationOutcome::AccessRestored => {
+            "Acesso ao portal liberado de novo. O cliente recebeu o convite há menos de 10 minutos, por isso não vai outro."
+        }
+    };
+    Ok(Redirect::to(format!("/erp/crm/contacts/{}", contact.id)).with("status", status))
 }
 
 async fn suspend_contact(
@@ -222,12 +218,30 @@ async fn record_case_portal_change(
     Ok(())
 }
 
-fn case_portal_status(client_told_of_requests: bool) -> &'static str {
-    if client_told_of_requests {
-        "Configurações do Portal do Cliente atualizadas. O cliente foi avisado por e-mail dos documentos pedidos."
-    } else {
-        "Configurações do Portal do Cliente atualizadas."
+fn case_portal_status(notice: RequestNotice) -> &'static str {
+    match notice {
+        RequestNotice::None => "Configurações do Portal do Cliente atualizadas.",
+        RequestNotice::Queued => {
+            "Configurações do Portal do Cliente atualizadas. O aviso dos documentos pedidos vai por e-mail para o cliente."
+        }
+        RequestNotice::QueuedForLater => {
+            "Configurações do Portal do Cliente atualizadas. O cliente recebeu um aviso há pouco; o próximo, com os \
+             documentos pedidos, vai por e-mail em até 10 minutos."
+        }
     }
+}
+
+/// Tells the client of a released case about the requests they have not heard of. An e-mail about requests they no longer
+/// have is stopped.
+async fn notify_client_of_case(firm: &Firm, legal_case: &LegalCase, origin: &str) -> laravel::Result<RequestNotice> {
+    let Some(contact_id) = legal_case.contact_id else {
+        return Ok(RequestNotice::None);
+    };
+    if legal_case.is_released_to_client() {
+        return portal::notify_open_requests(firm, contact_id, origin).await;
+    }
+    portal::withdraw_notice_without_requests(firm.id, contact_id).await?;
+    Ok(RequestNotice::None)
 }
 
 async fn update_case_portal(
@@ -237,7 +251,7 @@ async fn update_case_portal(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let origin = firm_address(&request, &ctx.firm);
-    let input = request.parse::<CasePortalInput>()?;
+    let input = request.validate::<CasePortalInput>().await?;
     user.authorize(PortalAccessPolicy::manage, ctx.firm.id).await?;
     let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
@@ -258,9 +272,9 @@ async fn update_case_portal(
     .await?;
 
     record_case_portal_change(ctx.firm.id, &legal_case, user.id, input.portal_enabled).await?;
-    let told = portal::notify_open_requests(&ctx.firm, &legal_case, &origin).await?;
+    let notice = notify_client_of_case(&ctx.firm, &legal_case, &origin).await?;
 
-    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", case_portal_status(told)))
+    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", case_portal_status(notice)))
 }
 
 async fn find_publication(firm_id: i64, legal_case_id: i64, pub_id: i64) -> laravel::Result<Publication> {
@@ -362,16 +376,39 @@ async fn update_deadline_portal(
         .with("status", "Visibilidade do prazo atualizada."))
 }
 
-/// What staff read after saving a request: whether the client knows of a new one.
-fn request_status(new_request: bool, client_told: bool) -> &'static str {
-    match (new_request, client_told) {
+/// What staff read after saving a request: whether the client hears of a new one. The e-mail is only queued here.
+fn request_status(new_request: bool, notice: RequestNotice) -> &'static str {
+    match (new_request, notice) {
         (false, _) => "Solicitação no Portal do Cliente atualizada.",
-        (true, true) => "Solicitação enviada. O cliente foi avisado por e-mail.",
-        (true, false) => {
+        (true, RequestNotice::Queued) => "Solicitação salva. O aviso vai por e-mail para o cliente.",
+        (true, RequestNotice::QueuedForLater) => {
+            "Solicitação salva. O cliente recebeu um aviso há pouco; o próximo vai por e-mail em até 10 minutos."
+        }
+        (true, RequestNotice::None) => {
             "Solicitação salva, mas o cliente ainda não foi avisado. Para isso, o processo precisa estar liberado no \
-             portal e o cliente precisa de um e-mail cadastrado e de acesso ao portal."
+             portal, o cliente precisa de um e-mail cadastrado e de acesso ao portal, e o envio de e-mails precisa \
+             estar configurado neste sistema."
         }
     }
+}
+
+/// Only the case's client can see and answer a request in the portal. A document of somebody else, or of the client the
+/// case had before, would wait for a person who never hears of it.
+fn ensure_client_can_answer(req: &DocumentRequirement, legal_case: &LegalCase) -> laravel::Result<()> {
+    if !legal_case.can_be_released_to_client() {
+        return Err(field_error(
+            "portal_requested",
+            "Processos em segredo de justiça não podem solicitar documentos pelo portal.",
+        ));
+    }
+    if legal_case.contact_id == Some(req.contact_id) {
+        return Ok(());
+    }
+    Err(field_error(
+        "portal_requested",
+        "Este documento é de outra pessoa, não do cliente atual do processo. Troque a pessoa do documento antes de \
+         pedi-lo pelo portal.",
+    ))
 }
 
 async fn update_requirement_portal(
@@ -381,19 +418,15 @@ async fn update_requirement_portal(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let origin = firm_address(&request, &ctx.firm);
-    let input = request.parse::<RequirementPortalInput>()?;
+    let input = request.validate::<RequirementPortalInput>().await?;
     user.authorize(PortalAccessPolicy::manage, ctx.firm.id).await?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    if input.portal_requested && !legal_case.can_be_released_to_client() {
-        return Err(field_error(
-            "portal_requested",
-            "Processos em segredo de justiça não podem solicitar documentos pelo portal.",
-        ));
-    }
-
     let mut req = DocumentRequirement::find_in_case(ctx.firm.id, legal_case.id, id).await?;
+    if input.portal_requested {
+        ensure_client_can_answer(&req, &legal_case)?;
+    }
     let new_request = input.portal_requested && !req.portal_requested;
     let notified_at = req.portal_notified_at.filter(|_| !new_request);
     let instruction_encrypted = non_blank(input.portal_instruction.as_deref());
@@ -407,10 +440,14 @@ async fn update_requirement_portal(
         portal_notified_at: notified_at,
     })
     .await?;
-    let told = new_request && portal::notify_document_request(&ctx.firm, &mut req, &origin).await?;
-
-    Ok(
-        Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id))
-            .with("status", request_status(new_request, told)),
-    )
+    if !req.portal_requested {
+        portal::withdraw_notice_without_requests(ctx.firm.id, req.contact_id).await?;
+    }
+    let notice = if new_request {
+        notify_client_of_case(&ctx.firm, &legal_case, &origin).await?
+    } else {
+        RequestNotice::None
+    };
+    let status = request_status(new_request, notice);
+    Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", status))
 }

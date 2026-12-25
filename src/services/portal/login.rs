@@ -242,7 +242,7 @@ async fn issue_login_tokens_and_enqueue_mail(
         .bind(now)
         .insert()
         .await?;
-        mail_outbox::enqueue_in_tx(tx, outbox_mail).await
+        mail_outbox::enqueue_for_contact(outbox_mail, contact_id, now).await
     })
     .await
 }

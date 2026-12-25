@@ -2,6 +2,7 @@ mod auth;
 mod invitation;
 mod lifecycle;
 mod logout;
+mod notices;
 mod outbox_and_hardening;
 mod own_files;
 mod release;

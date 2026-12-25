@@ -28,6 +28,15 @@ impl LegalCase {
             .ok_or_else(|| laravel::abort(404))
     }
 
+    /// The ids of all cases this contact may open in the portal.
+    pub async fn ids_released_to_client(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<i64>> {
+        let cases = LegalCase::query()
+            .filter(LegalCase::released_to_client(firm_id, contact_id))
+            .get()
+            .await?;
+        Ok(cases.into_iter().map(|legal_case| legal_case.id).collect())
+    }
+
     /// Whether staff may release this case at all: never one in secrecy.
     pub fn can_be_released_to_client(&self) -> bool {
         !self.strict_seal && self.effective_confidentiality_level() != LEVEL_SIGILOSO

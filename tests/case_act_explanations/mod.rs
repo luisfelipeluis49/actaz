@@ -1,3 +1,4 @@
+mod client_change;
 mod generation;
 mod guard;
 mod lifecycle;

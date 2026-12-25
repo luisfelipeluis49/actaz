@@ -3,6 +3,7 @@
 use app::mail::OutboxPlainMail;
 use app::models::{Contact, DocumentRequirement, Firm, LegalCase, User};
 use app::services::agent_runtime::{CaseAccess, load_portal_visible_cases_for_contact, resolve_case_for_portal};
+use laravel::db;
 use laravel::mail::{self, MailFake};
 use laravel::model::{create, update};
 use laravel::queue;
@@ -183,7 +184,30 @@ async fn a_sigiloso_case_shows_nothing_even_with_the_release_on(app: Application
     Ok(())
 }
 
-fn request_mails(mail: &MailFake) -> Vec<String> {
+/// The database keeps `strict_seal` together with `is_sealed`. The rule does not rely on that.
+#[laravel::test]
+async fn a_strict_seal_alone_keeps_a_case_from_the_client(app: Application) -> laravel::Result<()> {
+    let (_, admin, _, _, _, contact, legal_case) = Box::pin(setup_fixture()).await?;
+    let mail = mail::fake();
+    invite_contact(&app, &admin, &contact).await;
+    let login = login_portal(&app, &mail, "ana@cliente.com.br").await;
+    release_case(&app, &admin, legal_case.id, true).await.assert_redirect();
+    assert_eq!(sees_case(&app, &login, legal_case.id).await, (true, true));
+
+    db::query!("ALTER TABLE legal_cases DROP CONSTRAINT legal_cases_strict_seal_needs_seal")
+        .statement()
+        .await?;
+    db::query!("UPDATE legal_cases SET strict_seal = true WHERE id = {legal_case.id}")
+        .update()
+        .await?;
+    let strict = LegalCase::find_or_fail(legal_case.id).await?;
+    assert!(strict.portal_enabled && !strict.is_sealed && strict.confidentiality_level != "sigiloso");
+    assert!(!strict.can_be_released_to_client() && !strict.is_released_to_client());
+    assert_eq!(sees_case(&app, &login, legal_case.id).await, (false, false));
+    Ok(())
+}
+
+pub(super) fn request_mails(mail: &MailFake) -> Vec<String> {
     mail.sent::<OutboxPlainMail>()
         .iter()
         .map(|sent| sent.mailable())
@@ -209,6 +233,6 @@ async fn requests_made_before_the_release_are_told_once_with_the_release(app: Ap
     }
     let bodies = request_mails(&mail);
     assert_eq!(bodies.len(), 1, "one e-mail for both requests, and only once");
-    assert!(bodies[0].contains(&format!("/portal/processos/{}", legal_case.id)));
+    assert!(bodies[0].ends_with("/portal"), "{}", bodies[0]);
     Ok(())
 }

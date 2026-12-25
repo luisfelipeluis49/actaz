@@ -52,7 +52,7 @@ async fn client(firm_id: i64, name: &str) -> laravel::Result<i64> {
     .id)
 }
 
-async fn seed_sign_ins(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+async fn seed_sign_ins_and_mail(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     query!(
         "INSERT INTO portal_sessions (firm_id, contact_id, token_hash, expires_at, last_activity_at)
          VALUES ({firm_id}, {contact_id}, 'merge-session', now() + interval '1 hour', now())"
@@ -66,10 +66,18 @@ async fn seed_sign_ins(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     )
     .insert()
     .await?;
+    query!(
+        "INSERT INTO mail_outbox
+             (firm_id, contact_id, recipient_email_encrypted, subject_encrypted, body_encrypted, category, status)
+         VALUES ({firm_id}, {contact_id}, 'e', 's', 'b', 'portal_invitation', 'sent')"
+    )
+    .insert()
+    .await?;
     Ok(())
 }
 
-/// What a client of the portal leaves behind: a requested document, an access, a session, a sign-in code and the log.
+/// What a client of the portal leaves behind: a requested document, an access, a session, a sign-in code, an e-mail and
+/// the log.
 async fn seed_portal_client(firm_id: i64, contact_id: i64, admin: &User) -> laravel::Result<i64> {
     let legal_case = create!(LegalCase::factory() { firm_id: firm_id, contact_id: Some(contact_id) }).await?;
     let requirement = create!(DocumentRequirement {
@@ -90,7 +98,7 @@ async fn seed_portal_client(firm_id: i64, contact_id: i64, admin: &User) -> lara
         legal_basis: "lgpd_7_v".to_owned(),
     })
     .await?;
-    seed_sign_ins(firm_id, contact_id).await?;
+    seed_sign_ins_and_mail(firm_id, contact_id).await?;
     portal::record_audit(
         firm_id,
         Some(contact_id),

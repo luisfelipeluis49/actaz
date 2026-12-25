@@ -1,8 +1,8 @@
 use app::jobs::DeliverMailOutbox;
 use app::mail::OutboxPlainMail;
-use app::models::{DocumentRequirement, PortalLoginToken};
+use app::models::{DocumentRequirement, Firm, LegalCase, PortalLoginToken};
 use app::services::mail_outbox::{CATEGORY_PORTAL_DOCUMENT_REQUEST, CATEGORY_PORTAL_LOGIN};
-use app::services::portal;
+use app::services::portal::{self, RequestNotice};
 use laravel::db;
 use laravel::mail::{self, MailFake};
 use laravel::model::{create, update};
@@ -47,7 +47,6 @@ async fn assert_doc_request_mail_is_neutral(
     firm_id: i64,
     fake_mail: &MailFake,
     secret_label: &str,
-    case_id: i64,
 ) -> laravel::Result<()> {
     let (doc_status, _, _, _) = outbox_row(firm_id, CATEGORY_PORTAL_DOCUMENT_REQUEST).await?;
     assert_eq!(doc_status, "pending");
@@ -60,8 +59,11 @@ async fn assert_doc_request_mail_is_neutral(
     assert!(!doc_mail.body.contains(secret_label));
     assert!(!doc_mail.body.contains("Ação Indenizatória"));
     assert!(!doc_mail.body.contains("1000111-22.2026.8.26.0100"));
-    let url = format!("https://actaz.test/portal/processos/{case_id}");
-    assert!(doc_mail.body.contains(&url), "{}", doc_mail.body);
+    assert!(
+        doc_mail.body.ends_with(" https://actaz.test/portal"),
+        "{}",
+        doc_mail.body
+    );
     Ok(())
 }
 
@@ -80,12 +82,18 @@ async fn portal_emails_enqueue_encrypted_in_outbox_and_omit_document_label(app: 
     fake_queue.assert_pushed::<DeliverMailOutbox>();
     assert_login_outbox_encrypted(firm_a.id, &fake_mail).await?;
 
-    let secret_label = "Laudo Médico Psiquiátrico Confidencial";
-    let mut req = create!(DocumentRequirement {
+    announce_a_request(&firm_a, &mut legal_case, "Laudo Médico Psiquiátrico Confidencial").await?;
+    assert_doc_request_mail_is_neutral(firm_a.id, &fake_mail, "Laudo Médico Psiquiátrico Confidencial").await
+}
+
+/// Requests one document: the client hears of it once their case is released.
+async fn announce_a_request(firm_a: &Firm, legal_case: &mut LegalCase, label: &str) -> laravel::Result<()> {
+    let contact_id = legal_case.contact_id.expect("client");
+    let req = create!(DocumentRequirement {
         firm_id: firm_a.id,
         legal_case_id: legal_case.id,
-        contact_id: contact.id,
-        label_encrypted: secret_label.to_string(),
+        contact_id: contact_id,
+        label_encrypted: label.to_string(),
         expected_kind: "outro".to_string(),
         status: "pendente".to_string(),
         manual_validation: false,
@@ -94,16 +102,20 @@ async fn portal_emails_enqueue_encrypted_in_outbox_and_omit_document_label(app: 
     .await?;
 
     let origin = "https://actaz.test";
-    assert!(
-        !portal::notify_document_request(&firm_a, &mut req, origin).await?,
-        "the case is not released, so its link would answer 404"
-    );
-    assert!(req.portal_notified_at.is_none());
+    let notice = portal::notify_open_requests(firm_a, contact_id, origin).await?;
+    assert_eq!(notice, RequestNotice::None, "the case is not released");
+    let announced = async || {
+        DocumentRequirement::find_or_fail(req.id)
+            .await
+            .map(|r| r.portal_notified_at)
+    };
+    assert!(announced().await?.is_none());
 
     update!(legal_case { portal_enabled: true }).await?;
-    assert!(portal::notify_document_request(&firm_a, &mut req, origin).await?);
-    assert!(req.portal_notified_at.is_some());
-    assert_doc_request_mail_is_neutral(firm_a.id, &fake_mail, secret_label, legal_case.id).await
+    let notice = portal::notify_open_requests(firm_a, contact_id, origin).await?;
+    assert_eq!(notice, RequestNotice::Queued);
+    assert!(announced().await?.is_some());
+    Ok(())
 }
 
 async fn assert_scanner_get_does_not_set_session(app: &Application, token: &str) {

@@ -140,12 +140,15 @@ pub(super) async fn update_requirement(
     let (label, expected_kind, max_age_days) = validate_requirement_fields(&input)?;
 
     let contact = find_contact(ctx.firm.id, input.contact_id).await?;
+    // The request in the portal was made to the person of before; staff ask the new one again.
+    let same_person = contact.id == req.contact_id;
 
     update!(req {
         label_encrypted: label,
         expected_kind: expected_kind,
         max_age_days: max_age_days,
         contact_id: contact.id,
+        portal_requested: req.portal_requested && same_person,
     })
     .await?;
 

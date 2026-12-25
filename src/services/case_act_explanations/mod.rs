@@ -13,7 +13,7 @@ pub use eligibility::{
 pub use generate::{GenerateDraftInput, generate_draft};
 pub use guard::{GuardVerdict, StructuredActFacts, infer_act_kind, static_fallback_explanation, verify_numeric_facts};
 pub use lifecycle::{
-    ExportedCaseActExplanation, export_for_contact, merge_contact_in, pseudonymize_member_in, revoke_for_sealed_case,
-    rotate_encrypted_fields, scrub_for_contact, scrub_for_contact_in,
+    ExportedCaseActExplanation, export_for_contact, hide_after_client_change, merge_contact_in, pseudonymize_member_in,
+    revoke_for_sealed_case, rotate_encrypted_fields, scrub_for_contact, scrub_for_contact_in,
 };
 pub use workflow::{ApproveExplanationInput, approve_explanation, reject_explanation};

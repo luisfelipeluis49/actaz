@@ -10,10 +10,11 @@ use laravel::db;
 use laravel::mail;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::ToSpan;
 
 use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, member_with_permissions, seeded_firm, seeded_user};
 
-use super::{create_unsealed_case, set_delivery_mode};
+use super::{create_unsealed_case, outbox_count_for_user, set_delivery_mode};
 
 const SECRET: &str = "Investigação da Marina Lopes";
 
@@ -141,5 +142,48 @@ async fn a_website_lead_reaches_the_managers_and_then_the_responsible_member(_ap
         1,
         "no second notice"
     );
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn a_suspended_member_gets_no_notice(_app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let (lawyer, admin) = (seeded_user(LAWYER_EMAIL).await?, seeded_user(ADMIN_EMAIL).await?);
+    let handler = member_with_permissions(&firm, &["lgpd.gerir"]).await?;
+    let legal_case = create_unsealed_case(&firm, &lawyer, SECRET).await?;
+    let contact = create!(Contact::factory() { firm_id: firm.id, name: "Marina Lopes" }).await?;
+    for user in [&lawyer, &handler] {
+        db::query!("UPDATE firm_user SET status = 'suspenso' WHERE firm_id = {firm.id} AND user_id = {user.id}")
+            .update()
+            .await?;
+    }
+    notify_client_upload(&legal_case, 74).await;
+    assert!(notices(firm.id, &lawyer, "client_upload").await?.is_empty());
+    assert_eq!(
+        notices(firm.id, &admin, "client_upload").await?.len(),
+        1,
+        "somebody hears of it"
+    );
+    let request = lgpd_requests::create_portal_request(firm.id, contact.id, "acesso").await?;
+    notify_lgpd_request(&request).await;
+    assert!(notices(firm.id, &handler, "lgpd_request").await?.is_empty());
+    Ok(())
+}
+
+#[laravel::test(app = app::testing::create)]
+async fn website_contacts_cause_one_email_in_ten_minutes_and_a_notice_each(app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    set_delivery_mode(firm.id, admin.id, "email").await?;
+    let _mail = mail::fake();
+    for _ in 0..3 {
+        write_from_the_website(firm.id).await?;
+    }
+    assert_eq!(notices(firm.id, &admin, "website_contact").await?.len(), 3);
+    assert_eq!(outbox_count_for_user(firm.id, admin.id).await?, 1);
+    app.travel(11.minutes());
+    write_from_the_website(firm.id).await?;
+    assert_eq!(notices(firm.id, &admin, "website_contact").await?.len(), 4);
+    assert_eq!(outbox_count_for_user(firm.id, admin.id).await?, 2);
     Ok(())
 }

@@ -49,6 +49,7 @@ pub const CONTACT_REFERENCES: &[(&str, &str, Treatment)] = &[
     ("intake_checklists", "contact_id", Moved),
     ("invoices", "client_contact_id", Blocks),
     ("legal_cases", "contact_id", Moved),
+    ("mail_outbox", "contact_id", Moved),
     ("opportunities", "contact_id", Moved),
     ("portal_accesses", "contact_id", MovedIfAbsent),
     ("portal_audit_logs", "contact_id", Moved),

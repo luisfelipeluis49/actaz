@@ -34,7 +34,8 @@ export const explanationText = {
         textHint: 'É exatamente isto que o cliente vai ler.',
         publish: 'Publicar no Portal do Cliente',
         whatsapp: 'Avisar o cliente por WhatsApp',
-        portalOnly: 'Processo confidencial: esta explicação é publicada no portal e não é enviada por WhatsApp.',
+        portalOnly:
+            'Processo confidencial: esta explicação não é enviada por WhatsApp. Se o cliente perguntar por lá, o assistente responde com o que está liberado no processo.',
         whatsappHint: 'Passadas 24 horas da última mensagem do cliente, é preciso que ele tenha autorizado o envio.',
         approve: 'Aprovar explicação',
         approveAndSend: 'Aprovar e enviar',

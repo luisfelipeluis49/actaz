@@ -2,6 +2,7 @@
 
 use crate::mail::PortalDocumentRequestMail;
 use crate::models::{Contact, DocumentRequirement, Firm, LegalCase, PortalAccess};
+use crate::services::mail_delivery::mail_goes_to_the_log;
 use crate::services::mail_outbox::{self, CATEGORY_PORTAL_DOCUMENT_REQUEST, DeliverMailOutbox, NewOutboxMail};
 use laravel::db;
 use laravel::queue;
@@ -11,59 +12,146 @@ use super::normalize_email;
 /// States of a requested document in which the client still has something to send.
 pub const OPEN_REQUEST_STATUSES: [&str; 3] = ["pendente", "requer_atencao", "recusado"];
 
-/// Tells the client about one requested document. `false` when they were not told: the case is not released to them,
-/// they have no e-mail address or no access to the portal. `portal_origin` is the address of the firm's site.
-pub async fn notify_document_request(
-    firm: &Firm,
-    requirement: &mut DocumentRequirement,
-    portal_origin: &str,
-) -> laravel::Result<bool> {
-    let ids = vec![requirement.id];
-    let sent = send_request_mail(
-        firm,
-        requirement.legal_case_id,
-        requirement.contact_id,
-        ids,
-        portal_origin,
-    )
-    .await?;
-    if sent {
-        requirement.portal_notified_at = Some(laravel::now().timestamp());
-    }
-    Ok(sent)
+/// What becomes of the e-mail about the requests a client has not heard of yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestNotice {
+    /// No e-mail: nothing new to tell, or the client cannot be told now. The requests stay unannounced.
+    None,
+    /// It leaves with the next run of the outbox.
+    Queued,
+    /// One left a short while ago, so the next one waits until the interval is over.
+    QueuedForLater,
 }
 
-/// One e-mail for the open requests the client has not heard of yet, when their case is released after the requests.
-pub async fn notify_open_requests(firm: &Firm, legal_case: &LegalCase, portal_origin: &str) -> laravel::Result<bool> {
-    let Some(contact_id) = legal_case.contact_id else {
-        return Ok(false);
+/// Puts one e-mail in the outbox for all requests this client has not heard of yet, in every case released to them.
+/// They get at most one in `CLIENT_MAIL_INTERVAL_MINUTES`; a request made in between waits for the next one, so none is
+/// lost. `portal_origin` is the address of the firm's site.
+pub async fn notify_open_requests(firm: &Firm, contact_id: i64, portal_origin: &str) -> laravel::Result<RequestNotice> {
+    // In production the log delivers nothing: a request marked as announced would never be announced again.
+    if mail_goes_to_the_log(&laravel::config()) {
+        return Ok(RequestNotice::None);
+    }
+    let Some((contact_name, email)) = reachable_client(firm.id, contact_id).await? else {
+        return Ok(RequestNotice::None);
     };
-    let waiting = DocumentRequirement::query()
+    let message = PortalDocumentRequestMail {
+        firm_name: firm.name.clone(),
+        contact_name,
+        portal_url: format!("{portal_origin}/portal"),
+    };
+    let mail = NewOutboxMail {
+        firm_id: firm.id,
+        recipient_user_id: None,
+        recipient_email: email,
+        subject: message.subject(),
+        text_body: message.text_body(),
+        category: CATEGORY_PORTAL_DOCUMENT_REQUEST.to_string(),
+        dedupe_key: None,
+    };
+    let notice = db::transaction(async |_| {
+        mail_outbox::lock_contact(firm.id, contact_id).await?;
+        let waiting = open_requests(firm.id, contact_id).await?;
+        let waiting: Vec<i64> = waiting.iter().filter(|r| !r.announced).map(|r| r.id).collect();
+        if waiting.is_empty() {
+            return Ok(RequestNotice::None);
+        }
+        mark_announced(firm.id, waiting).await?;
+        queue_notice(contact_id, mail).await
+    })
+    .await?;
+    let _ = queue::dispatch(DeliverMailOutbox::default()).await;
+    Ok(notice)
+}
+
+/// The text names no request, so an e-mail that has not left yet speaks for a newer request too.
+async fn queue_notice(contact_id: i64, mail: NewOutboxMail) -> laravel::Result<RequestNotice> {
+    let now = laravel::now().timestamp();
+    let recent = mail_outbox::recent_for_contact(mail.firm_id, contact_id, CATEGORY_PORTAL_DOCUMENT_REQUEST).await?;
+    let (leaves_at, already_queued) = match &recent {
+        None => (now, false),
+        Some(recent) if recent.is_waiting() => (recent.next_attempt_at, true),
+        Some(recent) => (recent.next_allowed_at(), false),
+    };
+    if !already_queued {
+        mail_outbox::enqueue_for_contact(mail, contact_id, leaves_at).await?;
+    }
+    Ok(if leaves_at > now {
+        RequestNotice::QueuedForLater
+    } else {
+        RequestNotice::Queued
+    })
+}
+
+pub(super) struct OpenRequest {
+    pub(super) id: i64,
+    announced: bool,
+}
+
+/// What the client still has to send, in the cases released to them.
+pub(super) async fn open_requests(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<OpenRequest>> {
+    let released = LegalCase::ids_released_to_client(firm_id, contact_id).await?;
+    if released.is_empty() {
+        return Ok(Vec::new());
+    }
+    let requests = DocumentRequirement::query()
         .filter(
-            DocumentRequirement::firm_id.eq(firm.id)
-                & DocumentRequirement::legal_case_id.eq(legal_case.id)
+            DocumentRequirement::firm_id.eq(firm_id)
+                & DocumentRequirement::legal_case_id.is_in(released)
                 & DocumentRequirement::contact_id.eq(contact_id)
                 & DocumentRequirement::portal_requested.eq(true)
-                & DocumentRequirement::portal_notified_at.is_null()
                 & DocumentRequirement::status.is_in(OPEN_REQUEST_STATUSES.to_vec()),
         )
         .get()
         .await?;
-    if waiting.is_empty() {
-        return Ok(false);
-    }
-    let ids = waiting.into_iter().map(|requirement| requirement.id).collect();
-    send_request_mail(firm, legal_case.id, contact_id, ids, portal_origin).await
+    Ok(requests
+        .into_iter()
+        .map(|request| OpenRequest {
+            id: request.id,
+            announced: request.portal_notified_at.is_some(),
+        })
+        .collect())
 }
 
-/// The client's name and address, if they may sign in and open the case.
-async fn reachable_client(firm_id: i64, case_id: i64, contact_id: i64) -> laravel::Result<Option<(String, String)>> {
-    let released = LegalCase::query()
-        .filter(LegalCase::id.eq(case_id) & LegalCase::released_to_client(firm_id, contact_id))
-        .exists()
-        .await?;
+pub(super) async fn mark_announced(firm_id: i64, requirement_ids: Vec<i64>) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    db::query!(
+        "UPDATE document_requirements SET portal_notified_at = {now}, updated_at = {now}
+         WHERE firm_id = {firm_id} AND id IN ({...requirement_ids})"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// After their e-mail was cancelled, the requests of a contact count as unannounced again.
+pub(super) async fn forget_announcements(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    db::query!(
+        "UPDATE document_requirements SET portal_notified_at = NULL, updated_at = {now}
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND portal_notified_at IS NOT NULL"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// Stops the e-mail about requests that no longer exist for this client: the release or the request was withdrawn, or
+/// the case has another client now.
+pub async fn withdraw_notice_without_requests(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    if !open_requests(firm_id, contact_id).await?.is_empty() {
+        return Ok(());
+    }
+    let category = Some(CATEGORY_PORTAL_DOCUMENT_REQUEST);
+    if mail_outbox::cancel_for_contact(firm_id, contact_id, category).await? > 0 {
+        forget_announcements(firm_id, contact_id).await?;
+    }
+    Ok(())
+}
+
+/// The client's name and address, if they may sign in.
+async fn reachable_client(firm_id: i64, contact_id: i64) -> laravel::Result<Option<(String, String)>> {
     let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
-    if !released || !access.is_some_and(|access| access.is_login_allowed()) {
+    if !access.is_some_and(|access| access.is_login_allowed()) {
         return Ok(None);
     }
     let contact = Contact::query()
@@ -78,49 +166,4 @@ async fn reachable_client(firm_id: i64, case_id: i64, contact_id: i64) -> larave
             .filter(|e| !e.is_empty())?;
         Some((contact.name, email))
     }))
-}
-
-async fn send_request_mail(
-    firm: &Firm,
-    case_id: i64,
-    contact_id: i64,
-    requirement_ids: Vec<i64>,
-    portal_origin: &str,
-) -> laravel::Result<bool> {
-    let Some((contact_name, email)) = reachable_client(firm.id, case_id, contact_id).await? else {
-        return Ok(false);
-    };
-    let message = PortalDocumentRequestMail {
-        firm_name: firm.name.clone(),
-        contact_name,
-        portal_url: format!("{portal_origin}/portal/processos/{case_id}"),
-    };
-    let outbox_mail = NewOutboxMail {
-        firm_id: firm.id,
-        recipient_user_id: None,
-        recipient_email: email,
-        subject: message.subject(),
-        text_body: message.text_body(),
-        category: CATEGORY_PORTAL_DOCUMENT_REQUEST.to_string(),
-        dedupe_key: None,
-    };
-    store_notice(firm.id, requirement_ids, outbox_mail).await?;
-    let _ = queue::dispatch(DeliverMailOutbox::default()).await;
-    Ok(true)
-}
-
-/// Marks the requests as announced and puts the e-mail in the outbox, both or neither.
-async fn store_notice(firm_id: i64, requirement_ids: Vec<i64>, mail: NewOutboxMail) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-    db::transaction(async |tx| {
-        db::query!(
-            "UPDATE document_requirements SET portal_notified_at = {now}, updated_at = {now}
-             WHERE firm_id = {firm_id} AND id IN ({...requirement_ids})"
-        )
-        .update()
-        .await?;
-        mail_outbox::enqueue_in_tx(tx, mail).await
-    })
-    .await?;
-    Ok(())
 }

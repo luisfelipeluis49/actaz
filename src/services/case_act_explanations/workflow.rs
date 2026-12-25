@@ -58,7 +58,7 @@ pub async fn approve_explanation(
     let whatsapp_dispatch = resolve_optional_whatsapp(&input, &eligible, whatsapp_client).await?;
 
     Box::pin(db::transaction(async |tx| {
-        apply_approval_tx(tx, &input, &approved_enc).await
+        apply_approval_tx(tx, &input, eligible.contact.id, &approved_enc).await
     }))
     .await?;
     log_approval(&input).await?;
@@ -98,11 +98,12 @@ async fn resolve_optional_whatsapp<'a>(
 async fn apply_approval_tx(
     tx: &mut Transaction<'_>,
     input: &ApproveExplanationInput<'_>,
+    contact_id: i64,
     approved_enc: &str,
 ) -> laravel::Result<()> {
     let locked = lock_explanation(tx, input.firm_id, input.case_id, input.explanation_id).await?;
     ensure_mutable_revision(&locked, input.expected_revision)?;
-    update_approved_row(tx, input, approved_enc).await?;
+    update_approved_row(tx, input, contact_id, approved_enc).await?;
     if locked.source_kind == SOURCE_PUBLICATION {
         if input.publish_to_portal {
             sync_publication_portal_summary(
@@ -212,9 +213,11 @@ fn ensure_mutable_revision(locked: &LockedExplanation, expected_revision: i64) -
     Ok(())
 }
 
+/// The approved text belongs to `contact_id`, the case's client now: the draft may be older than a change of client.
 async fn update_approved_row(
     tx: &mut Transaction<'_>,
     input: &ApproveExplanationInput<'_>,
+    contact_id: i64,
     approved_enc: &str,
 ) -> laravel::Result<()> {
     let updated = tx
@@ -224,6 +227,7 @@ async fn update_approved_row(
                  status = $5,
                  portal_visible = $6,
                  approved_by_user_id = $7,
+                 contact_id = $8,
                  approved_at = NOW(),
                  revision = revision + 1,
                  updated_at = NOW()
@@ -236,6 +240,7 @@ async fn update_approved_row(
         .bind(STATUS_APPROVED)
         .bind(input.publish_to_portal)
         .bind(input.actor_user_id)
+        .bind(contact_id)
         .update()
         .await?;
     if updated != 1 {

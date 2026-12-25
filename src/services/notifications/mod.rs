@@ -11,7 +11,7 @@ pub mod sweeps;
 use std::collections::HashSet;
 
 use laravel::db;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 
 use crate::models::notification::{
@@ -193,7 +193,7 @@ async fn persist_notification(
     immediate_email: bool,
 ) -> laravel::Result<bool> {
     db::transaction(async |tx| {
-        let recipient_email = if immediate_email {
+        let recipient_email = if immediate_email && !emailed_recently(user_id, payload, now).await? {
             active_user_email_tx(tx, user_id).await?
         } else {
             None
@@ -208,6 +208,30 @@ async fn persist_notification(
         Ok(true)
     })
     .await
+}
+
+const WEBSITE_CONTACT_EMAIL_INTERVAL_MINUTES: i64 = 10;
+
+/// Whether this member got an e-mail about a website contact minutes ago. The notice in the app is stored all the same.
+/// Holds the membership until the transaction ends, so that two contacts at once cause one e-mail.
+async fn emailed_recently(user_id: i64, payload: &NotifyPayload, now: Timestamp) -> laravel::Result<bool> {
+    if payload.kind != client_activity::KIND_WEBSITE_CONTACT {
+        return Ok(false);
+    }
+    let firm_id = payload.firm_id;
+    db::query!("SELECT id FROM firm_user WHERE firm_id = {firm_id} AND user_id = {user_id} FOR NO KEY UPDATE")
+        .select_as::<(i64,)>()
+        .await?;
+    let since = now - WEBSITE_CONTACT_EMAIL_INTERVAL_MINUTES.minutes();
+    let emailed = db::query!(
+        "SELECT EXISTS(
+            SELECT 1 FROM in_app_notifications
+            WHERE firm_id = {firm_id} AND user_id = {user_id} AND kind = {payload.kind} AND digest_sent_at > {since}
+        )"
+    )
+    .scalar::<bool>()
+    .await?;
+    Ok(emailed.unwrap_or(false))
 }
 
 async fn is_active_member(user_id: i64, firm_id: i64) -> laravel::Result<bool> {

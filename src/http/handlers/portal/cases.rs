@@ -207,6 +207,7 @@ async fn portal_explanations(
         .filter(
             CaseActExplanation::firm_id.eq(client.firm.id)
                 & CaseActExplanation::legal_case_id.eq(case_id)
+                & CaseActExplanation::contact_id.eq(Some(client.contact.id))
                 & CaseActExplanation::portal_visible.eq(true)
                 & CaseActExplanation::status.is_in(vec![STATUS_APPROVED.to_string(), STATUS_SENT.to_string()])
                 & CaseActExplanation::approved_text_encrypted.is_not_null(),

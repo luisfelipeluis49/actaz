@@ -11,6 +11,9 @@ use crate::models::{DataSubjectRequest, LGPD_MANAGE_PERMISSION, LegalCase};
 /// Who hears about something nobody is responsible for.
 const ADMINISTRATION_PERMISSION: &str = "adm.users.manage";
 
+/// The kind of a contact from the website. Anybody can cause these, so their e-mails are limited (`emailed_recently`).
+pub(super) const KIND_WEBSITE_CONTACT: &str = "website_contact";
+
 /// The client sent a requested document. The case's responsible lawyer hears of it.
 pub async fn notify_client_upload(legal_case: &LegalCase, vault_document_id: i64) {
     let recipients = responsible_or_administrators(legal_case.firm_id, legal_case.responsible_user_id).await;
@@ -51,7 +54,7 @@ pub async fn notify_website_contact(firm_id: i64, contact_id: i64, capture_entry
         firm_id,
         legal_case_id: None,
         category: NotificationCategory::ClientActivity,
-        kind: "website_contact".to_string(),
+        kind: KIND_WEBSITE_CONTACT.to_string(),
         title: "Novo contato pelo site".to_string(),
         body: "Alguém escreveu para o escritório pelo site e espera uma resposta.".to_string(),
         link_url: Some(format!("/erp/crm/contacts/{contact_id}")),

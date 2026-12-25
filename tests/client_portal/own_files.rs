@@ -1,6 +1,7 @@
 //! The client sees and downloads what they sent, and nothing else (#519).
 
 use app::models::{DocumentRequirement, DocumentValidationResult, LegalCase, User, VaultDocument};
+use app::services::ged;
 use app::services::vault::{self, NewDocument};
 use laravel::db;
 use laravel::mail::{self, MailFake};
@@ -179,6 +180,59 @@ async fn only_the_sender_can_download_a_file(app: Application) -> laravel::Resul
     download(&app, &sent.login, sent.document_id)
         .await
         .assert_redirect_to("/portal/entrar");
+    Ok(())
+}
+
+/// The client gets back what they sent, never a version the firm made of it.
+#[laravel::test]
+async fn a_later_version_of_the_firm_stays_in_the_firm_and_a_deleted_file_is_gone(
+    app: Application,
+) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let sent = Box::pin(seed_sent_file(&app)).await?;
+    let mut document = VaultDocument::find_or_fail(sent.document_id).await?;
+    let annotated = b"%PDF-1.4\nanotado pelo escritorio\n%%EOF\n".to_vec();
+    let (firm_id, admin_id) = (document.firm_id, sent.admin.id);
+    ged::upload_new_version(
+        firm_id,
+        document.id,
+        admin_id,
+        document.revision,
+        annotated.clone(),
+        None,
+    )
+    .await?;
+    let file = download(&app, &sent.login, document.id).await;
+    file.assert_ok();
+    assert_eq!(file.bytes().as_ref(), minimal_pdf().as_slice());
+
+    document = VaultDocument::find_or_fail(document.id).await?;
+    vault::soft_delete(admin_id, &mut document).await?;
+    download(&app, &sent.login, document.id).await.assert_status(404);
+    assert!(listed_files(&app, &sent).await.is_empty());
+    Ok(())
+}
+
+#[path = "../../database/migrations/2026_12_25_005220_link_client_uploads_to_requests.rs"]
+mod upload_link_migration;
+
+/// Uploads from before the column are found through the portal's log; a document of the firm is not.
+#[laravel::test]
+async fn the_migration_links_uploads_made_before_it(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let sent = Box::pin(seed_sent_file(&app)).await?;
+    let firm_document = Box::pin(attach_firm_document(&sent)).await?;
+    db::transaction(async |tx| {
+        tx.query("ALTER TABLE vault_documents DROP COLUMN portal_requirement_id")
+            .statement()
+            .await?;
+        upload_link_migration::migrate(tx).await
+    })
+    .await?;
+    let upload = VaultDocument::find_or_fail(sent.document_id).await?;
+    assert_eq!(upload.portal_requirement_id, Some(sent.requirement_id));
+    let firm_document = VaultDocument::find_or_fail(firm_document).await?;
+    assert_eq!(firm_document.portal_requirement_id, None);
     Ok(())
 }
 

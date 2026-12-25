@@ -476,7 +476,16 @@ async fn partial_anonymization_revokes_marketing_consents_and_stale_revision_is_
 
     let req = lgpd_requests::create_portal_request(f.firm_a.id, client.id, "eliminacao").await?;
     stale_revision_keeps_consents(&app, &f, &client, &req).await?;
+    laravel::db::query!(
+        "INSERT INTO mail_outbox
+             (firm_id, contact_id, recipient_email_encrypted, subject_encrypted, body_encrypted, category)
+         VALUES ({f.firm_a.id}, {client.id}, 'e', 's', 'b', 'portal_invitation')"
+    )
+    .insert()
+    .await?;
     partial_anonymization_revokes(&app, &f, &req).await;
+    app.assert_database_missing("mail_outbox", json!({ "contact_id": client.id }))
+        .await;
     assert_newsletter_consent_states(&f, &client).await?;
 
     Ok(())

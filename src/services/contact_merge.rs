@@ -325,12 +325,12 @@ async fn move_portal_records(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Mov
     ] {
         tx.query(sql).bind(ids.firm_id).bind(ids.source_id).delete().await?;
     }
-    run_update(
-        tx,
-        ids,
+    for sql in [
         "UPDATE portal_audit_logs SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
-    )
-    .await?;
+        "UPDATE mail_outbox SET contact_id = $3 WHERE firm_id = $1 AND contact_id = $2",
+    ] {
+        run_update(tx, ids, sql).await?;
+    }
     Ok(())
 }
 

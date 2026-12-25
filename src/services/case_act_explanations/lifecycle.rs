@@ -5,6 +5,7 @@ use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use crate::models::LegalCase;
 use crate::models::case_act_explanation::STATUS_REJECTED;
 use crate::models::confidentiality::LEVEL_NORMAL;
 
@@ -29,7 +30,24 @@ struct ExportRow {
     act_date: Option<Date>,
     status: String,
     approved_text_encrypted: Encrypted<String>,
+    portal_visible: bool,
+    confidentiality_level: String,
     approved_at: Option<i64>,
+}
+
+impl From<ExportRow> for ExportedCaseActExplanation {
+    fn from(row: ExportRow) -> Self {
+        Self {
+            id: row.id,
+            legal_case_id: row.legal_case_id,
+            source_kind: row.source_kind,
+            act_kind: row.act_kind,
+            act_date: row.act_date,
+            status: row.status,
+            explanation: row.approved_text_encrypted.as_str().to_string(),
+            approved_at: row.approved_at,
+        }
+    }
 }
 
 #[derive(FromRow)]
@@ -50,6 +68,18 @@ pub async fn revoke_for_sealed_case(firm_id: i64, case_id: i64) -> laravel::Resu
              updated_at = NOW()
          WHERE firm_id = {firm_id} AND legal_case_id = {case_id}
            AND (portal_visible = TRUE OR status IN ('draft', 'approved'))"
+    )
+    .update()
+    .await
+}
+
+/// Takes the explanations written for the former client out of the portal. A lawyer can approve one again: it then belongs
+/// to the new client. The new revision makes an approval form that was already open answer 409.
+pub async fn hide_after_client_change(firm_id: i64, case_id: i64) -> laravel::Result<u64> {
+    db::query!(
+        "UPDATE case_act_explanations
+         SET portal_visible = FALSE, revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND legal_case_id = {case_id}"
     )
     .update()
     .await
@@ -224,11 +254,13 @@ pub async fn pseudonymize_member_in(firm_id: i64, user_id: i64) -> laravel::Resu
     .await
 }
 
-/// LGPD data-subject portability export: returns approved explanations on non-sealed, normal-confidentiality cases only.
+/// LGPD data-subject portability export: the approved explanations of `normal` cases, and those of any other case that
+/// the client can read in the portal now (`LegalCase::released_to_client`). Never those of a case in secrecy.
 pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedCaseActExplanation>> {
+    let released = LegalCase::ids_released_to_client(firm_id, contact_id).await?;
     let rows = db::query!(
         "SELECT e.id, e.legal_case_id, e.source_kind, e.act_kind, e.act_date, e.status,
-                e.approved_text_encrypted,
+                e.approved_text_encrypted, e.portal_visible, c.confidentiality_level,
                 EXTRACT(EPOCH FROM e.approved_at)::bigint AS approved_at
          FROM case_act_explanations e
          JOIN legal_cases c ON c.firm_id = e.firm_id AND c.id = e.legal_case_id
@@ -238,7 +270,6 @@ pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Resul
            AND e.approved_text_encrypted IS NOT NULL
            AND c.is_sealed = FALSE
            AND c.strict_seal = FALSE
-           AND c.confidentiality_level = {LEVEL_NORMAL}
          ORDER BY e.id ASC"
     )
     .select_as::<ExportRow>()
@@ -246,15 +277,9 @@ pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Resul
 
     Ok(rows
         .into_iter()
-        .map(|r| ExportedCaseActExplanation {
-            id: r.id,
-            legal_case_id: r.legal_case_id,
-            source_kind: r.source_kind,
-            act_kind: r.act_kind,
-            act_date: r.act_date,
-            status: r.status,
-            explanation: r.approved_text_encrypted.as_str().to_string(),
-            approved_at: r.approved_at,
+        .filter(|r| {
+            r.confidentiality_level == LEVEL_NORMAL || (r.portal_visible && released.contains(&r.legal_case_id))
         })
+        .map(ExportedCaseActExplanation::from)
         .collect())
 }
