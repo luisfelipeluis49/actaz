@@ -115,6 +115,7 @@ async fn capture_inbound_email(f: &LgpdFixture, contact: &Contact) -> laravel::R
         },
         CapturePayload {
             entry_point: Some("manual".to_string()),
+            existing_contact_id: Some(contact.id),
             external_id: Some("lgpd-export-test-1".to_string()),
             subject: Some("Atendimento inicial".to_string()),
             ..Default::default()
