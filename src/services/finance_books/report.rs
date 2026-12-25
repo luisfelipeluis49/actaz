@@ -315,7 +315,7 @@ async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> larav
     }
 }
 
-/// The document says whether the payer is a company. While an old number waits for a person (ADR 0095), the contact does.
+/// The document says whether the payer is a company. While an old number waits for a person (ADR 0096), the contact does.
 async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<AutonomoRow>> {
     db::query!(
         "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,

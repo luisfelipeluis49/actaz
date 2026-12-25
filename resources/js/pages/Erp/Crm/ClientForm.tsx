@@ -4,7 +4,7 @@ import { type FormEvent, useEffect, useRef } from 'react';
 import { AddressFields, IdentityFields, ReachFields } from '../../../components/crm/client/ClientFields';
 import { clientValues, type StoredClient } from '../../../components/crm/client/client-form';
 import FlashStatus from '../../../components/law/cases/FlashStatus';
-import { Button, buttonClasses } from '../../../components/ui';
+import { Button, buttonClasses, Notice } from '../../../components/ui';
 import { clientFormText as text } from '../../../i18n/crm-client';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -30,6 +30,35 @@ function useClientForm(client: StoredClient | null) {
     return { form, fields, save };
 }
 
+function FormActions({
+    client,
+    processing,
+    onSaveAnother,
+}: {
+    client: StoredClient | null;
+    processing: boolean;
+    onSaveAnother: () => void;
+}) {
+    return (
+        <div className="flex flex-wrap justify-end gap-2">
+            <Link
+                href={client ? `/erp/crm/contacts/${client.id}` : '/erp/crm/contacts?type=client'}
+                className={buttonClasses('secondary')}
+            >
+                {text.cancel}
+            </Link>
+            {!client && (
+                <Button variant="secondary" disabled={processing} onClick={onSaveAnother}>
+                    {text.saveAndNew}
+                </Button>
+            )}
+            <Button type="submit" loading={processing}>
+                {text.save}
+            </Button>
+        </div>
+    );
+}
+
 export default function ClientForm({ firm, client }: Props) {
     const { form, fields, save } = useClientForm(client);
     const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -45,22 +74,12 @@ export default function ClientForm({ firm, client }: Props) {
                 <IdentityFields form={form} client={client} />
                 <ReachFields form={form} />
                 <AddressFields form={form} client={client} />
-                <div className="flex flex-wrap justify-end gap-2">
-                    <Link
-                        href={client ? `/erp/crm/contacts/${client.id}` : '/erp/crm/contacts?type=client'}
-                        className={buttonClasses('secondary')}
-                    >
-                        {text.cancel}
-                    </Link>
-                    {!client && (
-                        <Button variant="secondary" disabled={form.processing} onClick={() => save(true)}>
-                            {text.saveAndNew}
-                        </Button>
-                    )}
-                    <Button type="submit" loading={form.processing}>
-                        {text.save}
-                    </Button>
-                </div>
+                {form.errors.revision && (
+                    <Notice tone="danger" role="alert">
+                        {form.errors.revision}
+                    </Notice>
+                )}
+                <FormActions client={client} processing={form.processing} onSaveAnother={() => save(true)} />
             </form>
         </ErpLayout>
     );

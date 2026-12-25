@@ -421,3 +421,58 @@ async fn stored_number(contact_id: i64) -> laravel::Result<Option<String>> {
         .await?;
     stored.map(|number| laravel::crypt::decrypt_string(&number)).transpose()
 }
+
+/// A company whose only number has wrong check digits, and a receipt of it.
+async fn company_with_old_number(firm: &Firm, admin: &User) -> laravel::Result<i64> {
+    query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
+    let company =
+        create!(Contact::factory() { firm_id: firm.id, contact_type: "client", is_company: true, name: "Pagador PJ" })
+            .await?;
+    let wrong = laravel::crypt::encrypt_string("11222333000100")?;
+    query!("UPDATE contacts SET tax_document_encrypted={wrong} WHERE id={company.id}")
+        .update()
+        .await?;
+    let bank = account(firm.id, admin, "Caixa").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    let (day, month) = ("2027-04-04", "2027-04-01");
+    entry(
+        firm.id,
+        admin,
+        bank,
+        revenue,
+        "entrada",
+        day,
+        month,
+        30_000,
+        "Receita PJ",
+        Some(company.id),
+        None,
+    )
+    .await?;
+    Ok(company.id)
+}
+
+/// Such a number, kept until a person looks at it, does not take the client out of the books and is named on the
+/// retention page. Saving another number there leaves it, because the page cannot settle it (ADR 0096).
+#[laravel::test]
+async fn an_old_number_to_check_keeps_the_classification(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let company = company_with_old_number(&firm, &admin).await?;
+    let report = finance_books::books_report(firm.id, admin.id, "2027-04", "2027-04").await?;
+    let listed: Vec<_> = report
+        .autonomo
+        .iter()
+        .map(|row| (row.payer_type.as_str(), row.total_cents.as_str()))
+        .collect();
+    assert_eq!(listed, [("PJ", "30000")]);
+
+    let row = async || {
+        let rows = finance_books::retention_clients(firm.id).await?;
+        let row = rows.into_iter().find(|row| row.contact_id == company).unwrap();
+        laravel::Result::Ok((row.tax_document_masked, row.tax_document_to_review))
+    };
+    assert_eq!(row().await?, (None, Some("••••0100".to_owned())));
+    finance_books::update_client_retention(firm.id, company, None, Some("11.222.333/0001-81"), admin.id).await?;
+    assert_eq!(row().await?, (Some("••••0181".to_owned()), Some("••••0100".to_owned())));
+    Ok(())
+}

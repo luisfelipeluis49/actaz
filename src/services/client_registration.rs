@@ -1,4 +1,4 @@
-//! A person or company typed by the firm: "Novo cliente" and "Editar" (#519, ADR 0095).
+//! A person or company typed by the firm: "Novo cliente" and "Editar" (#519, ADR 0096).
 
 use laravel::db::{self, Transaction};
 use laravel::model::create;
@@ -90,7 +90,7 @@ fn check_document(
     document
 }
 
-/// Registers a client without a lead before it. The basis for the data is the contract, as for a won lead (ADR 0095).
+/// Registers a client without a lead before it. The basis for the data is the contract, as for a won lead (ADR 0096).
 pub async fn create_client(firm_id: i64, client: &CheckedClient, writer: Writer) -> laravel::Result<i64> {
     db::transaction(async |tx| {
         let contact = create!(Contact {

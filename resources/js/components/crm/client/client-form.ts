@@ -4,6 +4,8 @@ export type ClientKind = 'person' | 'company';
 
 export interface StoredClient {
     id: number;
+    /** The version of the contact this page was opened with. */
+    revision: string;
     contact_type: string;
     kind: ClientKind;
     name: string;
@@ -40,6 +42,7 @@ export function clientValues(client: StoredClient | null) {
         address_district: address?.district ?? '',
         address_city_ibge: address?.city_ibge ?? '',
         confirm_same_document: false,
+        revision: client?.revision ?? '',
     };
 }
 

@@ -12,7 +12,7 @@ use crate::services::client_funds;
 #[derive(Serialize)]
 pub struct PersonalRecords {
     pub payer_document: Option<ExportedPayerDocument>,
-    /// An older CPF or CNPJ that waits for a person to check it (ADR 0095).
+    /// An older CPF or CNPJ that waits for a person to check it (ADR 0096).
     pub document_to_review: Option<String>,
     /// Where the money held for the client is to be paid.
     pub bank_details: Option<String>,

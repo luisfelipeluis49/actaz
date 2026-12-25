@@ -1,4 +1,4 @@
-//! The 5,571 municipalities of Brazil with their IBGE code, for addresses (#519, ADR 0095).
+//! The 5,571 municipalities of Brazil with their IBGE code, for addresses (#519, ADR 0096).
 //!
 //! `municipalities.csv` comes from the localities service of the IBGE
 //! (<https://servicodados.ibge.gov.br/api/v1/localidades/municipios>, read on 2026-12-25). The app never asks the

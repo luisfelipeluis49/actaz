@@ -117,6 +117,6 @@ export const contactMergeText = {
     failed: 'Não foi possível buscar os contatos. Tente novamente.',
     choose: 'Selecione o contato de destino',
     confirm: 'Confirmar mesclagem',
-    notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado.',
+    notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado. Se os dois têm CPF ou CNPJ diferentes, fica o do contato selecionado, também quando é um número antigo a conferir.',
     cancel: 'Cancelar',
 };

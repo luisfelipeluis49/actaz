@@ -24,6 +24,8 @@ export type RetentionClient = {
     contract_mandate_ended_on: string | null;
     retention_ends_on: string | null;
     tax_document_masked: string | null;
+    /** The last digits of an old number that a person must check on the page of the client. */
+    tax_document_to_review: string | null;
 };
 
 export const displayDate = (value: string | null) =>
@@ -72,7 +74,10 @@ export function RetentionSettings({ open, setOpen, canManage, note, onSubmit }: 
 }
 
 /** Another number drops the address and the tax answers, which belong to the old one, so the field says it before. */
-function documentHint(stored: string | null) {
+function documentHint({ tax_document_masked: stored, tax_document_to_review: old }: RetentionClient) {
+    if (!stored && old) {
+        return `Há um número antigo, ${old}, que está errado ou incompleto. Digite o correto. O número é criptografado.`;
+    }
     if (!stored) return 'Nenhum documento informado. O número é criptografado.';
     return `Documento atual: ${stored}. Outro número apaga o endereço e as respostas para a NFS-e, que são do atual.`;
 }
@@ -100,7 +105,7 @@ function ClientForm({ client }: { client: RetentionClient }) {
             </FormField>
             <FormField
                 label="CPF ou CNPJ"
-                hint={documentHint(client.tax_document_masked)}
+                hint={documentHint(client)}
                 error={form.errors.tax_document}
                 id={`retention-document-input-${client.contact_id}`}
             >
@@ -126,7 +131,12 @@ function ClientRow({ client, canManage }: { client: RetentionClient; canManage: 
                 {client.client_name}
             </th>
             <TableCell className="tabular-nums">{displayDate(client.last_billing_or_payment_on)}</TableCell>
-            <TableCell>{client.tax_document_masked ?? 'Não informado'}</TableCell>
+            <TableCell>
+                {client.tax_document_masked ?? (client.tax_document_to_review ? null : 'Não informado')}
+                {client.tax_document_to_review && (
+                    <p className="text-xs text-foreground-muted">{client.tax_document_to_review}, a conferir</p>
+                )}
+            </TableCell>
             <TableCell>
                 {canManage ? <ClientForm client={client} /> : (client.contract_mandate_ended_on ?? '—')}
             </TableCell>

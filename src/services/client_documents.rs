@@ -1,5 +1,5 @@
 //! The CPF or CNPJ of a contact. `finance_contact_documents` is its one place for the whole firm: invoices, NFS-e,
-//! charges, retention, document templates and the page of the client read and write it here (#519, ADR 0095).
+//! charges, retention, document templates and the page of the client read and write it here (#519, ADR 0096).
 
 use std::collections::HashMap;
 
@@ -266,7 +266,7 @@ pub async fn others_with(
     Ok(known)
 }
 
-/// A number from before ADR 0095 that could not move to its place: it has wrong check digits, or the contact already had
+/// A number from before ADR 0096 that could not move to its place: it has wrong check digits, or the contact already had
 /// another one. Shown masked until somebody saves the right document on the form of the client. Without digits when it
 /// cannot be read.
 pub async fn number_to_review(firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {

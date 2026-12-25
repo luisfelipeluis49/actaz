@@ -1,4 +1,4 @@
-//! "Novo cliente", "Editar" and the one place for the CPF or CNPJ of a contact (#519, ADR 0095).
+//! "Novo cliente", "Editar" and the one place for the CPF or CNPJ of a contact (#519, ADR 0096).
 
 mod documents;
 mod editing;
@@ -6,6 +6,7 @@ mod migration;
 
 use app::models::{Contact, Firm, User};
 use app::services::client_documents::{self, ClientDocument};
+use app::services::client_registration;
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::TestResponse;
@@ -41,7 +42,15 @@ async fn register(app: &Application, actor: &User, form: Value) -> TestResponse 
     app.post("/erp/crm/clientes").acting_as(actor).json(form).await
 }
 
+/// Saves the form as a page that was opened just now sends it.
 async fn save(app: &Application, actor: &User, contact: &Contact, form: Value) -> TestResponse {
+    let revision = client_registration::revision(contact.firm_id, contact.id)
+        .await
+        .unwrap();
+    save_as_of(app, actor, contact, with(form, json!({ "revision": revision }))).await
+}
+
+async fn save_as_of(app: &Application, actor: &User, contact: &Contact, form: Value) -> TestResponse {
     app.put(format!("/erp/crm/contacts/{}", contact.id))
         .acting_as(actor)
         .json(form)
@@ -64,6 +73,15 @@ async fn registered(app: &Application, actor: &User, firm_id: i64, form: Value) 
 async fn number_of(contact: &Contact) -> laravel::Result<Option<String>> {
     let document = client_documents::find(contact.firm_id, contact.id).await?;
     Ok(document.map(|document| document.number().to_owned()))
+}
+
+/// A number as the retention page and the captures kept it on the contact before ADR 0096.
+async fn old_number(contact: &Contact, number: &str) -> laravel::Result<()> {
+    let encrypted = laravel::crypt::encrypt_string(number)?;
+    db::query!("UPDATE contacts SET tax_document_encrypted = {encrypted} WHERE id = {contact.id}")
+        .update()
+        .await?;
+    Ok(())
 }
 
 /// Everything the activity log says about the contact, as text.

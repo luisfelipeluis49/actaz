@@ -1,6 +1,7 @@
 use super::{issue_invoice, reports::lucro_presumido_client_case, setup};
 use crate::common::finance::{category, member_id};
 use app::services::{finance_books, nfse, payments};
+use laravel::db::query;
 use laravel::testing::prelude::*;
 
 /// An invoice whose contributions were not calculated is listed as such, in the books and in the file.
@@ -58,5 +59,31 @@ async fn the_books_carry_what_a_public_body_withheld(_: Application) -> laravel:
     assert_eq!(report.withholding_totals[0].total_cents, "58000");
     let csv = finance_books::accountant_csv(firm.id, admin.id, "withholding", "2027-06", "2027-06").await?;
     assert!(csv.trim_end().ends_with(",1000000,48000,10000,0,0,942000,"), "{csv}");
+    Ok(())
+}
+
+/// The Domicílio may watch a branch, so its CNPJ is shown only for a client without a document (ADR 0096).
+#[laravel::test]
+async fn the_document_of_the_client_wins_over_the_one_of_the_domicilio(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let (client_id, case_id) = lucro_presumido_client_case(&firm, "Pagador PJ", "Consultoria").await?;
+    query!(
+        "INSERT INTO domicilio_clients (firm_id, contact_id, legal_name, cnpj)
+         VALUES ({firm.id}, {client_id}, 'Pagador PJ', '12345678000195')"
+    )
+    .insert()
+    .await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    issue_invoice(firm.id, &admin, client_id, case_id, revenue, "2027-06-05", 1_000_000).await?;
+    let shown = async || {
+        let report = finance_books::books_report(firm.id, admin.id, "2027-06", "2027-06").await?;
+        let row = report.withholding[0].payer_document_masked.clone();
+        assert_eq!(report.withholding_totals[0].payer_document_masked, row);
+        laravel::Result::Ok(row)
+    };
+    assert_eq!(shown().await?, "••••0195");
+    let member = member_id(firm.id, admin.id).await?;
+    payments::save_payer_document(firm.id, client_id, "cnpj", "11222333000181", member, admin.id).await?;
+    assert_eq!(shown().await?, "••••0181");
     Ok(())
 }

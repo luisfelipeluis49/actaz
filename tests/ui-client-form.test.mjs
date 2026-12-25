@@ -59,6 +59,7 @@ const questions = () => asked.filter(([url]) => url === '/erp/crm/contatos/mesmo
 
 const STORED = {
     id: 7,
+    revision: '2026-12-25 10:00:00|',
     contact_type: 'client',
     kind: 'company',
     name: 'Padaria Teste Ltda.',
@@ -153,6 +154,7 @@ await test('retention: a refused document is explained at its field and stays th
         contract_mandate_ended_on: null,
         retention_ends_on: null,
         tax_document_masked: null,
+        tax_document_to_review: null,
     });
     const props = {
         firm,
@@ -170,5 +172,14 @@ await test('retention: a refused document is explained at its field and stays th
     assert.equal(first.getAttribute('aria-invalid'), 'true');
     assert.equal(first.value, '11.222.333/0001-00');
     assert.notEqual(second.getAttribute('aria-invalid'), 'true');
+    await view.unmount();
+});
+
+await test('edit: the form sends the version it was opened with, and says when it is old', async () => {
+    const errors = { revision: 'Recarregue a página, confira os dados e salve de novo.' };
+    const view = await render(h(ClientForm, { firm, client: STORED }), { errors });
+    await submit(document.querySelector('form'));
+    assert.equal(sent()[2].revision, STORED.revision);
+    assert.match(document.querySelector('form [role=alert]').textContent, /Recarregue a página/);
     await view.unmount();
 });

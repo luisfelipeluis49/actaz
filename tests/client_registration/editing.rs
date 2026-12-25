@@ -118,3 +118,34 @@ async fn the_address_of_the_portal_login_needs_the_portal_permission(app: Applic
     assert_eq!(email.as_deref(), Some("nova@exemplo.com.br"));
     Ok(())
 }
+
+#[laravel::test]
+async fn a_form_opened_before_another_save_brings_nothing_back(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = user("admin").await?;
+    let marina = registered(&app, &admin, firm_id, person("Marina Teste", CPF)).await?;
+    let opened = client_registration::revision(firm_id, marina.id).await?;
+    app.get(format!("/erp/crm/contacts/{}/editar", marina.id))
+        .acting_as(&admin)
+        .await
+        .assert_inertia()
+        .equals("client.revision", opened.clone());
+
+    // Somebody corrects only the CPF, which is stored beside the contact.
+    save(&app, &admin, &marina, person("Marina Teste", OTHER_CPF))
+        .await
+        .assert_redirect();
+    let new_phone = json!({ "phone": "(11) 95555-0000", "revision": opened });
+    for form in [
+        with(person("Marina Teste", CPF), new_phone),
+        person("Marina Teste", CPF),
+    ] {
+        save_as_of(&app, &admin, &marina, form)
+            .await
+            .assert_invalid_messages(&[("revision", "Recarregue a página")]);
+    }
+    assert_eq!(number_of(&marina).await?.as_deref(), Some("11144477735"));
+    let phone = Contact::find_or_fail(marina.id).await?.phone;
+    assert_eq!(phone.as_deref(), Some("(11) 91234-5678"));
+    Ok(())
+}

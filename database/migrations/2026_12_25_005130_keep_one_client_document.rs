@@ -6,7 +6,7 @@ use laravel::db::Transaction;
 use actaz_core::support::blind_index::{ContactMatchKind, contact_match_index};
 use actaz_core::support::br_documents::{parse_cnpj, parse_cpf};
 
-/// One place for the CPF or CNPJ of a contact: `finance_contact_documents` (#519, ADR 0095).
+/// One place for the CPF or CNPJ of a contact: `finance_contact_documents` (#519, ADR 0096).
 ///
 /// The retention page and the capture of leads kept a second number in `contacts.tax_document_encrypted`. A valid one
 /// moves when the contact has none yet. A number with wrong check digits, or one that differs from the stored one, stays
@@ -84,10 +84,10 @@ async fn insert_document(
     .bind(crypt::encrypt_string(number)?)
     .insert()
     .await?;
-    Ok(())
+    index_number(tx, (firm_id, contact_id), number).await
 }
 
-/// The blind index left out the CNPJs with letters. The numbers that moved have their entry already.
+/// The blind index left out the CNPJs with letters.
 async fn index_numbers_with_letters(
     tx: &mut Transaction<'_>,
     stored: &HashMap<(i64, i64), String>,
@@ -96,16 +96,25 @@ async fn index_numbers_with_letters(
         .iter()
         .filter(|(_, number)| number.chars().any(|c| c.is_ascii_uppercase()) && parse_cnpj(number).is_some());
     for ((firm_id, contact_id), number) in with_letters {
-        tx.query(
-            "INSERT INTO contact_match_keys (firm_id, contact_id, kind, key_index) VALUES ($1, $2, $3, $4)
-             ON CONFLICT (firm_id, contact_id, kind, key_index) DO NOTHING",
-        )
-        .bind(*firm_id)
-        .bind(*contact_id)
-        .bind(ContactMatchKind::Document.as_str())
-        .bind(contact_match_index(*firm_id, ContactMatchKind::Document, number)?)
-        .insert()
-        .await?;
+        index_number(tx, (*firm_id, *contact_id), number).await?;
     }
+    Ok(())
+}
+
+async fn index_number(
+    tx: &mut Transaction<'_>,
+    (firm_id, contact_id): (i64, i64),
+    number: &str,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO contact_match_keys (firm_id, contact_id, kind, key_index) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (firm_id, contact_id, kind, key_index) DO NOTHING",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .bind(ContactMatchKind::Document.as_str())
+    .bind(contact_match_index(firm_id, ContactMatchKind::Document, number)?)
+    .insert()
+    .await?;
     Ok(())
 }

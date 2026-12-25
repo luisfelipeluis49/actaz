@@ -17,7 +17,7 @@ pub struct RetentionClientRow {
     pub contract_mandate_ended_on: Option<String>,
     pub retention_ends_on: Option<String>,
     pub tax_document_masked: Option<String>,
-    /// The last digits of an old number that a person must check (ADR 0095).
+    /// The last digits of an old number that a person must check (ADR 0096).
     pub tax_document_to_review: Option<String>,
 }
 
