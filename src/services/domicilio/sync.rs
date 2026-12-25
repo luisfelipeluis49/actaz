@@ -60,14 +60,14 @@ pub async fn sync_all(api: &dyn DomicilioApi, today: Date) -> laravel::Result<Sy
             tracing::error!(domicilio_client_id = client.id, %error, "the Domicílio sync of a client failed");
             Err(INTERNAL_ERROR.to_string())
         });
-        if let Err(reason) = result {
-            summary.failed_clients += 1;
-            let mut client = client;
-            update!(client {
-                last_list_error: Some(reason.chars().take(120).collect::<String>()),
-            })
-            .await?;
-        }
+        summary.failed_clients += u32::from(result.is_err());
+        // The only place that writes the error: `client` still holds what the row says, so the same error of two runs in
+        // a row stays there.
+        let mut client = client;
+        update!(client {
+            last_list_error: result.err().map(|reason| reason.chars().take(120).collect::<String>()),
+        })
+        .await?;
     }
     Ok(summary)
 }
@@ -78,7 +78,6 @@ async fn finish_listing(client: &DomicilioClient, today: Date, summary: &mut Syn
     update!(client {
         listed_through: Some(today),
         last_listed_at: Some(laravel::now().timestamp()),
-        last_list_error: None::<String>,
     })
     .await?;
     let all_applied = apply_pending(&client, summary).await?;

@@ -106,10 +106,29 @@ async fn second_client(w: &World) -> laravel::Result<DomicilioClient> {
 async fn the_task_about_a_citation_goes_to_who_clicked_when_the_lawyer_left(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
     lawyer_left_a_closed_case(&w).await?;
+    assert_eq!(citation_task(&app, &w).await?.assignee_id, Some(w.admin.id));
+    Ok(())
+}
+
+/// The lawyer is still in the firm, but not on the list of the sealed case: the task would be a dead end for them.
+#[laravel::test]
+async fn the_task_about_a_citation_goes_to_nobody_who_may_not_see_the_case(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let mut sealed = LegalCase::find_or_fail(w.case_a.id).await?;
+    sealed.seal(w.admin.id).await?;
+    db::query!("DELETE FROM case_members WHERE legal_case_id = {sealed.id} AND user_id = {w.autonomous.id}")
+        .delete()
+        .await?;
+    assert_eq!(citation_task(&app, &w).await?.assignee_id, Some(w.admin.id));
+    Ok(())
+}
+
+/// The administrator creates the task about a citation that nobody confirmed.
+async fn citation_task(app: &Application, w: &World) -> laravel::Result<Task> {
     w.fake
         .set_items(vec![item("C-1", "CITACAO", "2027-03-08T12:00:00Z", 15)]);
     app.travel_to(instant("2027-03-12T15:00:00Z"));
-    sync(&w, date(2027, 3, 12)).await;
+    sync(w, date(2027, 3, 12)).await;
     let c = communication("C-1").await;
     assert_eq!(c.outcome, OUTCOME_CITATION_NOT_CONFIRMED);
 
@@ -121,10 +140,8 @@ async fn the_task_about_a_citation_goes_to_who_clicked_when_the_lawyer_left(app:
     let task = Task::query()
         .filter(Task::legal_case_id.eq(w.case_a.id))
         .first()
-        .await?
-        .expect("task");
-    assert_eq!(task.assignee_id, Some(w.admin.id));
-    Ok(())
+        .await?;
+    Ok(task.expect("task"))
 }
 
 /// The first communication fails after its deadline was made. The deadline is undone with it, or the next run would
@@ -132,20 +149,7 @@ async fn the_task_about_a_citation_goes_to_who_clicked_when_the_lawyer_left(app:
 #[laravel::test]
 async fn one_failing_communication_does_not_stop_the_next_one(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
-    db::query!(
-        "CREATE FUNCTION break_one() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN
-            RAISE EXCEPTION 'broken';
-         END; $$"
-    )
-    .statement()
-    .await?;
-    db::query!(
-        "CREATE TRIGGER break_one BEFORE UPDATE ON domicilio_communications
-            FOR EACH ROW WHEN (NEW.source_id = 'C-1' AND NEW.outcome <> 'pending') EXECUTE FUNCTION break_one()"
-    )
-    .statement()
-    .await?;
+    break_the_first_communication().await?;
     w.fake.set_items(vec![
         item("C-1", "INTIMACAO", "2027-03-08T12:00:00Z", 5),
         item("C-2", "INTIMACAO", "2027-03-08T12:00:00Z", 5),
@@ -161,6 +165,42 @@ async fn one_failing_communication_does_not_stop_the_next_one(app: Application) 
         rows.iter().map(|row| Some(row.id)).collect::<Vec<_>>(),
         [good.deadline_id]
     );
+    assert_error_on_the_page(&w).await?;
+
+    sync(&w, date(2027, 3, 19)).await;
+    assert_eq!(communication("C-1").await.outcome, OUTCOME_PENDING);
+    assert_error_on_the_page(&w).await?;
+
+    db::query!("DROP TRIGGER break_one ON domicilio_communications")
+        .statement()
+        .await?;
+    sync(&w, date(2027, 3, 19)).await;
+    assert_eq!(communication("C-1").await.outcome, OUTCOME_DEADLINE);
+    let client = DomicilioClient::find_or_fail(w.client.id).await?;
+    assert_eq!(client.last_list_error, None, "a good run clears it");
+    Ok(())
+}
+
+/// C-1 cannot be settled as long as the trigger is there.
+async fn break_the_first_communication() -> laravel::Result<()> {
+    db::query!(
+        "CREATE FUNCTION break_one() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+            RAISE EXCEPTION 'broken';
+         END; $$"
+    )
+    .statement()
+    .await?;
+    db::query!(
+        "CREATE TRIGGER break_one BEFORE UPDATE ON domicilio_communications
+            FOR EACH ROW WHEN (NEW.source_id = 'C-1' AND NEW.outcome <> 'pending') EXECUTE FUNCTION break_one()"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+async fn assert_error_on_the_page(w: &World) -> laravel::Result<()> {
     let client = DomicilioClient::find_or_fail(w.client.id).await?;
     let error = client.last_list_error.expect("the page of the client says it");
     assert!(error.starts_with("Erro interno"), "{error}");

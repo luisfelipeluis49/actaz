@@ -154,7 +154,8 @@ Until now a removed member stayed responsible for their cases, deadlines and tas
 10. **A deadline always comes into being.** A closed case keeps the lawyer who left, and the Domicílio took this person for its deadlines. It now asks
     `deadline_assignees::can_take`; without a person the deadline waits in triage, and whoever may see the case is told, also by the reminders. An error in one
     client or in one communication is recorded there and the others go on. A communication that fails is undone with its deadline, so the next run does not
-    make a second one. The task about a citation that was not confirmed goes to the lawyer of the case if they are active, otherwise to whoever created it.
+    make a second one. The task about a citation that was not confirmed goes to the lawyer of the case if they are active and may see it, otherwise to
+    whoever created it.
 11. **A scheduled report about the work of the removed member is paused** and keeps its filter. Without the filter it would send the work of the whole firm
     to its recipients.
 12. **Members removed before this change** may still hold open work. Their row on the page of the team says so, for work that the administrator may see, and hands it

@@ -14,7 +14,8 @@ use crate::models::domicilio::{
 use crate::models::{LegalCase, Task, User, record_activity};
 use crate::services::domicilio::evaluation::JUSTIFICATION_TASK_TITLE;
 
-/// For the lawyer of the case, or for whoever clicked when that lawyer left or is suspended (#519).
+/// For the lawyer of the case, or for whoever clicked when that lawyer left, is suspended or may not see the case
+/// (#519).
 async fn create_task(user: &User, firm_id: i64, communication: &DomicilioCommunication) -> laravel::Result<Task> {
     let responsible = match communication.legal_case_id {
         Some(case_id) => {

@@ -188,7 +188,7 @@ async fn keeper<'a>(
     if item.kind().needs_a_person() {
         return Err(field_error(
             "member",
-            "Não foi possível remover este membro. Peça a um administrador que vê todos os processos do escritório.",
+            "Não foi possível concluir. Peça a um administrador que vê todos os processos do escritório.",
         ));
     }
     Ok(None)
