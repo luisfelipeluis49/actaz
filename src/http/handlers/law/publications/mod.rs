@@ -142,13 +142,13 @@ pub async fn index(
     Ok(inertia::render(
         "Erp/Law/Publications/Index",
         props! {
+            oab_missing => MemberOabRegistration::active_pairs(ctx.firm.id).await?.is_empty(),
             firm => ctx.firm,
             publications => publications,
             filters => filters,
             counts => counts,
             stale_tribunals => stale_tribunals,
             can_audit => can_audit,
-            oab_missing => MemberOabRegistration::active_pairs(ctx.firm.id).await?.is_empty(),
         },
     )
     .without_ssr())
