@@ -37,6 +37,24 @@ export const lgpdText = {
         negada: 'Recusada',
         cancelada: 'Cancelada',
     } as Record<string, string>,
+    events: {
+        created: 'Solicitação registrada',
+        identity_verified: 'Identidade do titular confirmada',
+        status_changed: 'Situação alterada',
+        export_requested: 'Cópia dos dados pedida',
+        export_ready: 'Cópia dos dados pronta',
+        export_failed: 'A cópia dos dados falhou',
+        export_downloaded: 'Cópia dos dados baixada',
+        deletion_executed: 'Decisão de eliminação aplicada',
+        response_sent: 'Resposta registrada',
+        correction_recorded: 'Correção dos dados aplicada',
+        consent_revoked: 'Consentimentos revogados',
+    } as Record<string, string>,
+    leftOut: {
+        confidential: 'Registros confidenciais que ficam fora da cópia:',
+        noConfidential: 'Nenhum registro confidencial fica fora da cópia.',
+        sealed: 'Registros sob segredo de justiça, se houver, também ficam fora e não são contados aqui.',
+    },
     exportStatuses: {
         pending: 'Na fila de geração',
         processing: 'Gerando pacote ZIP...',
@@ -56,6 +74,11 @@ export const lgpdText = {
         downloadExport: 'Baixar pacote de dados (ZIP)',
     },
 };
+
+/** The history of a request never shows the code of an event. */
+export function lgpdEventLabel(code: string): string {
+    return lgpdText.events[code] ?? 'Outro registro da solicitação';
+}
 
 export function formatDateBr(isoDate: string): string {
     const parts = isoDate.split('-');
