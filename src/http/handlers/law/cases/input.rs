@@ -12,13 +12,13 @@ pub struct CaseFilters {
     #[default]
     #[validate(max_length(100))]
     pub q: String,
-    #[validate(one_of("active", "suspended", "closed", "archived"))]
+    #[validate(one_of(["active", "suspended", "closed", "archived"]))]
     pub status: Option<String>,
-    #[validate(one_of("judicial", "extrajudicial"))]
+    #[validate(one_of(["judicial", "extrajudicial"]))]
     pub case_type: Option<String>,
     #[validate(max_length(64))]
     pub practice_area: Option<String>,
-    #[validate(one_of("ativo", "passivo", "terceiro"))]
+    #[validate(one_of(["ativo", "passivo", "terceiro"]))]
     pub client_polo: Option<String>,
     pub responsible_user_id: Option<i64>,
     #[default = 1]
@@ -31,7 +31,7 @@ pub struct CaseFilters {
 pub struct CaseInput {
     #[validate(
         required.message("Escolha o tipo do caso."),
-        one_of("judicial", "extrajudicial").message("Escolha um tipo de caso válido.")
+        one_of(["judicial", "extrajudicial"]).message("Escolha um tipo de caso válido.")
     )]
     pub case_type: String,
     #[validate(
@@ -41,7 +41,7 @@ pub struct CaseInput {
     pub title: String,
     #[validate(
         required.message("Escolha a situação do caso."),
-        one_of("active", "suspended", "closed", "archived").message("Escolha uma situação válida.")
+        one_of(["active", "suspended", "closed", "archived"]).message("Escolha uma situação válida.")
     )]
     pub status: String,
     #[validate(max_length(30).message("Use no máximo :max caracteres."), CnjNumberRule)]
@@ -53,19 +53,19 @@ pub struct CaseInput {
     #[validate(max_length(255).message("Use no máximo :max caracteres."))]
     pub district: Option<String>,
     #[transform(uppercase)]
-    #[validate(one_of(
+    #[validate(one_of([
         "AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ",
         "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"
-    )
+    ])
     .message("Escolha uma UF válida."))]
     pub state: Option<String>,
-    #[validate(one_of("first", "second", "superior").message("Escolha uma instância válida."))]
+    #[validate(one_of(["first", "second", "superior"]).message("Escolha uma instância válida."))]
     pub instance: Option<String>,
-    #[validate(one_of("knowledge", "appeal", "enforcement", "closed").message("Escolha uma fase válida."))]
+    #[validate(one_of(["knowledge", "appeal", "enforcement", "closed"]).message("Escolha uma fase válida."))]
     pub phase: Option<String>,
     #[validate(PracticeAreaRule)]
     pub practice_area: Option<String>,
-    #[validate(one_of("ativo", "passivo", "terceiro").message("Escolha um polo válido."))]
+    #[validate(one_of(["ativo", "passivo", "terceiro"]).message("Escolha um polo válido."))]
     pub client_polo: Option<String>,
     #[validate(
         required_if(case_type, "extrajudicial").message("Informe o assunto do caso extrajudicial."),
@@ -87,7 +87,7 @@ pub struct CaseInput {
     /// Segredo de justiça (#28). Honoured only for `law.cases.sealed.manage`; others keep the stored value.
     #[serde(default)]
     pub is_sealed: bool,
-    #[validate(one_of("normal", "confidencial", "sigiloso"))]
+    #[validate(one_of(["normal", "confidencial", "sigiloso"]))]
     pub confidentiality_level: Option<String>,
 }
 

@@ -19,7 +19,7 @@ use crate::services::stall_periods::{self, EnforcementDates, RegimeNote};
 #[validate(authenticated)]
 pub struct StallPeriodsInput {
     #[validate(
-        one_of("execution", "sentence_enforcement", "tax_enforcement").message("Escolha um tipo de execução válido.")
+        one_of(["execution", "sentence_enforcement", "tax_enforcement"]).message("Escolha um tipo de execução válido.")
     )]
     pub enforcement_kind: Option<String>,
     #[validate(date.message("Informe uma data válida."), NotInFutureRule)]

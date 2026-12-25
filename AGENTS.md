@@ -34,7 +34,7 @@ ActaZ is built on **Laravel for Rust (`laravel-rust`)**, NOT Laravel PHP. There 
   - `.agents/skills/queues-and-workflows/SKILL.md`
   - `.agents/skills/testing-laravel-rust-apps/SKILL.md`
   - `.agents/skills/inertia-frontend/SKILL.md`
-- **Pinned Version:** `laravel-rust = "=0.3.0"` in `Cargo.toml` with `Cargo.lock` committed and Rust `1.100.1` pinned in `rust-toolchain.toml`.
+- **Pinned Version:** `laravel-rust = "=0.4.0"` in `Cargo.toml` with `Cargo.lock` committed and Rust `1.100.1` pinned in `rust-toolchain.toml`.
 - **Upgrading Safely:** update `laravel-rust` in a dedicated PR, review the bundled `<docs>/documentation.md` diff, run `make check`, and document any breaking API changes in an ADR.
 
 ---
@@ -230,6 +230,8 @@ Every implementer and Vetto must check these.
 - Concurrent edits: `FOR UPDATE` plus revision checks. Job claims are atomic.
 - Never double `AT TIME ZONE`.
 - Reject replays of terminal states.
+- A write that must not happen twice runs in `db::transaction` or has a unique key: after a lost connection, the framework sends a query outside a transaction again (ADR 0092).
+- A route that reads its form with `secure_upload` gets `limit_secure_upload(<MB>)`, not `LimitUploads`. Otherwise every file above 2 MB is refused.
 
 **Privacy and security**
 - Every new encrypted column is covered by `sealed:rotate-keys`.

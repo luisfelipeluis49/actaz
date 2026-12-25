@@ -1,8 +1,7 @@
-use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
 use crate::http::handlers::{adm, law};
-use crate::http::middleware::secure_upload_csrf;
+use crate::http::middleware::{limit_secure_upload, secure_upload_csrf};
 
 pub(super) fn routes(route: &mut Router) {
     adm_taxes_and_identity(route);
@@ -64,7 +63,7 @@ fn adm_admin_routes_2(route: &mut Router) {
     );
     route
         .post("/adm/site-identity/{firm_id}/theme/logo", adm::site_theme::upload_logo)
-        .middleware(LimitUploads::megabytes(3))
+        .middleware(limit_secure_upload(3))
         .middleware(crate::http::middleware::secure_upload_csrf);
 }
 
@@ -74,7 +73,7 @@ fn adm_admin_routes_3(route: &mut Router) {
             "/adm/site-identity/{firm_id}/theme/favicon",
             adm::site_theme::upload_favicon,
         )
-        .middleware(LimitUploads::megabytes(1))
+        .middleware(limit_secure_upload(1))
         .middleware(crate::http::middleware::secure_upload_csrf);
     route.get("/adm/users", adm::users::index);
     route.post("/adm/users/convites", adm::users::invite);
@@ -145,7 +144,7 @@ fn adm_admin_routes_5(route: &mut Router) {
 fn adm_admin_routes_6(route: &mut Router) {
     route
         .post("/adm/lgpd/governanca/ripd", adm::governance::upload_ripd)
-        .middleware(LimitUploads::megabytes(11))
+        .middleware(limit_secure_upload(11))
         .middleware(secure_upload_csrf);
     // GED document disposal & retention policies (#65)
     route.get("/adm/eliminacao-documentos", adm::disposal::index);

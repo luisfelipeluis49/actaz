@@ -21,12 +21,12 @@ pub struct TaskForm {
     pub description: Option<String>,
     #[validate(
         required.message("Selecione uma área válida."),
-        one_of("crm", "law", "adm").message("Selecione uma área válida.")
+        one_of(["crm", "law", "adm"]).message("Selecione uma área válida.")
     )]
     pub area: String,
     #[validate(
         required.message("Selecione uma prioridade válida."),
-        one_of("low", "normal", "high").message("Selecione uma prioridade válida.")
+        one_of(["low", "normal", "high"]).message("Selecione uma prioridade válida.")
     )]
     pub priority: String,
     pub assignee_id: Option<i64>,

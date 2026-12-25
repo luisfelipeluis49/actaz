@@ -27,7 +27,7 @@ struct StageName {
 #[laravel::input]
 #[validate(authenticated)]
 struct StagePosition {
-    #[validate(one_of("earlier", "later").message("Escolha uma direção válida."))]
+    #[validate(one_of(["earlier", "later"]).message("Escolha uma direção válida."))]
     direction: String,
 }
 

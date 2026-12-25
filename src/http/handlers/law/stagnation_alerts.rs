@@ -26,10 +26,10 @@ const DASHBOARD_TOP: u64 = 5;
 pub struct AlertFilters {
     /// `mine`: alerts whose responsible lawyer is the user; `all`: every alert the user may see.
     #[default = "mine".to_string()]
-    #[validate(one_of("mine", "all"))]
+    #[validate(one_of(["mine", "all"]))]
     pub scope: String,
     #[default = "open".to_string()]
-    #[validate(one_of("open", "dismissed"))]
+    #[validate(one_of(["open", "dismissed"]))]
     pub status: String,
     pub practice_area: Option<String>,
     #[default = 1]

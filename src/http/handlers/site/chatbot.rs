@@ -27,7 +27,7 @@ fn unavailable(reply: &str) -> Response {
 pub struct ChatbotTurn {
     #[validate(
         required.message("Mensagem inválida."),
-        one_of("user", "assistant").message("Mensagem inválida.")
+        one_of(["user", "assistant"]).message("Mensagem inválida.")
     )]
     pub role: String,
     #[validate(
