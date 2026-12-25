@@ -9,6 +9,7 @@ use crate::models::{Contact, WhatsappThread, record_activity};
 use crate::services::contact_match_keys;
 use crate::support::blind_index::ContactMatchKind;
 
+use super::assistant;
 use super::webhook::{contact_whatsapp_phone, sender_whatsapp_phone};
 
 /// The contact of a conversation, seen from the number that writes in it.
@@ -136,52 +137,58 @@ async fn confirmed_by_merge(thread: &WhatsappThread, contact_id: i64) -> laravel
     Ok(matches!(owner, PhoneMatch::None))
 }
 
-/// Notes once that the number left the contact, and forgets what the contact told the assistant: the next person must not
-/// read it, and has not seen the privacy notice. `true` when it was not noted yet.
+/// Notes once that the number left the contact and makes the conversation wait for a person. What the contact told the
+/// assistant is forgotten in the same transaction: the next person must not read it, and has not seen the privacy notice.
 pub(super) async fn note_left(
     thread: &mut WhatsappThread,
     contact_id: i64,
     profile_name: Option<&str>,
-) -> laravel::Result<bool> {
-    let is_new = db::transaction(async |tx| note_left_tx(tx, thread, contact_id).await).await?;
-    if is_new {
-        let name = profile_name.map(str::trim).filter(|name| !name.is_empty());
+) -> laravel::Result<()> {
+    let name = profile_name.map(str::trim).filter(|name| !name.is_empty());
+    db::transaction(async |tx| {
+        lock_thread(tx, thread).await?;
+        if is_noted(thread, contact_id).await? {
+            return Ok(());
+        }
+        record_left(tx, thread, contact_id).await?;
         update!(thread {
             ai_intake_state_encrypted: None,
             contact_name_encrypted: name.map(str::to_string),
         })
         .await?;
-        super::assistant::release_window_answer(thread.firm_id, thread.id).await?;
-    }
-    Ok(is_new)
+        assistant::release_window_answer(thread.firm_id, thread.id).await?;
+        assistant::mark_waiting(thread.firm_id, thread).await?;
+        Ok(())
+    })
+    .await
 }
 
-async fn note_left_tx(tx: &mut Transaction<'_>, thread: &WhatsappThread, contact_id: i64) -> laravel::Result<bool> {
-    let (firm_id, thread_id) = (thread.firm_id, thread.id);
+async fn lock_thread(tx: &mut Transaction<'_>, thread: &WhatsappThread) -> laravel::Result<()> {
     tx.query("SELECT id FROM whatsapp_threads WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(thread_id)
+        .bind(thread.firm_id)
+        .bind(thread.id)
         .scalar::<i64>()
         .await?;
-    if is_noted(thread, contact_id).await? {
-        return Ok(false);
-    }
+    Ok(())
+}
+
+async fn record_left(tx: &mut Transaction<'_>, thread: &WhatsappThread, contact_id: i64) -> laravel::Result<()> {
     let last = tx
         .query("SELECT COALESCE(max(id), 0) FROM whatsapp_messages WHERE firm_id = $1 AND thread_id = $2")
-        .bind(firm_id)
-        .bind(thread_id)
+        .bind(thread.firm_id)
+        .bind(thread.id)
         .scalar::<i64>()
         .await?;
     record_activity(
-        Some(firm_id),
+        Some(thread.firm_id),
         None,
         "whatsapp.thread.number_left",
         Some("whatsapp_thread"),
-        Some(thread_id),
+        Some(thread.id),
         serde_json::json!({ "contact_id": contact_id, "last_message_id": last }),
     )
     .await?;
-    Ok(true)
+    Ok(())
 }
 
 /// Noted since the phone of the contact changed the last time.

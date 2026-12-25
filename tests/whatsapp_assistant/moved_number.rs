@@ -1,6 +1,6 @@
 //! A number that is no longer the one of the linked contact may belong to somebody else (#519, ADR 0060).
 
-use app::models::{ActivityLog, Contact, User, WhatsappMessage, WhatsappThread};
+use app::models::{ActivityLog, Contact, User, WhatsappMessage, WhatsappThread, WhatsappWebhookEvent};
 use app::services::whatsapp::retention;
 use app::services::{client_registration, contact_match_keys};
 use laravel::db;
@@ -196,4 +196,55 @@ async fn a_merge_confirms_the_second_number_until_the_phone_changes(app: Applica
     assert!(!answer.contains(NOTE), "{answer}");
     assert_eq!(notices(thread.id).await?, 1);
     Ok(())
+}
+
+/// A conversation in which a new person has told the assistant their name.
+async fn with_a_new_person(app: Application) -> laravel::Result<(Talk, Contact)> {
+    let talk = start(app).await?;
+    talk.asks(1, "Como está meu processo?", ANSWER).await;
+    change_phone(&talk, &talk.client, "+55 11 95555-0000").await?;
+    talk.asks_model(2, "Oi", std::sync::Arc::new(super::ScriptedProvider::new([])))
+        .await;
+    talk.asks(3, "Sou a Paula", INTAKE).await;
+    assert!(told_the_assistant(&talk).await?.unwrap().contains("Paula Nova"));
+    let lead = Contact::query()
+        .filter(Contact::firm_id.eq(talk.firm.id) & Contact::source.eq("whatsapp"))
+        .first_or_fail()
+        .await?;
+    Ok((talk, lead))
+}
+
+async fn told_the_assistant(talk: &Talk) -> laravel::Result<Option<String>> {
+    let state = thread_of(talk.client.id).await?.ai_intake_state_encrypted;
+    Ok(state.map(|state| state.as_str().to_string()))
+}
+
+/// The conversation stays, with the messages of the old contact only.
+async fn erase_the_new_person(app: Application, completely: bool) -> laravel::Result<()> {
+    let (talk, lead) = with_a_new_person(app).await?;
+
+    retention::scrub_for_contact(talk.firm.id, lead.id, completely, "[eliminado]").await?;
+
+    let thread = thread_of(talk.client.id).await?;
+    assert!(told_the_assistant(&talk).await?.is_none() && thread.contact_name_encrypted.is_none());
+    let payloads = WhatsappWebhookEvent::query().filter(WhatsappWebhookEvent::firm_id.eq(talk.firm.id));
+    assert_eq!(payloads.count().await?, 0);
+    let copy = retention::export_for_contact(talk.firm.id, talk.client.id).await?;
+    assert_eq!(copy[0].messages.len(), 2, "the old contact keeps theirs");
+    let messages = WhatsappMessage::query()
+        .filter(WhatsappMessage::thread_id.eq(thread.id))
+        .get()
+        .await?;
+    assert!(!messages.iter().any(|m| m.body_encrypted.as_str().contains("Paula")));
+    Ok(())
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn erasing_the_new_person_leaves_nothing_of_them(app: Application) -> laravel::Result<()> {
+    erase_the_new_person(app, true).await
+}
+
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn anonymizing_the_new_person_leaves_nothing_of_them(app: Application) -> laravel::Result<()> {
+    erase_the_new_person(app, false).await
 }

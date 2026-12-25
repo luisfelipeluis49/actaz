@@ -363,6 +363,9 @@ async fn record_inbound(
     event_ts: Timestamp,
     client: &Arc<dyn WhatsappClient>,
 ) -> laravel::Result<()> {
+    if let Some(old_contact) = writer.left {
+        sender::note_left(thread, old_contact, parsed.profile_name.as_deref()).await?;
+    }
     let contact_id = writer.contact_id();
     let new_window_exp =
         Timestamp::from_second(parsed.timestamp + WINDOW_SECONDS).unwrap_or_else(|_| laravel::now().timestamp());
@@ -403,26 +406,6 @@ async fn opt_out(
     acknowledge_opt_out(firm_id, &thread, contact, client).await
 }
 
-/// Stores the message. The first one after the number left its contact also makes the conversation wait for a person.
-async fn record_from_writer(
-    thread: &mut WhatsappThread,
-    writer: &Writer,
-    parsed: &NormalizedWebhookMessage,
-    event_ts: Timestamp,
-    client: &Arc<dyn WhatsappClient>,
-) -> laravel::Result<()> {
-    let firm_id = thread.firm_id;
-    let is_first_of_stranger = match writer.left {
-        Some(old_contact) => sender::note_left(thread, old_contact, parsed.profile_name.as_deref()).await?,
-        None => false,
-    };
-    record_inbound(firm_id, thread, writer, parsed, event_ts, client).await?;
-    if is_first_of_stranger {
-        assistant::mark_waiting(firm_id, thread).await?;
-    }
-    Ok(())
-}
-
 async fn process_claimed_event(
     firm: &Firm,
     parsed: &NormalizedWebhookMessage,
@@ -436,7 +419,7 @@ async fn process_claimed_event(
 
     let mut thread = find_or_create_thread(firm_id, parsed, &normalized_phone, event_ts).await?;
     let writer = find_writer(&thread, &normalized_phone).await?;
-    record_from_writer(&mut thread, &writer, parsed, event_ts, client).await?;
+    record_inbound(firm_id, &mut thread, &writer, parsed, event_ts, client).await?;
 
     if is_opt_out_keyword(&parsed.body) {
         return opt_out(firm_id, thread, writer.contact.as_ref(), event_ts, client).await;
