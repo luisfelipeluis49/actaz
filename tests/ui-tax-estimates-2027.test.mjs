@@ -533,6 +533,30 @@ await test('the field takes the focus when its part has finished opening', async
     await view.unmount();
 });
 
+await test('the page scrolls to the field again after Inertia went to the top, and only once', async () => {
+    const elements = window.HTMLElement.prototype;
+    const scroll = Object.getOwnPropertyDescriptor(elements, 'scrollIntoView');
+    const seen = [];
+    elements.scrollIntoView = function () {
+        seen.push(this.id);
+    };
+    const navigated = async () => {
+        document.dispatchEvent(new window.Event('inertia:navigate'));
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    window.location.hash = '#perfil/rbt12_override_brl';
+    const view = await mount(React.createElement(ImpostosConfig, taxSettingsProps({ can_manage_profile: true })));
+    seen.length = 0;
+    await navigated();
+    assert.deepEqual(seen, ['rbt12_override_brl']);
+    await navigated();
+    assert.equal(seen.length, 1, 'a later save keeps the place');
+    await view.unmount();
+    if (scroll) Object.defineProperty(elements, 'scrollIntoView', scroll);
+    else delete elements.scrollIntoView;
+    window.location.hash = '';
+});
+
 await test('the settings open the part that the address names, and say who changes the rest', async () => {
     const open = async (hash, props) => {
         await (await render(ImpostosConfig, taxSettingsProps(props))).unmount();
