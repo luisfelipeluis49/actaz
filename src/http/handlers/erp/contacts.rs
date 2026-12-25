@@ -13,7 +13,7 @@ use crate::models::contact::{can_perform_legal_triage, find_contact};
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
-use crate::models::{Contact, ContactPolicy, User, record_activity};
+use crate::models::{Contact, ContactPolicy, LegalCasePolicy, User, record_activity};
 use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use crate::services::contact_intake::{self, ConsentChoices};
 
@@ -339,6 +339,7 @@ async fn related_props(
         checklists => checklists,
         checklist_templates => checklist_templates,
         can_edit_opportunities => can_edit_opportunities,
+        can_create_cases => LegalCasePolicy::create(user, firm_id).await,
         opportunity_members => opportunity_members,
     })
 }

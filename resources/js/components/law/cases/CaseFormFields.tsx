@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ChangeEventHandler, ReactNode } from 'react';
 
 import { FormField, Input, type InputProps, Select, type SelectOption, Textarea } from '@/components/ui';
 
@@ -26,6 +26,12 @@ export interface CaseView {
     contact_id: number | null;
     responsible_user_id: number | null;
     is_sealed: boolean;
+}
+
+/** What the won opportunity that a new case comes from already tells. Nothing is saved before the person saves. */
+export interface CaseSuggestion {
+    contact_id: number;
+    practice_area: string | null;
 }
 
 export type Errors = Record<string, string>;
@@ -74,6 +80,7 @@ type SelectProps = Omit<FieldProps, 'children'> & {
     options: SelectOption[];
     placeholder?: string;
     defaultValue: string | number;
+    onChange?: ChangeEventHandler<HTMLSelectElement>;
 };
 
 /** Uncontrolled select field; `placeholder` is the empty "Não informada" style option. */

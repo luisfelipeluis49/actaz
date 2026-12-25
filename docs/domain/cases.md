@@ -10,7 +10,7 @@ unit tests in `src/support/cnj.rs` and `src/support/money.rs`.
 | Method | Path | Handler | Permission |
 | --- | --- | --- | --- |
 | GET | `/erp/juridico/processos` | `law::cases::index` | `law.cases.view` |
-| GET | `/erp/juridico/processos/novo` | `law::cases::create` | `law.cases.manage` |
+| GET | `/erp/juridico/processos/novo` | `law::cases::create` | `law.cases.manage`; with `?oportunidade=` also `crm.contacts.view` |
 | POST | `/erp/juridico/processos` | `law::cases::store` | `law.cases.manage` |
 | GET | `/erp/juridico/cases/{id}` | `law::cases::show` (dossier) | `law.cases.view` |
 | GET | `/erp/juridico/cases/{id}/editar` | `law::cases::edit` | `law.cases.manage` |
@@ -35,7 +35,7 @@ There is no delete route. A case leaves the active list by moving to `closed` or
 | `opened_on`, `closed_on` | date | `closed_on` may not precede `opened_on` |
 | `description` | text | Notes |
 | `status` (existing) | text | `active`, `suspended`, `closed`, `archived`. The migration maps the placeholder value `open` to `active` |
-| `practice_area` (existing) | text | A slug from `PRACTICE_AREAS` (`src/support/practice_areas.rs`, shared with the website) |
+| `practice_area` (existing) | text | A slug from `PRACTICE_AREAS` (`src/support/practice_areas.rs`, shared with the website). New areas may be added; a slug never changes |
 | `client_polo` | text | Optional client side (`ativo`, `passivo`, `terceiro`, #198); unencrypted enum key even on sealed cases |
 | `contact_id`, `responsible_user_id` (existing) | bigint | Client contact and responsible member |
 
@@ -54,6 +54,14 @@ compiling; the form validates them with `one_of`. pt-BR labels live in `resource
 fields through `LegalCase::text()`, never from the columns: a sealed case stores a placeholder there.
 
 ## Behaviour
+
+### A case from an opportunity (#498)
+
+On the contact page, the menu of a won opportunity has **Cadastrar processo**, for members with `law.cases.manage`. It opens
+the form with `?oportunidade={id}`. The form chooses the client and the practice area that matches the area of the funnel
+(`Opportunity::case_area`), and says where the area comes from. `outro` has no single match, so the area stays empty. An
+opportunity that is not won suggests nothing, because winning runs the conflict check. Nothing is saved before the person
+saves the form, and the case keeps no link to the opportunity.
 
 ### Type switch
 

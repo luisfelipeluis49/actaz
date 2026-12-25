@@ -1,10 +1,17 @@
 use super::*;
 
-pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn create(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<NewCaseQuery>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
 
-    render_form(&user, &ctx, None).await
+    let suggestion = match query.oportunidade {
+        Some(opportunity_id) => suggestion_from(&user, ctx.firm.id, opportunity_id).await?,
+        None => None,
+    };
+    render_form(&user, &ctx, None, suggestion).await
 }
 
 pub async fn store(
@@ -130,7 +137,7 @@ pub async fn edit(Authenticated(user): Authenticated<User>, Params(case_id): Par
         ConfidentialAccessLog::record_case_open(ctx.firm.id, legal_case.id, user.id, Some("case_edit")).await?;
     }
 
-    render_form(&user, &ctx, Some(legal_case)).await
+    render_form(&user, &ctx, Some(legal_case), None).await
 }
 
 pub async fn update(

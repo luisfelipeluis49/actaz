@@ -1,3 +1,5 @@
+use app::support::practice_areas::PRACTICE_AREAS;
+
 use super::*;
 
 // --- Dismissal ----------------------------------------------------------------------------------------------------
@@ -231,6 +233,34 @@ async fn assert_override_actions(rule: &StagnationRule) -> laravel::Result<()> {
             "stagnation_rule.deleted"
         ]
     );
+    Ok(())
+}
+
+/// The page offers every area and lists the rules in the order of the titles, after the firm default.
+#[laravel::test]
+async fn every_practice_area_can_have_a_rule(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    for (slug, _) in PRACTICE_AREAS.iter().rev() {
+        app.post(RULES)
+            .acting_as(&fx.admin_a)
+            .form([("practice_area", *slug), ("days", "45")])
+            .await
+            .assert_redirect();
+    }
+    let of = |rows: &[Value], key: &str| -> Vec<Option<String>> {
+        rows.iter().map(|row| row[key].as_str().map(str::to_owned)).collect()
+    };
+    let slugs: Vec<_> = PRACTICE_AREAS
+        .iter()
+        .map(|(slug, _)| Some((*slug).to_owned()))
+        .collect();
+    let page = app.get(RULES).acting_as(&fx.admin_a).await;
+    page.assert_ok()
+        .assert_inertia()
+        .satisfies("practice_areas", |options: Vec<Value>| of(&options, "value") == slugs)
+        .satisfies("rules", |rows: Vec<Value>| {
+            rows[0]["practice_area"].is_null() && of(&rows[1..], "practice_area") == slugs
+        });
     Ok(())
 }
 

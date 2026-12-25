@@ -1,3 +1,6 @@
+use app::support::practice_areas::PRACTICE_AREAS;
+use serde_json::Value;
+
 use super::*;
 
 #[laravel::test]
@@ -418,4 +421,32 @@ async fn assert_assigning_deactivated_is_rejected(
         .form(form)
         .await
         .assert_invalid(&["responsible_user_id"]);
+}
+
+/// Every area of the list can be chosen, in the order of the titles, also the ones that came with #498.
+#[laravel::test]
+async fn a_case_may_have_every_practice_area(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let slugs: Vec<_> = PRACTICE_AREAS.iter().map(|(slug, _)| *slug).collect();
+    app.get("/erp/juridico/processos/novo")
+        .acting_as(&f.admin_a)
+        .await
+        .assert_inertia()
+        .satisfies("practice_areas", |options: Vec<Value>| {
+            options
+                .iter()
+                .filter_map(|option| option["value"].as_str())
+                .eq(slugs.iter().copied())
+        });
+    for (slug, title) in PRACTICE_AREAS {
+        let form = with(judicial_form(title), "case_number", "");
+        app.post("/erp/juridico/processos")
+            .acting_as(&f.admin_a)
+            .form(with(form, "practice_area", slug))
+            .await
+            .assert_redirect();
+        app.assert_database_has("legal_cases", json!({ "title": title, "practice_area": slug }))
+            .await;
+    }
+    Ok(())
 }
