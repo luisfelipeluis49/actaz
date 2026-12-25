@@ -11,6 +11,7 @@ mod budget_refusals;
 mod budgets;
 mod exports;
 mod receipts;
+mod recognition;
 mod reports;
 mod retention;
 mod withholding;

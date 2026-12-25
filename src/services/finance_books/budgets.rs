@@ -29,24 +29,35 @@ pub async fn budgets(firm_id: i64) -> laravel::Result<Vec<BudgetSummary>> {
         .await
 }
 
+async fn uses_cash_basis(firm_id: i64) -> laravel::Result<bool> {
+    db::query!("SELECT revenue_recognition='caixa' FROM firms WHERE id={firm_id}")
+        .scalar::<bool>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// Planned and actual amounts of a year. The actual ones follow the basis of the books: the money of each day by cash,
+/// and by accrual the same movements as the books, unpaid bills and invoices included.
 pub async fn budget_lines(firm_id: i64, year: i16) -> laravel::Result<Vec<BudgetLine>> {
+    let cash_basis = uses_cash_basis(firm_id).await?;
     db::query!(
         "WITH budget AS (
             SELECT id FROM finance_budgets WHERE firm_id={firm_id} AND year={year}
          ), actuals AS (
-            SELECT c.id AS category_id,
-                   EXTRACT(MONTH FROM CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END)::smallint AS month,
-                   sum(CASE
-                     WHEN c.nature IN ('despesa','retirada_socio') THEN CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END
-                     ELSE CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END
-                   END)::bigint AS actual
-            FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
-            JOIN firms f ON f.id=e.firm_id
-            WHERE e.firm_id={firm_id}
-              AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) >= make_date({year}::int,1,1)
-              AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) < make_date({year}::int+1,1,1)
-              AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
-            GROUP BY c.id, EXTRACT(MONTH FROM CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END)
+            SELECT m.category_id, EXTRACT(MONTH FROM m.recognized_on)::smallint AS month,
+                   sum(CASE WHEN (m.direction='saida') = (m.nature IN ('despesa','retirada_socio'))
+                       THEN m.amount_cents ELSE -m.amount_cents END)::bigint AS actual
+            FROM (
+                SELECT e.category_id,e.occurred_on AS recognized_on,c.nature,e.direction,e.amount_cents
+                FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+                WHERE {cash_basis} AND e.firm_id={firm_id}
+                UNION ALL
+                SELECT a.category_id,a.month,a.nature,a.direction,a.amount_cents
+                FROM finance_accrual_movements a WHERE NOT {cash_basis} AND a.firm_id={firm_id}
+            ) m
+            WHERE m.recognized_on >= make_date({year}::int,1,1) AND m.recognized_on < make_date({year}::int+1,1,1)
+              AND m.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
+            GROUP BY 1,2
          ), row_keys AS (
             SELECT category_id,month FROM actuals
             UNION

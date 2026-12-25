@@ -14,7 +14,11 @@ The ledger, titles, settlements, invoices and case expenses already provide the 
 
 `finance_budgets` stores one budget per firm and year. `finance_budget_lines` stores non-negative integer planned cents for a category and each month. A save upserts lines but never deletes budget history. The prior year can be copied to the following year with an optional signed adjustment in basis points. Each line rounds half-up to cents using integer arithmetic.
 
-The report compares monthly, quarterly and annual planned cents with ledger movements. For a cash recognition firm, it groups on movement date; for competence recognition, it groups on the competence month. Expenses are shown as positive spend against a non-negative plan. Transfers, `passivo_terceiros` and personal expenses are excluded from the variance; an autonomous lawyer sees personal spending separately in management. Variance is actual minus planned, in cents and basis points. A zero plan has no basis-point variance.
+The report compares monthly, quarterly and annual planned cents with ledger movements. For a cash recognition firm, it groups on movement date; for competence recognition, it groups on the competence month and counts exactly what the accrual book counts (below), so an unpaid bill or invoice is in both (#519). Expenses are shown as positive spend against a non-negative plan. Transfers, `passivo_terceiros` and personal expenses are excluded from the variance; an autonomous lawyer sees personal spending separately in management. Variance is actual minus planned, in cents and basis points. A zero plan has no basis-point variance.
+
+### One recognition for the accrual basis
+
+The view `finance_accrual_movements` (`2026_12_25_005300`) is the only place that says what the accrual basis recognizes: issued invoices at the gross fee, in the category of their fee title; the other titles that are not cancelled, paid or not; and the entries that are neither the settlement of a title nor its reversal. Each one counts in its competence month. The books, the budget and the tax estimate (ADR 0072) read it and differ only in the natures they show. Before #519 the books also counted titles of clients' money (`passivo_terceiros`), which are neither income nor expense of the firm.
 
 ### Legal books
 

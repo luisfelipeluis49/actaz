@@ -269,23 +269,10 @@ async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> larav
         ).select_as::<BasisRow>().await
     } else {
         db::query!(
-            "WITH recognized AS (
-               SELECT e.competence_month AS month,e.direction,e.amount_cents
-               FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
-               WHERE e.firm_id={firm_id} AND e.competence_month >= ({from}||'-01')::date AND e.competence_month < (({until}||'-01')::date + interval '1 month')
-                 AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
-                 AND NOT EXISTS (SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=e.firm_id AND (s.entry_id=e.id OR s.reversed_by_entry_id=e.id))
-               UNION ALL
-               SELECT i.competence_month,'entrada',i.gross_cents FROM invoices i
-               WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.competence_month >= ({from}||'-01')::date
-                 AND i.competence_month < (({until}||'-01')::date + interval '1 month')
-               UNION ALL
-               SELECT t.competence_month,CASE t.kind WHEN 'receber' THEN 'entrada' ELSE 'saida' END,t.amount_cents
-               FROM finance_titles t WHERE t.firm_id={firm_id} AND t.status<>'cancelado'
-                 AND t.competence_month >= ({from}||'-01')::date AND t.competence_month < (({until}||'-01')::date + interval '1 month')
-                 AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
-             ) SELECT to_char(month,'YYYY-MM') AS month,direction,sum(amount_cents)::text AS total_cents
-               FROM recognized GROUP BY 1,2 ORDER BY 1,2"
+            "SELECT to_char(m.month,'YYYY-MM') AS month,m.direction,sum(m.amount_cents)::text AS total_cents
+             FROM finance_accrual_movements m
+             WHERE m.firm_id={firm_id} AND m.month >= ({from}||'-01')::date AND m.month < (({until}||'-01')::date + interval '1 month')
+              AND m.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal') GROUP BY 1,2 ORDER BY 1,2"
         ).select_as::<BasisRow>().await
     }
 }
