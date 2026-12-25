@@ -61,10 +61,7 @@ async fn the_demo_firm_keeps_its_eight_areas_in_their_order(app: Application) ->
     let mut sorted = DEMO_AREAS;
     sorted.sort_unstable();
     for _ in 0..2 {
-        get(&app, DEMO_HOST, "/")
-            .await
-            .assert_inertia()
-            .satisfies("site.practice_areas", |areas: Vec<Value>| slugs(&areas) == DEMO_AREAS);
+        assert_demo_order(&app).await;
         let revision = Firm::find_or_fail(firm.id)
             .await?
             .public_site_content
@@ -75,7 +72,15 @@ async fn the_demo_firm_keeps_its_eight_areas_in_their_order(app: Application) ->
             .await
             .assert_redirect_to("/adm/site-identity");
     }
+    assert_demo_order(&app).await;
     Ok(())
+}
+
+async fn assert_demo_order(app: &Application) {
+    get(app, DEMO_HOST, "/")
+        .await
+        .assert_inertia()
+        .satisfies("site.practice_areas", |areas: Vec<Value>| slugs(&areas) == DEMO_AREAS);
 }
 
 /// An area that the firm has not chosen has no page.

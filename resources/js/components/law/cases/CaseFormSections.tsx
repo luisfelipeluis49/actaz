@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { Select } from '@/components/ui';
 
 import {
@@ -109,6 +111,29 @@ function StatusAndTitle({ legalCase: c, errors }: SectionProps) {
     );
 }
 
+/** The hint about the suggested area goes away when the person chooses another one. */
+function PracticeAreaField({
+    legalCase: c,
+    suggestion,
+    errors,
+    practiceAreas,
+}: SectionProps & Pick<IdentificationProps, 'practiceAreas'>) {
+    const suggested = suggestion?.practice_area ?? '';
+    const [isSuggested, setIsSuggested] = useState(suggested !== '');
+    return (
+        <SelectField
+            name="practice_area"
+            label="Área de atuação"
+            errors={errors}
+            hint={isSuggested ? 'Sugerida pela área da oportunidade. Confira antes de salvar.' : undefined}
+            placeholder="Não informada"
+            options={practiceAreas}
+            defaultValue={c?.practice_area ?? suggested}
+            onChange={(event) => setIsSuggested(suggested !== '' && event.currentTarget.value === suggested)}
+        />
+    );
+}
+
 function AreaAndResponsible({
     legalCase: c,
     suggestion,
@@ -118,19 +143,7 @@ function AreaAndResponsible({
 }: SectionProps & Pick<IdentificationProps, 'practiceAreas' | 'members'>) {
     return (
         <>
-            <SelectField
-                name="practice_area"
-                label="Área de atuação"
-                errors={errors}
-                hint={
-                    suggestion?.practice_area
-                        ? 'Sugerida pela área da oportunidade. Confira antes de salvar.'
-                        : undefined
-                }
-                placeholder="Não informada"
-                options={practiceAreas}
-                defaultValue={c?.practice_area ?? suggestion?.practice_area ?? ''}
-            />
+            <PracticeAreaField legalCase={c} suggestion={suggestion} errors={errors} practiceAreas={practiceAreas} />
             <SelectField
                 name="responsible_user_id"
                 label="Responsável"
