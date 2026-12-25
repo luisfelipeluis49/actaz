@@ -287,21 +287,40 @@ export const conflictText = {
     addParty: 'Adicionar parte contrária',
     remove: (name: string) => `Remover ${name}`,
     check: 'Verificar conflitos',
-    review: 'Revise as possíveis correspondências antes de marcar a oportunidade como ganha.',
     possible: 'Possível conflito de interesses',
     noHits: 'Nenhum possível conflito encontrado.',
+    noHitsCompared: 'Nenhum possível conflito no que foi comparado.',
+    releasedCompared: 'Os possíveis conflitos encontrados foram liberados.',
     cleared: 'Liberado com justificativa',
-    clearedStatus: 'Liberação registrada. A oportunidade pode ser movida para Ganho.',
-    exact_name: 'Nome igual',
-    similar_name: 'Nome semelhante',
-    documentMatch: 'CPF ou CNPJ igual',
-    client: 'Cliente atual ou anterior',
-    lead: 'Lead de outra oportunidade',
-    lead_opponent: 'Parte contrária de outra oportunidade',
-    former_lead_record: 'Ex-lead (registro de conflito)',
-    former_client_record: 'Ex-cliente (registro de conflito)',
-    case_opponent: 'Parte contrária em processo',
-    case_client: 'Cliente vinculado a processo',
+    match: {
+        document: 'CPF ou CNPJ igual',
+        exact_name: 'Nome igual',
+        similar_name: 'Nome semelhante',
+    },
+    /** Where the name was found. A link to the case, the contact or the record follows. */
+    source: {
+        client: 'Cliente atual ou anterior',
+        lead: 'Lead de outra oportunidade',
+        lead_opponent: 'Parte contrária no atendimento de',
+        former_lead_record: 'Ex-lead',
+        former_client_record: 'Ex-cliente',
+        case_opponent: 'Parte contrária no processo',
+        case_client: 'Cliente no processo',
+    },
+    openContact: 'Abrir contato',
+    openCase: 'Abrir processo',
+    record: (id: number) => `Registro de conflito nº ${id}`,
+    conflictRecord: 'Registro de conflito',
+    restricted: {
+        restricted_case:
+            'Existe um processo que você não pode ver. Peça a um administrador do escritório que faça a verificação.',
+        restricted_crm:
+            'Existe um registro do atendimento que você não pode ver. Peça a um administrador do escritório que faça a verificação.',
+        withheld_case: 'Use “Verificar conflitos” para ver o processo e decidir.',
+    },
+    unreadableRecord: 'Um registro do escritório não pôde ser lido e ficou fora da comparação. Avise o suporte.',
+    unnamedParty:
+        'O texto de uma parte contrária não traz um nome que possa ser comparado. Essa parte ficou fora da verificação.',
     noSimilarity: 'A busca por nomes semelhantes está indisponível. A verificação compara nomes exatos e documentos.',
     release: 'Liberar conflitos',
     justification: 'Justificativa da liberação',
@@ -312,6 +331,20 @@ export const conflictText = {
     reopenParties: 'Reabra a oportunidade antes de alterar as partes contrárias.',
     resultChanged: 'Os resultados mudaram. Verifique os conflitos novamente antes de liberar.',
     forbidden: 'Seu perfil não permite esta operação.',
+    /** What the check is about changes what the reader does next. */
+    opportunity: {
+        side: { contact: 'ao do contato', opposing_party: 'ao da parte contrária' },
+        review: 'Revise as possíveis correspondências antes de marcar a oportunidade como ganha.',
+        ask: 'Peça a um administrador ou ao advogado responsável que revise as correspondências antes de marcar a oportunidade como ganha.',
+        unreadable: 'Até a correção, a oportunidade não pode ser marcada como ganha.',
+        released: 'Liberação registrada. A oportunidade pode ser movida para Ganho.',
+    },
+    legalCase: {
+        side: { contact: 'ao do cliente', opposing_party: 'ao da parte contrária' },
+        review: 'O processo está salvo. Revise as correspondências e, se não houver conflito, libere com uma justificativa.',
+        ask: 'O processo está salvo. Peça a um administrador ou ao advogado responsável que revise as correspondências.',
+        released: 'Possíveis conflitos liberados com justificativa.',
+    },
 } as const;
 
 export const checklistStatuses = {

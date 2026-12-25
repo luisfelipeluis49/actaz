@@ -160,7 +160,7 @@ async fn short_names_only_match_exactly(app: Application) -> laravel::Result<()>
 
 fn with_screening_limit() -> Application {
     app::testing::configure()
-        .with_env("CRM_CONFLICT_MAX_CANDIDATES", "1")
+        .with_env("CRM_CONFLICT_MAX_ROWS", "1")
         .create()
 }
 

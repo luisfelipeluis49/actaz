@@ -4,7 +4,10 @@ use laravel::testing::prelude::*;
 use laravel::time::civil::date;
 use laravel::{db::query, model::create};
 
-use super::{OLD_KEY, assert_activity, contact, erasure_path, member, previous_key_app, seed};
+use super::{
+    OLD_KEY, assert_activity, contact, eligible_closed_client, erasure_path, firm_member, member, previous_key_app,
+    seed,
+};
 
 /// CED arts. 19–21 and CC art. 132 §3º: a later case-entry date cannot block the anonymization sweep.
 #[laravel::test]
@@ -297,4 +300,55 @@ async fn seed_old_key_ex_client(firm_id: i64, subject_digits: &str, opponent_dig
     .scalar::<i64>()
     .await?
     .unwrap())
+}
+
+/// The reason of a clearance may name the client (#519).
+#[laravel::test]
+async fn erasure_takes_the_reasons_given_for_the_cases_of_the_client(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let actor = member("admin").await?;
+    let (_, case_id) = eligible_closed_client(firm_id).await?;
+    let reason = laravel::crypt::encrypt_string("O cliente e a parte contrária são pessoas diferentes.")?;
+    query!(
+        "INSERT INTO conflict_clearances (firm_id, legal_case_id, actor_user_id, fingerprints, justification)
+         VALUES ({firm_id}, {case_id}, {actor.id}, '[\"x\"]', {reason})"
+    )
+    .insert()
+    .await?;
+    query!("UPDATE legal_cases SET conflict_status = 'released' WHERE id = {case_id}")
+        .update()
+        .await?;
+    assert_eq!(sweep_firm(firm_id, date(2040, 1, 1)).await?, 1);
+    app.assert_database_missing("conflict_clearances", json!({"legal_case_id": case_id}))
+        .await;
+    let status = query!("SELECT conflict_status FROM legal_cases WHERE id = {case_id}")
+        .scalar::<Option<String>>()
+        .await?;
+    assert_eq!(status.flatten(), None, "without its reason the case is not checked");
+    Ok(())
+}
+
+/// The number of a client is in `finance_contact_documents`. It stays with the record, so the ex-client is found under
+/// another name; a number that cannot be decrypted does not stop the erasure.
+#[laravel::test]
+async fn the_record_of_an_ex_client_keeps_the_registered_document(_: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let editor = firm_member(firm_id, member("admin").await?.id).await?;
+    let cpf = laravel::crypt::encrypt_string("52998224725")?;
+    for value in [cpf.as_str(), "not a ciphertext"] {
+        let (id, _) = eligible_closed_client(firm_id).await?;
+        query!(
+            "INSERT INTO finance_contact_documents (firm_id, contact_id, document_kind, document_encrypted, updated_by)
+             VALUES ({firm_id}, {id}, 'cpf', {value}, {editor})"
+        )
+        .insert()
+        .await?;
+        assert_eq!(sweep_firm(firm_id, date(2040, 1, 1)).await?, 1);
+    }
+    let kept = query!("SELECT subject_document_index FROM crm_conflict_records WHERE firm_id = {firm_id} ORDER BY id")
+        .select_as::<(Option<String>,)>()
+        .await?;
+    let index = app::services::crm_conflicts::document_index(firm_id, "52998224725")?;
+    assert_eq!(kept, [(Some(index),), (None,)]);
+    Ok(())
 }

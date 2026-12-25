@@ -5,17 +5,19 @@ use serde_json::json;
 
 use crate::models::opportunity::Opportunity;
 use crate::models::{User, record_activity};
-use crate::services::crm_conflicts;
+use crate::services::crm_conflicts::{self, Subject};
 use crate::services::crm_funnel::{field_error, lock_funnel};
 
 const NO_OPPORTUNITY: &str = "A verificação de conflito de interesses precisa de uma oportunidade aberta. Abra o contato, crie uma em “Nova oportunidade” e tente de novo.";
 
 /// What stopped the conversion.
 enum Refusal {
-    /// The check needs an opportunity, which holds the opposing parties.
+    /// The check needs an opportunity, which holds the opposing parties and the clearance. `Subject::Contact` has neither.
     NoOpportunity,
-    /// A match that nobody cleared, or a check that did not finish.
+    /// A match that nobody cleared, or a check that did not finish: the deal shows it.
     Conflict(&'static str),
+    /// A record of the firm that no key opens. Nothing on the deal can release it.
+    Unreadable(&'static str),
 }
 
 impl From<Refusal> for laravel::Error {
@@ -26,6 +28,7 @@ impl From<Refusal> for laravel::Error {
                 let text = format!("{message} Abra a oportunidade do contato no funil para verificar e liberar.");
                 field_error("contact", &text)
             }
+            Refusal::Unreadable(message) => field_error("contact", message),
         }
     }
 }
@@ -86,10 +89,16 @@ async fn refusal(firm_id: i64, contact_id: i64, actor: &User) -> laravel::Result
     }
     for opportunity in &open {
         let report = crm_conflicts::screen(opportunity, actor, true).await?.report;
-        if report.unresolved {
-            crm_conflicts::log(opportunity, actor, "opportunity.conflict_blocked", json!({})).await?;
-            let message = report.message.unwrap_or(crm_conflicts::BLOCK_MESSAGE);
-            return Ok(Some(Refusal::Conflict(message)));
+        if let Some(message) = report.win_refusal() {
+            Subject::from(opportunity)
+                .log(actor, "conflict_blocked", json!({}))
+                .await?;
+            let is_open = report.unresolved;
+            return Ok(Some(if is_open {
+                Refusal::Conflict(message)
+            } else {
+                Refusal::Unreadable(message)
+            }));
         }
     }
     Ok(None)

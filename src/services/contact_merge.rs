@@ -3,7 +3,7 @@ use laravel::db::{self, Transaction};
 use serde_json::{Map, Value, json};
 
 use crate::models::{Contact, ContactPolicy, User, record_activity};
-use crate::services::{crm_funnel, crm_retention, follow_ups, portal};
+use crate::services::{crm_conflicts, crm_funnel, crm_retention, follow_ups, portal};
 
 mod fund_bank_details;
 mod payer_document;
@@ -34,6 +34,7 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         tx.query("SET CONSTRAINTS ALL DEFERRED").statement().await?;
         tx.query("SET LOCAL actaz.crm_merge = 'on'").statement().await?;
 
+        crm_conflicts::forget_client_checks(firm_id, source_id, user).await?;
         // Before the requests move: a waiting e-mail goes to the address of the contact that ends. Its requests count as
         // unannounced again, so the remaining contact hears of them.
         portal::cancel_waiting_mails(firm_id, source_id).await?;
