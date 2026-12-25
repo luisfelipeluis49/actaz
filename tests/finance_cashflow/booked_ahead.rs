@@ -206,3 +206,27 @@ async fn a_period_that_starts_later_starts_from_the_forecast_of_that_day(app: Ap
     assert!(csv.text().contains(",669994\r\n"), "{}", csv.text());
     Ok(())
 }
+
+/// No row can tell the balance of a period in which nothing moves, so the page gets it on its own.
+#[laravel::test]
+async fn a_later_period_without_movement_still_has_the_forecast(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let (firm_id, admin) = (office.firm.id, &office.admin);
+    let fees = category(firm_id, "honorarios_contratuais").await?;
+    let rent = category(firm_id, "aluguel").await?;
+    entry(firm_id, admin, office.bank, fees, 1_000_000, "entrada", TODAY).await?;
+    entry(firm_id, admin, office.bank, rent, 300_000, "saida", LATER).await?;
+    bill(&office, "pagar", 50_000, "2027-03-31").await?;
+    for (from, expected) in [(TODAY, "1000000"), ("2027-05-01", "650000")] {
+        let path = format!(
+            "/erp/financeiro/fluxo-de-caixa?from={from}&until=2027-05-31&account_id={}",
+            office.bank
+        );
+        let response = app.get(path).acting_as(admin).await;
+        let page = response.assert_ok().assert_inertia();
+        assert_eq!(page.prop("starting_balance_cents").unwrap(), expected, "{from}");
+        let empty = page.prop("rows").unwrap().as_array().is_some_and(Vec::is_empty);
+        assert_eq!(empty, from != TODAY);
+    }
+    Ok(())
+}

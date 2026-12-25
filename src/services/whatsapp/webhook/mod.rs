@@ -5,7 +5,10 @@ mod receive;
 pub use process::{
     claim_event_by_id, claim_next_queued_event, is_opt_out_keyword, process_pending_for_firm, reclaim_stuck_events,
 };
-pub use receive::{normalize_whatsapp_phone, phone_hash_for_firm, receive_webhook, verify_challenge, verify_signature};
+pub use receive::{
+    contact_whatsapp_phone, normalize_whatsapp_phone, phone_hash_for_firm, receive_webhook, sender_phone_for_contact,
+    sender_whatsapp_phone, verify_challenge, verify_signature,
+};
 
 use serde::{Deserialize, Serialize};
 
