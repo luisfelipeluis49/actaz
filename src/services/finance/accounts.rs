@@ -165,6 +165,9 @@ async fn create_account_tx(
     last4: Option<String>,
 ) -> laravel::Result<i64> {
     lock_firm_tx(tx, firm_id).await?;
+    if input.opening_balance_cents != 0 {
+        ensure_open_tx(tx, firm_id, "opened_on", input.opened_on).await?;
+    }
     let id = insert_account_tx(tx, firm_id, input, encrypted, last4).await?;
     audit_tx(
         tx,

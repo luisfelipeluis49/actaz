@@ -114,6 +114,7 @@ async fn post_payment_tx(
     input: &NewExpense<'_>,
     posting: &PaymentPosting<'_>,
 ) -> laravel::Result<()> {
+    finance::ensure_open_tx(tx, firm_id, "paid_on", posting.occurred_on).await?;
     let entry_id = finance::create_entry_tx(
         tx,
         firm_id,
@@ -317,6 +318,9 @@ async fn replace_payment_tx(
         keep_payment,
     ) {
         return Ok(());
+    }
+    if keep_payment {
+        finance::ensure_open_tx(tx, firm_id, "paid_on", occurred_on).await?;
     }
     reverse_payment_tx(tx, firm_id, payment.0, input).await?;
     if keep_payment {

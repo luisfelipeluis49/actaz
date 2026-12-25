@@ -145,6 +145,7 @@ pub async fn reverse_receipt(firm_id: i64, receipt_id: i64, input: NewReversal<'
     let encrypted_reason = crypt::encrypt_string(input.reason.trim())?;
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
+        finance::ensure_open_tx(tx, firm_id, "reversed_on", input.reversed_on).await?;
         let entry_id = reversible_receipt_entry_tx(tx, firm_id, receipt_id).await?;
         tx.query("SET LOCAL actaz.client_fund_reversal = 'on'").statement().await?;
         finance::reverse_entry_tx_with_text(tx, firm_id, entry_id, finance::ReverseEntryText {

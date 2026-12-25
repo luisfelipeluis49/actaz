@@ -23,6 +23,8 @@ struct EntryInput {
     /// Money out on an income category: the person confirms that it gives income back.
     #[serde(default)]
     income_refund: bool,
+    /// The closed month that this entry corrects.
+    corrects_month: Option<String>,
 }
 
 #[laravel::input]
@@ -90,6 +92,10 @@ pub(super) async fn create_entry(
     if let Some(legal_case) = visible_case {
         SealedCaseView::record(user.id, &legal_case, "finance_entry_link").await?;
     }
+    let corrects_month = input.corrects_month.as_deref().filter(|month| !month.is_empty());
+    if corrects_month.is_some_and(|month| !valid_competence_month(month)) {
+        return Err(field_error("corrects_month", "Escolha um mês válido."));
+    }
     finance::create_manual_entry(
         firm_id,
         finance::NewEntry {
@@ -105,7 +111,10 @@ pub(super) async fn create_entry(
             created_by: ctx.membership.id,
             audit_user_id: user.id,
         },
-        input.income_refund,
+        finance::ManualEntry {
+            income_refund: input.income_refund,
+            corrects_month,
+        },
     )
     .await?;
     Ok(Redirect::to(PATH))

@@ -109,6 +109,7 @@ pub(crate) async fn create_receipt_tx(
     validate_receipt(&input)?;
     let description = crypt::encrypt_string(input.description.trim())?;
     ensure_receipt_parties_tx(tx, firm_id, &input).await?;
+    finance::ensure_open_tx(tx, firm_id, "cleared_on", input.cleared_on).await?;
     let category_id = third_party_category_tx(tx, firm_id).await?;
     let entry_id = post_receipt_entry_tx(tx, firm_id, &input, category_id).await?;
     let id = tx

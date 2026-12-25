@@ -22,11 +22,7 @@ pub struct ManualEntry<'a> {
 }
 
 /// [`create_entry`] with the answers of the person.
-pub async fn create_manual_entry(
-    firm_id: i64,
-    input: NewEntry<'_>,
-    answers: ManualEntry<'_>,
-) -> laravel::Result<i64> {
+pub async fn create_manual_entry(firm_id: i64, input: NewEntry<'_>, answers: ManualEntry<'_>) -> laravel::Result<i64> {
     db::transaction(async |tx| {
         ensure_manual_entry_allowed(tx, firm_id, input.category_id, (input.direction, answers.income_refund)).await?;
         ensure_open_tx(tx, firm_id, "occurred_on", input.occurred_on).await?;
@@ -34,7 +30,10 @@ pub async fn create_manual_entry(
         if let Some(month) = answers.corrects_month
             && !is_closed_tx(tx, firm_id, month).await?
         {
-            return Err(invalid_field("corrects_month", "Escolha um mês fechado, ou deixe em branco."));
+            return Err(invalid_field(
+                "corrects_month",
+                "Escolha um mês fechado, ou deixe em branco.",
+            ));
         }
         post_entry_tx(tx, firm_id, input, answers.corrects_month).await
     })

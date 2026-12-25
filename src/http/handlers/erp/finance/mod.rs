@@ -7,6 +7,7 @@ mod accounts;
 mod book;
 mod collection;
 mod entries;
+mod month_closing;
 mod reconciliation;
 mod title_filters;
 mod titles;
@@ -15,6 +16,7 @@ use accounts::*;
 pub use book::*;
 use collection::*;
 use entries::*;
+use month_closing::*;
 use reconciliation::*;
 use title_filters::*;
 use titles::*;
@@ -49,6 +51,9 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/titulos/{id}/baixas", settle_title);
     route.post("/erp/financeiro/baixas/{id}/estornos", undo_title_settlement);
     route.post("/erp/financeiro/titulos/{id}/cancelamentos", cancel_title);
+    route.get("/erp/financeiro/fechamento", show_month_closing);
+    route.post("/erp/financeiro/fechamento", close_month);
+    route.post("/erp/financeiro/fechamento/reaberturas", reopen_month);
     reconciliation_routes(route);
 }
 

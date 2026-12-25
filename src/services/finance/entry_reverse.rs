@@ -73,6 +73,7 @@ pub(crate) async fn reverse_entry_tx_with_text(
             "Informe um motivo para o estorno (até 160 caracteres).",
         ));
     }
+    ensure_open_tx(tx, firm_id, "occurred_on", occurred_on).await?;
     let snapshot = reversal_snapshot_tx(tx, firm_id, id).await?;
     ensure_not_client_fund_entry_tx(tx, firm_id, id).await?;
     lock_reversal_rows_tx(tx, firm_id, &snapshot).await?;
@@ -297,8 +298,9 @@ async fn insert_reversals_tx(
             .query(
                 "INSERT INTO finance_entries (firm_id, account_id, category_id, amount_cents, direction,
                  occurred_on, competence_month, description, created_by, reverses_entry_id,
-                 reversal_reason_encrypted, transfer_group_id)
-                 VALUES ($1, $2, $3, $4, $5, $6::date, date_trunc('month', $6::date)::date, $7, $8, $9, $10, $11::uuid)
+                 reversal_reason_encrypted, transfer_group_id, corrects_month)
+                 VALUES ($1, $2, $3, $4, $5, $6::date, date_trunc('month', $6::date)::date, $7, $8, $9, $10, $11::uuid,
+                     closed_month_of_entry($1, $9))
                  RETURNING id",
             )
             .bind(reversal.firm_id)

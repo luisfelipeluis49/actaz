@@ -81,6 +81,7 @@ pub async fn emit_in_transaction(
     let category_id = category_id.ok_or_else(|| field_error("category_id", "Selecione uma categoria de receita."))?;
     let expense_category = emission.expense_category_tx(tx, category_id).await?;
     let (due_on, issued_on) = valid_dates(due_on, issued_on)?;
+    emission.ensure_open_months_tx(tx, &issued_on).await?;
     let items = emission.items_tx(tx).await?;
     let (gross, expense_total) = item_totals(&items)?;
     emission.snapshot_items_tx(tx).await?;
@@ -125,6 +126,16 @@ impl Emission {
             public_body_payer,
             typed: TypedAmount::from_stored(cents, kind.as_deref()),
         })
+    }
+
+    /// The fee belongs to the competence month and the withheld taxes to the day of issue.
+    async fn ensure_open_months_tx(&self, tx: &mut Transaction<'_>, issued_on: &str) -> laravel::Result<()> {
+        finance::ensure_open_tx(tx, self.firm_id, "issued_on", issued_on).await?;
+        if finance::is_closed_tx(tx, self.firm_id, &self.competence_month).await? {
+            let way_out = "Faça o rascunho com um mês aberto";
+            return Err(finance::closed_month_error("invoice", &self.competence_month, way_out));
+        }
+        Ok(())
     }
 
     /// Locks the items and what they reserve, in a stable order.

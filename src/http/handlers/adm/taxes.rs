@@ -13,6 +13,7 @@ use super::tax_settings;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{EXPORT_DATA_PERMISSION, FirmUser, TaxPolicy, User};
 use crate::services::export_guard;
+use crate::services::finance;
 use crate::services::nfse;
 use crate::services::taxes::{self, ProfileUpdate, invalid, parse_percent_bps};
 use crate::support::money::parse_brl_cents;
@@ -93,7 +94,7 @@ async fn load_month_figures(
     month: Date,
     has_regime: bool,
 ) -> laravel::Result<(
-    Option<taxes::TaxComputation>,
+    Option<taxes::Estimate>,
     Vec<taxes::ConfirmationRow>,
     Option<taxes::TaxProfile>,
 )> {
@@ -101,7 +102,7 @@ async fn load_month_figures(
         return Ok((None, Vec::new(), None));
     }
     Ok((
-        Some(taxes::compute(firm_id, month).await?),
+        Some(taxes::estimate(firm_id, month).await?),
         taxes::confirmations(firm_id, month).await?,
         Some(taxes::profile(firm_id).await?),
     ))
@@ -135,10 +136,13 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
 
     let (month, selected) = resolve_selection(ctx.firm.id, &query).await?;
 
-    let (computation, confirmations, profile) = load_month_figures(ctx.firm.id, month, fiscal.regime.is_some()).await?;
+    let (estimate, confirmations, profile) = load_month_figures(ctx.firm.id, month, fiscal.regime.is_some()).await?;
+    let month_closed = finance::closed_months(ctx.firm.id).await?.contains(&month.to_string());
+    let stored_estimate = estimate.as_ref().is_some_and(|estimate| estimate.stored);
+    let computation = estimate.map(|estimate| estimate.computation);
     let digest = computation.as_ref().map(taxes::TaxComputation::digest);
     let calculated = computation.as_ref().is_some_and(|c| c.not_calculated.is_none());
-    let can_confirm = can_manage && calculated && month < taxes::current_month()?;
+    let can_confirm = can_manage && calculated && !month_closed && month < taxes::current_month()?;
 
     Ok(inertia::render(
         "Erp/Adm/Impostos/Index",
@@ -155,6 +159,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
             can_manage => can_manage,
             can_export => can_export(&user, ctx.firm.id).await,
             can_confirm => can_confirm,
+            month_closed => month_closed,
+            stored_estimate => stored_estimate,
             can_open_settings => tax_settings::may_open(&user, &ctx.firm).await,
             firm => ctx.firm,
             rules_start => nfse::tax_start().await?.date(),

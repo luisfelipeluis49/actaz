@@ -90,6 +90,7 @@ pub(super) async fn settle_title_tx_source(
     let amount = settle.validated_amount()?;
     let encrypted = crypt::encrypt_string("Baixa de título")?;
     let loaded = settle.load_tx(tx).await?;
+    ensure_open_tx(tx, firm_id, "paid_on", input.paid_on).await?;
     if let Some(outcome) = settle.provider_gate_tx(tx).await? {
         return Ok(outcome);
     }

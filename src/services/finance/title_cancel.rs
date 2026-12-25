@@ -49,6 +49,7 @@ pub(crate) async fn cancel_title_in_transaction_with_encrypted_reason(
     }
     ensure_not_invoice_linked_tx(tx, firm_id, title_id).await?;
     ensure_no_active_settlements_tx(tx, firm_id, title_id, &status).await?;
+    ensure_title_month_open_tx(tx, firm_id, title_id).await?;
     mark_cancelled_tx(tx, firm_id, title_id, encrypted_reason).await?;
     let event = AuditEvent {
         firm_id,
@@ -75,6 +76,29 @@ async fn ensure_no_active_settlements_tx(
         return Err(invalid_field(
             "reason",
             "Só é possível cancelar títulos sem baixas ativas.",
+        ));
+    }
+    Ok(())
+}
+
+/// Cancelling takes the title out of its month. Titles of clients' money are in no month of the books.
+async fn ensure_title_month_open_tx(tx: &mut Transaction<'_>, firm_id: i64, title_id: i64) -> laravel::Result<()> {
+    let month = tx
+        .query(
+            "SELECT t.competence_month::text FROM finance_titles t
+             JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
+             WHERE t.firm_id=$1 AND t.id=$2 AND c.nature<>'passivo_terceiros'",
+        )
+        .bind(firm_id)
+        .bind(title_id)
+        .scalar::<String>()
+        .await?;
+    let Some(month) = month else { return Ok(()) };
+    if is_closed_tx(tx, firm_id, &month).await? {
+        return Err(closed_month_error(
+            "reason",
+            &month,
+            "Registre a correção em um mês aberto",
         ));
     }
     Ok(())
@@ -186,6 +210,7 @@ pub(crate) async fn undo_title_settlement_tx(
     let encrypted = crypt::encrypt_string("Estorno de baixa")?;
     let now = laravel::now().timestamp();
     lock_firm_update_tx(tx, firm_id).await?;
+    ensure_open_tx(tx, firm_id, "reversed_on", reversed_on).await?;
     let snapshot = settlement_snapshot_tx(tx, firm_id, settlement_id).await?;
     ensure_undoable_tx(tx, firm_id, settlement_id).await?;
     lock_undo_rows_tx(tx, firm_id, settlement_id, &snapshot).await?;
@@ -371,8 +396,8 @@ async fn insert_undo_entry_tx(
     tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'on'")
         .statement()
         .await?;
-    let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason_encrypted)
-            VALUES($1,$2,$3,$4,$5,$6::date,date_trunc('month',$6::date)::date,$7,$8,$9,$10) RETURNING id")
+    let reversal_id=tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,reverses_entry_id,reversal_reason_encrypted,corrects_month)
+            VALUES($1,$2,$3,$4,$5,$6::date,date_trunc('month',$6::date)::date,$7,$8,$9,$10,closed_month_of_entry($1,$9)) RETURNING id")
             .bind(firm_id).bind(snapshot.account_id).bind(snapshot.category_id).bind(snapshot.amount_cents).bind(reverse_direction).bind(reversed_on)
             .bind(encrypted).bind(created_by).bind(snapshot.entry_id).bind(encrypted).insert_returning_id().await?.ok_or_else(|| laravel::abort(500))?;
     tx.query("SET LOCAL actaz.finance_title_settlement_undo = 'off'")
