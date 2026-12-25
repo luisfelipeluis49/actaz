@@ -205,9 +205,9 @@ and the client already chosen (ADR 0066).
 
 ### List
 
-- Search (`q`) matches title, subject, CNJ number (substring), the exact normalized CNJ number when
-  `q` parses as one (so bare digits find a masked number), and the client's name. All matches are
-  case-insensitive.
+- Search (`q`) matches title, subject, opposing party, CNJ number (substring, with or without punctuation), the exact
+  normalized CNJ number when `q` parses as one, and the client's name. Every word typed must be found; case and accents
+  do not count. The command menu (Ctrl+K) searches cases the same way ([ADR 0095](../adr/0095-finding-records.md)).
 - Filters: `status`, `case_type`, `practice_area`, `client_polo`, `responsible_user_id`. Invalid filter values are
   ignored rather than failing the page.
 - 20 cases per page, ordered by last update, with filters kept in the page links.

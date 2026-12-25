@@ -199,6 +199,29 @@ await test('CommandMenu: Ctrl+K opens, accent-insensitive filtering, arrows, Ent
     assert.equal(dialog.open, false, 'Escape closes');
 });
 
+await test('CommandMenu: records from the server, and Enter does nothing on them while a new answer is on its way', async () => {
+    reset();
+    const picked = [];
+    const line = (id, label, detail) => ({ id, label, detail, onSelect: () => picked.push(id) });
+    const groups = [{ id: 'nav', label: 'Navegação', items: [line('cases', 'Processos')] }];
+    const found = [{ id: 'found', label: 'Contatos', items: [line('maria', 'Maria Ferreira', 'Pessoa física')] }];
+    const menu = (remote) => h(ui.CommandMenu, { groups, remote, open: true, onOpenChange: () => {} });
+    const view = await mount(menu({ groups: found, pending: true, problem: null }));
+    const input = view.container.querySelector('[role="combobox"]');
+    await act(() => typeInto(input, 'ferreira'));
+    assert.match(view.container.textContent, /Maria FerreiraPessoa física/, 'not filtered again by the browser');
+    await act(() => key(input, 'Enter'));
+    assert.deepEqual(picked, [], 'an older record is not opened');
+    await view.rerender(menu({ groups: found, pending: false, problem: null }));
+    assert.equal(view.container.querySelector('[role="status"]').textContent, '1 resultado');
+    await act(() => key(input, 'Enter'));
+    assert.deepEqual(picked, ['maria']);
+    await view.rerender(menu({ groups: [], pending: true, problem: null }));
+    assert.match(view.container.textContent, /Buscando…/);
+    await view.rerender(menu({ groups: [], pending: false, problem: 'Não foi possível buscar agora.' }));
+    assert.match(view.container.textContent, /Não foi possível buscar agora\./);
+});
+
 await test('Table: always solid, labelled scroll region, column scope, sortable header and empty state', async () => {
     reset();
     const sorts = [];
