@@ -19,8 +19,10 @@ const EMAIL: &str = "autonomo@gammarogoncalves.com.br";
 const NEW_PASSWORD: &str = "Outra-Senha-2026";
 const ADDRESS: &str = "https://silvasouza.example.test";
 
+/// Tokens and limits in the database, as in production: that a link works once depends on the store.
 fn recovery_app() -> Application {
     app::testing::configure()
+        .with_env("CACHE_STORE", "database")
         .with_env("SESSION_DRIVER", "")
         .with_env("APP_URL", "https://erp.actaz.test")
         .create()
