@@ -1,8 +1,14 @@
-import { pdf } from '@pdfs/lambda-pdf/workers';
+import { pdf, type PDFOptions } from '@pdfs/blood-pdf';
 
 export interface Env {
     /** Shared with the app (`PDF_SERVICE_TOKEN`). Without it every request is refused. */
     PDF_SERVICE_TOKEN?: string;
+}
+
+/** The regular and bold face of the one font every page is set in (Liberation Serif). */
+export interface Faces {
+    regular: Uint8Array | ArrayBuffer;
+    bold: Uint8Array | ArrayBuffer;
 }
 
 /** What the app sends. Margins are in millimetres. */
@@ -17,7 +23,7 @@ interface PageRequest {
 const MAX_BODY = 1024 * 1024;
 
 /** Answers with a PDF/A-2b file. Errors carry only a code, because engine messages may quote the document. */
-export async function handle(request: Request, env: Env): Promise<Response> {
+export async function handle(request: Request, env: Env, faces: Faces): Promise<Response> {
     if (!(await authorized(request, env))) {
         return failure(401, 'unauthorized');
     }
@@ -33,7 +39,7 @@ export async function handle(request: Request, env: Env): Promise<Response> {
         return failure(422, 'invalid_request');
     }
     try {
-        return new Response(await render(page), {
+        return new Response((await pdf(page.html, options(page, faces))) as Uint8Array<ArrayBuffer>, {
             headers: { 'content-type': 'application/pdf', 'cache-control': 'no-store' },
         });
     } catch {
@@ -41,9 +47,25 @@ export async function handle(request: Request, env: Env): Promise<Response> {
     }
 }
 
-function render(page: PageRequest): Promise<Uint8Array<ArrayBuffer>> {
+/**
+ * PDF/A needs every font in the file. A page or footer that names another family would be set in a standard PDF font,
+ * which stops the render, so all three generic families are the serif.
+ */
+export function fonts({ regular, bold }: Faces): NonNullable<PDFOptions['fonts']> {
+    return ['serif', 'sans-serif', 'monospace'].flatMap((family) => [
+        // Functions, not bytes: only then do they take the place of the standard fonts.
+        { family, data: () => regular },
+        { family, weight: 700, data: () => bold },
+    ]);
+}
+
+/**
+ * No `assets`: nothing in a document may make this Worker load an address or a file. No `onWarning`: warnings quote the
+ * characters of the document.
+ */
+function options(page: PageRequest, faces: Faces): PDFOptions {
     const { top, right, bottom, left } = page.margin;
-    return pdf(page.html, {
+    return {
         format: 'A4',
         margin: { top: `${top}mm`, right: `${right}mm`, bottom: `${bottom}mm`, left: `${left}mm` },
         printBackground: true,
@@ -51,9 +73,10 @@ function render(page: PageRequest): Promise<Uint8Array<ArrayBuffer>> {
         headerTemplate: '<span></span>',
         footerTemplate: page.footer,
         metadata: { title: page.title, creator: 'ActaZ', pdfa: '2b' },
-        // The page is self-contained: nothing in a document may make this Worker fetch an address.
-        security: { allowNetwork: false, allowFileAccess: false },
-    }) as Promise<Uint8Array<ArrayBuffer>>;
+        // Screen readers get the structure of the page: headings, paragraphs, tables.
+        tagged: true,
+        fonts: fonts(faces),
+    };
 }
 
 /** The body as text, or null as soon as it is larger than MAX_BODY, whatever its headers say. */

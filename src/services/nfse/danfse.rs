@@ -1,10 +1,8 @@
 //! Printable DANFSe document builder for ActaZ's PDF service (`src/services/pdf`, ADR 0088) (#439, ADR 0086).
 //!
 //! Because the official ADN DANFSe PDF API was suspended on 2026-08-03 (NT 008 v1.03.01 §1),
-//! ActaZ builds a PDF/A-2b-safe document via `Html` respecting all five `lambda-pdf` 0.8.7 limits:
-//! no `<thead>`, no `position: fixed`, no `nowrap`, no `text-indent`, fixed table layout with
-//! explicit column widths, and every dynamic value passed through `Html::text`. Since engine 0.8.7
-//! draws text and tables only, the official public verification URL is printed in place of a QR code.
+//! ActaZ builds its own PDF/A-2b document with `Html`: tables of fixed layout with explicit column widths, and every
+//! dynamic value passed through `Html::text`. The official public verification URL is printed in place of a QR code.
 
 use crate::services::pdf::{Document, Html};
 use crate::support::br_documents::format_cnpj;
@@ -21,7 +19,7 @@ const DANFSE_STYLE: &str = "body{font-size:10pt;line-height:1.4}\
     .kv{table-layout:fixed;font-size:9.5pt}\
     .kv th{width:34%;font-weight:bold}\
     .kv td{width:66%}\
-    .money{table-layout:fixed;font-size:9.5pt}\
+    .money{table-layout:fixed;font-size:9.5pt;border-collapse:collapse;break-inside:avoid}\
     .money th{width:65%;font-weight:normal}\
     .money td{width:35%;text-align:right;padding-right:0}\
     .total th,.total td{font-weight:bold;border-top:1px solid #000}\

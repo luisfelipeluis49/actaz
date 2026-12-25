@@ -1,6 +1,7 @@
-# ADR 0088: One PDF Module, Drawn by a lambda-pdf Worker, and Font-Aware PDF Text
+# ADR 0088: One PDF Module, Drawn by a Worker, and Font-Aware PDF Text
 
-- **Status:** Accepted; engine and hosting replaced by the decision of 2026-12-23 (section 8)
+- **Status:** Accepted; engine and hosting replaced by the decision of 2026-12-23 (section 8), carried out with blood-pdf
+  (section 9). Sections 2, 6 and 7 record the lambda-pdf Worker.
 - **Date:** 2026-12-22
 - **Issue:** [#440](https://github.com/luisfelipeluis49/actaz/issues/440)
 - **Related:** [ADR 0066](0066-document-templates-clause-library.md) (drafts, amended here), [ADR 0047](0047-vault.md) (Vault), [ADR 0079](0079-court-filing-automation.md) (court filing)
@@ -85,7 +86,7 @@ follows pages, forms, fonts, and `ToUnicode` tables, and uses positions to find 
 drafts and other firms, the same masking, and the same record of sealed-case views. Members' names never appear, and
 neither do the view's reminders to the firm (register the NFS-e, attach the Simples declaration).
 
-### 6. Markup to avoid with engine 0.8.7
+### 6. Markup to avoid with engine 0.8.7 (replaced by section 9)
 
 Reported to the engine with a cause and a suggested fix; the module's documentation lists them for whoever writes a page.
 
@@ -125,19 +126,107 @@ The owner decided to use neither lambda-pdf nor AWS any more. The next engine is
 reports about 1 ms of CPU for an invoice and 3 ms for a 12-page report, measured on a laptop. That would fit the 10 ms of
 the Cloudflare Free plan, so one Worker is enough. Nothing of this has been checked with ActaZ's documents yet.
 
-- **The change waits for a published release.** Until then the Worker runs the pinned lambda-pdf, for trials and the demo.
+- **The change waited for a published release.** It was made with 0.2.7 (section 9).
 - **The seam stays:** one module, the `PdfRenderer` trait, and the Worker's `POST /render`. The app does not change.
 - **To check before the switch** ([#467](https://github.com/luisfelipeluis49/actaz/issues/467)): a font for the Worker, since the engine brings none and PDF/A needs an
   embedded one; PDF/A-2b with veraPDF; page numbers in the footer; long tables; reading the new files back for search;
   and the markup limits of section 6.
 
+### 9. 2026-12-24: the Worker draws with blood-pdf
+
+`@pdfs/blood-pdf` 0.2.7 and `@pdfs/blood-pdf-fonts` 0.1.0, exact versions from npm. The contract with the app
+(`POST /render`, token, limits, error codes) is unchanged. The engine's `.wasm` works as published, so the extraction and
+build scripts are gone, and so is the JSR registry.
+
+- **Files:** PDF/A-2b and tagged for screen readers (headings, paragraphs, table header and data cells; page footers and
+  repeated headers are artifacts). Nothing is loaded: the Worker passes no `assets`. No `onWarning`, because warnings
+  quote the document.
+- **Font:** Liberation Serif, regular and bold, as before, now from the fonts package (OFL 1.1, a copy of the licence is
+  beside the Worker). All three generic families are this serif: a page or footer that named another one would fall back
+  to a standard PDF font, which PDF/A does not allow and which stops the render.
+- **Characters:** `Html::text` keeps Latin-1 and what both faces have above it (a test compares the list with the font
+  files). Vietnamese letters are new. Rare Latin letters and most combining accents are gone: an accented letter is shown
+  without its accent, anything else as `?`. A character without a glyph no longer breaks PDF/A (the engine draws `?`),
+  but a dingbat (`✓`, `★`, `☐`) stops the render, so the filter still matters.
+- **Size:** the Worker uploads 0.31 MB gzipped. Files of everyday documents are about a third of their old size.
+
+**Markup** (the limits of section 6 are gone or changed):
+
+| Before | Now |
+|---|---|
+| No `<thead>` | The invoice lines have one, and it repeats on every page |
+| Fixed table layout against overflow | Kept, with `box-sizing:border-box` on cells (below) |
+| `<p><br></p>` as a blank line | Kept |
+| `text-indent` ignored | Not used |
+| Characters without a glyph | `Html::text`, as above |
+| Memory per character | Not a problem at the 512 KiB limit, which stays to bound CPU time and memory |
+
+New notes on markup, also in `src/services/pdf/mod.rs`:
+
+- The engine lays out as a browser does, so `body` needs `margin:0`.
+- **Bug:** in a fixed table, cell padding is added on top of percentage column widths, so the table runs past the page's
+  text column (6 mm on the invoice lines). A browser keeps the two-column case at 100%. The shared style sets
+  `box-sizing:border-box` on cells. Smallest case (`b` ends 4 pt past the page):
+  `<style>@page{size:200pt 200pt;margin:0}body{margin:0;font:10pt serif}table{width:100%;table-layout:fixed;border-spacing:0}td{padding:0 4pt 0 0}.n{text-align:right;padding:0}</style><table><tr><td style="width:34%">a</td><td class="n" style="width:66%">b</td></tr></table>`
+- **Bug:** a table with `border-collapse:collapse` can leave the border of a row behind at the foot of a page, though the
+  row moved to the next one (also with `tr{break-inside:avoid}`). The shared style separates borders; the note totals, which
+  collapse them, are kept whole. Smallest case, rendered with `preferCSSPageSize`:
+  `<style>@page{size:200px 200px;margin:0}body{margin:0;font:20px/30px serif}p{margin:0}table{border-collapse:collapse}td{border-bottom:1px solid;padding:0}</style><p>x1<br>x2<br>x3<br>x4<br>x5</p><table><tr><td>r1</td></tr><tr><td>r2</td></tr></table>`
+- **Bug:** `widows` is not kept in a paragraph of three lines: it is split 2 + 1 and should move whole. Drafts keep every
+  paragraph of up to 270 characters whole. Smallest case:
+  `<style>@page{size:200px 200px;margin:0}body{margin:0;font:20px/30px serif}p{margin:0}</style><p>x1<br>x2<br>x3<br>x4</p><p>a1<br>a2<br>a3</p>`
+- The text column ends about 0.5 mm further right than the margin says, with or without tables (rounding in the engine).
+  Left as it is.
+
+**Checked** before the switch, on a laptop with invented data: old and new pages of drafts, a petition, invoices, both
+notes and a long table side by side; veraPDF 1.30.4, flavour 2b, on all of them, also after signing with an incremental
+update (the signatures verify); `rag::pdf_text` returns every character of the new files (a page's footer comes before its body, the
+order the engine draws them in).
+
+**CPU time** in local `workerd`, median of 5 fresh processes, on a laptop that was doing other work:
+
+| Document | Pages | First request | Tenth request |
+|---|---:|---:|---:|
+| Invoice, 6 lines | 1 | 7.4 ms | 4.3 ms |
+| São Paulo note | 1 | 6.4 ms | 2.1 ms |
+| National note | 2 | 7.2 ms | 4.8 ms |
+| Petition | 4 | 7.4 ms | 4.3 ms |
+| Contract | 6 | 8.8 ms | 5.4 ms |
+| Invoice, 90 lines | 8 | 14 ms | 10 ms |
+| Table, 300 rows | 21 | 20 ms | 11 ms |
+| 505 KiB of paragraphs | 159 | 33 ms | 20 ms |
+| Invoice, 1,900 lines | 79 | 93 ms | 64 ms |
+
+This is more than blood-pdf's README reports (about 1 ms an invoice), which was measured without tags, PDF/A or embedded
+fonts.
+
+**On Cloudflare**, Free plan, 2026-12-25, from Brazil, invented text. The CPU time comes from `wrangler tail`, which drops
+part of the events under load. The answer time includes the network.
+
+| Document | Pages | CPU, median | CPU, highest | Answer, median |
+|---|---:|---:|---:|---:|
+| Invoice, 6 lines | 1 | 3 ms | 8 ms | 44 ms |
+| Contract | 3 | 4 ms | 5 ms | 37 ms |
+| Contract | 10 | 6 ms | 8 ms | 66 ms |
+| Contract | 29 | 12 ms | 17 ms | 129 ms |
+| Contract | 95 | 37 ms | 47 ms | 464 ms |
+| Contract, 474 KiB of source | 132 | 50 ms | 54 ms | 717 ms |
+| Invoice, 12 at once | 1 | 5 ms | 24 ms | 134 ms |
+| Contract, 12 at once | 3 | 5 ms | 19 ms | 154 ms |
+| Contract, 8 at once | 29 | 15 ms | 41 ms | 751 ms |
+| Contract, 5 at once | 95 | 37 ms | 66 ms | 2.2 s |
+
+All 232 requests were answered. Documents of up to about ten pages stay under the Free plan's 10 ms. Longer ones, and
+some requests in a burst, go over it and rely on the slack Cloudflare allows; none was refused here, but nothing
+guarantees that for steady traffic. A refused request answers 503 and can be repeated.
+
 ## Consequences
 
-- **ADR 0066 changes:** drafts are deterministic in content but not byte for byte, because the engine writes a new file
-  `/ID` each time. Nothing compares bytes: a repeated request returns the stored document by `request_id`.
+- **ADR 0066 changes:** drafts are deterministic in content but not byte for byte, because the file carries the time it
+  was made. Nothing compares bytes: a repeated request returns the stored document by `request_id`.
 - PDF generation now depends on the network and on a second deployment with its own token.
 - Older drafts keep their files. Their accents, which the old extractor broke, are read correctly when the document is
   indexed again.
 - Real output (drafts and invoices, with unsupported characters) was validated as PDF/A-2b with veraPDF. This is a manual
-  step, to repeat on every engine upgrade; CI runs the real engine and checks the PDF/A marks, the page count, that every
-  kept character has a glyph, and that no address is opened.
+  step, to repeat on every engine upgrade; CI runs the real engine and checks the PDF/A and structure marks, the embedded
+  fonts, the page count, that every kept character has a glyph, and that no address is opened.

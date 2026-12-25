@@ -23,7 +23,7 @@ const STYLE: &str = "body{font-size:10.5pt;line-height:1.4}h1{text-align:left;fo
     .firm{border-bottom:2px solid #000;padding-bottom:8pt}.name{font-size:13pt;font-weight:bold}\
     .void{font-weight:bold;font-size:14pt;color:#a00000;margin:4pt 0}.note{border:1px solid #000;padding:6pt;margin:8pt 0}\
     .lines{font-size:9pt;table-layout:fixed}.n{text-align:right;padding-right:0}\
-    .sum{width:60%;margin-left:40%;margin-top:12pt}.total td{font-weight:bold}";
+    .sum{width:60%;margin-left:40%;margin-top:12pt;break-inside:avoid}.total td{font-weight:bold}";
 
 pub(super) async fn client_pdf(
     Authenticated(user): Authenticated<User>,
@@ -127,9 +127,9 @@ fn contributions_notice(invoice: &ClientInvoice) -> Option<&'static str> {
 
 fn services(body: &mut Html, lines: &[Value]) {
     body.markup(
-        "<table class=\"lines\"><tr><th style=\"width:12%\">Data</th><th style=\"width:22%\">Descrição</th>\
+        "<table class=\"lines\"><thead><tr><th style=\"width:12%\">Data</th><th style=\"width:22%\">Descrição</th>\
          <th style=\"width:26%\">Processo</th><th style=\"width:17%\">Faixa / tarifa</th>\
-         <th class=\"n\" style=\"width:8%\">Horas</th><th class=\"n\" style=\"width:15%\">Valor</th></tr>",
+         <th class=\"n\" style=\"width:8%\">Horas</th><th class=\"n\" style=\"width:15%\">Valor</th></tr></thead>",
     );
     for line in lines {
         body.markup("<tr><td>").text(&date(line["worked_on"].as_str()));
