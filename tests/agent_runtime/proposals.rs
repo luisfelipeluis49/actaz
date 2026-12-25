@@ -186,6 +186,7 @@ async fn post_proposal_action(
     ))
     .json(json!({}))
     .header("x-inertia", "true")
+    .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
     .acting_as(actor)
     .await
 }

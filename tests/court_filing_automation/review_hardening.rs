@@ -249,6 +249,7 @@ async fn assert_encrypted_protocol_visible_and_recordable(
         .get(format!("/erp/juridico/peticionamento/{}", package.id))
         .acting_as(&fx.lawyer)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .await;
     show.assert_status(200);
     assert!(show.text().contains(expected_protocol));

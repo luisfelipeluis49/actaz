@@ -56,6 +56,7 @@ async fn a_number_that_could_not_be_saved_reaches_the_browser(app: Application) 
         .post(format!("/erp/juridico/peticionamento/{}/protocolar-bot", pkg.id))
         .acting_as(&fx.lawyer)
         .header("X-Inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .json(json!({ "channel": "pje_mni", "credential_id": a1.id, "revision": pkg.revision }))
         .await;
     response.assert_ok();

@@ -259,6 +259,7 @@ async fn sealed_case_never_leaks_to_provider_requests(app: Application) -> larav
                 "legal_case_id": sealed_case.id
             }))
             .header("x-inertia", "true")
+            .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
             .acting_as(&admin)
             .into_future(),
     )
