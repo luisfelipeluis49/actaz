@@ -80,6 +80,8 @@ async fn received_payment_settles_once_with_a_separate_bank_fee_and_confirmed_is
     deliver(&fx, &fake, received.clone()).await?;
     deliver(&fx, &fake, received).await?;
     assert_received_settled(&fx).await?;
+    let told = query!("SELECT count(provider_paid_on) FROM finance_charge_settlements WHERE firm_id={fx.firm_id}");
+    assert_eq!(told.scalar::<i64>().await?, Some(0), "booked on its own day");
     assert_undo_blocked(firm.id, &admin, membership_id, fx.title_id).await
 }
 
