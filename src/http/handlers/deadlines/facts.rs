@@ -77,7 +77,7 @@ pub async fn deadline_request(input: &StoreDeadlineInput, legal_case: &LegalCase
 
     let alternate_trigger = alternate_trigger(input.alternate_trigger_kind, input.alternate_trigger_date)
         .map_err(|(field, message)| field_invalid(field, message))?;
-    let court = court_of_form(explicit_court, input.case_place.as_deref(), legal_case).await?;
+    let court = court_of_form(explicit_court, input.case_place.as_deref(), legal_case).await??;
     if let Some(message) = stf_channel_error(
         &court,
         input.trigger_kind,

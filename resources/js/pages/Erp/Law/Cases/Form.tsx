@@ -57,11 +57,12 @@ function OpenedVersion({ legalCase }: { legalCase: CaseView }) {
 }
 
 /** Tells the server that the empty fields of the text are no mistake, and the person what filling them in does. */
-function UnreadableNotice() {
+function UnreadableNotice({ judicial }: { judicial: boolean }) {
     return (
         <Notice tone="warning" title={unreadableText.caseTitle}>
             <input type="hidden" name="keeps_unreadable_text" value="1" />
-            {unreadableText.caseForm}
+            <p>{unreadableText.caseForm}</p>
+            {judicial && <p className="mt-2">{unreadableText.caseNotSearched}</p>}
         </Notice>
     );
 }
@@ -115,7 +116,7 @@ function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, on
     return (
         <>
             <FormNotice legalCase={legal_case} errors={errors} />
-            {legal_case?.has_unreadable_text && <UnreadableNotice />}
+            {legal_case?.has_unreadable_text && <UnreadableNotice judicial={legal_case.case_type === 'judicial'} />}
             <IdentificationSection
                 {...section}
                 caseType={caseType}

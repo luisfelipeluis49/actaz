@@ -133,19 +133,6 @@ async fn calculation_response(
     Ok(Json(response))
 }
 
-/// `None` when the court would come from a number that no key opens (#519).
-/// The preview says it in words, as the form does.
-async fn preview_court(
-    explicit_court: Option<&str>,
-    query: &DeadlinePreviewQuery,
-    legal_case: &LegalCase,
-) -> laravel::Result<Option<CourtRef>> {
-    match court_of_form(explicit_court, query.case_place.as_deref(), legal_case).await {
-        Err(_) if explicit_court.is_none() && legal_case.has_unreadable_text() => Ok(None),
-        court => court.map(Some),
-    }
-}
-
 /// Live calculation trail for the creation form. Read-only: nothing is stored.
 pub async fn show(
     Authenticated(user): Authenticated<User>,
@@ -164,7 +151,7 @@ pub async fn show(
         return Ok(rejection);
     }
 
-    let Some(court) = preview_court(explicit_court, &query, &legal_case).await? else {
+    let Ok(court) = court_of_form(explicit_court, query.case_place.as_deref(), &legal_case).await? else {
         return Ok(Json(json!({ "ready": true, "error": UNREADABLE_COURT })));
     };
     let alternate_trigger = match checked_alternate(&query, &court, trigger_kind) {

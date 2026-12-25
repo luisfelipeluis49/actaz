@@ -5,9 +5,9 @@ use app::services::crm_conflicts;
 use laravel::db;
 use laravel::testing::prelude::*;
 
-use super::cases::{CLIENT, check, form, register, status};
+use super::cases::{CLIENT, check, clear, form, register, status};
 use super::matrix::case_of;
-use super::{client, opportunity, path, seeded, stage};
+use super::{JUSTIFICATION, client, opportunity, path, seeded, stage};
 
 /// The time is the guard of daily work. This build is not optimized, so here it is out of the way.
 fn without_time_limit() -> Application {
@@ -86,6 +86,38 @@ async fn an_unreadable_record_is_skipped_and_told(app: Application) -> laravel::
         .assert_json_path("status", "possible")
         .assert_json_path("report.unreadable_record", true)
         .assert_json_count_at("report.hits", 1);
+    Ok(())
+}
+
+/// The opposing party of the checked case itself. A reason answers for the matches that were found, not for that party,
+/// so the case is never released: the check stays open until somebody can read or replace the text.
+#[laravel::test]
+async fn an_unreadable_party_of_the_case_itself_leaves_the_check_open(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let person = client(firm.id, "Noêmia Valverde Rocha").await?;
+    case_of(firm.id, None, "Noêmia Valverde Rocha").await?;
+    let mut own = form("Zuleica Wanderley Xisto");
+    own["contact_id"] = json!(person.id);
+    let case = register(&app, &admin, own).await?;
+    set_sealed_text(case.id, true).await?;
+
+    let checked = check(&app, &admin, &case).await;
+    checked
+        .assert_ok()
+        .assert_json_path("status", "possible")
+        .assert_json_path("report.unreadable_record", true)
+        .assert_json_path("report.unnamed_party", false)
+        .assert_json_count_at("report.hits", 1);
+    let snapshot = checked.json()["report"]["snapshot"].clone();
+    clear(&app, &admin, &case, &snapshot, JUSTIFICATION)
+        .await
+        .assert_ok()
+        .assert_json_path("status", "partial");
+    assert_eq!(status(&case).await?.as_deref(), Some("partial"));
+    check(&app, &admin, &case)
+        .await
+        .assert_json_path("status", "partial")
+        .assert_json_path("report.unreadable_record", true);
     Ok(())
 }
 

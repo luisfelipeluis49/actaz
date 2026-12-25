@@ -335,7 +335,8 @@ export default function Show(props: Props) {
             />
             {c.has_unreadable_text && (
                 <Notice tone="warning" title={unreadableText.caseTitle} className="mb-6">
-                    {unreadableText.caseShow}
+                    <p>{unreadableText.caseShow}</p>
+                    {c.case_type === 'judicial' && <p className="mt-2">{unreadableText.caseNotSearched}</p>}
                 </Notice>
             )}
             <CaseConflictNotice {...conflicts} />

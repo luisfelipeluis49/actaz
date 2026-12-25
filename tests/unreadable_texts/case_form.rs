@@ -125,6 +125,34 @@ async fn a_typed_text_replaces_the_lost_one(app: Application) -> laravel::Result
     Ok(())
 }
 
+/// The page shows the subject of a judicial case only now, so that nothing of the lost text has to be left out.
+#[laravel::test]
+async fn all_five_fields_of_a_judicial_case_can_be_typed(app: Application) -> laravel::Result<()> {
+    let office = office().await?;
+    let (case, _) = unreadable_case(&office).await?;
+    let typed = [
+        ("title", "Guarda"),
+        ("case_number", NUMBER),
+        ("subject", "Regulamentação de visitas"),
+        ("opposing_party", "Pessoa Contrária"),
+        ("description", "Relato completo"),
+    ];
+    let form = with(blank_form(&app, &office, &case).await, &typed);
+    save(&app, &office, &case, form)
+        .await
+        .assert_redirect_to(case_path(&case));
+    let text = LegalCase::find_or_fail(case.id).await?.real_text().expect("readable");
+    let stored = [
+        Some(text.title),
+        text.case_number,
+        text.subject,
+        text.opposing_party,
+        text.description,
+    ];
+    assert_eq!(stored, typed.map(|(_, value)| Some(value.to_owned())));
+    Ok(())
+}
+
 /// The hidden field of the page lets nothing empty into a case that can be read, or into a new one.
 #[laravel::test]
 async fn the_field_of_the_page_does_not_excuse_an_empty_title(app: Application) -> laravel::Result<()> {

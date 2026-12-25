@@ -110,6 +110,8 @@ async fn the_other_pages_that_name_cases_open(app: Application) -> laravel::Resu
         if page.status() != 200 {
             failed.push((path, page.status()));
         }
+        // A page answers 200 also when one of its blocks fails.
+        page.assert_nothing_reported();
     }
     assert!(failed.is_empty(), "{failed:?}");
     app.get("/erp/juridico/prazos")

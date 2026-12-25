@@ -17,6 +17,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use laravel::crypt::{Encryptable, Encrypted};
 use laravel::db::{Decode, Row, Value};
 use laravel::model::FillValue;
+use laravel::validation::{Field, RuleError, ValidationRule};
 
 /// Shown on a page in the place of a value that cannot be opened. Never stored and never sent anywhere.
 pub const UNREADABLE_TEXT: &str = "Texto ilegível: fale com o suporte";
@@ -131,6 +132,18 @@ fn refuse_placeholder(value: &dyn Any) -> laravel::Result<()> {
 
 pub fn is_placeholder(text: &str) -> bool {
     text.trim() == UNREADABLE_TEXT
+}
+
+/// For the forms that fill such a column: a person who types those words gets an answer at the field.
+pub struct NotThePlaceholder;
+
+impl ValidationRule for NotThePlaceholder {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if field.value.and_then(|v| v.as_str()).is_some_and(is_placeholder) {
+            return Err(field.reject("Este é o aviso de um texto ilegível. Digite o texto ou deixe o campo em branco."));
+        }
+        Ok(())
+    }
 }
 
 impl<T> fmt::Debug for LenientEncrypted<T> {

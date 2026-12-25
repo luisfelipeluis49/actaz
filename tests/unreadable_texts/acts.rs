@@ -1,10 +1,12 @@
 //! Where the value itself is needed, nobody gets the words of the page instead of it.
 
 use app::models::case_court::court_for;
+use app::models::legal_case::UNREADABLE_CASE;
 use app::services::agent_runtime::case_context::{CaseAccess, resolve_case};
 use app::services::court_filing::{CreatePackageInput, create_package};
 use app::services::process_monitoring;
 use laravel::model::update;
+use laravel::validation::InvalidInput;
 
 use super::*;
 use crate::common::finance::{category, member_id};
@@ -50,6 +52,11 @@ async fn a_deadline_needs_the_court_from_the_person(app: Application) -> laravel
     refused.assert_ok().assert_json_path("ready", true);
     let message = refused.json()["error"].to_string();
     assert!(message.contains("Informe o tribunal"), "{message}");
+    // Only that fault is said in words. A place that the court does not have is an error of the form, as in any case.
+    app.get(format!("{path}&case_place=nenhuma"))
+        .acting_as(&office.admin)
+        .await
+        .assert_invalid(&["case_place"]);
     app.get(format!("{path}&court_ref=8.26"))
         .acting_as(&office.admin)
         .await
@@ -77,13 +84,8 @@ fn package(cnj_number: Option<&str>) -> CreatePackageInput {
     }
 }
 
-#[laravel::test]
-async fn a_filing_and_the_monitoring_are_refused(_: Application) -> laravel::Result<()> {
-    let office = office().await?;
-    let (case, _) = unreadable_case(&office).await?;
-    assert!(create_package(&case, &office.admin, package(None)).await.is_err());
-    create_package(&case, &office.admin, package(Some(NUMBER))).await?;
-
+/// The client agreed that the sealed case is monitored.
+async fn opt_in(case: &LegalCase) -> laravel::Result<LegalCase> {
     let reason = laravel::crypt::encrypt_string("Autorizado pelo cliente")?;
     db::query!(
         "UPDATE legal_cases SET sealed_monitoring_opted_in = true, sealed_monitoring_opted_in_at = now(),
@@ -92,13 +94,53 @@ async fn a_filing_and_the_monitoring_are_refused(_: Application) -> laravel::Res
     )
     .update()
     .await?;
-    let case = LegalCase::find_or_fail(case.id).await?;
-    let refused = process_monitoring::enable(office.firm.id, office.admin.id, &case, "fake").await;
-    assert!(refused.is_err());
-    let monitors = db::query!("SELECT count(*) FROM process_monitors WHERE legal_case_id = {case.id}")
+    LegalCase::find_or_fail(case.id).await
+}
+
+/// How many monitors the case has.
+async fn monitors(case: &LegalCase) -> laravel::Result<Option<i64>> {
+    db::query!("SELECT count(*) FROM process_monitors WHERE legal_case_id = {case.id}")
         .scalar::<i64>()
-        .await?;
-    assert_eq!(monitors, Some(0));
+        .await
+}
+
+#[laravel::test]
+async fn a_filing_without_a_number_is_refused(_: Application) -> laravel::Result<()> {
+    let office = office().await?;
+    let (case, _) = unreadable_case(&office).await?;
+    let refused = create_package(&case, &office.admin, package(None)).await;
+    let refused = refused.expect_err("no number");
+    let invalid = refused.downcast_ref::<InvalidInput>().expect("a field error");
+    assert_eq!(
+        invalid.errors()["cnj_number"],
+        ["Não foi possível ler o número deste processo. Digite o número ou fale com o suporte."]
+    );
+    create_package(&case, &office.admin, package(Some(NUMBER))).await?;
+    Ok(())
+}
+
+/// A case like it that can be read is monitored, so only the text is the reason.
+#[laravel::test]
+async fn the_monitoring_is_refused_for_the_text_alone(_: Application) -> laravel::Result<()> {
+    let office = office().await?;
+    let mut readable = create!(LegalCase::factory() {
+        firm_id: office.firm.id,
+        title: "Cobrança",
+        case_number: Some("0001234-32.2023.5.02.0001".to_owned()),
+    })
+    .await?;
+    readable.seal(office.admin.id).await?;
+    let readable = opt_in(&readable).await?;
+    process_monitoring::enable(office.firm.id, office.admin.id, &readable, "fake").await?;
+    assert_eq!(monitors(&readable).await?, Some(1));
+
+    let (case, _) = unreadable_case(&office).await?;
+    let case = opt_in(&case).await?;
+    let refused = process_monitoring::enable(office.firm.id, office.admin.id, &case, "fake").await;
+    let refused = refused.expect_err("no number");
+    let invalid = refused.downcast_ref::<InvalidInput>().expect("a field error");
+    assert_eq!(invalid.errors()["legal_case_id"], [UNREADABLE_CASE]);
+    assert_eq!(monitors(&case).await?, Some(0));
     Ok(())
 }
 
@@ -139,11 +181,13 @@ async fn the_client_and_the_ai_get_no_unreadable_summary(app: Application) -> la
         .assert_inertia()
         .equals("portal_status_summary", Value::Null)
         .equals("portal_summary_unreadable", true);
-    app.put(format!("{}/portal", case_path(&case)))
-        .acting_as(&office.admin)
-        .json(json!({ "portal_enabled": true, "portal_status_summary": "" }))
-        .await
-        .assert_redirect();
+    let save = |typed: &str| {
+        app.put(format!("{}/portal", case_path(&case)))
+            .acting_as(&office.admin)
+            .json(json!({ "portal_enabled": true, "portal_status_summary": typed }))
+    };
+    save("").await.assert_redirect();
+    save(PLACEHOLDER).await.assert_invalid(&["portal_status_summary"]);
     let kept = db::query!("SELECT portal_status_summary_encrypted FROM legal_cases WHERE id = {case.id}")
         .scalar::<String>()
         .await?;

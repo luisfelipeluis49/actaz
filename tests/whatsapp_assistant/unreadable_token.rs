@@ -109,6 +109,14 @@ async fn messages_wait_and_other_firms_go_on(app: Application) -> laravel::Resul
 
     app.get("/adm/whatsapp").acting_as(&other_admin).await.assert_ok();
     assert_eq!(queued_events(&other).await, 0);
+
+    answering(&app, accepted());
+    save(&app, &firm, &admin, "another-token").await;
+    assert_eq!(sent.sent.lock().unwrap().len(), 1, "the waiting message is answered");
+    let states = db::query!("SELECT status FROM whatsapp_webhook_events WHERE firm_id = {firm.id}")
+        .select_as::<(String,)>()
+        .await?;
+    assert_eq!(states, [("processed".to_owned(),)]);
     Ok(())
 }
 

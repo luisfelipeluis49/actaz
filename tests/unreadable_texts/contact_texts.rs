@@ -95,6 +95,11 @@ async fn the_triage_keeps_the_lost_text_until_somebody_types_another(app: Applic
     let kept = Contact::find_or_fail(contact.id).await?;
     assert_eq!(kept.read_description(), Ok(Some("Relato novo")));
 
+    for field in ["subject", "description"] {
+        triage(json!({ field: PLACEHOLDER })).await.assert_invalid(&[field]);
+    }
+    assert_eq!(stored_subject(&contact).await?.as_deref(), Some(lost.as_str()));
+
     triage(json!({ "subject": "Assunto novo", "description": "Relato novo" }))
         .await
         .assert_redirect();

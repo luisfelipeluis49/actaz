@@ -142,6 +142,8 @@ The inbox shows an amber warning, "Tribunais sem publicações recentes no DJEN"
 cases has had no DJEN batch for `DJEN_FRESHNESS_BUSINESS_DAYS` business days (default 2), counted with the court
 calendar. Data comes from a daily check of DJEN's tribunal list, stored in the global `djen_tribunals` table. The
 check runs only with `DJEN_IMPORT_ENABLED=true` and `DJEN_FRESHNESS_ENABLED=true`. The same list is on Início.
+Beside it, a warning counts the active and suspended judicial cases that the user may see and whose number no key
+opens (#519): the import cannot search for them, so somebody has to follow them at the court. It needs no DJEN list.
 See [ADR 0016](../adr/0016-publication-operations.md), decision 2.
 
 ### Caderno reconciliation (#89)

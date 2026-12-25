@@ -15,7 +15,7 @@ use laravel::model::update;
 use laravel::time::ToSpan;
 use serde_json::json;
 
-use super::counting::{court_of, linked_case};
+use super::counting::{court_for_zone, linked_case};
 use super::outcomes::{self, Applied};
 use super::sync::{auth_for, ensure_tenant};
 use super::{CommunicationContent, DomicilioApi, ListQuery, OpenResult};
@@ -193,7 +193,7 @@ impl CourtStamp {
 
 async fn court_zone(communication: &DomicilioCommunication) -> laravel::Result<String> {
     let legal_case = linked_case(communication).await?;
-    let court = court_of(communication, legal_case.as_ref()).await?;
+    let court = court_for_zone(communication, legal_case.as_ref()).await?;
     time_zone_for(&court).await
 }
 

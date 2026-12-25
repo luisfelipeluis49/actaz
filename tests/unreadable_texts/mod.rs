@@ -6,6 +6,8 @@ mod case_form;
 mod case_pages;
 mod contact_texts;
 mod log_lines;
+mod merge;
+mod searches;
 
 use app::models::{Contact, Firm, LegalCase, User};
 use laravel::crypt::{Cipher, Encrypter};

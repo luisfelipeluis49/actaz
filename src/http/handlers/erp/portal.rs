@@ -12,12 +12,13 @@ use crate::models::{
 };
 use crate::services::crm_funnel::field_error;
 use crate::services::portal::{self, InvitationOutcome, RequestNotice};
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct CasePortalInput {
     pub portal_enabled: bool,
-    #[validate(max_length(1000).message("Use até :max caracteres."))]
+    #[validate(max_length(1000).message("Use até :max caracteres."), NotThePlaceholder)]
     pub portal_status_summary: Option<String>,
 }
 

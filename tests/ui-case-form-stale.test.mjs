@@ -77,7 +77,14 @@ await test('a case whose text no key opens has empty fields, a warning and a wor
     assert.equal(unreadable().value, '1');
     assert.equal(document.querySelector('input[name="title"]').value, '');
     assert.match(document.body.textContent, /Deixe os cinco em branco para mantê-lo/);
+    assert.match(document.body.textContent, /não são buscadas pelo número/);
+    // The five fields that the notice speaks of are all there, the subject as an optional one.
+    for (const name of ['title', 'case_number', 'subject', 'opposing_party', 'description']) {
+        assert.equal(document.querySelectorAll(`[name="${name}"]`).length, 1, name);
+    }
+    assert.equal(document.querySelector('[name="subject"]').required, false);
 
     await open(OPENED);
     assert.equal(unreadable(), null);
+    assert.equal(document.querySelector('[name="subject"]'), null);
 });

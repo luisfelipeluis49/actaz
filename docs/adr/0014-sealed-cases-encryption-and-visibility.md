@@ -79,7 +79,8 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
   that no key opens as it is stored, and `read` makes the caller decide. A page shows a fixed text. That text is never
   stored, and saving a form without a new value keeps the ciphertext. An act that needs the value (a filing, a deadline
   that takes its court from the number, monitoring, lifting the secrecy) is refused. The case stays sealed, with the
-  same visibility and the same CNJ index. The log names table and ID once per record and process, without content.
+  same visibility and the same CNJ index. Its publications are not searched for by number, and the people who may see
+  it are told so. Two contacts are not merged when that would delete a text beside an unreadable one. The log names table and ID once per record and process, without content.
   Every other column is still `Encrypted<T>` and fails its query.
 - Changing `APP_CIPHER` makes existing ciphertext unreadable even with old keys; don't.
 

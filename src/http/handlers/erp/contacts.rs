@@ -17,6 +17,7 @@ use crate::models::{Contact, ContactPolicy, LegalCasePolicy, PortalAccess, Porta
 use crate::services::channel_capture::{self, CapturePayload, CaptureSender, TypedCapture};
 use crate::services::contact_intake::{self, ConsentChoices};
 use crate::services::portal;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 mod client_cases;
 mod edit;
@@ -418,9 +419,9 @@ pub async fn revoke(
 #[laravel::input]
 #[validate(authenticated)]
 struct TriageInput {
-    #[validate(max_length(200))]
+    #[validate(max_length(200), NotThePlaceholder)]
     subject: Option<String>,
-    #[validate(max_length(5000))]
+    #[validate(max_length(5000), NotThePlaceholder)]
     description: Option<String>,
 }
 

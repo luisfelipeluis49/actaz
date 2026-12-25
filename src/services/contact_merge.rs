@@ -92,6 +92,29 @@ async fn ensure_mergeable(tx: &mut Transaction<'_>, user: &User, ids: Ids) -> la
     if crm_retention::is_client(firm_id, source_id).await? && !crm_retention::is_client(firm_id, target_id).await? {
         return Err(target_error("Mescle o lead no cliente, não o contrário."));
     }
+    ensure_no_text_is_lost(source, target)
+}
+
+/// One text of each kind survives the merge. When the other one cannot be read, nobody can tell what would be lost, and
+/// a key found later may still open it (#519). A text that moves into an empty field keeps its bytes.
+fn ensure_no_text_is_lost(source: &Contact, target: &Contact) -> laravel::Result<()> {
+    let pairs = [
+        ("assunto", &source.subject, &target.subject),
+        ("descrição", &source.description, &target.description),
+    ];
+    for (field, moved, kept) in pairs {
+        if moved.is_none() || kept.is_none() {
+            continue;
+        }
+        let damaged = [(source, moved), (target, kept)];
+        if let Some((contact, _)) = damaged.into_iter().find(|(_, text)| text.is_unreadable()) {
+            return Err(target_error(&format!(
+                "O campo {field} do contato {} está ilegível, e a mesclagem apagaria um dos dois textos. Digite-o de novo \
+                 em “Editar triagem” desse contato ou peça ao suporte para apagá-lo, e mescle outra vez.",
+                contact.name
+            )));
+        }
+    }
     Ok(())
 }
 

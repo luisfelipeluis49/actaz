@@ -20,6 +20,8 @@ impl Report {
             CONFLICT_INCOMPLETE
         } else if self.unresolved {
             CONFLICT_POSSIBLE
+        } else if self.unreadable_party {
+            CONFLICT_PARTIAL
         } else if !self.hits.is_empty() {
             CONFLICT_RELEASED
         } else if self.unreadable_record || self.unnamed_party {
