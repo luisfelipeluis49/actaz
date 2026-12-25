@@ -31,7 +31,11 @@ async fn sign_in_admin(app: &Application) -> TestResponse {
 /// Opens the page and sends the form, like a browser with the cookies of `device`.
 async fn open_and_send(app: &Application, device: &TestResponse, token: &str) -> TestResponse {
     let page = app.get("/redefinir-senha").with_cookies_from(device).await;
-    page.assert_ok().assert_inertia().component("Auth/ResetPassword");
+    page.assert_ok()
+        .assert_inertia()
+        .component("Auth/ResetPassword")
+        // Not even while somebody is signed in here does the page name them.
+        .equals("auth.user", json!(null));
     let form = [
         ("email", EMAIL),
         ("token", token),
@@ -72,8 +76,12 @@ async fn an_expired_session_does_not_take_the_link_away(app: Application) -> lar
     let token = link_token(&app).await;
 
     let page = app.get("/redefinir-senha").with_cookies_from(&device).await;
-    // The session still ends, so the page does not name who used this browser before.
     page.assert_ok().assert_inertia().equals("auth.user", json!(null));
+    // The session ended all the same.
+    app.get("/erp")
+        .with_cookies_from(&device)
+        .await
+        .assert_redirect_to("/login");
     open_and_send(&app, &page, &token).await;
     login(&app, NEW_PASSWORD).await.assert_redirect_to("/erp");
     Ok(())
