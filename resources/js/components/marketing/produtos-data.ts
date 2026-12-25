@@ -160,7 +160,7 @@ export const CONNECTORS = [
     },
     {
         t: 'Certificado digital',
-        d: 'ICP-Brasil A3 em nuvem ou A1 sob custódia opcional.',
+        d: 'ICP-Brasil A1 sob custódia opcional. A3 em nuvem: em desenvolvimento.',
         icon: 'M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7zM9 12l2 2 4-4',
     },
 ];
