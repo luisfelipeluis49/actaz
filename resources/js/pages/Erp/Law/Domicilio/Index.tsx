@@ -126,7 +126,7 @@ function NewClientFields({ contacts, errors }: { contacts: Props['contacts']; er
                 </Select>
             </FormField>
             <FormField id="new-cnpj" label="CNPJ" error={errors.cnpj}>
-                <Input name="cnpj" inputMode="numeric" autoComplete="off" />
+                <Input name="cnpj" autoComplete="off" />
             </FormField>
             <FormField id="new-legal_name" label="Razão social" error={errors.legal_name}>
                 <Input name="legal_name" autoComplete="off" />

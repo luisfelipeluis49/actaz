@@ -1,9 +1,9 @@
 //! Who bills and who pays, as the client's invoice names them (#519).
-use laravel::crypt::Encrypted;
 use laravel::db;
 use serde::Serialize;
 
-use crate::support::br_documents::{format_cnpj, format_cpf};
+use crate::services::client_documents;
+use crate::support::br_documents::format_cnpj;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct InvoiceParties {
@@ -48,16 +48,10 @@ pub async fn parties(firm_id: i64, client_id: i64) -> laravel::Result<InvoicePar
     Ok(InvoiceParties { firm, client })
 }
 
-/// The one place where an invoice reads the client's CPF or CNPJ. #525 gives the whole ERP one function for it, which
-/// then takes the place of this query.
 async fn client_document(firm_id: i64, client_id: i64) -> laravel::Result<Option<String>> {
-    let stored = db::query!(
-        "SELECT document_kind,document_encrypted FROM finance_contact_documents WHERE firm_id={firm_id} AND contact_id={client_id}"
-    )
-    .select_one_as::<(String, Encrypted<String>)>()
-    .await?;
-    Ok(stored.map(|(kind, number)| match kind.as_str() {
-        "cpf" => format!("CPF {}", format_cpf(number.as_str())),
-        _ => format!("CNPJ {}", format_cnpj(number.as_str())),
+    let stored = client_documents::find(firm_id, client_id).await?;
+    Ok(stored.map(|document| {
+        let kind = if document.is_company() { "CNPJ" } else { "CPF" };
+        format!("{kind} {}", document.formatted())
     }))
 }

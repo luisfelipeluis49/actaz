@@ -3,6 +3,7 @@ use super::agreed_fees::{LIST, Scene, scene};
 use super::*;
 use crate::common::members::member_with_permissions;
 use crate::common::pdf::fake_renderer;
+use app::services::client_documents;
 
 /// Written by the firm for itself: the note of an hour, the free text of a draft, and the reminders of the old page.
 const INTERNAL: [&str; 7] = [
@@ -69,13 +70,8 @@ async fn choose_account(s: &Scene) -> laravel::Result<i64> {
 async fn the_client_reads_both_sides_what_was_done_and_where_to_pay(app: Application) -> laravel::Result<()> {
     let s = scene(&app).await?;
     choose_account(&s).await?;
-    let document = laravel::crypt::encrypt_string("52998224725")?;
-    query!(
-        "INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted)
-        VALUES({s.firm.id},{s.client.id},'cpf',{document})"
-    )
-    .insert()
-    .await?;
+    let document = client_documents::ClientDocument::parse("529.982.247-25").expect("cpf");
+    client_documents::save(s.firm.id, s.client.id, &document, Default::default()).await?;
     let invoice = issued_hour(&s, Some("Reunião sobre a contestação")).await?;
     for text in both(&app, &s.admin, invoice).await {
         for shown in [

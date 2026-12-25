@@ -143,6 +143,7 @@ mod tests {
         assert_eq!(parse_cnpj("11.222.333/0001-80"), None);
         assert_eq!(parse_cnpj("00.000.000/0000-00"), None);
         assert_eq!(format_cnpj("11222333000181"), "11.222.333/0001-81");
+        assert_eq!(format_cpf("52998224725"), "529.982.247-25");
         assert_eq!(mask_cpf("25"), "***.***.***-25");
     }
 }

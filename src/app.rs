@@ -36,7 +36,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Form fields never flashed back as old input: sealed-case text and court credentials never reach the session
 /// (#28, ADR 0014). Inertia forms keep their own state, so no page reads these back.
-const DONT_FLASH: [&str; 32] = [
+const DONT_FLASH: [&str; 40] = [
     "portal_login",
     "portal_password",
     "portal_notes",
@@ -56,6 +56,14 @@ const DONT_FLASH: [&str; 32] = [
     "summary",
     "party_name",
     "document",
+    "tax_document",
+    "contact_person",
+    "address_postal_code",
+    "address_street",
+    "address_number",
+    "address_complement",
+    "address_district",
+    "address_city_ibge",
     "justification",
     "waiver_reason",
     // Proposal and fee-table forms carry confidential pricing and terms.

@@ -9,6 +9,7 @@ use laravel::mail;
 use laravel::model::create;
 use laravel::testing::{TestResponse, prelude::*};
 
+mod correction;
 mod erasure;
 mod export_copy;
 mod export_records;
