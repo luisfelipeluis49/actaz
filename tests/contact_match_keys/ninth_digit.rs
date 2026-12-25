@@ -90,7 +90,9 @@ async fn existing_doubles_are_shown_and_never_merged(_: Application) -> laravel:
 
     assert!(outcome.created_contact && outcome.potential_duplicate);
     let entry = ChannelCaptureEntry::find_or_fail(outcome.entry_id).await?;
-    assert_eq!(entry.duplicate_candidate_ids, json!([first.id, second.id]));
+    let mut shown: Vec<i64> = serde_json::from_value(entry.duplicate_candidate_ids).unwrap();
+    shown.sort_unstable();
+    assert_eq!(shown, [first.id, second.id]);
     assert_eq!(Contact::query().filter(Contact::firm_id.eq(firm.id)).count().await?, 3);
     Ok(())
 }

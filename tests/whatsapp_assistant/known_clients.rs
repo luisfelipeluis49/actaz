@@ -299,3 +299,34 @@ async fn meta_client_fails_closed_in_testing_and_maps_rate_limits() {
     let send_res = client.send_text("5511999999999", "Olá").await;
     assert!(send_res.is_err());
 }
+
+/// Meta may name an account without the ninth digit (#519): the contact is found, and the answer goes to that number.
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn the_answer_goes_to_the_number_as_meta_sent_it(app: Application) -> laravel::Result<()> {
+    let fake_wa = Arc::new(FakeWhatsappClient::new("verify-secret"));
+    app.swap(WhatsappClientOverride(Some(fake_wa.clone())));
+    let firm = create!(Firm::factory() {}).await?;
+    seed_user_with_permission(firm.id, "Administrator", None).await?;
+    connect_whatsapp(firm.id, "waba-nine", "pn-nine", "tok", "verify-secret").await?;
+    let phone = Some("(31) 97777-0011".to_string());
+    let maria = create!(Contact::factory() { firm_id: firm.id, phone: phone }).await?;
+
+    let now = laravel::now().timestamp().as_second();
+    let body = webhook_payload("pn-nine", "wamid.nine1", "553177770011", "Preciso de ajuda", now);
+    deliver_webhook(&app, body).await;
+
+    let sent: Vec<_> = fake_wa
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|m| m.to_phone.trim_start_matches('+').to_owned())
+        .collect();
+    assert_eq!(sent, ["553177770011"]);
+    let contacts = Contact::query()
+        .filter(Contact::firm_id.eq(firm.id))
+        .pluck(Contact::id)
+        .await?;
+    assert_eq!(contacts, [maria.id]);
+    Ok(())
+}

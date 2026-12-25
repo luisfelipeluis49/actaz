@@ -76,20 +76,21 @@ async fn a_known_person_is_asked_about_before_anything_is_saved(app: Application
     Ok(())
 }
 
+/// As a browser does it: the refusal leads back to the page.
+fn type_in_the_page(app: &Application, user: &User) -> TestRequest {
+    app.post("/erp/crm/contacts")
+        .from("/erp/crm/triagem")
+        .acting_as(user)
+        .form([("name", "M. Souza"), ("phone", "553177770011")])
+        .follow_redirects()
+}
+
 #[laravel::test]
 async fn the_page_shows_who_the_known_contact_is(app: Application) -> laravel::Result<()> {
     let (firm_id, admin) = (seed().await?, member("admin").await?);
     let maria = known(&app, firm_id, &admin).await?;
 
-    app.post("/erp/crm/contacts")
-        .from("/erp/crm/triagem")
-        .acting_as(&admin)
-        .form([("name", "M. Souza"), ("phone", "553177770011")])
-        .await
-        .assert_redirect_to("/erp/crm/triagem");
-
-    app.get("/erp/crm/triagem")
-        .acting_as(&admin)
+    type_in_the_page(&app, &admin)
         .await
         .assert_ok()
         .assert_inertia()
@@ -106,7 +107,7 @@ async fn a_member_without_access_to_contacts_learns_only_that_one_exists(app: Ap
     known(&app, firm_id, &admin).await?;
     let typist = member("colaborador").await?;
     query!(
-        "DELETE FROM profile_permissions pp USING permissions p, firm_user fu
+        "DELETE FROM profile_permission pp USING permissions p, firm_user fu
          WHERE pp.permission_id = p.id AND p.key = 'crm.contacts.view'
            AND pp.profile_id = fu.profile_id AND fu.firm_id = {firm_id} AND fu.user_id = {typist.id}"
     )
@@ -117,11 +118,11 @@ async fn a_member_without_access_to_contacts_learns_only_that_one_exists(app: Ap
 
     assert_asked(&response);
     assert!(!response.text().contains("Maria Souza"));
-    app.get("/erp/crm/triagem")
-        .acting_as(&typist)
+    type_in_the_page(&app, &typist)
         .await
         .assert_ok()
         .assert_inertia()
+        .component("Erp/Crm/Triage")
         .missing_flash("known_contacts");
     Ok(())
 }
@@ -132,13 +133,24 @@ async fn a_new_matter_keeps_what_was_typed_and_the_other_reminders(app: Applicat
     let maria = known(&app, firm_id, &admin).await?;
     let before = contacts_of(firm_id).await?;
 
-    type_lead(&app, &admin, json!({ "existing_contact_id": maria.id }))
+    let answer = json!({
+        "existing_contact_id": maria.id,
+        "newsletter": true,
+        "channel": "telefone",
+        "consent_text_version": "2026-12-04.v1",
+    });
+    type_lead(&app, &admin, answer)
         .await
         .assert_redirect_to(format!("/erp/crm/contacts/{}", maria.id));
 
     assert_eq!(contacts_of(firm_id).await?, before);
     assert_eq!(contact(firm_id, EMAIL).await?.name, "Maria Souza");
     assert_eq!(matters(firm_id, maria.id).await?, 2);
+    app.assert_database_has(
+        "contact_consents",
+        json!({ "firm_id": firm_id, "contact_id": maria.id, "purpose": "newsletter", "authorized_address": EMAIL }),
+    )
+    .await;
     assert_eq!(pending_follow_ups(firm_id, maria.id).await?, 3);
     app.get(format!("/erp/crm/contacts/{}", maria.id))
         .acting_as(&admin)
