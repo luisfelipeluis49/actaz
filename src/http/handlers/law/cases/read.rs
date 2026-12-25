@@ -246,13 +246,14 @@ async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models
         "can_manage_portal",
         crate::models::PortalAccessPolicy::manage(user, firm_id).await,
     );
-    props.insert(
-        "ai_validation_enabled",
-        crate::services::agent_runtime::effective_erp_ai_enabled(
-            laravel::config().section::<crate::config::services::Gemini>(),
-            Some(firm),
-        ),
-    );
+    let ai_off = crate::services::agent_runtime::erp_ai_off_notice(
+        user,
+        laravel::config().section::<crate::config::services::Gemini>(),
+        firm,
+    )
+    .await;
+    props.insert("ai_validation_enabled", ai_off.is_none());
+    props.insert("ai_off", ai_off);
 }
 
 /// Client-portal settings and the publications shown there (never for sealed cases).

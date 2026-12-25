@@ -1,13 +1,16 @@
 use laravel::auth::Authenticated;
+use laravel::config::Section;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
+use crate::config::services::Gemini;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, PublicSiteIdentity, WebsiteTransferMechanism};
 use crate::models::{Firm, FirmPolicy, FirmSiteTheme, User};
 use crate::services::agent_routing::{self, FirmMonthlyUsage};
+use crate::services::agent_runtime::server_ai_off;
 use crate::services::site_theme::{self, ResolvedSiteTheme};
 
 mod ai_limits;
@@ -68,7 +71,7 @@ fn identity_props(
     })
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+pub async fn show(Authenticated(user): Authenticated<User>, gemini: Section<Gemini>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
     let website = website::website_props(&ctx.firm);
@@ -90,6 +93,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
             firm_name => ctx.firm.name,
             firm_id => ctx.firm.id,
             identity => props_identity,
+            ai_server_off => server_ai_off(&gemini),
             website,
             theme => theme,
             theme_presets => site_theme::PALETTE_PRESETS,

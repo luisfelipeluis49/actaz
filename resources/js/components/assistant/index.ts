@@ -12,7 +12,7 @@ export { useOpenAssistant } from './useToggle';
 export { FollowUp } from './FollowUp';
 export { PageComposer } from './PageComposer';
 export { PageTasks, useOlder } from './PageTasks';
-export { NotConfigured } from './PanelBody';
+export { NotConfigured } from './AiOffNotice';
 export { SessionRuns } from './RunList';
 export { useSessionRuns } from './useSessionRuns';
 export { conversationName } from './wording';

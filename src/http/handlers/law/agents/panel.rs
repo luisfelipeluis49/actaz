@@ -29,8 +29,10 @@ pub async fn panel(
     }
 
     let runs = panel_runs(ctx.firm.id, user.id).await?;
+    let ai_off = erp_ai_off_notice(&user, &gemini, &ctx.firm).await;
     let body = json!({
-        "ai_enabled": effective_erp_ai_enabled(&gemini, Some(&ctx.firm)),
+        "ai_enabled": ai_off.is_none(),
+        "ai_off": ai_off,
         "counts": { "running": runs.running, "waiting": runs.waiting },
         "runs": Box::pin(run_items(&user, ctx.firm.id, runs.listed)).await?,
         "agent_types": agent_types(),
