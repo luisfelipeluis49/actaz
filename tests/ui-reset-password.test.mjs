@@ -24,7 +24,10 @@ await test('the router replaces the address, because it would write the link bac
     const form = view.container.querySelector('form');
     await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     const [method, url, data] = globalThis.__INERTIA_CALLS__.at(-1);
-    assert.deepEqual([method, url, data.token, data.email], ['post', '/redefinir-senha', 'token-1', 'ana@escritorio.test']);
+    assert.deepEqual(
+        [method, url, data.token, data.email],
+        ['post', '/redefinir-senha', 'token-1', 'ana@escritorio.test'],
+    );
 });
 
 await test('without a link there is no form, only the way to a new one', async () => {
