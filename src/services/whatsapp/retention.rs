@@ -8,6 +8,7 @@ use crate::models::{WhatsappConnection, WhatsappMessage, WhatsappThread, record_
 
 use super::WhatsappClient;
 use super::assistant;
+use super::sender;
 use super::templates;
 
 mod rotation;
@@ -77,10 +78,11 @@ async fn store_outbound(
     now: &ZonedDateTime,
 ) -> laravel::Result<WhatsappMessage> {
     let wamid = Some(outbound.wamid).filter(|w| !w.is_empty());
+    let contact_id = sender::message_owner(thread).await?;
     create!(WhatsappMessage {
         firm_id: firm_id,
         thread_id: thread.id,
-        contact_id: thread.contact_id,
+        contact_id: contact_id,
         wamid: wamid,
         direction: "outbound".to_string(),
         message_type: outbound.message_type.to_string(),
@@ -286,22 +288,46 @@ fn format_template_summary(template_name: &str, params: &[String]) -> String {
     }
 }
 
-/// LGPD data-subject portability export for a contact's WhatsApp threads and messages.
-pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedWhatsappThread>> {
-    let threads = WhatsappThread::query()
-        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
+/// The conversations with messages of the contact: their own, and those of a number that they have now.
+async fn threads_with_messages_of(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<WhatsappThread>> {
+    let ids: Vec<i64> = laravel::db::query!(
+        "SELECT id FROM whatsapp_threads WHERE firm_id = {firm_id} AND contact_id = {contact_id}
+         UNION SELECT thread_id FROM whatsapp_messages WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+    )
+    .select_as::<(i64,)>()
+    .await?
+    .into_iter()
+    .map(|(id,)| id)
+    .collect();
+    WhatsappThread::query()
+        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::id.is_in(ids))
         .order_by(WhatsappThread::id.asc())
         .get()
-        .await?;
+        .await
+}
 
+/// The messages of the thread that are the contact's. One without a contact is theirs from before the number left them.
+async fn messages_of(thread: &WhatsappThread, contact_id: i64) -> laravel::Result<Vec<WhatsappMessage>> {
+    let is_theirs = thread.contact_id == Some(contact_id);
+    let until = sender::first_departure(thread, contact_id).await?.unwrap_or(i64::MAX);
+    let messages = WhatsappMessage::query()
+        .filter(WhatsappMessage::firm_id.eq(thread.firm_id) & WhatsappMessage::thread_id.eq(thread.id))
+        .order_by(WhatsappMessage::event_timestamp.asc())
+        .order_by(WhatsappMessage::id.asc())
+        .get()
+        .await?;
+    Ok(messages
+        .into_iter()
+        .filter(|m| m.contact_id == Some(contact_id) || (is_theirs && m.contact_id.is_none() && m.id <= until))
+        .collect())
+}
+
+/// LGPD data-subject portability export for a contact's WhatsApp threads and messages.
+pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedWhatsappThread>> {
+    let threads = threads_with_messages_of(firm_id, contact_id).await?;
     let mut result = Vec::with_capacity(threads.len());
     for thread in threads {
-        let msgs = WhatsappMessage::query()
-            .filter(WhatsappMessage::firm_id.eq(firm_id) & WhatsappMessage::thread_id.eq(thread.id))
-            .order_by(WhatsappMessage::event_timestamp.asc())
-            .order_by(WhatsappMessage::id.asc())
-            .get()
-            .await?;
+        let msgs = messages_of(&thread, contact_id).await?;
         let messages = msgs
             .into_iter()
             .map(|m| ExportedWhatsappMessage {

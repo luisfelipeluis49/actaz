@@ -55,7 +55,20 @@ const slider = () => document.querySelector('[role="slider"]');
 const spoken = () => slider().getAttribute('aria-valuetext').replaceAll('\u00a0', ' ');
 /** What the filters say about the dates. */
 const said = () => text(document.querySelector('main [role="search"] [role="status"]'));
-const lines = () => [...document.querySelectorAll('main tbody tr')].map((line) => [...line.children].map(text));
+/** A cell without what only a phone shows: there the movements stand under the period. */
+const wide = (element) => {
+    const copy = element.cloneNode(true);
+    copy.querySelectorAll('.sm\\:hidden').forEach((phoneOnly) => phoneOnly.remove());
+    return copy;
+};
+const cells = (line) => [...line.children].filter((cell) => !cell.classList.contains('sm:hidden'));
+const lines = () =>
+    [...document.querySelectorAll('main tbody tr')].map((line) => cells(line).map((cell) => text(wide(cell))));
+/** What a phone shows under each period. */
+const onPhone = () =>
+    [...document.querySelectorAll('main tbody th > span.sm\\:hidden')].map((movements) =>
+        [...movements.children].map(text),
+    );
 
 await test('cash flow: the sentence at the top starts from what the accounts hold today, before the late titles', async () => {
     const unmount = await open();
@@ -102,6 +115,8 @@ await test('cash flow: the table says the same: what happened, the cash of today
         ['21 a 27/12/2026', '–nada', 'R$ 400,00', 'R$ 800,00'],
         ['04 a 10/01/2027', 'R$ 900,00', '–nada', 'R$ 1.700,00'],
     ]);
+    assert.deepEqual(onPhone()[0], ['Entradas R$ 500,00', 'Saídas R$ 200,00']);
+    assert.deepEqual(onPhone()[1], ['Saídas R$ 64,00']);
     await unmount();
 });
 

@@ -378,13 +378,6 @@ async fn update_deadline_portal(
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
 
-    if input.portal_visible && !legal_case.can_be_released_to_client() {
-        return Err(field_error(
-            "portal_visible",
-            "Processos em segredo de justiça não podem exibir prazos no portal.",
-        ));
-    }
-
     let mut deadline = Deadline::query()
         .filter(
             Deadline::firm_id.eq(ctx.firm.id)
@@ -394,6 +387,9 @@ async fn update_deadline_portal(
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    if input.portal_visible {
+        ensure_releasable(&legal_case, &deadline).await?;
+    }
 
     update!(deadline {
         portal_visible: input.portal_visible,
@@ -402,6 +398,22 @@ async fn update_deadline_portal(
 
     Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id))
         .with("status", "Visibilidade do prazo atualizada."))
+}
+
+async fn ensure_releasable(legal_case: &LegalCase, deadline: &Deadline) -> laravel::Result<()> {
+    if !legal_case.can_be_released_to_client() {
+        return Err(field_error(
+            "portal_visible",
+            "Processos em segredo de justiça não podem exibir prazos no portal.",
+        ));
+    }
+    if deadline.has_moved_publication().await? {
+        return Err(field_error(
+            "portal_visible",
+            "A publicação deste prazo foi movida para outro processo. Confira o prazo antes de liberar.",
+        ));
+    }
+    Ok(())
 }
 
 /// What staff read after saving a request: whether the client hears of a new one. The e-mail is only queued here.

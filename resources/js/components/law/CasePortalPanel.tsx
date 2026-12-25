@@ -4,6 +4,7 @@ import { type FormEvent, type ReactNode, useState } from 'react';
 import { Reveal, Swap } from '@/components/motion';
 import { Badge, Button, cn, FormField, Notice, Section, Textarea } from '@/components/ui';
 
+import { whatsappLevelNote } from '../../i18n/case-access';
 import { portalStrings } from '../../i18n/portal';
 import { unreadableText } from '../../i18n/unreadable';
 import CheckLine from './cases/CheckLine';
@@ -27,6 +28,8 @@ export interface PortalDeadlineRow {
     title: string;
     fatal_deadline: string;
     portal_visible: boolean;
+    /** Its publication was moved and nobody checked it yet: the portal does not show it (#519). */
+    portal_held: boolean;
 }
 
 export interface PortalRequirementRow {
@@ -57,7 +60,11 @@ function PortalFields({ form, unreadable }: { form: InertiaFormProps<PortalData>
     const { data, setData, errors } = form;
     return (
         <>
-            <CheckLine checked={data.portal_enabled} onChange={(value) => setData('portal_enabled', value)}>
+            <CheckLine
+                checked={data.portal_enabled}
+                onChange={(value) => setData('portal_enabled', value)}
+                hint={whatsappLevelNote}
+            >
                 {t.caseEnabledLabel}
             </CheckLine>
             {errors.portal_enabled && (
@@ -97,7 +104,10 @@ function CasePortalForm({
     });
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        form.put(`/erp/juridico/cases/${caseId}/portal`, { preserveScroll: true, onSuccess: onDone });
+        form.put(`/erp/juridico/cases/${caseId}/portal`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+        });
     };
     return (
         <form onSubmit={submit} className="space-y-4">
@@ -153,8 +163,12 @@ const howMany = (count: number, total: number, none: string) => (count === 0 ? n
 
 /** What the client can see of the case, one by one. */
 function PortalLists({ caseId, deadlines, publications, requirements }: Props) {
-    const visible = (rows: { portal_visible: boolean }[]) =>
-        howMany(rows.filter(({ portal_visible }) => portal_visible).length, rows.length, 'nenhum visível');
+    const visible = (rows: { portal_visible: boolean; portal_held?: boolean }[]) =>
+        howMany(
+            rows.filter(({ portal_visible, portal_held }) => portal_visible && !portal_held).length,
+            rows.length,
+            'nenhum visível',
+        );
     const asked = requirements.filter(({ portal_requested }) => portal_requested).length;
     return (
         <div className="grid items-start gap-6 @4xl:grid-cols-2">

@@ -1,6 +1,12 @@
 import { useId } from 'react';
 
-import { accessText as text, levelLabels, levelMeanings, type OpenLevel } from '../../../i18n/case-access';
+import {
+    accessText as text,
+    levelLabels,
+    levelMeanings,
+    type OpenLevel,
+    whatsappLevelNote,
+} from '../../../i18n/case-access';
 
 const LEVELS: OpenLevel[] = ['normal', 'confidencial'];
 
@@ -47,6 +53,7 @@ export default function LevelChoice({
             {LEVELS.map((level) => (
                 <Level key={level} level={level} chosen={value === level} onChoose={() => onChange(level)} />
             ))}
+            <p className="text-[0.8125rem] text-foreground-muted">{whatsappLevelNote}</p>
             {error && (
                 <p id={`${id}-error`} role="alert" className="text-sm font-medium text-danger">
                     {error}

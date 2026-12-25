@@ -5,6 +5,7 @@ import { formatPlainDateBR } from '../deadlines/CalculationTrail';
 import { linkClass, SectionCard } from '../deadlines/surface';
 import { Button, FormField, Select, Textarea } from '../ui';
 import type { CaseSummary, PublicationView } from './PublicationDetails';
+import { type OpenDeadline, StayingDeadlines, stayingBehind } from './StayingDeadlines';
 
 export interface GeneratedDeadline {
     id: number;
@@ -12,15 +13,26 @@ export interface GeneratedDeadline {
     fatal_deadline: string;
     completed: boolean;
     cancelled: boolean;
+    /** It stayed on a former case of the publication (#519). */
+    on_another_case: boolean;
 }
 
-function LinkForm({ action, cases, current }: { action: string; cases: CaseSummary[]; current: CaseSummary | null }) {
+type LinkFormProps = {
+    action: string;
+    cases: CaseSummary[];
+    current: CaseSummary | null;
+    openDeadlines: OpenDeadline[];
+};
+
+function LinkForm({ action, cases, current, openDeadlines }: LinkFormProps) {
     const form = useForm({ legal_case_id: current ? String(current.id) : '' });
+    const staying = stayingBehind(openDeadlines, form.data.legal_case_id, current?.id ?? null);
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.transform((values) => ({
             legal_case_id: values.legal_case_id === '' ? null : Number(values.legal_case_id),
+            seen_deadlines: staying.map(({ id }) => id),
         }));
         form.post(action, { preserveScroll: true });
     };
@@ -42,6 +54,7 @@ function LinkForm({ action, cases, current }: { action: string; cases: CaseSumma
                     }))}
                 />
             </FormField>
+            <StayingDeadlines deadlines={staying} />
             <Button type="submit" disabled={form.processing}>
                 Vincular
             </Button>
@@ -49,37 +62,43 @@ function LinkForm({ action, cases, current }: { action: string; cases: CaseSumma
     );
 }
 
-export function CaseCard({
-    base,
-    linkedCase,
-    cases,
-    suggestedUser,
-    canManage,
-}: {
+type LinkedCaseProps = { linkedCase: CaseSummary | null; suggestedUser: { id: number; name: string } | null };
+
+function LinkedCase({ linkedCase, suggestedUser }: LinkedCaseProps) {
+    if (!linkedCase) {
+        return (
+            <p className="text-sm text-foreground-muted">
+                Nenhum processo do escritório tem este número CNJ.
+                {suggestedUser && <> Advogado(a) intimado(a): {suggestedUser.name}.</>}
+            </p>
+        );
+    }
+    return (
+        <p className="text-sm">
+            <Link href={`/erp/juridico/cases/${linkedCase.id}`} className={linkClass}>
+                {linkedCase.title}
+            </Link>
+            {linkedCase.case_number && (
+                <span className="block font-mono text-xs text-foreground-muted">{linkedCase.case_number}</span>
+            )}
+        </p>
+    );
+}
+
+type CaseCardProps = LinkedCaseProps & {
     base: string;
-    linkedCase: CaseSummary | null;
     cases: CaseSummary[];
-    suggestedUser: { id: number; name: string } | null;
     canManage: boolean;
-}) {
+    openDeadlines: OpenDeadline[];
+};
+
+export function CaseCard(props: CaseCardProps) {
+    const { base, linkedCase, cases, canManage, openDeadlines } = props;
+    const link = { action: `${base}/processo`, cases, current: linkedCase, openDeadlines };
     return (
         <SectionCard id="case-title" title="Processo">
-            {linkedCase ? (
-                <p className="text-sm">
-                    <Link href={`/erp/juridico/cases/${linkedCase.id}`} className={linkClass}>
-                        {linkedCase.title}
-                    </Link>
-                    {linkedCase.case_number && (
-                        <span className="block font-mono text-xs text-foreground-muted">{linkedCase.case_number}</span>
-                    )}
-                </p>
-            ) : (
-                <p className="text-sm text-foreground-muted">
-                    Nenhum processo do escritório tem este número CNJ.
-                    {suggestedUser && <> Advogado(a) intimado(a): {suggestedUser.name}.</>}
-                </p>
-            )}
-            {canManage && <LinkForm action={`${base}/processo`} cases={cases} current={linkedCase} />}
+            <LinkedCase linkedCase={linkedCase} suggestedUser={props.suggestedUser} />
+            {canManage && <LinkForm {...link} />}
         </SectionCard>
     );
 }
@@ -97,6 +116,14 @@ export function DeadlinesCard({ deadlines, askToLink }: { deadlines: GeneratedDe
                             <span className="tabular-nums">{formatPlainDateBR(deadline.fatal_deadline)}</span>
                             {deadline.completed && ' (concluído)'}
                             {deadline.cancelled && ' (cancelado)'}
+                            {deadline.on_another_case && (
+                                <span className="block">
+                                    Ficou em outro processo.{' '}
+                                    <Link href={`/erp/juridico/prazos/${deadline.id}`} className={linkClass}>
+                                        Conferir o prazo
+                                    </Link>
+                                </span>
+                            )}
                         </li>
                     ))}
                 </ul>

@@ -21,6 +21,7 @@ pub mod deadline;
 pub mod deadline_acts;
 pub mod deadline_change;
 pub mod deadline_kind_check;
+pub mod deadline_moves;
 pub mod deadline_portal;
 pub mod deadline_review;
 // Deadline work workflow and filing proofs (#29)

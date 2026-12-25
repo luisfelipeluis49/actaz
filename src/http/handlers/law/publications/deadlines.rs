@@ -7,7 +7,8 @@
 //! the length and the other fields; ActaZ never creates a fatal date on its own.
 
 use laravel::auth::Authenticated;
-use laravel::model::{create, update};
+use laravel::db;
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
 use serde::Serialize;
@@ -20,16 +21,19 @@ use crate::models::court::{UnitChoices, choose_unit, unit_choices, unit_named};
 use crate::models::deadline::NewDeadline;
 use crate::models::deadline_acts::Act;
 use crate::models::publication::STATUS_PROCESSED;
-use crate::models::{
-    Deadline, DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, User, record_activity,
-};
+use crate::models::{Deadline, DeadlinePolicy, LegalCase, Publication, PublicationPolicy, User, record_activity};
 use crate::services::case_calendar::remember_place;
 use crate::services::deadline_creation::{create_assigned, recess_answered};
 use crate::services::publications::import::SUBJECT_TYPE;
 use crate::services::publications::inbox::show_path;
+use crate::services::publications::moved_deadlines::{link_deadline, tell_left_behind};
 use crate::support::deadlines::{
     CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, RecessRule, TriggerKind,
 };
+
+/// Shown on the page of a deadline whose publication left the case while it was being saved. It names no case.
+const MOVED_MEANWHILE: &str = "Enquanto você salvava, a publicação foi movida para outro processo. O prazo ficou no \
+                               processo anterior: confira.";
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -75,7 +79,7 @@ pub async fn store(
     Valid(input): Valid<PublicationDeadlineInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut publication = find_visible_publication(&user, ctx.firm.id, id).await?;
+    let publication = find_visible_publication(&user, ctx.firm.id, id).await?;
     user.authorize(PublicationPolicy::manage, &publication).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
@@ -98,11 +102,11 @@ pub async fn store(
     if input.remember_place && court.unit.is_some() {
         remember_place(&legal_case, &court, user.id).await?;
     }
-    link_publication(ctx.firm.id, user.id, &mut publication, deadline.id).await?;
+    let moved = link_publication(user.id, &publication, &deadline).await?;
 
     log_created(ctx.firm.id, user.id, publication.id, &deadline).await?;
 
-    Ok(Redirect::to(show_path(publication.id)).with("status", "Prazo cadastrado a partir da publicação."))
+    answer(user.id, publication.id, &deadline, moved).await
 }
 
 async fn log_created(firm_id: i64, user_id: i64, publication_id: i64, deadline: &Deadline) -> laravel::Result<()> {
@@ -118,24 +122,31 @@ async fn log_created(firm_id: i64, user_id: i64, publication_id: i64, deadline: 
     Ok(())
 }
 
-async fn link_publication(
-    firm_id: i64,
-    user_id: i64,
-    publication: &mut Publication,
-    deadline_id: i64,
-) -> laravel::Result<()> {
-    create!(PublicationDeadline {
-        firm_id: firm_id,
-        publication_id: publication.id,
-        deadline_id: deadline_id,
-        created_by_id: Some(user_id),
+/// Links the new deadline. Says whether the publication went to another case after the form was read (#519): it then
+/// stays in the inbox as the move left it.
+async fn link_publication(user_id: i64, seen: &Publication, deadline: &Deadline) -> laravel::Result<bool> {
+    db::transaction(async |_| {
+        let (mut publication, moved) = link_deadline(seen, deadline, Some(user_id)).await?;
+        if !moved {
+            update!(publication {
+                status: STATUS_PROCESSED
+            })
+            .await?;
+        }
+        Ok(moved)
     })
-    .await?;
-    update!(publication {
-        status: STATUS_PROCESSED
-    })
-    .await?;
-    Ok(())
+    .await
+}
+
+/// A deadline that stayed behind is answered on its own page: the publication may now be on a case that this person
+/// does not see.
+async fn answer(user_id: i64, publication_id: i64, deadline: &Deadline, moved: bool) -> laravel::Result<Redirect> {
+    if !moved {
+        let status = "Prazo cadastrado a partir da publicação.";
+        return Ok(Redirect::to(show_path(publication_id)).with("status", status));
+    }
+    tell_left_behind(publication_id, std::slice::from_ref(deadline), Some(user_id)).await?;
+    Ok(Redirect::to(format!("/erp/juridico/prazos/{}", deadline.id)).with("warning", MOVED_MEANWHILE))
 }
 
 /// The case a cancelled or unlinked publication cannot give a deadline for.

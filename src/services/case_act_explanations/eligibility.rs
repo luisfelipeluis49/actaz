@@ -5,7 +5,6 @@ use laravel::db::{self, FromRow};
 use laravel::time::civil::Date;
 
 use crate::models::case_act_explanation::{ACT_KINDS, SOURCE_PROCESS_MOVEMENT, SOURCE_PUBLICATION};
-use crate::models::confidentiality::LEVEL_NORMAL;
 use crate::models::{Contact, LegalCase, Publication};
 
 use super::guard::{StructuredActFacts, infer_act_kind};
@@ -56,12 +55,6 @@ pub async fn verify_case_eligibility(firm_id: i64, case_id: i64) -> laravel::Res
             )
         })?;
     Ok(EligibleCase { legal_case, contact })
-}
-
-/// Whether the text of the case's acts may leave for a language model or WhatsApp (ADR 0082). The client portal has its
-/// own, wider rule: `LegalCase::is_released_to_client`.
-pub fn text_may_leave(legal_case: &LegalCase) -> bool {
-    legal_case.can_be_released_to_client() && legal_case.confidentiality_level == LEVEL_NORMAL
 }
 
 fn ensure_released_to_client(legal_case: &LegalCase) -> laravel::Result<()> {

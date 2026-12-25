@@ -14,6 +14,9 @@ export const levelMeanings: Record<OpenLevel, string> = {
         'Só veem este processo o responsável, a equipe, os perfis que veem todos (como o de administrador) e quem tem um acesso emergencial ativo. Os acessos ficam registrados.',
 };
 
+/** Where a level is chosen and where a case is released to its client (ADR 0060). */
+export const whatsappLevelNote = 'O assistente do WhatsApp só fala sobre processos do nível “normal”.';
+
 export const accessText = {
     title: 'Quem pode ver este processo',
     level: 'Nível de confidencialidade',
@@ -23,7 +26,7 @@ export const accessText = {
     reason: 'Motivo da redução',
     reasonHint: 'Fica no histórico do processo, para quem pode vê-lo. Não escreva nomes nem dados do cliente.',
     raising:
-        'Quem não está na equipe deixa de ver o processo, a não ser que o perfil veja todos ou que tenha um acesso emergencial ativo. Um processo liberado no portal continua visível para o cliente dele. Você e o responsável entram na equipe.',
+        'Quem não está na equipe deixa de ver o processo, a não ser que o perfil veja todos ou que tenha um acesso emergencial ativo. Um processo liberado no portal continua visível para o cliente dele, mas o assistente do WhatsApp deixa de falar sobre ele. Você e o responsável entram na equipe.',
     people: 'Pessoas com acesso',
     add: 'Adicionar à equipe',
     person: 'Pessoa',

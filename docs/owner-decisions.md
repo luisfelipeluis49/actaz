@@ -75,3 +75,7 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 
 ## 2026-12-25 — One small server at Google Cloud
 - Production runs on **one small server at Google Cloud in São Paulo** (2 GB of memory), with everything on it, instead of Laravel Cloud, which has no region in Brazil. The managed setup (Cloud Run and Cloud SQL) was rejected because of its price. Decisions and limits: ADR [0094](adr/0094-one-server.md).
+
+## 2026-12-25 — WhatsApp: confidential cases and the registration of the number
+- **Cases of the level `confidencial` leave the WhatsApp assistant** ([#519](https://github.com/luisfelipeluis49/actaz/issues/519)): their texts go neither to the language model nor to WhatsApp. The client still reads them in the portal, and the assistant says so without naming a case. This answers the question that ADR [0082](adr/0082-client-case-act-explanations.md) had left open. Rule and list of paths: ADR [0060](adr/0060-whatsapp-ai-assistant.md).
+- **ActaZ registers the firm's number at Meta itself**, with a PIN that the person types and ActaZ keeps nowhere (ADR [0057](adr/0057-whatsapp-cloud-api-onboarding.md)).

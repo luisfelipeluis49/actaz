@@ -34,7 +34,7 @@ async fn revoked_portal_access_and_duplicate_phone_never_expose_cases(app: Appli
     assert_duplicate_phone_hides_case(&app, firm.id, &scripted, now_secs).await
 }
 
-/// 1. Revoked portal access -> load_portal_visible_cases_for_contact returns empty.
+/// 1. Revoked portal access -> load_cases_told_on_whatsapp returns empty.
 async fn assert_revoked_access_hides_case(
     app: &Application,
     firm_id: i64,

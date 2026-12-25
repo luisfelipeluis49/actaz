@@ -3,6 +3,7 @@ mod invitation;
 mod lifecycle;
 mod login_race;
 mod logout;
+mod moved_publication;
 mod notices;
 mod outbox_and_hardening;
 mod own_files;

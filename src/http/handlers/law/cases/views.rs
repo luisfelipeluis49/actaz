@@ -150,6 +150,8 @@ pub(super) struct DeadlineRow {
     /// Pending publication review (#91): the source publication was cancelled or changed.
     pub(super) publication_review_id: Option<i64>,
     pub(super) portal_visible: bool,
+    /// Its publication was moved and nobody checked it yet: the portal does not show it (#519).
+    pub(super) portal_held: bool,
 }
 
 #[derive(Serialize)]

@@ -1,7 +1,5 @@
 //! The DJEN publication of the same act as a Domicílio communication, and the deadline it already has (#103 F3).
 
-use laravel::model::create;
-
 use crate::models::domicilio::DomicilioCommunication;
 use crate::models::{Deadline, LegalCase, Publication, PublicationDeadline};
 
@@ -41,7 +39,12 @@ pub(super) async fn paired_publication(
     })
 }
 
+/// The open deadline of the publication on its own case. One left on a former case is another matter: the act needs a
+/// deadline where the publication is now (#519).
 pub(super) async fn open_deadline_of(publication: &Publication) -> laravel::Result<Option<Deadline>> {
+    let Some(case_id) = publication.legal_case_id else {
+        return Ok(None);
+    };
     let ids = PublicationDeadline::query()
         .filter(
             PublicationDeadline::firm_id.eq(publication.firm_id)
@@ -52,25 +55,11 @@ pub(super) async fn open_deadline_of(publication: &Publication) -> laravel::Resu
         .filter(
             Deadline::id.is_in(ids)
                 & Deadline::firm_id.eq(publication.firm_id)
+                & Deadline::legal_case_id.eq(case_id)
                 & Deadline::completed_at.is_null()
                 & Deadline::cancelled_at.is_null(),
         )
         .order_by(Deadline::id.asc())
         .first()
         .await
-}
-
-pub(super) async fn link_publication(
-    publication: &Publication,
-    deadline_id: i64,
-    actor_id: Option<i64>,
-) -> laravel::Result<()> {
-    create!(PublicationDeadline {
-        firm_id: publication.firm_id,
-        publication_id: publication.id,
-        deadline_id: deadline_id,
-        created_by_id: actor_id,
-    })
-    .await?;
-    Ok(())
 }

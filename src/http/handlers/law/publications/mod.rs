@@ -2,6 +2,7 @@
 
 pub mod deadlines;
 pub mod dismissals;
+mod linked;
 pub mod links;
 
 use std::collections::HashMap;
@@ -17,14 +18,16 @@ use crate::http::handlers::deadlines::MemberOption;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_PUBLICATION;
 use crate::models::{
-    Deadline, DeadlinePolicy, LegalCase, MemberOabRegistration, Publication, PublicationDeadline, PublicationPolicy,
-    PublicationRevision, SealedCaseView, User,
+    DeadlinePolicy, LegalCase, MemberOabRegistration, Publication, PublicationPolicy, PublicationRevision,
+    SealedCaseView, User,
 };
 use crate::services::publications::freshness::{stale_tribunals_today, unsearched_cases};
 use crate::services::publications::html_to_text;
 use crate::services::publications::inbox::{FILTERS, scope};
+use crate::services::publications::moved_deadlines::open_of;
 use crate::support::oab::{normalize_number, normalize_section};
 use crate::support::tribunals::publishing_court;
+use linked::linked_deadlines;
 
 const PER_PAGE: u64 = 25;
 #[laravel::query]
@@ -105,15 +108,6 @@ pub struct CaseSummary {
     pub id: i64,
     pub title: String,
     pub case_number: Option<String>,
-}
-
-#[derive(Serialize)]
-struct LinkedDeadline {
-    id: i64,
-    title: String,
-    fatal_deadline: civil::Date,
-    completed: bool,
-    cancelled: bool,
 }
 
 pub async fn index(
@@ -200,10 +194,14 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     let case_options: Vec<CaseSummary> = cases.iter().map(case_summary).collect();
 
     let suggested_user = suggested_user(&publication).await?;
-    let deadlines = linked_deadlines(&publication).await?;
+    let deadlines = linked_deadlines(user.id, &publication).await?;
     let revisions = revision_count(&publication).await?;
 
     let can_manage = PublicationPolicy::manage(&user, &publication).await;
+    let staying = match can_manage {
+        true => open_of(user.id, &publication).await?,
+        false => Vec::new(),
+    };
     let can_create_deadline = can_manage && DeadlinePolicy::create(&user, ctx.firm.id).await;
     let court_units = deadlines::court_choices(&publication, &cases, can_create_deadline).await?;
 
@@ -216,6 +214,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             cases => if can_manage { case_options } else { Vec::new() },
             suggested_user => suggested_user,
             deadlines => deadlines,
+            open_deadlines => staying,
             can_manage => can_manage,
             can_create_deadline => can_create_deadline,
             court_units => court_units,
@@ -372,37 +371,6 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
         first_seen_at: publication.first_seen_at,
         last_seen_at: publication.last_seen_at,
     }
-}
-
-async fn linked_deadlines(publication: &Publication) -> laravel::Result<Vec<LinkedDeadline>> {
-    let deadline_ids: Vec<i64> = PublicationDeadline::query()
-        .filter(
-            PublicationDeadline::firm_id.eq(publication.firm_id)
-                & PublicationDeadline::publication_id.eq(publication.id),
-        )
-        .get()
-        .await?
-        .into_iter()
-        .map(|link| link.deadline_id)
-        .collect();
-    if deadline_ids.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    Ok(Deadline::query()
-        .filter(Deadline::firm_id.eq(publication.firm_id) & Deadline::id.is_in(&deadline_ids))
-        .order_by(Deadline::fatal_deadline.asc())
-        .get()
-        .await?
-        .into_iter()
-        .map(|d| LinkedDeadline {
-            id: d.id,
-            title: d.title,
-            fatal_deadline: d.fatal_deadline,
-            completed: d.completed_at.is_some(),
-            cancelled: d.cancelled_at.is_some(),
-        })
-        .collect())
 }
 
 async fn user_names(ids: impl Iterator<Item = i64>) -> laravel::Result<HashMap<i64, String>> {

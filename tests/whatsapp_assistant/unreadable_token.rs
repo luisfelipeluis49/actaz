@@ -8,6 +8,7 @@ use super::connection::{
     NUMBER, WABA, accepted, answering, check_again, connection_of, firm_and_admin, meta_app, queued_events, replies,
     save, state,
 };
+use super::registration::{PIN, refused_with, register, waiting, waiting_firm};
 use super::*;
 
 /// Puts the column of the firm's connection under a key that nobody has.
@@ -149,5 +150,22 @@ async fn a_lost_verify_word_is_kept_and_stops_no_other_firm(app: Application) ->
     answering(&app, accepted());
     save_without_tokens(&app, &firm, &admin).await.assert_redirect();
     assert_eq!(stored(firm.id).await?.1, lost);
+    Ok(())
+}
+
+/// The PIN goes to Meta only with a token that can be read.
+#[laravel::test(app = meta_app)]
+async fn the_number_is_not_registered_without_the_token(app: Application) -> laravel::Result<()> {
+    let (firm, admin) = waiting_firm(&app).await?;
+    lose(firm.id, true).await?;
+    let meta = answering(&app, accepted());
+    let refused = refused_with(&register(&app, &firm, &admin, json!(PIN)).await);
+    assert!(refused.contains("O token guardado está ilegível"), "{refused}");
+    assert!(meta.calls().is_empty());
+    assert_eq!(
+        state(&firm).await,
+        waiting(),
+        "the number still waits for its registration"
+    );
     Ok(())
 }

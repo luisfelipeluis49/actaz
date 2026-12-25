@@ -35,9 +35,9 @@ const refused = {
     has_verify_token: true,
 };
 
-async function render(connection, providerConfigured = true) {
+async function render(connection, providerConfigured = true, flashed = {}) {
     installDom();
-    setPage({ url: '/adm/whatsapp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: [] } } });
+    setPage({ url: '/adm/whatsapp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: [] }, ...flashed } });
     return mount(
         h(Page, {
             firm: { id: 7, name: 'Souza Advogados' },
@@ -95,4 +95,106 @@ await test('without the Meta provider there is nothing to check', async () => {
     const view = await render({ ...refused, status: 'connected', last_error_code: null }, false);
     assert.ok(view.container.textContent.includes('Não se aplica (modo simulado)'));
     assert.equal(button(view, 'Verificar de novo'), undefined);
+});
+
+const waiting = {
+    ...refused,
+    last_error_code: 'number_not_registered',
+    number_verified_at: 1798200000,
+    meta_display_phone: '+55 11 3333-0000',
+};
+const pinField = (view) => view.container.querySelector('input#pin');
+
+async function typePin(view, value) {
+    const field = pinField(view);
+    const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value');
+    await act(() => {
+        setter.set.call(field, value);
+        field.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+}
+
+await test('the PIN is asked for only while the number is not registered', async () => {
+    assert.ok(pinField(await render(waiting)));
+    for (const [connection, asksMeta] of [
+        [refused, true],
+        [{ ...waiting, status: 'connected', last_error_code: null }, true],
+        [{ ...waiting, last_error_code: 'registration_pending' }, true],
+        [waiting, false],
+        [null, true],
+    ]) {
+        assert.equal(pinField(await render(connection, asksMeta)), null);
+    }
+});
+
+await test('the field takes digits only, stays readable and warns before it sends', async () => {
+    const view = await render(waiting);
+    const form = pinField(view).closest('form');
+    assert.equal(pinField(view).type, 'text');
+    assert.equal(pinField(view).getAttribute('autocomplete'), 'off');
+    assert.match(form.textContent, /deixa de funcionar no aplicativo/);
+    assert.match(form.textContent, /ninguém consegue lê-lo depois/);
+    assert.match(form.textContent, /digite o PIN que já existe/);
+    assert.match(form.textContent, /já pediu o registro aqui, use o mesmo PIN/);
+    await typePin(view, '04a82 13');
+    assert.equal(pinField(view).value, '048213');
+    await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const dialog = document.querySelector('dialog[open]');
+    assert.match(dialog.textContent, /\+55 11 3333-0000 deixa de funcionar/);
+    assert.ok(!dialog.textContent.includes('048213'));
+    assert.deepEqual(sent(), [], 'nothing leaves before the yes');
+    const yes = [...dialog.querySelectorAll('button')].find((item) => item.textContent.trim() === 'Registrar número');
+    await act(async () => yes.click());
+    const [method, url, data] = sent()[0];
+    assert.deepEqual(
+        [method, url, data],
+        ['post', '/adm/whatsapp/7/register', { pin: '048213', expected_revision: 2 }],
+    );
+});
+
+const alerts = (view) =>
+    [...view.container.querySelectorAll('[role="alert"]')].map((item) => item.textContent).filter(Boolean);
+const KEEP_THE_PIN = 'A Meta não confirmou o registro. Guarde este PIN.';
+
+await test('the warning names the limit of Meta, and the hint the numbers that need no PIN', async () => {
+    const form = pinField(await render(waiting)).closest('form');
+    assert.match(form.textContent, /só 10 tentativas de registro em 72 horas/);
+    assert.match(form.textContent, /já migrou, ela ignora o PIN/);
+});
+
+await test('a refused registration shows the reason at the field and keeps the digits', async () => {
+    const view = await render(waiting);
+    globalThis.__INERTIA_ERRORS__ = { pin: 'O PIN não confere.' };
+    try {
+        await typePin(view, '048213');
+        const form = pinField(view).closest('form');
+        await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+        const yes = [...document.querySelectorAll('dialog[open] button')].at(-1);
+        await act(async () => yes.click());
+    } finally {
+        delete globalThis.__INERTIA_ERRORS__;
+    }
+    assert.equal(pinField(view).value, '048213');
+    assert.equal(pinField(view).getAttribute('aria-invalid'), 'true');
+    assert.equal(view.container.textContent.split('O PIN não confere.').length - 1, 1);
+});
+
+await test('the answer to a PIN stays on the page when its field is gone', async () => {
+    const errors = { pin: KEEP_THE_PIN };
+    const gone = await render({ ...waiting, last_error_code: 'network' }, true, { errors });
+    assert.equal(pinField(gone), null);
+    assert.deepEqual(alerts(gone), [KEEP_THE_PIN]);
+    const quiet = await render({ ...waiting, last_error_code: 'network' });
+    assert.deepEqual(alerts(quiet), []);
+});
+
+await test('after the redirect the page says that the number is registered, without a field', async () => {
+    const connected = { ...waiting, status: 'connected', last_error_code: null };
+    const view = await render(connected, true, { status: 'A Meta registrou o número. Guarde o PIN.' });
+    assert.equal(
+        view.container.querySelector('[role="status"]').textContent,
+        'A Meta registrou o número. Guarde o PIN.',
+    );
+    assert.ok(status(view).includes('Conectado'));
+    assert.equal(pinField(view), null);
 });

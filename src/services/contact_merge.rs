@@ -3,11 +3,13 @@ use laravel::db::{self, Transaction};
 use serde_json::{Map, Value, json};
 
 use crate::models::{Contact, ContactPolicy, User, record_activity};
+use crate::services::whatsapp::sender;
 use crate::services::{crm_conflicts, crm_funnel, crm_retention, follow_ups, portal};
 
 mod fund_bank_details;
 mod payer_document;
 mod references;
+mod texts;
 
 pub use references::{CONTACT_REFERENCES, Treatment};
 
@@ -38,6 +40,8 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         // Before the requests move: a waiting e-mail goes to the address of the contact that ends. Its requests count as
         // unannounced again, so the remaining contact hears of them.
         portal::cancel_waiting_mails(firm_id, source_id).await?;
+        // Staff say that both are one person, so the numbers of the source count for the target (`whatsapp::sender`).
+        let confirmed_threads = sender::confirmed_by_merging(firm_id, source_id, target_id).await?;
         let mut moved = Map::new();
         move_crm_records(tx, ids, &mut moved).await?;
         move_watchlist_records(tx, ids, &mut moved).await?;
@@ -51,7 +55,7 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
 
         absorb_source(tx, ids).await?;
         cancel_extra_follow_ups(tx, user, ids).await?;
-        record_merge(user, ids, moved).await
+        record_merge(user, ids, moved, &confirmed_threads).await
     })
     .await
 }
@@ -92,30 +96,7 @@ async fn ensure_mergeable(tx: &mut Transaction<'_>, user: &User, ids: Ids) -> la
     if crm_retention::is_client(firm_id, source_id).await? && !crm_retention::is_client(firm_id, target_id).await? {
         return Err(target_error("Mescle o lead no cliente, não o contrário."));
     }
-    ensure_no_text_is_lost(source, target)
-}
-
-/// One text of each kind survives the merge. When the other one cannot be read, nobody can tell what would be lost, and
-/// a key found later may still open it (#519). A text that moves into an empty field keeps its bytes.
-fn ensure_no_text_is_lost(source: &Contact, target: &Contact) -> laravel::Result<()> {
-    let pairs = [
-        ("assunto", &source.subject, &target.subject),
-        ("descrição", &source.description, &target.description),
-    ];
-    for (field, moved, kept) in pairs {
-        if moved.is_none() || kept.is_none() {
-            continue;
-        }
-        let damaged = [(source, moved), (target, kept)];
-        if let Some((contact, _)) = damaged.into_iter().find(|(_, text)| text.is_unreadable()) {
-            return Err(target_error(&format!(
-                "O campo {field} do contato {} está ilegível, e a mesclagem apagaria um dos dois textos. Digite-o de novo \
-                 em “Editar triagem” desse contato ou peça ao suporte para apagá-lo, e mescle outra vez.",
-                contact.name
-            )));
-        }
-    }
-    Ok(())
+    texts::ensure_no_text_is_lost(source, target)
 }
 
 async fn ensure_no_financial_blockers(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
@@ -482,14 +463,18 @@ async fn cancel_extra_follow_ups(tx: &mut Transaction<'_>, user: &User, ids: Ids
     Ok(())
 }
 
-async fn record_merge(user: &User, ids: Ids, moved: Moved) -> laravel::Result<()> {
+async fn record_merge(user: &User, ids: Ids, moved: Moved, threads: &[i64]) -> laravel::Result<()> {
+    let mut details = json!({ "source_contact_id": ids.source_id, "target_contact_id": ids.target_id, "moved": moved });
+    if !threads.is_empty() {
+        details["confirmed_whatsapp_threads"] = json!(threads);
+    }
     record_activity(
         Some(ids.firm_id),
         Some(user.id),
         "crm.contact.merged",
         Some("contact"),
         Some(ids.target_id),
-        json!({ "source_contact_id": ids.source_id, "target_contact_id": ids.target_id, "moved": moved }),
+        details,
     )
     .await?;
     Ok(())

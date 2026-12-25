@@ -1,4 +1,4 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { ComponentProps, FormEvent } from 'react';
 
 import { Notice, PageFlash } from '../../../components/adm/AdmUi';
@@ -9,6 +9,7 @@ import {
     ConnectionStatus,
     showStatus,
 } from '../../../components/adm/whatsapp/ConnectionStatus';
+import { RegisterNumber } from '../../../components/adm/whatsapp/RegisterNumber';
 import { SetupSteps, TestNumberSteps, WebhookAddress } from '../../../components/adm/whatsapp/SetupSteps';
 import { Button, FormField, Input, Section } from '../../../components/ui';
 import { whatsappText } from '../../../i18n/whatsapp';
@@ -164,14 +165,31 @@ function ConnectionActions({ firmId, connection, asksMeta }: { firmId: number } 
 
 type StatusProps = { connection: ConnectionProp | null; asksMeta: boolean };
 
+const awaitsRegistration = ({ connection, asksMeta }: StatusProps) =>
+    asksMeta && connection?.status === 'error' && connection.last_error_code === 'number_not_registered';
+
+/** The answer to a PIN when its field is gone: the state of the connection changed meanwhile. */
+function PinError() {
+    const { errors } = usePage<{ errors?: Record<string, string> }>().props;
+    if (!errors?.pin) return null;
+    return (
+        <Notice tone="danger" role="alert" className="mb-4">
+            {errors.pin}
+        </Notice>
+    );
+}
+
 function Connection({ firmId, connection, asksMeta }: { firmId: number } & StatusProps) {
+    const canRegister = awaitsRegistration({ connection, asksMeta });
     return (
         <Section
             title={whatsappText.check.title}
             actions={<ConnectionActions firmId={firmId} connection={connection} asksMeta={asksMeta} />}
             className="max-w-3xl"
         >
+            {!canRegister && <PinError />}
             <ConnectionStatus connection={connection} asksMeta={asksMeta} />
+            {connection && canRegister && <RegisterNumber firmId={firmId} connection={connection} />}
             <ConnectionFormView firmId={firmId} connection={connection} />
         </Section>
     );

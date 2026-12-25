@@ -116,6 +116,7 @@ Route `/erp/juridico/publicacoes`; requires `law.publications.view`.
 The triage actions require `law.publications.manage`.
 
 - **Link to a case** (`POST …/{id}/processo`): the case must be one of the user's visible cases. Linking sets `match_reason = manual` and `matched_by_user_id`, and an `unmatched` publication becomes `matched`.
+  - **Open deadlines stay behind (#519, [ADR 0101](../adr/0101-deadlines-of-a-moved-publication.md)).** A deadline made from the publication never moves with it. The form lists the open ones before saving (title, fatal date, responsible person, whether the client sees it in the portal), and the move is refused if one was not listed. Afterwards each asks for a person to check it ([deadline workflow](deadline-workflow.md) §9). A `processed` publication goes back to `matched` when the new case has no live deadline from it.
 - **Dismiss** (`POST …/{id}/descarte`) with a required reason. This applies to pending publications only. **Restore** (`DELETE …/{id}/descarte`) puts the publication back to `matched` or `unmatched`.
 - **Create a deadline** (`POST …/{id}/prazos`) also requires `law.cases.manage`.
   - The publication must be linked to a case and must not be cancelled.

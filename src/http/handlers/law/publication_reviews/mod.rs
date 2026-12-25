@@ -132,7 +132,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             firm => ctx.firm,
             review => review_view(&review).await?,
             deadline => deadline_view(deadline).await?,
-            publication => publication_view(publication),
+            publication => publication_view(&user, publication).await?,
             legal_case => case_view(&legal_case),
             tasks => tasks,
             suggested_trigger_date => suggested_trigger_date,
@@ -179,16 +179,19 @@ fn case_view(legal_case: &LegalCase) -> CaseView {
     }
 }
 
-fn publication_view(publication: Publication) -> PublicationView {
-    PublicationView {
+/// The source's reason is text about the case the publication is on now: it is left out for someone who may not see
+/// that case (#519).
+async fn publication_view(user: &User, publication: Publication) -> laravel::Result<PublicationView> {
+    let sees_case = LegalCase::can_view_id(user.id, publication.firm_id, publication.legal_case_id).await?;
+    Ok(PublicationView {
         cancelled: publication.is_cancelled(),
         id: publication.id,
         tribunal: publication.tribunal,
         availability_date: publication.availability_date,
         publication_date: publication.publication_date,
         cancelled_on: publication.cancelled_on,
-        cancellation_reason: publication.cancellation_reason,
-    }
+        cancellation_reason: publication.cancellation_reason.filter(|_| sees_case),
+    })
 }
 
 /// Pending reviews the user may see (sealed cases, #28), with case labels read through `LegalCase::text()`.

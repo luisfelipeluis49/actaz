@@ -178,6 +178,7 @@ async fn insert_records(props: &mut Props, firm_id: i64, legal_case: &LegalCase)
 
 async fn deadline_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<DeadlineRow>> {
     let under_review = crate::models::PublicationReview::pending_by_deadline(firm_id).await?;
+    let moved = Deadline::moved_publication_ids(firm_id).await?;
     let deadlines = Deadline::query()
         .filter(Deadline::firm_id.eq(firm_id) & Deadline::legal_case_id.eq(case_id))
         .order_by(Deadline::fatal_deadline.asc())
@@ -196,6 +197,7 @@ async fn deadline_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Deadli
             cancelled_at: d.cancelled_at,
             publication_review_id: under_review.get(&d.id).copied(),
             portal_visible: d.portal_visible,
+            portal_held: moved.contains(&d.id),
         })
         .collect())
 }

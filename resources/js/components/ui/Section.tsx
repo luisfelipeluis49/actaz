@@ -38,7 +38,7 @@ function SectionHeader({ title, description, actions, as: Heading = 'h2', headin
                     <div className="mt-1 max-w-2xl text-sm leading-relaxed text-foreground-muted">{description}</div>
                 )}
             </div>
-            {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+            {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
         </div>
     );
 }

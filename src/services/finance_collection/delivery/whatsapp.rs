@@ -11,8 +11,8 @@ use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::models::WhatsappConnection;
 use crate::services::channel_capture;
 use crate::services::whatsapp::meta::{MetaWhatsappClient, WhatsappError, WhatsappErrorKind};
+use crate::services::whatsapp::sender::is_same_number;
 use crate::services::whatsapp::templates::{TEMPLATE_LANGUAGE_PT_BR, validate_template_send};
-use crate::services::whatsapp::webhook::{contact_whatsapp_phone, sender_whatsapp_phone};
 use crate::services::whatsapp::{WhatsappTransport, retention};
 
 use super::super::window::{is_within_send_window, local_time, next_window_timestamp};
@@ -150,12 +150,7 @@ async fn load_opted_in_thread_tx(
     tx: &mut Transaction<'_>,
     row: &ValidatedRow,
 ) -> laravel::Result<Result<OptedInThread, &'static str>> {
-    let Some(contact_phone) = row
-        .contact_phone
-        .as_deref()
-        .map(contact_whatsapp_phone)
-        .filter(|p| !p.is_empty())
-    else {
+    let Some(contact_phone) = row.contact_phone.as_deref().filter(|typed| !typed.trim().is_empty()) else {
         return Ok(Err("contato_sem_canal"));
     };
     if channel_capture::is_whatsapp_opted_out_tx(tx, row.firm_id, row.contact_id).await? {
@@ -180,7 +175,7 @@ async fn load_opted_in_thread_tx(
     }
     match threads
         .into_iter()
-        .find(|t| sender_whatsapp_phone(t.phone_encrypted.as_str()) == contact_phone)
+        .find(|t| is_same_number(contact_phone, t.phone_encrypted.as_str()))
     {
         Some(thread) => Ok(Ok(thread)),
         None => Ok(Err("destinatario_alterado")),

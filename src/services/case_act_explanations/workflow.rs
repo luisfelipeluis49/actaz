@@ -12,11 +12,11 @@ use crate::models::case_act_explanation::{
     STATUS_REJECTED, STATUS_SENT,
 };
 use crate::models::{WhatsappThread, record_activity};
-use crate::services::whatsapp::WhatsappClient;
 use crate::services::whatsapp::retention::{send_manual_reply, send_template_message};
 use crate::services::whatsapp::templates::TEMPLATE_LANGUAGE_PT_BR;
+use crate::services::whatsapp::{WhatsappClient, sender};
 
-use super::eligibility::{EligibleCase, text_may_leave, verify_case_eligibility};
+use super::eligibility::{EligibleCase, verify_case_eligibility};
 
 const PORTAL_UPDATE_TEMPLATE: &str = "atualizacao_portal";
 const PORTAL_UPDATE_SUBJECT: &str = "andamento processual";
@@ -77,12 +77,7 @@ async fn resolve_optional_whatsapp<'a>(
     if !input.send_whatsapp {
         return Ok(None);
     }
-    if !text_may_leave(&eligible.legal_case) {
-        return Err(laravel::abort_with(
-            422,
-            "Explicações de processos confidenciais não são enviadas por WhatsApp. Publique no Portal do Cliente.",
-        ));
-    }
+    ensure_text_may_leave(eligible)?;
     let client =
         whatsapp_client.ok_or_else(|| laravel::abort_with(422, "Cliente de WhatsApp indisponível para envio."))?;
     let (thread_id, mode) = resolve_whatsapp_target(input.firm_id, eligible.contact.id).await?;
@@ -95,12 +90,47 @@ async fn resolve_optional_whatsapp<'a>(
     Ok(Some((thread_id, mode, client)))
 }
 
+fn ensure_text_may_leave(eligible: &EligibleCase) -> laravel::Result<()> {
+    if eligible.legal_case.text_may_leave() {
+        return Ok(());
+    }
+    Err(laravel::abort_with(
+        422,
+        "Explicações de processos confidenciais não são enviadas por WhatsApp. Publique no Portal do Cliente.",
+    ))
+}
+
+/// Holds the case and asks again: its level, its release or its client may have changed since the approval began.
+async fn hold_eligible_case(
+    tx: &mut Transaction<'_>,
+    input: &ApproveExplanationInput<'_>,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    tx.query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2 FOR SHARE")
+        .bind(input.firm_id)
+        .bind(input.case_id)
+        .scalar::<i64>()
+        .await?;
+    let eligible = verify_case_eligibility(input.firm_id, input.case_id).await?;
+    if eligible.contact.id != contact_id {
+        return Err(laravel::abort_with(
+            409,
+            "O cliente deste processo mudou. Recarregue a página e tente novamente.",
+        ));
+    }
+    if input.send_whatsapp {
+        ensure_text_may_leave(&eligible)?;
+    }
+    Ok(())
+}
+
 async fn apply_approval_tx(
     tx: &mut Transaction<'_>,
     input: &ApproveExplanationInput<'_>,
     contact_id: i64,
     approved_enc: &str,
 ) -> laravel::Result<()> {
+    hold_eligible_case(tx, input, contact_id).await?;
     let locked = lock_explanation(tx, input.firm_id, input.case_id, input.explanation_id).await?;
     ensure_mutable_revision(&locked, input.expected_revision)?;
     if locked.source_kind == SOURCE_PUBLICATION {
@@ -325,16 +355,27 @@ pub(super) async fn clear_publication_portal_summary(
     Ok(())
 }
 
+/// Why there is no conversation to send to: none at all, or only one of a number that is no longer the client's.
+async fn no_thread(firm_id: i64, contact_id: i64) -> laravel::Result<laravel::Error> {
+    let linked = WhatsappThread::query()
+        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
+        .count()
+        .await?;
+    let reason = if linked == 0 {
+        "Este cliente não possui conversa ativa de WhatsApp para envio."
+    } else {
+        "O número da conversa de WhatsApp não é mais o do cliente. Confira o telefone no cadastro antes de enviar."
+    };
+    Ok(laravel::abort_with(422, reason))
+}
+
 /// Resolves the contact's active WhatsApp thread and determines whether to send inside the 24h window
 /// (`session_24h`) or via the neutral `atualizacao_portal` template (`utility_template`).
 async fn resolve_whatsapp_target(firm_id: i64, contact_id: i64) -> laravel::Result<(i64, &'static str)> {
-    let thread = WhatsappThread::query()
-        .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
-        .order_by(WhatsappThread::last_message_at.desc())
-        .order_by(WhatsappThread::id.desc())
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort_with(422, "Este cliente não possui conversa ativa de WhatsApp para envio."))?;
+    let threads = sender::current_threads(firm_id, contact_id).await?;
+    let Some(thread) = threads.into_iter().next() else {
+        return Err(no_thread(firm_id, contact_id).await?);
+    };
     if thread.is_opted_out() || crate::services::channel_capture::is_whatsapp_opted_out(firm_id, contact_id).await? {
         return Err(laravel::abort_with(
             422,
