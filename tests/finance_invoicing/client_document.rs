@@ -83,7 +83,12 @@ async fn the_client_reads_both_sides_what_was_done_and_where_to_pay(app: Applica
             "998877",
             "1234-5",
         ] {
-            assert!(text.contains(shown), "{shown:?} is missing from {text}");
+            // A page escapes the name of the firm, which has an "&".
+            let escaped = shown.replace('&', "&amp;");
+            assert!(
+                text.contains(shown) || text.contains(&escaped),
+                "{shown:?} is missing from {text}"
+            );
         }
     }
     Ok(())

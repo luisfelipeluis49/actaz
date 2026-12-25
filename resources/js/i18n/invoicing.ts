@@ -40,7 +40,7 @@ export const invoicingText = {
         shortAmount: (amount: string) => `Retenção federal digitada à mão: ${amount}`,
     },
     finance: 'Financeiro',
-    subtitle: 'Fila de horas e despesas reembolsáveis, rascunhos e faturas emitidas.',
+    subtitle: 'Fila de horas, honorários combinados e despesas reembolsáveis, rascunhos e faturas emitidas.',
     backToFinance: 'Voltar ao financeiro',
     issSettings: 'Configuração de ISS',
     issSettingsDescription: 'Vale para a fatura e para a NFS-e.',

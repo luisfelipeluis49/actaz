@@ -225,7 +225,7 @@ const ACTIVITY = {
 await test('a person writes what the client reads, and the note of the team is only offered', async () => {
     const container = await open(Invoicing, invoicingProps({ invoices: [DRAFT], drafts: { 42: [ACTIVITY] } }));
     assert.doesNotMatch(plain(container), /Rever tese/);
-    await press('Alterar o texto para o cliente da atividade de 10/03/2027', container);
+    await press('Alterar texto para o cliente da atividade de 10/03/2027', container);
     assert.match(plain(container), /Anotação da equipe \(o cliente não vê\)Rever tese com o sócio/);
     const text = field('O que o cliente lê nesta linha', container);
     assert.equal(text.value, '', 'nothing is copied by itself');

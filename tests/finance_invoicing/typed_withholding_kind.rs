@@ -89,7 +89,7 @@ async fn assert_public_body_pdf(app: &Application, s: &Scene, invoice: i64) {
         .assert_ok();
     let html = &renderer.pages()[0].html;
     assert!(
-        html.contains("no lugar do IRRF e da CSLL") && html.contains("945,00"),
+        html.contains("Retido pelo órgão público (valor informado)") && html.contains("945,00"),
         "{html}"
     );
     assert!(!html.contains("IRRF retido") && !html.contains("CSLL retida"), "{html}");

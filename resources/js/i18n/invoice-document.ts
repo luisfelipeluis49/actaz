@@ -18,7 +18,7 @@ export const invoiceDocumentText = {
     itemText: 'O que o cliente lê nesta linha',
     itemTextHint:
         'Diga o que foi feito, sem estratégia nem comentários internos. Vazio, aparece “Serviços advocatícios”.',
-    itemTextOf: (done: string) => `Alterar o texto para o cliente da atividade de ${done}`,
+    itemTextOf: (done: string) => `Alterar texto para o cliente da atividade de ${done}`,
     changeText: 'Alterar texto',
     saveText: 'Salvar texto',
     cancel: 'Cancelar',
