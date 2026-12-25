@@ -65,7 +65,7 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
                     {t.notCalculated[shown.not_calculated]?.(shortDate(props.rules_start)) ?? shown.not_calculated}
                 </Notice>
             )}
-            <UnreceivedNotice unreceived={props.unreceived_2026} />
+            {!props.selected && <UnreceivedNotice unreceived={props.unreceived_2026} />}
             {shown.warnings.map((warning) => (
                 <Notice key={warning} tone="warning">
                     {t.warnings[warning] ?? warning}

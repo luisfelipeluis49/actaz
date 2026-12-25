@@ -406,6 +406,7 @@ await test('a historical pre-2027 confirmed snapshot remains readable with PIS, 
             can_confirm: false,
             fiscal: { regime: 'simples_nacional', reg_ap_ibscbs_sn: '2' },
             computation: { ...BASE_COMPUTATION, period: '2026-11', not_calculated: 'antes_do_inicio' },
+            unreceived_2026: { cents: '700000', cash_basis: true, das_due_on: '2027-01-20' },
             selected: {
                 row: {
                     id: 9,
@@ -425,6 +426,8 @@ await test('a historical pre-2027 confirmed snapshot remains readable with PIS, 
     assert.ok(text.includes('PIS'), text);
     assert.ok(text.includes('COFINS'), text);
     assert.ok(text.includes('PIS/COFINS/CSLL (regra anterior): R$ 465,00'), text);
+    // The total of 2026 is worked out today, so it stays off an immutable copy.
+    assert.doesNotMatch(text, /art\. 144-C/);
     await view.unmount();
 
     const oldSimples = await render(
