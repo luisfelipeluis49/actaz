@@ -83,6 +83,11 @@ belongs to the client of the case, so another client needs a new one. When the c
 page asks for a new check. When a stored record could not be read, or the
 opposing party is no name (“-”, “Ltda.”, “Não informado”), the page says that something was left out and does not say “no conflict”.
 
+A bank or the INSS may be marked as a **frequent opposing party** (**Não avisar mais sobre esta parte**, at the row of a
+match; undone under **Clientes → Gestão do CRM → Partes frequentes**). It then gives no warning against the opposing party
+of another case, and the dossier says so beside the saved result. As a client, contact or lead of the firm it warns as
+before.
+
 ### Type switch
 
 One form serves create and edit. Choosing **Judicial** shows the CNJ number and the court fields

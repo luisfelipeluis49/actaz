@@ -20,17 +20,70 @@ pub(super) fn party_names(text: &str, key: Option<String>) -> Vec<String> {
     if !is_somebody(text, &whole) {
         return Vec::new();
     }
-    let found = person_names(whole);
-    let mut names = Names { text, found };
-    let cuts = cuts_of(text);
-    if !cuts.is_empty() {
-        names.split(
-            0..text.len(),
-            &cuts,
-            &[Separator::List, Separator::Item, Separator::Person],
-        );
-    }
+    let mut names = Names::new(text, person_names(whole));
+    names.split_all();
     names.found
+}
+
+/// The names that stay when the marked parties are cut out of the text: what "Banco Aurora e outros" or "Banco Aurora;
+/// João Lima" still name beside a marked "Banco Aurora". Every name when nothing in the text is marked.
+pub(super) fn names_without(text: &str, mut is_marked: impl FnMut(&str) -> bool) -> Vec<String> {
+    let whole = normalize_name(text);
+    let mut marked: Vec<_> = segments(text)
+        .into_iter()
+        .filter(|range| is_marked(&normalize_name(&text[range.clone()])))
+        .collect();
+    if is_marked(&whole) {
+        return Vec::new();
+    }
+    if marked.is_empty() {
+        return party_names(text, None);
+    }
+    marked.sort_by_key(|range| range.start);
+    let rest = cut_out(text, &marked);
+    // The whole of what is left is no name: it is only what stood around the marked ones.
+    let mut names = Names::new(&rest, Vec::new());
+    names.split_all();
+    names.found
+}
+
+/// The pieces of the text that are compared as a name of their own, the whole text first.
+pub(super) fn segments(text: &str) -> Vec<Range<usize>> {
+    let mut names = Names::new(text, Vec::new());
+    names.split_all();
+    std::iter::once(0..text.len()).chain(names.ranges).collect()
+}
+
+/// The text with each of the ranges replaced by a separator. They are in the order of their starts and may overlap.
+fn cut_out(text: &str, ranges: &[Range<usize>]) -> String {
+    let mut rest = String::new();
+    let mut end = 0;
+    for range in ranges {
+        if range.start >= end {
+            rest.push_str(&text[end..range.start]);
+            rest.push(';');
+        }
+        end = end.max(range.end);
+    }
+    rest.push_str(&text[end..]);
+    rest
+}
+
+/// Whether the text names one party: a document beside it can then only be theirs. "Serviços" in "Aurora Comércio e
+/// Serviços" is no second one.
+pub(super) fn names_one(text: &str) -> bool {
+    let cuts = cuts_of(text);
+    let parties = pieces(0..text.len(), &cuts, |_| true).into_iter().filter(|(piece, _)| {
+        let name = normalize_name(&text[piece.clone()]);
+        is_somebody(&text[piece.clone()], &name) && stands_alone(&name)
+    });
+    parties.count() <= 1
+}
+
+/// Whether the text is a list of separate entries: nobody is named "Banco Aurora; João Lima".
+pub(super) fn is_list(text: &str) -> bool {
+    let entries = [Separator::List, Separator::Item];
+    cuts_of(text).iter().any(|cut| entries.contains(&cut.separator))
 }
 
 /// One normalized name, and the same without its title: a contact or a party "Espólio de João Lima" is João Lima too.
@@ -46,6 +99,8 @@ pub(super) fn person_names(name: String) -> Vec<String> {
 struct Names<'t> {
     text: &'t str,
     found: Vec<String>,
+    /// Every piece that was looked at, kept as a name or not.
+    ranges: Vec<Range<usize>>,
 }
 
 /// Words before a name that belong to the matter and not to the person.
@@ -74,7 +129,23 @@ const TITLES: [&str; 22] = [
     "exma ",
 ];
 
-impl Names<'_> {
+impl<'t> Names<'t> {
+    fn new(text: &'t str, found: Vec<String>) -> Self {
+        Self {
+            text,
+            found,
+            ranges: Vec::new(),
+        }
+    }
+
+    fn split_all(&mut self) {
+        let cuts = cuts_of(self.text);
+        if !cuts.is_empty() {
+            let strongest = &[Separator::List, Separator::Item, Separator::Person];
+            self.split(0..self.text.len(), &cuts, strongest);
+        }
+    }
+
     /// Every piece is a name of its own before it is split again: "Comércio e Serviços Aurora Ltda; Reis & Lima".
     fn split(&mut self, range: Range<usize>, cuts: &[Cut], separators: &[Separator]) {
         let Some((separator, weaker)) = separators.split_first() else {
@@ -125,6 +196,7 @@ impl Names<'_> {
     }
 
     fn add(&mut self, range: Range<usize>, is_kept: impl Fn(&str) -> bool) {
+        self.ranges.push(range.clone());
         let text = &self.text[range];
         let name = normalize_name(text);
         if !is_somebody(text, &name) || !is_kept(&name) {

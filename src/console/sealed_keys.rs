@@ -1,4 +1,5 @@
 mod cases;
+mod frequent;
 mod losses;
 mod report;
 
@@ -57,10 +58,12 @@ async fn rotate_domicilio_and_crm() -> laravel::Result<String> {
     let domicilio_count = crate::services::domicilio::keys::rotate().await?;
     let (contact_count, consent_count, interaction_count) = rotate_crm().await?;
     let (opposing_party_count, clearance_count) = rotate_conflict_evidence().await?;
+    let frequent_count = frequent::rotate().await?;
     Ok(format!(
         "{domicilio_count} registros do Domicílio atualizados, {contact_count} contatos e \
          {consent_count} registros de consentimento e {interaction_count} interações recriptografados. \
-         {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. "
+         {opposing_party_count} documentos de partes contrárias e {clearance_count} justificativas recriptografados. \
+         {frequent_count} partes contrárias frequentes recriptografadas. "
     ))
 }
 
