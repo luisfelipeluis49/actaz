@@ -145,7 +145,8 @@ async fn assert_removed_member_keeps_a_pseudonymous_record(w: &World) -> laravel
         .first()
         .await?
         .expect("membership");
-    let answers = Answers::from([(WorkKind::Deadlines, Answer::Person(w.admin.id))]);
+    let kinds = [WorkKind::Cases, WorkKind::Deadlines, WorkKind::Tasks];
+    let answers = Answers::from(kinds.map(|kind| (kind, Answer::Person(w.admin.id))));
     app::services::member_removal::remove(w.admin.id, &membership, &answers).await?;
     let opening = DomicilioOpening::query().first().await?.expect("opening log");
     assert_eq!(opening.user_id, None);
