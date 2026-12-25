@@ -58,6 +58,12 @@ pub fn warn(config: &Config, args: &[String]) {
             "durable files are on a local disk in production; they are lost with this disk, so back it up"
         );
     }
+    if config.section::<Deployment>().tls_classical_key_exchange {
+        tracing::warn!(
+            "TLS_CLASSICAL_KEY_EXCHANGE is on, so no connection has post-quantum protection; turn it off when every \
+             server accepts the new key exchange"
+        );
+    }
     if serves_http(args) {
         warn_about_the_way_in(config);
     }
