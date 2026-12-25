@@ -321,3 +321,38 @@ async fn assert_retry_exhausted(firm_id: i64) -> laravel::Result<()> {
     );
     Ok(())
 }
+
+/// A payment of a month that was closed meanwhile is booked today: the queue of the firm must not stop (#519).
+#[laravel::test]
+async fn a_payment_of_a_closed_month_is_booked_in_the_open_one(app: Application) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup().await?;
+    let fake = payments::FakeProvider::default();
+    let contact = payer(firm.id).await?;
+    let fx = pix_fixture(firm.id, &admin, membership_id, contact.id, &fake, true).await?;
+    app.travel_to("2027-02-10T15:00:00Z".parse::<laravel::time::Timestamp>()?);
+    let january = date(2027, 1, 1);
+    let seen = month_closing::review(firm.id, january).await?.digest;
+    month_closing::close(firm.id, admin.id, january, &seen).await?;
+
+    mark_provider_paid(&fake, &fx.provider_charge_id, "pay-received-1", 9_950);
+    let received = json!({"id":"evt-received","event":"PAYMENT_RECEIVED","payment":{"id":fx.provider_charge_id,"value":100.00,"currency":"BRL"}});
+    deliver(&fx, &fake, received).await?;
+    assert_received_settled(&fx).await?;
+    let booked = query!(
+        "SELECT s.kind,e.occurred_on::text,e.corrects_month::text,s.provider_paid_on::text
+        FROM finance_charge_settlements s JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+        WHERE s.firm_id={firm.id} ORDER BY s.kind"
+    )
+    .select_as::<(String, String, Option<String>, Option<String>)>()
+    .await?;
+    let day = || ("2027-02-10".to_owned(), Some("2027-01-20".to_owned()));
+    let fee = ("fee".to_owned(), day().0, Some("2027-01-01".to_owned()), day().1);
+    assert_eq!(booked[0], fee);
+    assert_eq!((&booked[1].1, &booked[1].3), (&day().0, &day().1));
+    assert_eq!(
+        month_closing::review(firm.id, january).await?.digest,
+        seen,
+        "January stays"
+    );
+    Ok(())
+}

@@ -1,5 +1,5 @@
 use app::models::{Contact, Firm, FirmUser, LegalCase, User};
-use app::services::{contact_merge, crm_retention, finance, payments};
+use app::services::{contact_merge, crm_retention, finance, month_closing, payments};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::query;
 use laravel::http::client;

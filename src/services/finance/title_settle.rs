@@ -103,9 +103,7 @@ pub(super) async fn settle_title_tx_source(
     {
         return settle.excess_outcome();
     }
-    let entry_id = settle
-        .post_tx(tx, &loaded, amount, &crypt::encrypt_string("Baixa de título")?)
-        .await?;
+    let entry_id = settle.post_tx(tx, &loaded, amount).await?;
     if paid.checked_add(input.principal_cents) == Some(loaded.title.amount_cents) {
         settle.close_collection_tx(tx).await?;
     }
@@ -298,14 +296,8 @@ impl Settle<'_, '_> {
     }
 
     /// Books the entry and settlement, and for provider receipts the charge link and bank fee.
-    async fn post_tx(
-        &self,
-        tx: &mut Transaction<'_>,
-        loaded: &Loaded,
-        amount: i64,
-        encrypted: &str,
-    ) -> laravel::Result<i64> {
-        let entry_id = self.insert_entry_tx(tx, loaded, amount, encrypted).await?;
+    async fn post_tx(&self, tx: &mut Transaction<'_>, loaded: &Loaded, amount: i64) -> laravel::Result<i64> {
+        let entry_id = self.insert_entry_tx(tx, loaded, amount).await?;
         self.insert_settlement_tx(tx, entry_id).await?;
         if let Some(provider) = self.provider {
             self.record_provider_rows_tx(tx, provider, loaded, entry_id, amount)
@@ -328,13 +320,7 @@ impl Settle<'_, '_> {
     }
 
     /// Posts the ledger entry (and its contact/case link) for the settlement.
-    async fn insert_entry_tx(
-        &self,
-        tx: &mut Transaction<'_>,
-        loaded: &Loaded,
-        amount: i64,
-        encrypted: &str,
-    ) -> laravel::Result<i64> {
+    async fn insert_entry_tx(&self, tx: &mut Transaction<'_>, loaded: &Loaded, amount: i64) -> laravel::Result<i64> {
         let (firm_id, title_id, input) = (self.firm_id, self.title_id, self.input);
         let link = tx
             .query("SELECT contact_id,legal_case_id FROM finance_title_links WHERE firm_id=$1 AND title_id=$2")
@@ -356,7 +342,7 @@ impl Settle<'_, '_> {
             .bind(direction)
             .bind(input.paid_on)
             .bind(&loaded.title.competence_month)
-            .bind(encrypted)
+            .bind(crypt::encrypt_string("Baixa de título")?)
             .bind(input.created_by)
             .insert_returning_id()
             .await?
