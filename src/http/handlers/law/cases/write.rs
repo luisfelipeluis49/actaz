@@ -1,3 +1,4 @@
+use super::same_number::UnconfirmedNumber;
 use super::*;
 
 pub async fn create(
@@ -28,8 +29,9 @@ pub async fn store(
     } else {
         Vec::new()
     };
-    same_number::ensure_confirmed(&user, ctx.firm.id, None, &input).await?;
+    let number = UnconfirmedNumber::of(&input, sealed);
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
+    number.check(&user, ctx.firm.id, None).await?;
     let legal_case = db::transaction(async |_| {
         let legal_case = insert_case(ctx.firm.id, sealed, &confidentiality_level, attrs).await?;
         finish_new_case(&user, ctx.firm.id, &legal_case, sealed, &confidentiality_level).await?;
@@ -189,8 +191,9 @@ pub async fn update(
     };
     ensure_not_unsealing(legal_case.is_sealed, sealed)?;
     ensure_may_hand_over(&user, &legal_case, input.responsible_user_id).await?;
-    same_number::ensure_confirmed(&user, ctx.firm.id, Some(&legal_case), &input).await?;
+    let number = UnconfirmedNumber::of(&input, sealed);
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, Some(&legal_case)).await?;
+    number.check(&user, ctx.firm.id, Some(&legal_case)).await?;
     let before = legal_case.clone();
     db::transaction(async |tx| {
         let firm_id = ctx.firm.id;
