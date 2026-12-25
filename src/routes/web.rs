@@ -151,12 +151,10 @@ fn account_routes(route: &mut Router) {
         route.delete("/seguranca/2fa", adm::security::disable_two_factor);
         route.post("/seguranca/senha", adm::security::change_password);
         route.post("/seguranca/sair-de-todos", auth::logout_everywhere);
-        route.get("/erp/notificacoes", erp::notifications::index);
-        route.post("/erp/notificacoes/{id}/ler", erp::notifications::mark_read);
-        route.post("/erp/notificacoes/ler-todas", erp::notifications::mark_all_read);
-        route.put("/erp/notificacoes/preferencias", erp::notifications::update_preferences);
+        notification_routes(route);
 
         route.get("/erp", erp::dashboard);
+        route.post("/erp/primeiros-passos/ocultar", erp::hide_first_steps);
 
         crm::routes(route);
         law_cases::routes(route);
@@ -164,6 +162,13 @@ fn account_routes(route: &mut Router) {
         law_secrecy::routes(route);
         adm_admin::routes(route);
     });
+}
+
+fn notification_routes(route: &mut Router) {
+    route.get("/erp/notificacoes", erp::notifications::index);
+    route.post("/erp/notificacoes/{id}/ler", erp::notifications::mark_read);
+    route.post("/erp/notificacoes/ler-todas", erp::notifications::mark_all_read);
+    route.put("/erp/notificacoes/preferencias", erp::notifications::update_preferences);
 }
 
 fn password_recovery_routes(route: &mut Router) {
