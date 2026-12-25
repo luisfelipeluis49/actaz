@@ -187,6 +187,21 @@ impl FirmUser {
             .collect())
     }
 
+    /// The active members of the firm whose profile has the permission, by name: id and name.
+    pub async fn active_with_permission(firm_id: i64, permission_key: &str) -> laravel::Result<Vec<(i64, String)>> {
+        laravel::db::query!(
+            "SELECT u.id, u.name FROM firm_user fu
+             JOIN users u ON u.id = fu.user_id
+             WHERE fu.firm_id = {firm_id} AND fu.active = true AND fu.status = 'ativo' AND fu.removed_at IS NULL
+               AND EXISTS (SELECT 1 FROM profile_permission pp
+                   JOIN permissions p ON p.id = pp.permission_id
+                   WHERE pp.profile_id = fu.profile_id AND p.key = {permission_key})
+             ORDER BY u.name, u.id"
+        )
+        .select_as::<(i64, String)>()
+        .await
+    }
+
     pub async fn user_has_permission(user_id: i64, firm_id: i64, permission_key: &str) -> laravel::Result<bool> {
         let has = Box::pin(
             laravel::db::query!(

@@ -1,7 +1,8 @@
 import { Section } from '@/components/ui';
 
+import { historyLevelLabels } from '../../../i18n/case-access';
 import { activityLabel, caseFieldLabels, caseStatusLabels, labelFor } from '../../../i18n/cases';
-import { countOf, teamText, type WorkKind } from '../../../i18n/team';
+import { countOf, type WorkKind } from '../../../i18n/team';
 import HistoryLine from './HistoryLine';
 import LongList from './LongList';
 
@@ -9,35 +10,48 @@ export interface ActivityRow {
     id: number;
     action: string;
     user_name: string | null;
-    from_name: string | null;
-    to_name: string | null;
+    /** Who was added, removed or made responsible, and who was responsible before. */
+    person_name: string | null;
+    previous_name: string | null;
+    /** The rest of the metadata depends on the action; `from` and `to` are ids when the responsible lawyer changed. */
     metadata: {
         fields?: string[];
-        from?: string;
-        to?: string;
+        from?: string | number | null;
+        to?: string | number | null;
+        reason?: string | null;
+        /** The work that a removed member left, by kind. */
         work?: Partial<Record<WorkKind, number>>;
+        /** A confidential case opened for the new responsible lawyer when a member was removed. */
         gives_access?: boolean;
-    } & Record<string, unknown>;
+    };
     created_at: string;
 }
 
-/** "De Usuário removido (3f2a) para Ana Prado: 1 processo, 2 prazos". */
-function describeHandOver({ from_name, to_name, metadata: { work, gives_access } }: ActivityRow): string {
-    const parts = Object.entries(work ?? {}).map(([kind, count]) => countOf(kind as WorkKind, count));
-    const people = `De ${from_name ?? 'Usuário removido'} para ${to_name ?? teamText.nobody.toLowerCase()}`;
-    const access = gives_access ? '. Com isso, passou a ver este processo confidencial' : '';
-    return `${people}: ${parts.join(', ')}${access}`;
+const NOBODY = 'ninguém';
+
+function change(labels: Record<string, string>, { from, to, reason }: ActivityRow['metadata']): string {
+    if (!from || !to) return '';
+    const levels = `De ${labelFor(labels, String(from))} para ${labelFor(labels, String(to))}`;
+    return reason ? `${levels}. Motivo: ${reason}` : levels;
 }
 
-function describe(row: ActivityRow): string {
-    const { from, to, fields } = row.metadata;
-    const { action } = row;
-    if (action === 'legal_case.handed_over') return describeHandOver(row);
-    if (action === 'legal_case.status_changed' && from && to) {
-        return `De ${labelFor(caseStatusLabels, from)} para ${labelFor(caseStatusLabels, to)}`;
+/** "De Usuário removido (3f2a) para Ana Prado: 2 prazos". */
+function describeWork(people: string, work: ActivityRow['metadata']['work']): string {
+    const parts = Object.entries(work ?? {}).map(([kind, count]) => countOf(kind as WorkKind, count));
+    return `${people}: ${parts.join(', ')}`;
+}
+
+function describe({ action, metadata, person_name: person, previous_name: previous }: ActivityRow): string {
+    if (action === 'legal_case.status_changed') return change(caseStatusLabels, metadata);
+    if (action === 'legal_case.confidentiality_changed') return change(historyLevelLabels, metadata);
+    const people = `De ${previous ?? NOBODY} para ${person ?? NOBODY}`;
+    if (action === 'legal_case.responsible_changed') {
+        return metadata.gives_access ? `${people}. Com isso, passou a ver este processo confidencial` : people;
     }
-    if (action === 'legal_case.updated' && Array.isArray(fields)) {
-        return `Campos alterados: ${fields.map((field) => caseFieldLabels[field] ?? field).join(', ')}`;
+    if (action === 'legal_case.handed_over') return describeWork(people, metadata.work);
+    if (action === 'legal_case.member_added' || action === 'legal_case.member_removed') return person ?? '';
+    if (action === 'legal_case.updated' && Array.isArray(metadata.fields)) {
+        return `Campos alterados: ${metadata.fields.map((field) => caseFieldLabels[field] ?? field).join(', ')}`;
     }
     return '';
 }

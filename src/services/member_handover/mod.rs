@@ -16,7 +16,7 @@ mod work;
 
 use std::collections::{BTreeMap, HashMap};
 
-pub use history::HANDED_OVER;
+pub use history::{HANDED_OVER, RESPONSIBLE_CHANGED};
 pub use successors::{Successor, successors};
 pub use transfer::hand_over;
 pub use work::{OpenWork, WorkKind, open_work, visible_counts};

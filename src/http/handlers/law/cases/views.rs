@@ -152,9 +152,9 @@ pub(super) struct ActivityRow {
     pub(super) id: i64,
     pub(super) action: String,
     pub(super) user_name: Option<String>,
-    /// Who gave work away and who took it, in a hand-over (#519).
-    pub(super) from_name: Option<String>,
-    pub(super) to_name: Option<String>,
+    /// Who was added, removed, made responsible or got work, and who had it before.
+    pub(super) person_name: Option<String>,
+    pub(super) previous_name: Option<String>,
     pub(super) metadata: serde_json::Value,
     pub(super) created_at: Timestamp,
 }

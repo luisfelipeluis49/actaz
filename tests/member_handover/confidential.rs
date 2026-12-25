@@ -1,7 +1,6 @@
 //! Confidential cases and documents: who may take them over, and what that opens (ADR 0019).
 
-use app::models::{ActivityLog, LEVEL_CONFIDENCIAL, LegalCase, User};
-use app::services::member_handover::HANDED_OVER;
+use app::models::{ActivityLog, CaseMember, LEVEL_CONFIDENCIAL, LegalCase, User};
 use app::services::vault::{self, NewDocument};
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -34,13 +33,30 @@ async fn whoever_takes_a_confidential_case_sees_it_and_the_history_says_so(app: 
 
     assert!(sees_the_case(&w, &successor).await?);
     let logged = ActivityLog::query()
-        .filter(
-            ActivityLog::action.eq(format!("legal_case.{HANDED_OVER}")) & ActivityLog::subject_id.eq(w.legal_case.id),
-        )
+        .filter(ActivityLog::action.eq("legal_case.responsible_changed") & ActivityLog::subject_id.eq(w.legal_case.id))
         .first_or_fail()
         .await?;
     assert_eq!(logged.metadata["gives_access"], json!(true));
-    assert_eq!(logged.metadata["to_user_id"], json!(successor.id));
+    assert_eq!(logged.metadata["to"], json!(successor.id));
+    Ok(())
+}
+
+/// "Sem responsável" is no answer for a confidential case that only the leaver could see.
+#[laravel::test]
+async fn a_confidential_case_keeps_a_person(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let colleague = successor(&w).await?;
+    let mut answers = w.all_to(&w.admin);
+    answers[0].1 = "ninguem".to_owned();
+    w.remove(&app, &w.admin, &answers).await.assert_invalid(&["cases"]);
+    assert!(w.still_a_member().await?);
+
+    CaseMember::add(w.firm.id, w.legal_case.id, colleague.id, Some(w.admin.id)).await?;
+    w.remove(&app, &w.admin, &answers)
+        .await
+        .assert_redirect_to("/adm/users");
+    let left = LegalCase::find_or_fail(w.legal_case.id).await?;
+    assert_eq!(left.responsible_user_id, None);
     Ok(())
 }
 

@@ -308,6 +308,7 @@ fn build_filing_request(
     FilingRequest {
         firm_id: locked.firm_id,
         package_id: locked.id,
+        legal_case_id: locked.legal_case_id,
         case_is_sealed,
         case_confidentiality_level: case_state.confidentiality_level,
         case_instance: case_state.instance,

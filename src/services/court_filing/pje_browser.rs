@@ -9,7 +9,9 @@ use crate::models::FilingCredential;
 use crate::models::filing_credential::{ACTION_RPA_AUTH, KIND_A1_PFX, KIND_CLOUD_A3, OUTCOME_ERROR, OUTCOME_OK};
 use crate::services::court_filing::credentials::{self, SecretBytes};
 use crate::services::court_filing::rate_limiter::CourtFilingRateLimiter;
-use crate::services::court_filing::{BoxFuture, CourtFiler, CourtFilerError, FilingRequest, FilingSubmissionResult};
+use crate::services::court_filing::{
+    BoxFuture, CourtFiler, CourtFilerError, Departure, FilingRequest, FilingSubmissionResult,
+};
 
 pub const PJE_BROWSER_CHANNEL: &str = "pje_browser";
 
@@ -182,7 +184,11 @@ impl PjeBrowserCourtFiler {
         }
     }
 
-    async fn execute_submit(&self, request: &FilingRequest) -> Result<FilingSubmissionResult, CourtFilerError> {
+    async fn execute_submit(
+        &self,
+        request: &FilingRequest,
+        departure: &Departure,
+    ) -> Result<FilingSubmissionResult, CourtFilerError> {
         self.rate_limiter
             .try_acquire(&request.court_code, PJE_BROWSER_CHANNEL)?;
         let credential = credentials::resolve_active_for_actor(request.firm_id, self.actor_user_id, self.credential_id)
@@ -198,6 +204,8 @@ impl PjeBrowserCourtFiler {
             confirmation_sha256: request.confirmation_sha256.clone(),
             auth,
         };
+        departure.hold_claim().await?;
+        departure.mark_left()?;
         let outcome = self.runner.execute(step_input).await.map_err(map_browser_error)?;
         map_browser_outcome(outcome)
     }
@@ -260,7 +268,15 @@ impl CourtFiler for PjeBrowserCourtFiler {
         &'a self,
         request: &'a FilingRequest,
     ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>> {
-        Box::pin(self.execute_submit(request))
+        Box::pin(async move { self.execute_submit(request, &Departure::unclaimed()).await })
+    }
+
+    fn submit_tracked<'a>(
+        &'a self,
+        request: &'a FilingRequest,
+        departure: &'a Departure,
+    ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>> {
+        Box::pin(self.execute_submit(request, departure))
     }
 }
 

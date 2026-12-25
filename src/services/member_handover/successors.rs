@@ -4,8 +4,8 @@ use laravel::db;
 use serde::Serialize;
 
 use super::WorkKind;
-use crate::models::FirmUser;
 use crate::models::deadline_workflow::MANAGE_PERMISSION;
+use crate::models::{FirmUser, VIEW_CASES_PERMISSION};
 
 /// Profiles that may be responsible for an opportunity (EOAB Art. 1º II); the database clears any other.
 const LAWYER_PROFILES: [&str; 2] = ["Administrator", "AutonomousLawyer"];
@@ -29,9 +29,9 @@ impl Successor {
 /// The active members of the firm other than `member`, by name.
 pub async fn successors(member: &FirmUser) -> laravel::Result<Vec<Successor>> {
     let rows = db::query!(
-        "SELECT fu.user_id, fu.id, u.name, p.name, EXISTS (
-             SELECT 1 FROM profile_permission pp JOIN permissions k ON k.id = pp.permission_id
-             WHERE pp.profile_id = fu.profile_id AND k.key = {MANAGE_PERMISSION}
+        "SELECT fu.user_id, fu.id, u.name, p.name, 2 = (
+             SELECT count(DISTINCT k.key) FROM profile_permission pp JOIN permissions k ON k.id = pp.permission_id
+             WHERE pp.profile_id = fu.profile_id AND k.key IN ({MANAGE_PERMISSION}, {VIEW_CASES_PERMISSION})
          )
          FROM firm_user fu
          JOIN users u ON u.id = fu.user_id
@@ -52,7 +52,8 @@ pub async fn successors(member: &FirmUser) -> laravel::Result<Vec<Successor>> {
     Ok(rows.into_iter().map(successor).collect())
 }
 
-/// The same rules as the pages where this work is assigned one by one.
+/// The same rules as the pages where this work is assigned one by one; for a deadline, `deadline_assignees::can_take`
+/// without its look at the case, which `ensure_access` takes.
 fn allowed_kinds(profile: &str, manages_cases: bool) -> Vec<WorkKind> {
     let allowed = |kind: &WorkKind| match kind {
         WorkKind::Cases | WorkKind::Deadlines => manages_cases,

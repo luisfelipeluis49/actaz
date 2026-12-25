@@ -8,11 +8,12 @@ use laravel::prelude::*;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::http::handlers::law::filing_member_cpfs::member_cpf_views;
 use crate::http::handlers::law::secure_upload::{self, SecureMultipartRequest};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{invalid, parse_local_timestamp};
 use crate::models::filing_credential::{action_label, kind_label, provider_label, status_label};
-use crate::models::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy, User};
+use crate::models::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy, FilingMemberCpf, User};
 use crate::services::court_filing::credentials::{
     self, EnrollA1Input, EnrollCloudA3Input, InspectedA1Certificate, MAX_PFX_BYTES, SecretBytes,
 };
@@ -98,6 +99,18 @@ struct UsageLogView {
     created_at: Timestamp,
 }
 
+async fn credential_and_log_views(
+    firm_id: i64,
+    actor_id: i64,
+    is_admin: bool,
+) -> laravel::Result<(Vec<CredentialView>, Vec<UsageLogView>)> {
+    let raw_creds = load_credentials(firm_id, actor_id, is_admin).await?;
+    let raw_logs = load_usage_logs(firm_id, actor_id, is_admin).await?;
+    let names = load_names(&raw_creds, &raw_logs).await?;
+    let credentials = map_credentials(raw_creds, &names, actor_id, is_admin);
+    Ok((credentials, map_usage_logs(raw_logs, &names)))
+}
+
 pub async fn index(
     Authenticated(user): Authenticated<User>,
     caps: Inject<dyn ChannelCapabilitySource>,
@@ -108,13 +121,9 @@ pub async fn index(
     let can_enroll = FilingCredentialPolicy::enroll(&user, &ctx.firm.id).await;
     let cap = caps.capabilities("", &ctx.firm);
 
-    let raw_creds = load_credentials(ctx.firm.id, user.id, is_admin).await?;
-    let raw_logs = load_usage_logs(ctx.firm.id, user.id, is_admin).await?;
-    let names = load_names(&raw_creds, &raw_logs).await?;
-    let credentials = map_credentials(raw_creds, &names, user.id, is_admin);
-    let usage_logs = map_usage_logs(raw_logs, &names);
-
-    let homologation_courts = homologation_court_views();
+    let (credentials, usage_logs) = credential_and_log_views(ctx.firm.id, user.id, is_admin).await?;
+    let own_cpf_on_file = FilingMemberCpf::for_member(ctx.firm.id, user.id).await?.is_some();
+    let member_cpfs = member_cpf_views(&ctx.firm, is_admin).await?;
 
     Ok(inertia::render(
         "Erp/Law/FilingCredentials/Index",
@@ -129,8 +138,10 @@ pub async fn index(
             cloud_a3_available => cap.cloud_a3_available,
             pje_mni_enabled => cap.mni_switch_on && cap.mni_implemented,
             pje_rpa_enabled => cap.browser_implemented,
+            own_cpf_on_file => own_cpf_on_file,
+            member_cpfs => member_cpfs,
             homologation_enabled => pje_mni_homologation_enabled(),
-            homologation_courts => homologation_courts,
+            homologation_courts => homologation_court_views(),
         },
     )
     .without_ssr()

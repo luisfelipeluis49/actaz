@@ -90,8 +90,10 @@ async fn the_work_goes_over_and_the_history_of_the_case_says_it(app: Application
     page.assert_ok()
         .assert_inertia()
         .equals("activity.0.action", format!("legal_case.{HANDED_OVER}"))
-        .equals("activity.0.to_name", json!(w.lawyer.name))
-        .equals("activity.0.metadata.work", json!({ "cases": 1, "deadlines": 1 }));
+        .equals("activity.0.person_name", json!(w.lawyer.name))
+        .equals("activity.0.metadata.work", json!({ "deadlines": 1 }))
+        .equals("activity.2.action", "legal_case.responsible_changed")
+        .equals("activity.2.person_name", json!(w.lawyer.name));
     assert!(
         !page.text().contains("usuario_removido_"),
         "no technical name on a page"

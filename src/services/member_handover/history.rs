@@ -15,6 +15,9 @@ use crate::services::notifications::{NotificationCategory, NotifyPayload, notify
 /// not movement of the case.
 pub const HANDED_OVER: &str = "handed_over";
 
+/// Of the case itself, when its responsible lawyer changes (`services::member_handover` and the form of the case).
+pub const RESPONSIBLE_CHANGED: &str = "legal_case.responsible_changed";
+
 /// One item and its new person.
 pub(super) struct Change {
     item: OpenWork,
@@ -39,14 +42,11 @@ type Counts = BTreeMap<WorkKind, usize>;
 pub(super) async fn write(actor_id: i64, member: &FirmUser, changes: &[Change]) -> laravel::Result<()> {
     let mut by_case: BTreeMap<(i64, Option<i64>), Counts> = BTreeMap::new();
     let mut by_person: BTreeMap<i64, Counts> = BTreeMap::new();
-    let opened: Vec<i64> = changes
-        .iter()
-        .filter(|change| change.gives_access)
-        .map(|change| change.item.id)
-        .collect();
     for change in changes {
         let kind = change.item.kind();
-        if let Some(case_id) = change.item.legal_case_id {
+        if kind == WorkKind::Cases {
+            log_new_responsible(actor_id, member, change).await?;
+        } else if let Some(case_id) = change.item.legal_case_id {
             let counts = by_case.entry((case_id, change.to_user_id)).or_default();
             *counts.entry(kind).or_insert(0) += 1;
         }
@@ -56,10 +56,7 @@ pub(super) async fn write(actor_id: i64, member: &FirmUser, changes: &[Change]) 
         log_item(actor_id, member, change).await?;
     }
     for ((case_id, to_user_id), counts) in by_case {
-        let gives_access = counts.contains_key(&WorkKind::Cases) && opened.contains(&case_id);
-        let metadata = json!({
-            "from_user_id": member.user_id, "to_user_id": to_user_id, "work": counts, "gives_access": gives_access,
-        });
+        let metadata = json!({ "from_user_id": member.user_id, "to_user_id": to_user_id, "work": counts });
         let action = format!("legal_case.{HANDED_OVER}");
         log(actor_id, member, &action, ("LegalCase", case_id), metadata).await?;
     }
@@ -67,6 +64,16 @@ pub(super) async fn write(actor_id: i64, member: &FirmUser, changes: &[Change]) 
         tell(actor_id, member, user_id, &counts).await?;
     }
     Ok(())
+}
+
+/// The same entry as when somebody changes the responsible lawyer on the page of the case, because it is a change of
+/// access. `member_removed` keeps it out of `services::stagnation`.
+async fn log_new_responsible(actor_id: i64, member: &FirmUser, change: &Change) -> laravel::Result<()> {
+    let metadata = json!({
+        "from": member.user_id, "to": change.to_user_id, "member_removed": true, "gives_access": change.gives_access,
+    });
+    let subject = ("LegalCase", change.item.id);
+    log(actor_id, member, RESPONSIBLE_CHANGED, subject, metadata).await
 }
 
 /// Work with a history of its own, or without a case, gets its own entry.

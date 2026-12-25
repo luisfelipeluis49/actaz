@@ -2,11 +2,12 @@ use laravel::time::{Timestamp, ToSpan, civil};
 
 use crate::models::hearing::hearing_type_label;
 use crate::models::legal_case::SEALED_TITLE;
-use crate::models::{Deadline, ExpertExamination, FirmUser, Hearing, LegalCase};
+use crate::models::{Deadline, ExpertExamination, Hearing, LegalCase};
+use crate::services::deadline_assignees::who_hears;
 use crate::services::stagnation::{TIMEZONE, days_between, sao_paulo_date};
 use crate::support::deadlines::format_date_br;
 
-use super::events::{is_case_sealed, people_who_assign, safe_case_label};
+use super::events::{is_case_sealed, safe_case_label};
 use super::{NotificationCategory, NotifyPayload, notify_users, preferences_for_user};
 
 const MAX_LEAD_DAYS: i64 = 30;
@@ -43,24 +44,10 @@ async fn check_deadline(deadline: &Deadline, today: civil::Date) -> laravel::Res
         return Ok(0);
     };
     let mut sent = 0_u64;
-    for user_id in people_to_remind(deadline, &legal_case).await? {
+    for user_id in who_hears(deadline.assignee_id, &legal_case).await? {
         sent += remind_of_deadline(deadline, &legal_case, user_id, today).await?;
     }
     Ok(sent)
-}
-
-/// The assignee, else the responsible person of the case. When neither is an active member any more, everybody who can
-/// give the deadline to somebody: a deadline without a person must not run out in silence.
-async fn people_to_remind(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
-    if let Some(user_id) = deadline.assignee_id
-        && FirmUser::active_in_firm(user_id, deadline.firm_id).await?.is_some()
-    {
-        return Ok(vec![user_id]);
-    }
-    match legal_case.active_responsible().await? {
-        Some(user_id) => Ok(vec![user_id]),
-        None => people_who_assign(deadline).await,
-    }
 }
 
 async fn remind_of_deadline(

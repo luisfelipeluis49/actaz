@@ -163,7 +163,7 @@ async fn assert_lawyer_with_own_certificate_is_refused(
     Ok(())
 }
 
-fn sample_auth() -> MniClientAuth {
+pub(super) fn sample_auth() -> MniClientAuth {
     MniClientAuth::A1Pfx {
         pfx: credentials::SecretBytes::new(test_ecpf_pfx_bytes().to_vec()),
         pin: credentials::SecretBytes::from_string(TEST_A1_PIN.to_string()),

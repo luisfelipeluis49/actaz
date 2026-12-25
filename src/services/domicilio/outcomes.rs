@@ -21,6 +21,7 @@ use crate::models::domicilio::{
     SUBJECT_COMMUNICATION, TYPE_CITATION,
 };
 use crate::models::{Deadline, LegalCase, Publication, PublicationDeadline, record_activity};
+use crate::services::deadline_assignees::can_take;
 use crate::services::notifications::events::notify_deadline_without_person;
 use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 
@@ -183,8 +184,7 @@ pub async fn create_deadline(
     let (length, provisional) = length_of(&communication);
     let new = NewDeadline {
         title: title_of(&communication, provisional),
-        // A closed case keeps a person who left. The deadline must exist all the same.
-        assignee_id: legal_case.active_responsible().await?,
+        assignee_id: responsible_for(legal_case).await?,
         request: deadline_request(court, trigger, date, length, publication.as_ref()),
     };
     let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
@@ -199,6 +199,15 @@ pub async fn create_deadline(
     let metadata = json!({ "deadline_id": id, "trigger": trigger, "provisional_length": provisional });
     finish_deadline(&mut communication, id, "domicilio.deadline_created", metadata, actor_id).await?;
     Ok(Applied::DeadlineCreated(id))
+}
+
+/// The lawyer of the case, when they can do the work (#519). A closed case keeps a person who left; the deadline must
+/// exist all the same, so without one it waits in triage and the firm hears about it.
+async fn responsible_for(legal_case: &LegalCase) -> laravel::Result<Option<i64>> {
+    match legal_case.responsible_user_id {
+        Some(id) if can_take(id, legal_case.firm_id, legal_case.id).await? => Ok(Some(id)),
+        _ => Ok(None),
+    }
 }
 
 async fn link_publication(publication: &Publication, deadline_id: i64, actor_id: Option<i64>) -> laravel::Result<()> {

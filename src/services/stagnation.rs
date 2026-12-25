@@ -13,7 +13,7 @@ use crate::models::stagnation_alert::{
 };
 use crate::models::stagnation_rule::Thresholds;
 use crate::models::{Firm, LegalCase, StagnationAlert, record_activity};
-use crate::services::member_handover::HANDED_OVER;
+use crate::services::member_handover::{HANDED_OVER, RESPONSIBLE_CHANGED};
 use crate::services::stall_periods;
 
 pub const TIMEZONE: &str = "America/Sao_Paulo";
@@ -115,6 +115,7 @@ async fn movement_rows(
             WHERE firm_id = {firm_id}
               AND action NOT LIKE {excluded}
               AND action <> {settings_action} AND action NOT LIKE {handed_over}
+              AND (action <> {RESPONSIBLE_CHANGED} OR metadata->'member_removed' IS NULL)
               AND ((subject_type = {CASE_SUBJECT_TYPE} AND subject_id IS NOT NULL)
                    OR json_typeof(metadata->'legal_case_id') = 'number')
         ),

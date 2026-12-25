@@ -5,7 +5,7 @@ use std::io::Read;
 use flate2::read::GzDecoder;
 
 use crate::services::court_filing::mni_reply::salvage_from_http_bytes_or;
-use crate::services::court_filing::pje_mni::MniTransportError;
+use crate::services::court_filing::mni_send::MniTransportError;
 
 pub(super) fn is_gzip_encoded(content_encoding: Option<&str>) -> bool {
     content_encoding.is_some_and(|enc| enc.split(',').any(|p| p.trim().eq_ignore_ascii_case("gzip")))

@@ -1,10 +1,11 @@
 use laravel::db;
 
-use crate::models::deadline_workflow::{DOUBLE_CHECK_PERMISSION, MANAGE_PERMISSION};
+use crate::models::deadline_workflow::DOUBLE_CHECK_PERMISSION;
 use crate::models::legal_case::SEALED_TITLE;
 use crate::models::{
     Deadline, DeadlineReview, LEVEL_SIGILOSO, LegalCase, Publication, PublicationReview, StagnationAlert,
 };
+use crate::services::deadline_assignees::who_hears;
 use crate::support::deadlines::format_date_br;
 
 use super::{NotificationCategory, NotifyPayload, notify_users};
@@ -192,9 +193,8 @@ pub async fn notify_deadline_assigned(
     .await
 }
 
-/// (c1b) A deadline came into being without a person, because the responsible person of its case left the firm. It goes
-/// to those who can assign it and may see the case. When there is nobody like that, those who manage the team hear it
-/// without the case.
+/// (c1b) A deadline came into being without a person, because the lawyer of its case can't do the work, for example
+/// after leaving the firm. When nobody may see the case, those who manage the team hear it without the case.
 pub async fn notify_deadline_without_person(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<u64> {
     let fatal = format_date_br(deadline.fatal_deadline);
     let mut payload = NotifyPayload {
@@ -207,9 +207,9 @@ pub async fn notify_deadline_without_person(deadline: &Deadline, legal_case: &Le
         link_url: Some(format!("/erp/juridico/prazos/{}", deadline.id)),
         dedupe_key: Some(format!("deadline_without_person:{}", deadline.id)),
     };
-    let assigners = people_who_assign(deadline).await?;
-    if !assigners.is_empty() {
-        return notify_users(&assigners, &payload).await;
+    let people = who_hears(None, legal_case).await?;
+    if !people.is_empty() {
+        return notify_users(&people, &payload).await;
     }
     payload.legal_case_id = None;
     payload.link_url = None;
@@ -219,17 +219,6 @@ pub async fn notify_deadline_without_person(deadline: &Deadline, legal_case: &Le
     );
     let managers = active_users_with_permission(deadline.firm_id, "adm.users.manage").await?;
     notify_users(&managers, &payload).await
-}
-
-/// The active members who may assign this deadline: they manage cases and may see this one.
-pub(super) async fn people_who_assign(deadline: &Deadline) -> laravel::Result<Vec<i64>> {
-    let mut able = Vec::new();
-    for user_id in active_users_with_permission(deadline.firm_id, MANAGE_PERMISSION).await? {
-        if LegalCase::can_view_id(user_id, deadline.firm_id, Some(deadline.legal_case_id)).await? {
-            able.push(user_id);
-        }
-    }
-    Ok(able)
 }
 
 fn deadline_assigned_copy(deadline: &Deadline, legal_case: &LegalCase) -> (String, String) {

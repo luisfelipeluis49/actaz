@@ -6,7 +6,7 @@ use super::sight::{Access, Sight};
 use super::successors::{Successor, successors};
 use super::work::{OpenWork, open_work};
 use super::{Answer, Answers, Moved, WorkKind};
-use crate::models::{CaseMember, FirmUser, LegalCase};
+use crate::models::{CaseMember, FirmUser, LEVEL_CONFIDENCIAL, LegalCase};
 use crate::support::validation::field_error;
 
 /// Gives the open work of `member` to the people whom the administrator chose, and writes it in the history of each case.
@@ -32,6 +32,9 @@ pub async fn hand_over(actor_id: i64, member: &FirmUser, answers: &Answers) -> l
             None => Vec::new(),
         };
         let done = HandOver { member, actor_id, to }.assign(&mine).await?;
+        if kind == WorkKind::Cases && to.is_none() {
+            ensure_somebody_sees(member, &done).await?;
+        }
         if !done.is_empty() {
             moved.insert(kind, done.len());
         }
@@ -124,6 +127,31 @@ async fn ensure_access(
         return Err(field_error(kind.as_str(), &message));
     }
     Ok(opened)
+}
+
+/// "Sem responsável" may not leave a confidential case without anybody of its team, as on the page of the case.
+async fn ensure_somebody_sees(member: &FirmUser, cases: &[OpenWork]) -> laravel::Result<()> {
+    let ids: Vec<i64> = cases.iter().map(|item| item.id).collect();
+    let confidential = LegalCase::query()
+        .filter(
+            LegalCase::firm_id.eq(member.firm_id)
+                & LegalCase::id.is_in(ids)
+                & LegalCase::is_sealed.eq(false)
+                & LegalCase::confidentiality_level.eq(LEVEL_CONFIDENCIAL),
+        )
+        .get()
+        .await?;
+    for legal_case in confidential {
+        // The leaver is still a member here, and may be on the team as well.
+        let team = CaseMember::with_access(&legal_case).await?;
+        if team.iter().all(|user_id| *user_id == member.user_id) {
+            return Err(field_error(
+                WorkKind::Cases.as_str(),
+                "Um processo confidencial ficaria sem nenhuma pessoa que o veja. Escolha quem assume os processos.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 async fn only_sealed(firm_id: i64, cases: &[i64]) -> laravel::Result<Vec<i64>> {

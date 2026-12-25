@@ -110,6 +110,9 @@ pub struct LegalCase {
 /// visibility helper shows this rather than the real title.
 pub const SEALED_TITLE: &str = "Processo sigiloso";
 
+/// See the cases of the firm that are not restricted, and the restricted ones the person has access to.
+pub const VIEW_CASES_PERMISSION: &str = "law.cases.view";
+
 /// Manage the allow-list and the sealed flag of cases (#28).
 pub const SEALED_MANAGE_PERMISSION: &str = "law.cases.sealed.manage";
 
@@ -263,7 +266,7 @@ impl LegalCase {
     /// signed-in user and the firm resolved for them.
     pub fn disclosure_visibility(user_id: i64, firm_id: i64) -> Condition {
         Self::visible_to(user_id, firm_id)
-            & Self::firm_id.is_in(firms_with_permission(user_id, firm_id, "law.cases.view"))
+            & Self::firm_id.is_in(firms_with_permission(user_id, firm_id, VIEW_CASES_PERMISSION))
     }
 
     /// Subquery of the IDs of [`LegalCase::visible_to`], for `<linked>::legal_case_id.is_in(...)`.
@@ -282,6 +285,16 @@ impl LegalCase {
             .ok_or_else(|| laravel::abort(404))
     }
 
+    /// The case as it is now, locked until the transaction ends.
+    pub async fn lock(firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
+        LegalCase::query()
+            .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+            .lock_for_update()
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))
+    }
+
     /// Whether this user may see the case with this ID in the firm. `None` (no linked case) is visible.
     pub async fn can_view_id(user_id: i64, firm_id: i64, case_id: Option<i64>) -> laravel::Result<bool> {
         let Some(case_id) = case_id else {
@@ -291,15 +304,6 @@ impl LegalCase {
             .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user_id, firm_id))
             .exists()
             .await
-    }
-
-    /// The responsible person, if still an active member. A closed case keeps the person who left the firm (ADR 0019).
-    pub async fn active_responsible(&self) -> laravel::Result<Option<i64>> {
-        let Some(user_id) = self.responsible_user_id else {
-            return Ok(None);
-        };
-        let active = FirmUser::active_in_firm(user_id, self.firm_id).await?;
-        Ok(active.map(|membership| membership.user_id))
     }
 
     /// Whether this user may see an already loaded case. Same rule as [`LegalCase::visible_to`] (one source of
