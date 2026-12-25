@@ -309,7 +309,7 @@ fn answered(details: &ClientDetails) -> serde_json::Value {
 }
 
 /// Drops an answer about the payer that does not belong to the level it came with.
-pub(crate) fn checked_details(details: ClientDetails) -> laravel::Result<ClientDetails> {
+fn checked_details(details: ClientDetails) -> laravel::Result<ClientDetails> {
     let mut payer = ClientDetails::default();
     payer.set_payer(details.public_body_level.as_deref(), details.csll_agreement)?;
     let company_level = payer.public_body_level.as_deref() == Some("0");

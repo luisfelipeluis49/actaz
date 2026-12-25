@@ -236,3 +236,21 @@ pub async fn number_to_review(firm_id: i64, contact_id: i64) -> laravel::Result<
         .flatten();
     Ok(left.map(|number| masked_number(number.as_str())))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kind_follows_from_a_valid_number() {
+        let company = ClientDocument::parse("12.abc.345/01de-35").unwrap();
+        assert_eq!((company.kind(), company.number()), ("cnpj", "12ABC34501DE35"));
+        assert_eq!(company.formatted(), "12.ABC.345/01DE-35");
+        let person = ClientDocument::parse("52998224725").unwrap();
+        assert_eq!((person.kind(), person.formatted().as_str()), ("cpf", "529.982.247-25"));
+        assert_eq!(person.masked(), "••••4725");
+        for wrong in ["11111111111", "11222333000100", "12ABC34501DE36", ""] {
+            assert!(ClientDocument::parse(wrong).is_none(), "{wrong}");
+        }
+    }
+}

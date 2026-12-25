@@ -264,11 +264,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn masks_documents_to_last_four() {
-        assert_eq!(mask_document("12345678901"), "••••8901");
-    }
-
-    #[test]
     fn catalogue_names_are_unique_and_known() {
         let mut names: Vec<&str> = FIELDS.iter().map(|(name, _, _)| *name).collect();
         names.sort_unstable();
