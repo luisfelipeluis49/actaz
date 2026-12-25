@@ -3,6 +3,7 @@ use app::models::User;
 use app::services::finance;
 use laravel::db::{self, query};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::json;
 
 /// Rule 22: plain SQL updates and deletes fail, a reversal is append-only, and the original can be reversed once.
@@ -317,6 +318,8 @@ async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_e
     app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, _, _, _) = setup().await?;
+    // The movements below have happened: a later one would be forecast.
+    app.travel_to("2027-05-03T15:00:00Z".parse::<Timestamp>()?);
     query!("UPDATE firms SET legal_form = 'autonomo_pf', tax_regime = 'carne_leao' WHERE id = {firm.id}")
         .update()
         .await?;

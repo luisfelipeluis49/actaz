@@ -5,6 +5,7 @@ use app::services::{finance, finance_books, invoicing};
 use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::json;
 
 #[laravel::test]
@@ -66,9 +67,11 @@ async fn assert_withholding_matches(
 
 #[laravel::test]
 async fn accrual_books_include_unpaid_invoices_and_payables_without_settlement_movements(
-    _: Application,
+    app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
+    // The movements below have happened: a later one would be forecast.
+    app.travel_to("2027-05-03T15:00:00Z".parse::<Timestamp>()?);
     let (client_id, case_id) = lucro_presumido_client_case(&firm, "Cliente competência", "Competência").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
     let invoice_id = issue_invoice(firm.id, &admin, client_id, case_id, revenue, "2027-02-10", 50_000).await?;
@@ -200,8 +203,10 @@ async fn assert_accrual_unchanged_by_settlement(
 }
 
 #[laravel::test]
-async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(_: Application) -> laravel::Result<()> {
+async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
+    // The movements below have happened: a later one would be forecast.
+    app.travel_to("2027-05-03T15:00:00Z".parse::<Timestamp>()?);
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
     let person = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Pagador PF" }).await?;
     let company = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Pagador PJ" }).await?;
