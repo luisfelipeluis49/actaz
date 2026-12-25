@@ -17,8 +17,9 @@ pub async fn follow(firm_id: i64, case_id: i64, sealed: bool) -> laravel::Result
         Box::pin(rag::purge_case(firm_id, case_id)).await?;
         Box::pin(agent_runtime::scrub_runs_for_case(firm_id, case_id, PLACEHOLDER)).await?;
         Box::pin(document_validation::scrub_for_case(firm_id, case_id, PLACEHOLDER)).await?;
-        Box::pin(portal::disable_for_sealed_case(firm_id, case_id)).await?;
+        // The explanations first, as in an approval, so none publishes a summary in between.
         Box::pin(case_act_explanations::revoke_for_sealed_case(firm_id, case_id)).await?;
+        Box::pin(portal::disable_for_sealed_case(firm_id, case_id)).await?;
     }
     Ok(())
 }
