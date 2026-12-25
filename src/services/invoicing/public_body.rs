@@ -60,14 +60,15 @@ impl PublicRule {
     }
 
     /// IRRF and CSLL in cents. The base is the whole fee (arts. 14, 16 and 18).
-    // TODO(legal): art. 135 keeps small amounts withheld when a federal body pays by an electronic Darf in Siafi. ActaZ
-    // cannot know how the body pays, so it waives them and `rule_notes` says so.
+    // Bodies, autarchies and foundations of the Union pay through Siafi, where art. 135 has no waiver. A professional
+    // council does not use it, and `rule_notes` says so.
     pub(crate) fn withheld(self, gross_cents: i64) -> (i64, i64) {
         let (irrf, csll) = (round_bps(gross_cents, IRRF_BPS), round_bps(gross_cents, CSLL_BPS));
         match self {
+            Self::FederalBody => (irrf, csll),
             // One payment with one code: the two rates are waived together (art. 135, § 1, III).
-            Self::FederalBody | Self::FederalStateCompany if irrf + csll <= WAIVED_CENTS => (0, 0),
-            Self::FederalBody | Self::FederalStateCompany => (irrf, csll),
+            Self::FederalStateCompany if irrf + csll <= WAIVED_CENTS => (0, 0),
+            Self::FederalStateCompany => (irrf, csll),
             // The IRRF of a state or city has no waiver (art. 135, § 2).
             Self::StateOrCity => (irrf, 0),
             Self::StateOrCityWithAgreement => (irrf, waived_alone(csll)),
@@ -123,8 +124,8 @@ pub(super) fn rule_of(
         Some("2" | "3" | "4") => state_or_city(payer.csll_agreement, gross_cents).map(Some),
         Some(_) if box_ticked => Err(BOX_AGAINST_ANSWER.to_owned()),
         None if box_ticked => Err(MISSING_GOVERNMENT.to_owned()),
-        // TODO(legal): the Supreme Court says that the OAB is not part of the federal administration (Tema 1.054) and that
-        // the other professional councils are autarchies. The form says so; the person who fills it in decides.
+        // A professional council is a federal autarchy, level 1. The OAB is not part of the administration (STF, Tema
+        // 1.054) and withholds like a company. The form says so.
         _ => Ok(None),
     }
 }
@@ -150,6 +151,9 @@ pub fn withheld_now(gross_cents: i64, used: Option<PublicRule>, payer: PayerAnsw
         ..payer
     };
     match rule_of(false, payer, gross_cents).ok()? {
+        // An invoice of a federal body can still have the waiver of up to R$ 10.00. A professional council may waive, so
+        // such a fee is not told apart.
+        Some(PublicRule::FederalBody) if used == Some(PublicRule::FederalBody) && small_federal(gross_cents) => None,
         Some(rule) => Some(rule.withheld(gross_cents)),
         None => {
             payer.public_body_level.and(used)?;
@@ -158,11 +162,17 @@ pub fn withheld_now(gross_cents: i64, used: Option<PublicRule>, payer: PayerAnsw
     }
 }
 
+/// Whether IRRF and CSLL of a federal payer add up to no more than the waiver.
+fn small_federal(gross_cents: i64) -> bool {
+    round_bps(gross_cents, IRRF_BPS) + round_bps(gross_cents, CSLL_BPS) <= WAIVED_CENTS
+}
+
 /// Rates and articles behind the amounts, for the client's own document.
 pub fn rule_basis(rule: Option<PublicRule>, nothing_withheld: bool) -> Option<&'static str> {
     match rule? {
+        // Only an invoice that was issued with the waiver, which a federal body no longer gets, or a fee of a few cents.
         PublicRule::FederalBody if nothing_withheld => Some(
-            "Órgão público federal: a retenção de IRRF e CSLL não passa de R$ 10,00 e é dispensada (IN RFB 2.356/2026, art. 135).",
+            "Órgão público federal: esta fatura foi emitida sem retenção de IRRF e CSLL, porque a retenção não passava de R$ 10,00 (IN RFB 2.356/2026, art. 135).",
         ),
         PublicRule::FederalStateCompany if nothing_withheld => Some(
             "Empresa estatal federal: a retenção de IRRF e CSLL não passa de R$ 10,00 e é dispensada (IN RFB 2.356/2026, art. 135).",
@@ -171,9 +181,9 @@ pub fn rule_basis(rule: Option<PublicRule>, nothing_withheld: bool) -> Option<&'
     }
 }
 
-/// The same for the person who bills, with what ActaZ leaves open. The client's document never has these requests.
-// TODO(legal): no official text says whether reimbursed expenses that the invoice shows apart are in the base ("valor a ser
-// pago", arts. 14 and 16; "valor bruto do documento fiscal", art. 18).
+/// The same for the person who bills, with what to do. The client's document never has these requests.
+// Reimbursed expenses are not in the service note. ActaZ reads "the amount to be paid" (arts. 14 and 16) and "the gross
+// value of the document" (art. 18) as the amount of that note.
 pub fn rule_notes(
     rule: Option<PublicRule>,
     (irrf_cents, csll_cents): (i64, i64),
@@ -183,14 +193,23 @@ pub fn rule_notes(
         return Vec::new();
     };
     let mut notes = vec![rule.basis()];
-    let federal = matches!(rule, PublicRule::FederalBody | PublicRule::FederalStateCompany);
-    if federal && irrf_cents + csll_cents == 0 {
-        notes.push("O valor não passa de R$ 10,00 e por isso a retenção é dispensada (art. 135). Se o órgão pagar por Darf eletrônico no Siafi, ele retém mesmo assim: confirme com ele.");
-    }
+    notes.extend(small_amount_note(rule, irrf_cents + csll_cents));
     if rule != PublicRule::FirmInSimples && expense_cents > 0 {
-        notes.push("O reembolso de despesas ficou fora desta conta. Confirme com o pagador se ele também retém sobre as despesas.");
+        notes.push("As despesas ficam fora da NFS-e, e nada é retido sobre elas. Envie os recibos, em nome do órgão, junto com a fatura. Se o órgão pedir uma só nota com tudo, ele retém sobre o valor total.");
     }
     notes
+}
+
+fn small_amount_note(rule: PublicRule, federal_cents: i64) -> Option<&'static str> {
+    match rule {
+        PublicRule::FederalBody if federal_cents <= WAIVED_CENTS => Some(
+            "Quando o órgão paga pelo Siafi, ele retém mesmo quando a retenção não passa de R$ 10,00 (art. 135). Um conselho profissional não usa o Siafi e pode dispensar: confirme com ele.",
+        ),
+        PublicRule::FederalStateCompany if federal_cents == 0 => Some(
+            "O valor não passa de R$ 10,00 e por isso a retenção é dispensada (art. 135). Se o órgão pagar por Darf eletrônico no Siafi, ele retém mesmo assim: confirme com ele.",
+        ),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -221,11 +240,14 @@ mod tests {
     }
 
     #[test]
-    fn the_union_waives_the_two_taxes_together_and_a_state_only_the_csll() {
+    fn only_a_federal_company_waives_the_two_taxes_together_and_a_state_only_the_csll() {
         use PublicRule::*;
         // 8.28 + 1.72 is R$ 10.00, which is waived. One cent more is not, although each tax alone is under the limit.
-        assert_eq!(FederalBody.withheld(17_249), (0, 0));
-        assert_eq!(FederalBody.withheld(17_250), (828, 173));
+        assert_eq!(FederalStateCompany.withheld(17_249), (0, 0));
+        assert_eq!(FederalStateCompany.withheld(17_250), (828, 173));
+        // A federal body pays through Siafi, so it withholds any amount.
+        assert_eq!(FederalBody.withheld(15_000), (720, 150));
+        assert_eq!(FederalBody.withheld(17_249), (828, 172));
         assert_eq!(StateOrCity.withheld(10_000), (480, 0));
         assert_eq!(StateOrCityWithAgreement.withheld(100_000), (4_800, 0));
         assert_eq!(StateOrCityWithAgreement.withheld(100_050), (4_802, 1_001));
@@ -245,6 +267,23 @@ mod tests {
             rule_of(false, payer("3", None), 100_000),
             Ok(Some(PublicRule::StateOrCity))
         );
+    }
+
+    #[test]
+    fn a_small_fee_of_a_federal_body_says_what_to_confirm() {
+        let body = Some(PublicRule::FederalBody);
+        // Issued with the waiver: today's amounts do not call it wrong, and both documents give the reason.
+        assert_eq!(withheld_now(15_000, body, payer("1", None)), None);
+        assert_eq!(withheld_now(17_250, body, payer("1", None)), Some((828, 173)));
+        let company = Some(PublicRule::FederalStateCompany);
+        assert_eq!(withheld_now(15_000, company, payer("1", None)), Some((720, 150)));
+        let said = rule_basis(body, true).unwrap_or_default();
+        assert!(said.contains("foi emitida sem retenção"), "{said}");
+        for amounts in [(720, 150), (0, 0)] {
+            let notes = rule_notes(body, amounts, 0).join(" ");
+            assert!(notes.contains("conselho profissional"), "{notes}");
+        }
+        assert_eq!(rule_notes(body, (48_000, 10_000), 0).len(), 1);
     }
 
     #[test]

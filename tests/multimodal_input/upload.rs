@@ -225,6 +225,7 @@ async fn assert_json_empty_attachments_accepted(app: &Application, admin: &User)
             "attachments": [],
         }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .await
         .assert_status(302);
 
@@ -242,6 +243,7 @@ async fn assert_json_empty_attachments_accepted(app: &Application, admin: &User)
             "attachments": [],
         }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .await
         .assert_status(302);
     Ok(())

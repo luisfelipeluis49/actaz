@@ -410,6 +410,7 @@ async fn assert_default_gate_reports_switch_or_endpoint_before_instance(
         .get(format!("/erp/juridico/peticionamento/{}", pkg_off.id))
         .acting_as(&fx_off.lawyer)
         .header("X-Inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .await;
     resp.assert_ok();
     let page: serde_json::Value = serde_json::from_str(&resp.text()).expect("inertia");

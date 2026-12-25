@@ -371,6 +371,7 @@ async fn inertia_show(app: &Application, user: &app::models::User, pkg_id: i64) 
         .get(format!("/erp/juridico/peticionamento/{pkg_id}"))
         .acting_as(user)
         .header("X-Inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .await;
     resp.assert_ok();
     serde_json::from_str(&resp.text()).expect("inertia json")

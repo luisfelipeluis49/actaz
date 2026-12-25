@@ -12,7 +12,7 @@ use app::services::nfse::sao_paulo::SaoPauloNfseProvider;
 
 use super::lifecycle_and_http::TEST_CNPJ;
 use super::sao_paulo_city::{
-    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, cancel_refused, found, issued_key,
+    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, cancel_refused, event, found, issued_key,
     lookup_refused, lot_accepted, lot_alert, lot_refused, lot_reply, not_found, not_found_beside, signed_lot,
     test_certificate,
 };
@@ -211,10 +211,6 @@ async fn an_existing_note_is_returned_instead_of_sending_the_rps_again() {
 
     // An unclear lookup proves nothing, so nothing is sent either. When the city does have a note, the
     // result does not say "not sent": that would let the attempt be closed as harmless.
-    let undated = Note {
-        issued_at: "",
-        ..Note::default()
-    };
     let foreign = Note {
         rps_number: 2,
         ..Note::default()
@@ -222,7 +218,6 @@ async fn an_existing_note_is_returned_instead_of_sending_the_rps_again() {
     for (reply, expected) in [
         (lookup_refused(&["9999"]), "not sent, unclear:9999"),
         (Reply::Http(503), "not sent, ambiguous"),
-        (found(&[undated]), SEEN_321),
         (found(&[note(1, "N"), note(2, "N")]), SEEN),
         (found(&[note(1, "X")]), SEEN),
         (found(&[foreign]), SEEN),
@@ -244,10 +239,6 @@ fn note(number: u64, status: &'static str) -> Note {
 }
 
 fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
-    let undated = Note {
-        issued_at: "",
-        ..Note::default()
-    };
     let foreign = Note {
         rps_number: 2,
         ..Note::default()
@@ -258,7 +249,6 @@ fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
         ("not found", not_found(), "none"),
         ("empty success", found(&[]), UNCLEAR),
         ("not found beside another code", mixed, "unclear:1106"),
-        ("note without a date", found(&[undated]), SEEN_321),
         ("note of another RPS", found(&[foreign]), SEEN),
         ("two valid notes", found(&[note(1, "N"), note(2, "N")]), SEEN),
         ("cancelled and valid", found(&[note(5, "C"), note(4, "N")]), "note:4"),
@@ -335,6 +325,7 @@ async fn test_mode_reaches_only_the_validation_operation() {
             lot_reply(true, &lot_alert("208")),
             lot_refused(&["1206"]),
             lot_refused(&["9999"]),
+            lot_reply(false, &(event("Erro", "1206", "Texto inventado") + &issued_key(1, 321))),
         ];
         let city = MockCity::start(&pfx, replies).await;
         let provider = if released { city.released() } else { city.unreleased() };
@@ -345,14 +336,74 @@ async fn test_mode_reaches_only_the_validation_operation() {
         assert!(summary.contains("Nenhuma nota foi criada") && summary.contains("Alerta 208"));
         assert_eq!(emit_name(&emit(&provider, TEST, &cert).await), "refused:1206");
         assert_eq!(emit_name(&emit(&provider, TEST, &cert).await), "unclear:9999");
+        assert_eq!(emit_name(&emit(&provider, TEST, &cert).await), SEEN_321);
         let lookup = look_up(&provider, TEST, &cert).await;
         assert!(matches!(lookup, Ok(QueryDpsOutcome::NotFound)));
         let cancelled = cancel(&provider, TEST, &cert).await;
         assert!(matches!(cancelled, Err(NfseTransportError::Config(_))));
         let event = look_up_cancellation(&provider, TEST, &cert).await;
         assert!(matches!(event, Err(NfseTransportError::Config(_))));
-        assert_eq!(city.actions(), [TEST_SEND; 3]);
+        assert_eq!(city.actions(), [TEST_SEND; 4]);
     }
+}
+
+/// The test operation creates no note, and its reply may carry a key all the same (manual, pp. 60 and 61). ActaZ then
+/// repeats the number and does not say that no note exists.
+#[tokio::test]
+async fn a_test_reply_that_names_a_note_is_never_called_empty() {
+    let (pfx, cert) = test_certificate().await;
+    let city = MockCity::start(&pfx, vec![lot_accepted(1, 321)]).await;
+    let Ok(EmitDpsOutcome::ValidatedOnly {
+        summary, names_a_note, ..
+    }) = emit(&city.unreleased(), TEST, &cert).await
+    else {
+        panic!("a valid lot stays a validation");
+    };
+    assert!(names_a_note && summary.contains("cita a nota nº 321"), "{summary}");
+    assert!(!summary.contains("Nenhuma nota"), "{summary}");
+}
+
+/// The stored note is cut out of the reply and must still mean the same: a prefix or a default namespace declared
+/// on an outer element goes with it, and one of the note's own is not declared twice.
+#[tokio::test]
+async fn a_note_keeps_the_namespaces_declared_outside_it() {
+    let (pfx, cert) = test_certificate().await;
+    let plain = Note::default().xml();
+    let own = plain.replacen(
+        "<NFe xmlns=\"\">",
+        "<NFe a = '1' xmlns:n=\"urn:inner\"><n:Extra n:b=\"2\"/><c:Extra/>",
+        1,
+    );
+    let reply = |note: &str| {
+        Reply::Message(format!(
+            "<RetornoConsulta xmlns=\"urn:city\" xmlns:c=\"urn:a&amp;b\" xmlns:n=\"urn:outer\"><Cabecalho><Sucesso>true</Sucesso></Cabecalho>{note}</RetornoConsulta>"
+        ))
+    };
+    for (note, start) in [
+        (
+            own.as_str(),
+            "<NFe xmlns=\"urn:city\" xmlns:c=\"urn:a&amp;b\" a = '1' xmlns:n=\"urn:inner\">",
+        ),
+        (
+            plain.as_str(),
+            "<NFe xmlns:c=\"urn:a&amp;b\" xmlns:n=\"urn:outer\" xmlns=\"\">",
+        ),
+    ] {
+        let city = MockCity::start(&pfx, vec![reply(note)]).await;
+        let Ok(QueryDpsOutcome::Found(stored)) = look_up(&city.released(), REAL, &cert).await else {
+            panic!("the note is readable");
+        };
+        assert!(stored.xml.starts_with(start), "{}", &stored.xml[..160]);
+        let (_, sent_rest) = note.split_once('>').expect("start tag");
+        assert!(stored.xml.ends_with(sent_rest), "only the start tag changes");
+        roxmltree::Document::parse(&stored.xml).expect("a document of its own");
+    }
+    // The usual reply declares nothing that the note lacks, so not one byte changes.
+    let city = MockCity::start(&pfx, vec![found(&[Note::default()])]).await;
+    let Ok(QueryDpsOutcome::Found(stored)) = look_up(&city.released(), REAL, &cert).await else {
+        panic!("the note is readable");
+    };
+    assert_eq!(stored.xml, plain);
 }
 
 /// The last barrier: the provider a firm gets refuses to create or cancel before it connects.

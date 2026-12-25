@@ -39,6 +39,7 @@ async fn authenticated_lawyer_can_browse_and_inspect_authorities_with_revisions(
     let index_res = app
         .get("/erp/juridico/autoridades?q=479&court=STJ&kind=sumula")
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .acting_as(&admin)
         .await;
     index_res.assert_status(200);
@@ -50,6 +51,7 @@ async fn authenticated_lawyer_can_browse_and_inspect_authorities_with_revisions(
     let show_res = app
         .get(format!("/erp/juridico/autoridades/{}", sumula.id))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .acting_as(&admin)
         .await;
     show_res.assert_status(200);

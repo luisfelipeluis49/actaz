@@ -154,6 +154,7 @@ async fn assert_write_only_index_and_show_props(
         .get("/erp/juridico/certificados")
         .acting_as(&fx.lawyer)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .await;
     resp.assert_status(200);
     let body = resp.text();
@@ -167,6 +168,7 @@ async fn assert_write_only_index_and_show_props(
         .get(format!("/erp/juridico/peticionamento/{}", pkg.id))
         .acting_as(&fx.lawyer)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .await;
     show.assert_status(200);
     let show_text = show.text();

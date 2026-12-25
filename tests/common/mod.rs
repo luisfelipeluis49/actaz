@@ -6,6 +6,7 @@ pub mod crm;
 pub mod dates;
 pub mod finance;
 pub mod gemini_transport;
+pub mod inertia;
 pub mod members;
 pub mod parse;
 pub mod pdf;

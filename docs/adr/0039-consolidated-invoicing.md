@@ -52,7 +52,7 @@ ActaZ does not ship before 2027, so only the new rules are calculated. Amounts s
 | R$ 10,000.00 | Lucro Presumido / Real | 150.00 | 100.00 | 467.37 | 9,282.63 |
 | R$ 10,000.00 | Simples Nacional (art. 27) | 0.00 | 0.00 | 467.37 | 9,532.63 |
 
-- **Before the start date** (ADR 0086: 2027-03-01) the client still withholds 4.65%, which ActaZ does not calculate. The invoice has no amount for these contributions, `contributions_calculated` is false, and the draft, the invoice list, the client page, the PDF, the receivable title, charges, email reminders, the books and the export mark it as "not calculated". ISS is then taken on the whole fee. A person can type the amount, see the next section.
+- **Before the start date** (ADR 0086: 2027-03-01) the client still withholds 4.65% (CSLL 1%, COFINS 3%, PIS 0.65%; Lei 10.833/2003, arts. 30 and 31), which ActaZ does not calculate, beside the IRRF of 1.5%, which it does. The STF agreement in ADIs 8.053 and 8.071 (2026-12-21) keeps the regime of 2026 until 2027-02-28, so this covers January and February 2027. The invoice has no amount for these contributions, `contributions_calculated` is false, and the draft, the invoice list, the client page, the PDF, the receivable title, charges, email reminders, the books and the export mark it as "not calculated". ISS is then taken on the whole fee. A person can type the amount, see the next section.
 - **ISS settings.** An administrator answers whether clients withhold ISS (`firms.iss_withheld`) and types the rate once (`firms.iss_rate_bps`, up to 5%). Turning `iss_withheld` off has the same effect as a 0% rate, so non-administrators receive HTTP 403 when attempting to toggle it. Before #473 the invoicing and the NFS-e settings each had a rate. The migration keeps a rate that both agree on, or the only one there is. If they differ, or are too high, it stores no rate, lists the old ones in `firms.iss_rate_options`, and the page asks for the right one. Until then no invoice with ISS withheld and no note can be issued.
 - **Missing answers.** From `tax_start` onward, an invoice for a private company client whose withheld IRRF or CSLL would change requires `contacts.is_simples_nacional` to be answered; an invoice with ISS withheld also needs the rate, the answer about the 30% reduction, and the CBS and IBS rates of its year. Without any required answer it is not issued, and the draft says which one is missing.
 - **Old amounts.** `csrf_cents` stays readable on an invoice, a report or an export that has it. Nothing calculates it any more. `csrf_cumulative_cents` was read by the client page and PDF on `main` to explain the old monthly cumulative threshold and was removed once the per-payment rule replaced the monthly sum. Pre-change historical invoices omit the 2027 `"CSLL retida (1%)"` row and keep `"IN RFB nº 1.234/2012"` in the public-body notice when they were issued until 2026-12-31. IN RFB 2.356/2026 (arts. 146 and 147) ends that rule on that day, so later ones cite the new one.
@@ -64,8 +64,8 @@ Read on 2026-12-24 in the official gazette of 2026-12-16 ([IN RFB 2.356/2026](ht
 
 | Who pays | IRRF | CSLL | Waiver up to R$ 10.00 | `withholding_rule` | Source |
 | --- | --- | --- | --- | --- | --- |
-| Union: body, autarchy, foundation | 4.8% | 1% | The two taxes together, for each payment | `uniao` | arts. 13 I–III, 14, 135 §1 III |
-| Public company or mixed-capital company of the Union, or another company that it controls, receives money of the Treasury and must use Siafi | 4.8% | 1% | The same | `estatal_federal` | arts. 13 IV–VI, 14, 135 §1 III |
+| Union: body, autarchy, foundation | 4.8% | 1% | None: it pays through Siafi | `uniao` | arts. 13 I–III, 14, 135 |
+| Public company or mixed-capital company of the Union, or another company that it controls, receives money of the Treasury and must use Siafi | 4.8% | 1% | The two taxes together, for each payment | `estatal_federal` | arts. 13 IV–VI, 14, 135 §1 III |
 | State, Federal District, city: body, autarchy, foundation, public consortium | 4.8% | none | None for IRRF | `estado_municipio` | arts. 15, 16, 135 §2 |
 | The same, with an agreement with the Union | 4.8% | 1% (code 4397) | CSLL alone; none for IRRF | `estado_municipio_convenio` | arts. 15 to 18, 135 §1 II |
 | Company of a state or city | 1.5% | 1% | Each tax alone | none: an ordinary company | arts. 15 §5, 17 §1 II |
@@ -76,16 +76,21 @@ What the texts say:
 - Art. 14: *"a retenção na fonte corresponderá à aplicação, sobre o valor a ser pago, do percentual constante da coluna 4 do Anexo X"*.
 - Art. 15: *"Os órgãos da administração pública direta dos estados, do Distrito Federal e dos municípios, inclusive suas autarquias e fundações que instituírem e mantiverem ficam obrigados a efetuar as retenções na fonte do imposto sobre a renda"*; §2: *"independentemente de celebração do convênio"*; §4: the tax belongs to the state or city, as the Supreme Court decided (RE 1.293.453, Tema 1.130).
 - Art. 17: only those *"que celebrarem convênios com a União"* withhold CSLL as well; art. 18: *"1% (um por cento) sobre o valor bruto do documento fiscal"*.
-- Art. 135 §1 III: the waiver of a federal body *"deve ser verificada em relação ao valor a ser retido sobre cada pagamento, apurado mediante a aplicação do percentual correspondente à soma das alíquotas"*; §2: it *"não se aplica à retenção na fonte do imposto sobre a renda efetuada por órgãos, autarquias e fundações do Distrito Federal, dos estados e dos municípios"*.
+- Art. 135: *"é dispensada a retenção na fonte de valor igual ou inferior a R$ 10,00 (dez reais), exceto na hipótese de Darf eletrônico efetuado por meio do Siafi"*.
+- Art. 135 §1 III: the waiver for the payers of art. 13 *"deve ser verificada em relação ao valor a ser retido sobre cada pagamento, apurado mediante a aplicação do percentual correspondente à soma das alíquotas"*; §2: it *"não se aplica à retenção na fonte do imposto sobre a renda efetuada por órgãos, autarquias e fundações do Distrito Federal, dos estados e dos municípios"*.
 
 How ActaZ applies them (`services/invoicing/public_body.rs`):
 
+- **Small amounts.** Bodies, autarchies and foundations of the Union pay through Siafi, so ActaZ withholds the 5.8% of any amount (R$ 150.00 gives R$ 7.20 + R$ 1.50). A professional council is a federal autarchy that does not use Siafi and may waive: when the two taxes add up to no more than R$ 10.00, the draft and the note preview ask to confirm with it. A company of the Union keeps the waiver.
+- **Professional councils and the OAB.** A council is a federal autarchy (level `1`). The OAB is not part of the administration (STF, Tema 1.054) and withholds like a company. The form says so.
+- **Base.** The whole fee, with the CBS and IBS that the note states apart (arts. 14, 16 and 18).
+- **Reimbursed expenses** are not in the service note, so nothing is withheld on them. The draft and the note preview say to send the receipts, in the name of the body, with the invoice. A body that asks for one note with everything withholds on the whole amount.
 - **From `tax_start` on.** IN RFB 2.356/2026 is in force since 2027-01-01, but ActaZ calculates only invoices issued from the start date. Before it, the invoice keeps the ordinary amounts and the warning, and a person types the real amount.
 - **Answers.** `finance_contact_documents` has `federal_state_company` (only with level `0`, because such a company is no public-law body for the note) and `csll_agreement` (only with levels `2` to `4`), beside `public_body_level`. They count only for a CNPJ. They belong to the number and to the level: another number or another level starts without them, and a merge never mixes the answers of two governments. The draft asks for them under "Quem paga"; the note asks the same questions.
 - **Missing answers.** The draft box "Órgão público pagador" without a government, or a box that contradicts the client's answer, stops the issue. So does a state or city without the answer about the agreement, when CSLL would pass R$ 10.00. A company that nobody classified is billed as an ordinary one; the draft shows the open question. That includes a "not a public body" from before #479, which did not ask about companies of the Union.
 - **Older pages.** The draft sends back the revision of the client's data that it showed. If somebody has saved another number or another answer since then, the answer is refused.
-- **Stored rule.** `invoices.withholding_rule` keeps the rule of the issue and is immutable. The client page, the PDF and the note preview print its rates and articles in the place of the warning. When a federal payer withholds nothing because of the waiver, the client's document says that instead. For a firm in Simples it has no lines for IRRF and CSLL. `NULL` is an ordinary company, a typed amount or an earlier invoice, and there the warning stays for a public payer.
-- **The note** carries the amounts of the invoice. When today's answers would give other amounts, or the client has a CPF by now, the note is refused and says so.
+- **Stored rule.** `invoices.withholding_rule` keeps the rule of the issue and is immutable. The client page, the PDF and the note preview print its rates and articles in the place of the warning. When a company of the Union withholds nothing because of the waiver, the client's document says that instead. An invoice of a federal body that was issued with the waiver says that too. For a firm in Simples it has no lines for IRRF and CSLL. `NULL` is an ordinary company, a typed amount or an earlier invoice, and there the warning stays for a public payer.
+- **The note** carries the amounts of the invoice. When today's answers would give other amounts, or the client has a CPF by now, the note is refused and says so. A fee of a federal body of up to R$ 10.00 of tax that was issued with the waiver is not refused, because a professional council may waive.
 - **ISS** is separate. A firm with fixed ISS has none withheld, and the federal base is still the whole fee.
 
 Fee R$ 10,000.00, ISS not withheld:
@@ -96,7 +101,7 @@ Fee R$ 10,000.00, ISS not withheld:
 | State or city without the agreement | 480.00 | 0.00 | 9,520.00 |
 | State or city with the agreement | 480.00 | 100.00 | 9,420.00 |
 
-At the limit: a federal body withholds nothing from R$ 172.49 (8.28 + 1.72 = 10.00) and R$ 10.01 from R$ 172.50. A city withholds R$ 4.80 from R$ 100.00.
+At the limit: a company of the Union withholds nothing from R$ 172.49 (8.28 + 1.72 = 10.00) and R$ 10.01 from R$ 172.50. A federal body withholds R$ 10.00 from R$ 172.49. A city withholds R$ 4.80 from R$ 100.00.
 
 ### A withheld amount typed by hand (#485)
 
@@ -112,7 +117,7 @@ ActaZ does not calculate every federal withholding. Without a place to type the 
 - **Never a calculated tax.** The amount has its own column. An issued invoice that has it stores `contributions_calculated = false`, and `irrf_calculated = false` when it replaces the IRRF. Checks in the database enforce both, so no report can show the replaced taxes as calculated or as zero.
 - **The kind never changes in silence.** If the client or the firm changed after the amount was typed, the same cents would stand for other taxes. The draft and the issue then refuse it, and the person checks the amount and saves it again, or erases it. The client page and the PDF of an issued invoice take their words from the stored kind, so an old receipt keeps its meaning after an autonomous lawyer opens a firm.
 - **Empty and zero.** `NULL` means that nobody typed an amount, and everything says "not calculated" as before. Zero is an answer: the client withholds nothing.
-- **No suggestion.** The field has no example, rate or default, and the 4.65% rule does not come back.
+- **No calculation.** The field has no example or default, and ActaZ never calculates or fills in the amount. The hint of the company's field says which rates the client still withholds, the 4.65% of January and February 2027 beside the IRRF.
 - **Limits.** The amount is in reais and is not negative. Together with the other withheld taxes it is lower than the fee, because withholding never takes the whole fee; reimbursements do not count. This is checked when it is typed and again when the invoice is issued, because the items may have changed. The database checks it on issued invoices.
 - **Start date.** The amount of an ordinary company is refused on an invoice dated from the start date on, because ActaZ calculates from then. It is never dropped in silence: a person erases it, or issues the invoice for earlier services with an earlier date.
 - **Not saved.** While the text of the field differs from the saved amount, the page does not issue the invoice and says so at the field.
@@ -123,14 +128,11 @@ ActaZ does not calculate every federal withholding. Without a place to type the 
 
 Example: fee R$ 10,000.00, company outside Simples, issued on 2027-01-20, ISS not withheld. IRRF R$ 150.00 is calculated and R$ 465.00 is typed. The client pays R$ 9,385.00.
 
-Open legal questions (`TODO(legal)` in `withholding.rs`, `public_body.rs` and `fee_rules.rs`):
+Base of IRRF and CSLL: the whole fee, with the CBS and IBS that the note states apart. IN RFB 2.356/2026 takes the IRRF on the amounts paid or credited (art. 3) and the CSLL on the gross value of the note (art. 6), and nothing takes the two taxes out. Fee R$ 10,000.00 from March 2027: a company withholds 150.00 + 100.00, a federal body 480.00 + 100.00.
 
-1. **Base of IRRF and CSLL.** No official text says whether "the gross value of the note" includes the CBS and IBS that the note states apart. ActaZ uses the whole fee, which never withholds too little.
-2. **CSLL alone in January and February 2027.** IN RFB 2.356/2026 is older than the Supreme Court agreement and does not mention it. ActaZ reads that the agreement postpones this rule too.
-3. **Base of ISS.** The Constitution (arts. 156-A §1 IX and 195 §17) takes CBS and IBS out of the base of other taxes but does not name ISS, and a city may want them inside it. ActaZ follows the national layout.
-4. **Reimbursed expenses paid by a public body.** Arts. 14, 16 and 18 speak of the amount paid and of the gross value of the document, and no official text says whether expenses shown apart are in it. ActaZ keeps them out of the base and says so on the draft and in the note preview, never on the client's document.
-5. **Small amounts of a federal body.** Art. 135 keeps them withheld when the body pays by an electronic Darf in Siafi, which ActaZ cannot know. It waives them and says so in the same two places.
-6. **OAB and professional councils.** The Supreme Court treats the councils as federal autarchies (MS 22.643) and says that the OAB is not part of the administration of the Union (ADI 3.026, Tema 1.054). The IN names neither as a payer. The form gives this reading as a hint, and the person who fills it in decides.
+Open legal question (`TODO(legal)` in `fee_rules.rs`):
+
+1. **Base of ISS.** The Constitution (arts. 156-A §1 IX and 195 §17) takes CBS and IBS out of the base of other taxes but does not name ISS, and a city may want them inside it. ActaZ follows the national layout.
 
 ## Consequences
 

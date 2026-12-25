@@ -60,12 +60,11 @@ impl Withholding {
 
 /// IRRF and CSLL of a fee that a company pays to a firm outside Simples, before ISS.
 ///
-/// Until the new rules start, the client withholds PIS, COFINS and CSLL together (4.65%). ActaZ does not have that
-/// rule, so it calculates none of them and says so.
-// TODO(legal): no official text says whether the base has the CBS and IBS that the note states apart ("valor bruto da
-// nota", IN RFB 2.356/2026, arts. 3 and 6). The full fee never withholds too little, and the firm takes the tax off
-// its own. It is also open whether the agreement in the ADIs 8053 and 8071 moves this CSLL rule to the same day; the
-// decision keeps "the regime of 2026-12-31" until then, so ActaZ reads it that way.
+/// Until the new rules start, the client also withholds PIS, COFINS and CSLL together: 4.65% (CSLL 1%, COFINS 3%, PIS
+/// 0.65%; Lei 10.833/2003, arts. 30 and 31). The STF kept the regime of 2026 until 2027-02-28 (ADIs 8.053 and 8.071 of
+/// 2026-12-21). ActaZ does not have that rule, so it calculates none of the three and says so.
+// The base is the whole fee, with the CBS and IBS that the note states apart: the IRRF is on the amounts paid (IN RFB
+// 2.356/2026, art. 3), the CSLL on the gross value of the note (art. 6), and neither takes the two taxes out.
 pub fn federal_withholding(gross_cents: i64, issued_on: &str, start: TaxStart) -> Withholding {
     let contributions_calculated = start.covers(issued_on);
     let (irrf_cents, csll_cents) = ordinary_amounts(gross_cents);

@@ -40,6 +40,8 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     .await
 }
 
+/// The rows stay locked while the documents are rotated. `FOR UPDATE` would stop a claim that holds a document and
+/// names its certificate, and that claim would hold the rotation (`issuance_locks`).
 async fn rotate_firm_certificates_tx(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
     let mut after_id = 0_i64;
     let mut rotated = 0_u64;
@@ -48,7 +50,7 @@ async fn rotate_firm_certificates_tx(tx: &mut Transaction<'_>) -> laravel::Resul
             .query(
                 "SELECT id, firm_id, wrapped_dek FROM firm_certificates
                  WHERE id > $1 AND wrapped_dek IS NOT NULL
-                 ORDER BY id LIMIT 100 FOR UPDATE",
+                 ORDER BY id LIMIT 100 FOR NO KEY UPDATE",
             )
             .bind(after_id)
             .select_as::<FirmCertRotationRow>()

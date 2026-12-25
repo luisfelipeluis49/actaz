@@ -59,7 +59,13 @@ date.
 | Client Portal tokens, sessions, and audit logs (#62, ADR 0058) | Tokens/sessions: 24h after expiry/revocation; audit log: 5 years | Daily job `SweepPortal` (`portal.sweep`) deletes expired/consumed `portal_login_tokens` and expired/revoked `portal_sessions` older than 24 hours, and purges `portal_audit_logs` older than 5 years under `actaz.erasure = 'on'`. |
 | WhatsApp webhook events, messages, and threads (#61, ADR 0060) | Processed webhook events: 30 days; messages and inactive threads: 24 months (documented default) | Daily job `SweepWhatsapp` (`whatsapp.sweep`) deletes processed `whatsapp_webhook_events` older than 30 days, `whatsapp_messages` older than 24 months, inactive `whatsapp_threads` older than 24 months with no remaining messages, and `whatsapp_hourly_turn_caps` buckets older than 24 hours. |
 | LGPD data-subject request register and export packages (#76, ADR 0063) | Export ZIP: 7 days; request register & responses: 5 years | Daily job `ApplyRetention` (`lgpd_requests::purge_expired`) expires and erases Vault export ZIPs past 7 days, and after 5 years pseudonymizes `data_subject_requests` (`contact_id = NULL`, clears encrypted verification/reason/response fields, sets `pseudonymized_at`) and clears `summary_encrypted` on `data_subject_request_events`. |
-| Web sessions (`sessions`, #472): encrypted content, IP address and browser name of members, website visitors and portal clients | `SESSION_LIFETIME` after the last request (120 minutes); the row is gone at most one day later | A logout, a removal or a suspension deletes the row at once. Expired rows: 2 of 100 requests delete them all, and daily job `ApplyRetention` (`security_hardening::sweep_expired_sessions`) does it on days without requests. |
+| Web sessions (`sessions`, #472): encrypted content, IP address and browser name of members, website visitors and portal clients | `SESSION_LIFETIME` after the last request (120 minutes); the row is gone at most one day later | A logout, a removal or a suspension deletes the row at once. Expired rows: 2 of 100 requests delete them all, and daily job `ApplyRetention` (`security_hardening::sweep_expired_sessions`) does it on days without requests. Basis: members, Art. 7º V; visitors and portal clients, Art. 7º IX. |
+| IP address and browser name of a website submission with an optional authorization (`contact_consents`, #510), Art. 7º IX | 6 months after the submission | Daily job `ApplyRetention`: both columns become `NULL`, in batches of 500, for every firm. The consent evidence (purpose, status, text version and hash, date, channel) does not change. See the exception below. |
+| Portal sessions (`portal_sessions`): encrypted IP address and browser name of clients, Art. 7º V and VI | 24h after expiry (8h) or revocation | Daily job `SweepPortal`; contact erasure clears the two values at once. |
+| Portal audit log (`portal_audit_logs`): encrypted IP address and browser name of clients, and of members who act on a client's access, Art. 7º V and VI | 5 years after each entry | Daily job `SweepPortal`; contact erasure deletes the rows or clears the two values. |
+| Request limits: IP address in the key of a cache counter, Art. 7º IX | The window of the limit, one hour at most, or a little longer | The cache expires the key. The store is set by `CACHE_STORE` (memory, Redis as [deploy.md](../deploy.md) says for production, or the database): in the `cache` table an expired row stays until the next prune, which runs hourly while the cache is in use. |
+| Hourly counters of the capture channels (`channel_capture_hourly_caps`): SHA-256 of firm and IP address, Art. 7º IX | **No end date** (open, §6) | Nothing deletes them. |
+| Failed logins (`login_attempts`): SHA-256 of e-mail and IP address, Art. 46 | **No end date** unless the same pair later signs in (open, §6) | A successful login deletes the pair's row. |
 | Firm member invitations (`firm_user.invite_token_hash`) | 7 days (expiry) or until accepted/cancelled | SHA-256 hash cleared on acceptance or cancellation ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Access reviews (`access_reviews`) | Append-only audit record | Trigger blocks `UPDATE`/`DELETE`/`TRUNCATE` ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Confidential access logs (`confidential_access_logs`, #74, ADR 0064) | 5 years after access or after the linked case's final archiving, whichever is later | Daily job `ApplyRetention` deletes expired rows under `actaz.erasure = 'on'`; member removal pseudonymizes `user_id` -> `NULL` and sets `user_pseudonym`. |
@@ -70,6 +76,14 @@ date.
 | Firm e-CNPJ A1 custody & NFS-e issuance (`firm_certificates`, `firm_certificate_usage_logs`, `firm_nfse_settings`, `nfse_documents`, #439, ADR 0086) | Certificate secrets: hard-purged on revocation; usage logs & NFS-e documents: 5 years (fiscal retention, CTN Art. 173/174, aligned with `invoices`) | Revocation immediately wipes `wrapped_dek`, `pfx_ciphertext`, and `pin_ciphertext` under `actaz.erasure = 'on'`. `nfse_documents` encrypts `taker_document_encrypted`, XML payloads, and reason fields with `APP_KEY` (all rotated by `sealed:rotate-keys`); once a contact passes fiscal retention, `scrub_contact_on_erasure` clears `taker_document_encrypted`, XML payloads, `cancellation_reason_encrypted` (reason of a cancellation or of an administrator's closing), `rejection_message`, and `rejection_guidance`. The production XML mirror stored in `invoices.nsfe_xml_encrypted` follows the exact ADR 0039 / ADR 0044 rule already used for manually recorded notes: retained for 5 years under CTN Art. 173/174 and LGPD Art. 16 I (protected by `guard_invoice()`), rotated by `sealed:rotate-keys`, and never modified by contact erasure during the fiscal retention window. The client's address, personal-use answer, public-body level, and the answers about a company of the Union and the CSLL agreement (`finance_contact_documents.address_encrypted`, `personal_use`, `public_body_level`, `federal_state_company`, `csll_agreement`) are deleted with the client's CPF/CNPJ row on erasure and exported with the contact. `nfse_documents` metadata and the written reason of a cancellation or closing are exported in LGPD Art. 18 contact exports, and member removal pseudonymizes `firm_certificate_usage_logs` and clears actor FKs on `firm_certificates`, `firm_nfse_settings` (also `ibscbs_reduction_confirmed_by`), `nfse_documents`, and `firms.nfse_cert_opted_in_by`. |
 
 Not covered by #81 F5, so kept for now: the rest of the activity log, case dossiers, deadlines, hearings, contacts.
+
+**Exception to the 6 months of `contact_consents` (#510).** A record that belongs to a security incident or an illegal
+act under investigation, or that is evidence for a contract, may stay longer on another basis (Art. 7º VI, or Art. 16
+I). ActaZ has no hold that covers a consent record: the legal hold (ADR 0065) is for Vault documents, and the incident
+register (ADR 0064) has no link to a contact. **The daily job does not skip such a row.** Before the six months end,
+the firm must keep the two values somewhere else, for example in the containment notes of the incident. No screen
+shows them and they are encrypted with the application key (`APP_KEY`), so ActaZ, which runs the application, has to
+decrypt them at the firm's request.
 
 **Publications stored as `unmatched`** (an active member's OAB pair matched, but no firm case has the CNJ number) are
 stored for triage. They are not "publications that match nothing": an intimation to one of the firm's own lawyers has
@@ -93,10 +107,12 @@ Electronic signature records ([ADR 0068](../adr/0068-electronic-signatures.md), 
 ## 3. The retention job
 
 `ApplyRetention` (`retention.apply`), daily at 08:00 UTC (05:00 in São Paulo), `on_one_runner`, without overlapping.
-It calls `services::retention::purge(today)`, which runs in **one transaction** with `set_config('actaz.erasure', 'on',
-true)` (transaction-local), and logs its counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
+It calls `services::retention::purge(today)`, whose case and log periods run in **one transaction** with
+`set_config('actaz.erasure', 'on', true)` (transaction-local). The IP addresses and browser names of `contact_consents`
+follow in batches, each in its own transaction with the same setting. The job logs its counts through `tracing` (`publications_scrubbed`, `revisions_deleted`,
 `reveal_logs_deleted`, `views_deleted`, the Domicílio's `domicilio_communications_deleted`,
-`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`, `vault_documents_erased`, `signers_scrubbed`, and `watchlist_hits_purged`). Never content, sealed or
+`domicilio_openings_deleted`, `domicilio_admin_logs_deleted`, `vault_documents_erased`, `signers_scrubbed`,
+`watchlist_hits_purged`, and `consent_origins_erased`). Never content, sealed or
 not, and nothing in the activity log. It is
 idempotent: a second run on the same day purges nothing.
 
@@ -152,6 +168,7 @@ never holds the requester's identity or case text.
 2. An erasure request after the period purges the data that has a period (publication texts, views). Whether the case
    dossier itself (title, parties, deadlines) must then be erased is not decided in #81; it is kept.
 3. Periods for data not covered by #81 F5 (the rest of the activity log, dossiers, contacts and leads).
+4. Periods and sweeps for `channel_capture_hourly_caps` and `login_attempts`, which hold a hash of an IP address.
 
 ## CRM contacts and conflict records
 
