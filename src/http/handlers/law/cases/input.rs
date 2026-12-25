@@ -4,6 +4,8 @@ use super::*;
 #[laravel::query]
 pub struct NewCaseQuery {
     pub oportunidade: Option<i64>,
+    /// `?cliente=`: the client whose page the person comes from (#519).
+    pub cliente: Option<i64>,
 }
 
 #[laravel::query]
@@ -89,6 +91,12 @@ pub struct CaseInput {
     pub is_sealed: bool,
     #[validate(one_of(["normal", "confidencial", "sigiloso"]))]
     pub confidentiality_level: Option<String>,
+    /// The team of a new confidential case (#519). Ignored on an edit: the case page changes the team.
+    #[serde(default)]
+    pub member_ids: Vec<i64>,
+    /// Another case of the firm has the same CNJ number, and that is right: an appeal or an incident (#519).
+    #[serde(default)]
+    pub confirm_same_number: bool,
 }
 
 impl ValidatesRequest for CaseInput {
@@ -149,6 +157,8 @@ impl ValidationRule for BrlAmountRule {
     }
 }
 
+pub(super) const CLOSED_BEFORE_OPENED: &str = "A data de encerramento deve ser igual ou posterior à data de abertura.";
+
 /// `closed_on` may not precede `opened_on`; skipped when either date is blank.
 pub(super) struct ClosedOnRule;
 
@@ -164,9 +174,7 @@ impl ValidationRule for ClosedOnRule {
             .and_then(|s| s.parse::<civil::Date>().ok());
 
         match (opened, closed) {
-            (Some(opened), Some(closed)) if closed < opened => {
-                Err(field.reject("A data de encerramento deve ser igual ou posterior à data de abertura."))
-            }
+            (Some(opened), Some(closed)) if closed < opened => Err(field.reject(CLOSED_BEFORE_OPENED)),
             _ => Ok(()),
         }
     }

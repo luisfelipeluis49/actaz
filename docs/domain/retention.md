@@ -34,7 +34,8 @@ Lei 13.709/2018 (LGPD), https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018
 
 ## 2. Periods (#81 F5)
 
-"Final archiving" is a case with `status` `closed` or `archived` **and** a `closed_on` date. A case without `closed_on`,
+"Final archiving" is a case with `status` `closed` or `archived` **and** a `closed_on` date. Since #519 ActaZ
+fills in `closed_on` when a case ends, and lists the older cases without it (`cases.md`). A case without `closed_on`,
 or reopened (`active`, `suspended`) while keeping an old `closed_on`, is never purged.
 
 "Five years" is civil-calendar arithmetic (no court calendar, no business days; this is not a procedural deadline,

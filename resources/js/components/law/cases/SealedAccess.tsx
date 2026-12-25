@@ -1,12 +1,13 @@
-import { Form, router, useForm } from '@inertiajs/react';
+import { Form, useForm } from '@inertiajs/react';
 
 import { Lively, Swap } from '@/components/motion';
-import { Avatar, Badge, Button, FormField, Select, useConfirm } from '@/components/ui';
+import { Avatar, Badge, Button, FormField, Notice, Select, useConfirm } from '@/components/ui';
 
 import { formatTimestampBR } from '../../../i18n/cases';
 import type { Confidentiality } from '../CaseConfidentialityPanel';
 import FormFromButton, { FormEnd } from './FormFromButton';
 import PanelBlock from './PanelBlock';
+import useRemoveMember from './useRemoveMember';
 
 const strictQuestion = (strictSeal: boolean) =>
     strictSeal
@@ -78,9 +79,10 @@ export function StrictSeal({
 
 type Member = Confidentiality['members'][number];
 
-function useRemoveMember(caseId: number, strictSeal: boolean) {
+function useAskRemoval(caseId: number, strictSeal: boolean) {
     const confirm = useConfirm();
-    return async ({ user_id, name }: Member) => {
+    const { remove, refused } = useRemoveMember(caseId);
+    const ask = async ({ user_id, name }: Member) => {
         const sure = await confirm({
             title: `Remover o acesso de ${name}?`,
             description: strictSeal
@@ -89,37 +91,48 @@ function useRemoveMember(caseId: number, strictSeal: boolean) {
             confirmLabel: 'Remover acesso',
             tone: 'danger',
         });
-        if (sure) router.delete(`/erp/juridico/cases/${caseId}/membros/${user_id}`, { preserveScroll: true });
+        if (sure) remove(user_id);
     };
+    return { ask, refused };
+}
+
+function MemberLine({ member, onRemove }: { member: Member; onRemove?: () => void }) {
+    return (
+        <li className="flex items-center gap-3 py-2.5 text-sm">
+            <Avatar name={member.name} size="md" />
+            <div className="min-w-0 flex-1">
+                <p className="font-medium text-foreground">{member.name}</p>
+                <p className="text-xs text-foreground-muted tabular-nums">Desde {formatTimestampBR(member.added_at)}</p>
+            </div>
+            {onRemove && (
+                <Button variant="ghost" size="sm" onClick={onRemove} aria-label={`Remover acesso de ${member.name}`}>
+                    Remover
+                </Button>
+            )}
+        </li>
+    );
 }
 
 function MemberList({ caseId, confidentiality: c }: { caseId: number; confidentiality: Confidentiality }) {
-    const remove = useRemoveMember(caseId, c.strict_seal);
+    const { ask, refused } = useAskRemoval(caseId, c.strict_seal);
     const canRemove = c.can_manage_members && c.members.length > 1;
     return (
-        <Lively aria-label="Membros autorizados" className="mb-3 divide-y divide-border">
-            {c.members.map((member) => (
-                <li key={member.user_id} className="flex items-center gap-3 py-2.5 text-sm">
-                    <Avatar name={member.name} size="md" />
-                    <div className="min-w-0 flex-1">
-                        <p className="font-medium text-foreground">{member.name}</p>
-                        <p className="text-xs text-foreground-muted tabular-nums">
-                            Desde {formatTimestampBR(member.added_at)}
-                        </p>
-                    </div>
-                    {canRemove && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => remove(member)}
-                            aria-label={`Remover acesso de ${member.name}`}
-                        >
-                            Remover
-                        </Button>
-                    )}
-                </li>
-            ))}
-        </Lively>
+        <>
+            {refused && (
+                <Notice tone="danger" role="alert" className="mb-3">
+                    {refused}
+                </Notice>
+            )}
+            <Lively aria-label="Membros autorizados" className="mb-3 divide-y divide-border">
+                {c.members.map((member) => (
+                    <MemberLine
+                        key={member.user_id}
+                        member={member}
+                        onRemove={canRemove ? () => ask(member) : undefined}
+                    />
+                ))}
+            </Lively>
+        </>
     );
 }
 
@@ -144,7 +157,7 @@ function AddMember({
             {({ errors, processing }) => (
                 <>
                     <FormField id="case-member-user_id" label="Autorizar membro" error={errors.user_id}>
-                        <Select name="user_id" options={options} />
+                        <Select name="user_id" options={options} placeholder="Selecione…" defaultValue="" />
                     </FormField>
                     <FormEnd onCancel={onDone}>
                         <Button type="submit" size="sm" loading={processing} loadingLabel="Autorizando…">

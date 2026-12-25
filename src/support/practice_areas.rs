@@ -115,6 +115,14 @@ pub fn practice_area_summary(slug: &str) -> &'static str {
         .map_or("", |(_, summary)| summary)
 }
 
+/// The pt-BR title of the area, for a text that a person reads.
+pub fn practice_area_title(slug: &str) -> Option<&'static str> {
+    PRACTICE_AREAS
+        .iter()
+        .find(|(known, _)| *known == slug)
+        .map(|(_, title)| *title)
+}
+
 pub fn is_practice_area(slug: &str) -> bool {
     PRACTICE_AREAS.iter().any(|(s, _)| *s == slug)
 }
