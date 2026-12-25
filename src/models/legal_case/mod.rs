@@ -113,7 +113,9 @@ pub struct LegalCase {
 pub const CONFLICT_CLEAR: &str = "clear";
 /// There are matches that nobody cleared.
 pub const CONFLICT_POSSIBLE: &str = "possible";
-/// The check hit a limit, so it found nothing out.
+/// No match, but a record or the name of the opposing party could not be compared.
+pub const CONFLICT_PARTIAL: &str = "partial";
+/// The check hit a limit or failed, so it found nothing out.
 pub const CONFLICT_INCOMPLETE: &str = "incomplete";
 /// Every match was cleared with a reason.
 pub const CONFLICT_RELEASED: &str = "released";

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::time::Instant;
 
 use laravel::crypt::Encrypter;
@@ -10,11 +10,11 @@ use crate::models::{LegalCase, User};
 use crate::support::blind_index::firm_index;
 
 use super::budget::{Budget, set_statement_deadline};
-use super::candidates::{Candidate, Own, Source, candidate_keys, candidate_name, candidate_page};
+use super::candidates::{Candidate, Names, Own, Source, candidate_names, candidate_page};
 use super::disclose::disclose_hits;
-use super::documents::{DocumentIndexes, contact_indexes};
-use super::matching::{FuzzyName, MatchKind, exact_match};
-use super::subject::{Party, Subject};
+use super::documents::{DocumentIndexes, Documents};
+use super::matching::{MatchKind, Name, exact_match};
+use super::subject::Subject;
 use super::{
     HIT_LABEL, Hit, MAX_VISIBLE_CASES, MatchedCandidate, PAGE_SIZE, SNAPSHOT_LABEL, Screening, Side, normalize_name,
 };
@@ -61,15 +61,24 @@ struct Screener<'a> {
     subject: Subject<'a>,
     similar_names_available: bool,
     encrypter: Encrypter,
-    parties: Vec<Party>,
+    parties: Vec<OwnParty>,
     contact: Option<OwnContact>,
-    fuzzy_names: HashMap<String, Option<FuzzyName>>,
+    /// Of the contact, and of the candidates when an opposing party has a document to compare.
+    documents: Documents,
+    unreadable_record: bool,
     budget: Budget,
+}
+
+/// An opposing party of the subject.
+struct OwnParty {
+    id: i64,
+    names: Vec<Name>,
+    document_index: Option<String>,
 }
 
 /// The contact of the subject: their name and documents are compared with everybody on the other side of a matter.
 struct OwnContact {
-    name_keys: Vec<String>,
+    names: Vec<Name>,
     indexes: DocumentIndexes,
 }
 
@@ -77,7 +86,7 @@ struct OwnContact {
 struct Comparison<'a> {
     party_id: i64,
     side: Side,
-    names: &'a [String],
+    names: &'a [Name],
     document: Option<&'a str>,
     other_documents: &'a DocumentIndexes,
 }
@@ -98,44 +107,52 @@ impl<'a> Screener<'a> {
                 .scalar::<bool>()
                 .await?
                 .unwrap_or(false);
-        let max_candidates = laravel::config()
-            .section::<CrmConflicts>()
-            .max_candidates
-            .clamp(1, 10_000);
-        let Some(parties) = subject.parties(max_candidates).await? else {
+        let max_rows = laravel::config().section::<CrmConflicts>().max_rows.max(1);
+        let Some(parties) = subject.parties(max_rows).await? else {
             return Ok(None);
         };
-        let encrypter = Encrypter::from_config(&laravel::config().app)?;
-        let mut budget = Budget::new(max_candidates, deadline);
-        let Some(contact) = own_contact(&encrypter, subject, &mut budget).await? else {
-            return Ok(None);
-        };
+        let parties = parties.into_iter().map(|party| OwnParty {
+            id: party.id,
+            names: names_of(party.name_keys, similar_names_available),
+            document_index: party.document_index,
+        });
         let mut screener = Self {
             subject,
             similar_names_available,
-            encrypter,
-            parties: Vec::new(),
+            encrypter: Encrypter::from_config(&laravel::config().app)?,
+            parties: parties.collect(),
             contact: None,
-            fuzzy_names: HashMap::new(),
-            budget,
+            documents: Documents::default(),
+            unreadable_record: false,
+            budget: Budget::new(max_rows, deadline),
         };
-        let own_names = contact.iter().flat_map(|contact| &contact.name_keys);
-        let names = own_names.chain(parties.iter().flat_map(|party| &party.name_keys));
-        screener.prepare_fuzzy(names);
-        screener.parties = parties;
-        screener.contact = contact;
-        Ok(Some(screener))
+        Ok(screener.load_contact().await?.then_some(screener))
     }
 
-    fn prepare_fuzzy<'n>(&mut self, keys: impl IntoIterator<Item = &'n String>) {
-        if !self.similar_names_available {
-            return;
+    /// The contact of the subject, when it has one; `false` when a limit is exceeded.
+    async fn load_contact(&mut self) -> laravel::Result<bool> {
+        let (firm_id, Some(contact_id)) = (self.subject.firm_id(), self.subject.contact_id()) else {
+            return Ok(true);
+        };
+        let name = query!("SELECT name FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}")
+            .scalar::<String>()
+            .await?
+            .ok_or_else(|| laravel::abort(404))?;
+        if !self.load_documents([contact_id].into_iter()).await? {
+            return Ok(false);
         }
-        for key in keys {
-            if !self.fuzzy_names.contains_key(key) {
-                self.fuzzy_names.insert(key.clone(), FuzzyName::new(key));
-            }
-        }
+        self.contact = Some(OwnContact {
+            names: names_of(vec![normalize_name(&name)], self.similar_names_available),
+            indexes: self.documents.of(Some(contact_id)).cloned().unwrap_or_default(),
+        });
+        Ok(true)
+    }
+
+    async fn load_documents(&mut self, contact_ids: impl Iterator<Item = i64>) -> laravel::Result<bool> {
+        let firm_id = self.subject.firm_id();
+        self.documents
+            .load(&self.encrypter, firm_id, contact_ids, &mut self.budget)
+            .await
     }
 
     /// Whether the subject has anybody to compare with this source.
@@ -161,26 +178,28 @@ impl<'a> Screener<'a> {
             contact_id: self.subject.contact_id(),
             case_id: self.subject.case_id(),
         };
+        let has_party_document = self.parties.iter().any(|party| party.document_index.is_some());
+        let needs_documents = has_party_document && source.compares_parties();
+        let mut rows_left = self.budget.max_rows;
         loop {
             if Instant::now() >= self.budget.deadline {
                 return Ok(false);
             }
             set_statement_deadline(self.budget.deadline).await?;
-            let limit = PAGE_SIZE.min(self.budget.candidates + 1);
+            let limit = PAGE_SIZE.min(rows_left + 1);
             let page = candidate_page(source, firm_id, own, cursor, limit).await?;
-            self.budget.candidates -= page.len() as i64;
-            if self.budget.candidates < 0 {
+            rows_left -= page.len() as i64;
+            if rows_left < 0 {
+                return Ok(false);
+            }
+            let contact_ids = page.iter().filter_map(|candidate| candidate.contact_id);
+            if needs_documents && !self.load_documents(contact_ids).await? {
                 return Ok(false);
             }
             let has_more = page.len() as i64 >= limit;
-            let contact_ids: Vec<_> = page.iter().filter_map(|candidate| candidate.contact_id).collect();
-            let Some(documents) = contact_indexes(&self.encrypter, firm_id, &contact_ids, &mut self.budget).await?
-            else {
-                return Ok(false);
-            };
             for candidate in page {
                 cursor = candidate.id;
-                if !self.compare_candidate(source, &candidate, &documents, matched) {
+                if !self.compare_candidate(source, &candidate, matched) {
                     return Ok(false);
                 }
             }
@@ -195,28 +214,26 @@ impl<'a> Screener<'a> {
         &mut self,
         source: Source,
         candidate: &Candidate,
-        documents: &HashMap<i64, DocumentIndexes>,
         matched: &mut Vec<MatchedCandidate>,
     ) -> bool {
-        let keys = candidate_keys(source, candidate);
-        self.prepare_fuzzy(&keys);
-        let no_indexes = DocumentIndexes::new();
-        let indexes = candidate
-            .contact_id
-            .and_then(|id| documents.get(&id))
-            .unwrap_or(&no_indexes);
-        let Some(hits) = self.compare_sides(source, candidate, &keys, indexes) else {
+        let Names {
+            shown,
+            keys,
+            is_unreadable,
+        } = candidate_names(source, candidate);
+        self.unreadable_record |= is_unreadable;
+        let names = names_of(keys, self.similar_names_available);
+        let Some(hits) = self.compare_sides(source, candidate, &names) else {
             return false;
         };
         if !hits.is_empty() {
-            let name = candidate_name(source, candidate).filter(|_| !source.is_record());
             matched.push(MatchedCandidate {
                 id: candidate.id,
                 contact_id: candidate.contact_id,
                 source,
                 label: source.label(candidate),
                 was_sealed: candidate.sealed,
-                name: name.unwrap_or_default().to_owned(),
+                name: shown.filter(|_| !source.is_record()).unwrap_or_default(),
                 hits,
             });
         }
@@ -224,37 +241,33 @@ impl<'a> Screener<'a> {
     }
 
     /// Compares the candidate with the opposing parties and with the contact, whichever its source is compared with.
-    fn compare_sides(
-        &mut self,
-        source: Source,
-        candidate: &Candidate,
-        keys: &[String],
-        indexes: &DocumentIndexes,
-    ) -> Option<Vec<Hit>> {
-        let parties: &[Party] = if source.compares_parties() { &self.parties } else { &[] };
+    fn compare_sides(&mut self, source: Source, candidate: &Candidate, others: &[Name]) -> Option<Vec<Hit>> {
+        let no_indexes = DocumentIndexes::new();
+        let indexes = self.documents.of(candidate.contact_id).unwrap_or(&no_indexes);
+        let parties: &[OwnParty] = if source.compares_parties() { &self.parties } else { &[] };
         let contact = self.contact.as_ref().filter(|_| source.compares_contact());
         let comparisons = parties
             .iter()
             .map(|party| Comparison {
                 party_id: party.id,
                 side: Side::OpposingParty,
-                names: &party.name_keys,
+                names: &party.names,
                 document: party.document_index.as_deref(),
                 other_documents: indexes,
             })
             .chain(contact.map(|contact| Comparison {
                 party_id: 0,
                 side: Side::Contact,
-                names: &contact.name_keys,
+                names: &contact.names,
                 document: candidate.document_index.as_deref(),
                 other_documents: &contact.indexes,
             }));
         let mut hits = Vec::new();
         for comparison in comparisons {
-            if !self.budget.spend_comparisons(comparison.names.len() * keys.len()) {
+            if !self.budget.spend_comparisons(comparison.names.len() * others.len()) {
                 return None;
             }
-            let Some(found) = self.find_match(source, candidate, keys, &comparison) else {
+            let Some(found) = find_match(source, candidate, others, &comparison) else {
                 continue;
             };
             if !self.budget.spend_match() {
@@ -263,53 +276,6 @@ impl<'a> Screener<'a> {
             hits.push(self.new_hit(source, candidate, &comparison, &found));
         }
         Some(hits)
-    }
-
-    /// The strongest match of the pair: the document, then an equal name, then a similar one.
-    fn find_match<'m>(
-        &self,
-        source: Source,
-        candidate: &'m Candidate,
-        keys: &'m [String],
-        comparison: &Comparison<'m>,
-    ) -> Option<Match<'m>> {
-        let document = comparison.document;
-        let matching_document = document.and_then(|index| comparison.other_documents.get(index));
-        let matched_index = if matches!(source, Source::FormerLead | Source::FormerClient) {
-            candidate.document_index.as_deref()
-        } else {
-            matching_document.and(document)
-        };
-        let pairs = || {
-            comparison
-                .names
-                .iter()
-                .flat_map(|name| keys.iter().map(move |key| (name, key)))
-        };
-        let exact = pairs()
-            .find_map(|(name, key)| exact_match(name, document, key, matched_index).map(|kind| (kind, name, key)));
-        let (kind, name, other_name) = exact.or_else(|| {
-            let mut similar = pairs().filter(|(name, key)| self.is_similar(name, key));
-            similar.next().map(|(name, key)| (MatchKind::SimilarName, name, key))
-        })?;
-        let value_index = if source.is_record() {
-            matched_index
-        } else {
-            matching_document.map(String::as_str)
-        };
-        Some(Match {
-            kind,
-            name,
-            other_name,
-            value_index,
-        })
-    }
-
-    fn is_similar(&self, name: &str, other: &str) -> bool {
-        let fuzzy = |key| self.fuzzy_names.get(key).and_then(Option::as_ref);
-        fuzzy(name)
-            .zip(fuzzy(other))
-            .is_some_and(|(left, right)| left.is_similar(right))
     }
 
     fn new_hit(&self, source: Source, candidate: &Candidate, comparison: &Comparison<'_>, found: &Match<'_>) -> Hit {
@@ -367,6 +333,8 @@ impl<'a> Screener<'a> {
 
     fn fill_report(&self, screening: &mut Screening, can_clear: bool) {
         screening.report.similar_names_available = self.similar_names_available;
+        screening.report.unreadable_record = self.unreadable_record || self.documents.is_unreadable;
+        screening.report.unnamed_party = self.subject.has_unnamed_party();
         screening.report.can_clear = can_clear && !screening.fingerprints.is_empty();
         screening.report.snapshot = firm_index(
             self.encrypter.key(),
@@ -377,24 +345,46 @@ impl<'a> Screener<'a> {
     }
 }
 
-/// The contact of the subject, `Some(None)` when it has none; `None` when a limit is exceeded.
-async fn own_contact(
-    encrypter: &Encrypter,
-    subject: Subject<'_>,
-    budget: &mut Budget,
-) -> laravel::Result<Option<Option<OwnContact>>> {
-    let (firm_id, Some(contact_id)) = (subject.firm_id(), subject.contact_id()) else {
-        return Ok(Some(None));
+fn names_of(keys: Vec<String>, with_similar: bool) -> Vec<Name> {
+    keys.into_iter().map(|key| Name::new(key, with_similar)).collect()
+}
+
+/// The strongest match of the pair: the document, then an equal name, then a similar one.
+fn find_match<'m>(
+    source: Source,
+    candidate: &'m Candidate,
+    others: &'m [Name],
+    comparison: &Comparison<'m>,
+) -> Option<Match<'m>> {
+    let document = comparison.document;
+    let matching_document = document.and_then(|index| comparison.other_documents.get(index));
+    let matched_index = if matches!(source, Source::FormerLead | Source::FormerClient) {
+        candidate.document_index.as_deref()
+    } else {
+        matching_document.and(document)
     };
-    let name = query!("SELECT name FROM contacts WHERE firm_id = {firm_id} AND id = {contact_id}")
-        .scalar::<String>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    let Some(mut indexes) = contact_indexes(encrypter, firm_id, &[contact_id], budget).await? else {
-        return Ok(None);
+    let pairs = || {
+        let names = comparison.names.iter();
+        names.flat_map(|name| others.iter().map(move |other| (name, other)))
     };
-    Ok(Some(Some(OwnContact {
-        name_keys: vec![normalize_name(&name)],
-        indexes: indexes.remove(&contact_id).unwrap_or_default(),
-    })))
+    let exact = pairs().find_map(|(name, other)| {
+        exact_match(&name.key, document, &other.key, matched_index).map(|kind| (kind, name, other))
+    });
+    let (kind, name, other) = exact.or_else(|| {
+        let mut similar = pairs().filter(|(name, other)| name.is_similar(other));
+        similar
+            .next()
+            .map(|(name, other)| (MatchKind::SimilarName, name, other))
+    })?;
+    let value_index = if source.is_record() {
+        matched_index
+    } else {
+        matching_document.map(String::as_str)
+    };
+    Some(Match {
+        kind,
+        name: &name.key,
+        other_name: &other.key,
+        value_index,
+    })
 }

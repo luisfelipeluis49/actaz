@@ -9,6 +9,9 @@ export interface Party {
     has_document: boolean;
 }
 
+/** A row without a name: the reader may not see the case or the intake, or sees it only in the check itself. */
+export type RestrictedSource = 'restricted_case' | 'restricted_crm' | 'withheld_case';
+
 export interface Hit {
     kind: 'document' | 'exact_name' | 'similar_name' | null;
     source:
@@ -19,8 +22,7 @@ export interface Hit {
         | 'case_opponent'
         | 'former_lead_record'
         | 'former_client_record'
-        | 'restricted_case'
-        | 'restricted_crm';
+        | RestrictedSource;
     /** Whose name matched. Empty for a restricted row, like all that follows but `group`. */
     side: 'contact' | 'opposing_party' | null;
     name: string;
@@ -43,6 +45,10 @@ export interface Report {
     similar_names_available: boolean;
     can_clear: boolean;
     message: string | null;
+    /** A stored name or number that could not be read was left out. */
+    unreadable_record?: boolean;
+    /** The opposing party of the case is no name, for example "-". */
+    unnamed_party?: boolean;
 }
 
 export interface ConflictState {

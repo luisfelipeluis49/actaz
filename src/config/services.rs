@@ -213,11 +213,17 @@ pub struct Domicilio {
     pub token_url: String,
 }
 
-/// Firm-scoped CRM screening fails closed when it exceeds this candidate budget.
+/// Limits of one conflict check (ADR 0025). A check that hits one says that it is incomplete. The time is the guard of
+/// daily work; the rows only stop a firm of a size that nobody planned for.
 #[derive(Clone, Section)]
 pub struct CrmConflicts {
-    #[env("CRM_CONFLICT_MAX_CANDIDATES", default = 10_000)]
-    pub max_candidates: i64,
+    /// Rows read from one source, for example the opposing parties of all cases. Each source counts for itself.
+    #[env("CRM_CONFLICT_MAX_ROWS", default = 200_000)]
+    pub max_rows: i64,
+
+    /// The check runs under the lock of the firm: other intakes wait as long as it does.
+    #[env("CRM_CONFLICT_TIME_LIMIT_MS", default = 2_000)]
+    pub time_limit_ms: u64,
 }
 
 /// Meta WhatsApp Business Platform (Cloud API) configuration (ADR 0057, ADR 0060).

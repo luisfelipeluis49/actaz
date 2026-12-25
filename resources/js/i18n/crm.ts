@@ -293,6 +293,7 @@ export const conflictText = {
         case_client: 'Cliente no processo',
     },
     openContact: 'Abrir contato',
+    openCase: 'Abrir processo',
     record: (id: number) => `Registro de conflito nº ${id}`,
     conflictRecord: 'Registro de conflito',
     restricted: {
@@ -300,7 +301,10 @@ export const conflictText = {
             'Existe um processo que você não pode ver. Peça a um administrador do escritório que faça a verificação.',
         restricted_crm:
             'Existe um registro do atendimento que você não pode ver. Peça a um administrador do escritório que faça a verificação.',
+        withheld_case: 'Use “Verificar conflitos” para ver o processo e decidir.',
     },
+    unreadableRecord: 'Um registro do escritório não pôde ser lido e ficou fora da comparação. Avise o suporte.',
+    unnamedParty: 'A parte contrária não tem um nome que possa ser comparado. Só o cliente foi verificado.',
     noSimilarity: 'A busca por nomes semelhantes está indisponível. A verificação compara nomes exatos e documentos.',
     release: 'Liberar conflitos',
     justification: 'Justificativa da liberação',
@@ -315,11 +319,13 @@ export const conflictText = {
     opportunity: {
         side: { contact: 'ao do contato', opposing_party: 'ao da parte contrária' },
         review: 'Revise as possíveis correspondências antes de marcar a oportunidade como ganha.',
+        ask: 'Peça a um administrador ou ao advogado responsável que revise as correspondências antes de marcar a oportunidade como ganha.',
         released: 'Liberação registrada. A oportunidade pode ser movida para Ganho.',
     },
     legalCase: {
         side: { contact: 'ao do cliente', opposing_party: 'ao da parte contrária' },
         review: 'O processo está salvo. Revise as correspondências e, se não houver conflito, libere com uma justificativa.',
+        ask: 'O processo está salvo. Peça a um administrador ou ao advogado responsável que revise as correspondências.',
         released: 'Possíveis conflitos liberados com justificativa.',
     },
 } as const;

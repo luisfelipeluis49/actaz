@@ -6,7 +6,7 @@ use laravel::db::Transaction;
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for sql in [
         "ALTER TABLE legal_cases ADD COLUMN conflict_status TEXT
-            CHECK (conflict_status IN ('clear', 'possible', 'incomplete', 'released'))",
+            CHECK (conflict_status IN ('clear', 'partial', 'possible', 'incomplete', 'released'))",
         "ALTER TABLE conflict_clearances
             ALTER COLUMN opportunity_id DROP NOT NULL,
             ADD COLUMN legal_case_id BIGINT,

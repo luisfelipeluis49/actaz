@@ -15,6 +15,22 @@ export function readConflictBlock(data: unknown): ConflictBlock | null {
     return data as ConflictBlock;
 }
 
+/** What to do about matches that nobody cleared. Only some readers may clear them. */
+function advice({ can_clear }: Report, subject: ConflictSubject): string {
+    return can_clear ? text[subject].review : text[subject].ask;
+}
+
+/** What the check left out, so that "no match" is not read as "nothing there". */
+function NotCompared({ report }: { report: Report }) {
+    if (!report.unreadable_record && !report.unnamed_party) return null;
+    return (
+        <Notice tone="warning" role="status">
+            {report.unreadable_record && <p>{text.unreadableRecord}</p>}
+            {report.unnamed_party && <p>{text.unnamedParty}</p>}
+        </Notice>
+    );
+}
+
 function headline(report: Report, subject: ConflictSubject, alert: string | null | undefined): [NoticeTone, string] {
     if (alert) return [report.unresolved ? 'danger' : 'neutral', alert];
     if (report.unresolved) return ['danger', text.possible];
@@ -36,9 +52,10 @@ export function ConflictResults({ report, subject = 'opportunity', message, acti
     return (
         <div className="space-y-2 text-sm">
             <Notice tone={tone} title={title} action={action} role={report.unresolved ? 'alert' : 'status'}>
-                {report.unresolved && !alert && <p>{text[subject].review}</p>}
+                {report.unresolved && !alert && <p>{advice(report, subject)}</p>}
                 {report.hits.length > 0 && <ConflictPeople hits={report.hits} subject={subject} />}
             </Notice>
+            <NotCompared report={report} />
             {!report.similar_names_available && !report.message && (
                 <p className="text-xs text-foreground-muted">{text.noSimilarity}</p>
             )}

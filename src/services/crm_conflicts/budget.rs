@@ -7,7 +7,8 @@ use laravel::db::query;
 use super::{MAX_COMPARISONS, MAX_DOCUMENTS, MAX_MATCHES};
 
 pub(super) struct Budget {
-    pub(super) candidates: i64,
+    /// The most rows of one source.
+    pub(super) max_rows: i64,
     pub(super) documents: usize,
     comparisons: usize,
     matches: usize,
@@ -15,9 +16,9 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    pub(super) fn new(candidates: i64, deadline: Instant) -> Self {
+    pub(super) fn new(max_rows: i64, deadline: Instant) -> Self {
         Self {
-            candidates,
+            max_rows,
             documents: MAX_DOCUMENTS,
             comparisons: MAX_COMPARISONS,
             matches: MAX_MATCHES,

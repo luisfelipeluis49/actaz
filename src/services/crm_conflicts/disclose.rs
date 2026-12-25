@@ -59,12 +59,14 @@ fn case_view(
     initially_visible: &HashSet<i64>,
     redact_sealed: bool,
 ) -> View {
-    let may_view = visible && initially_visible.contains(&candidate.id);
     let seal_changed = sealed != candidate.was_sealed;
+    let may_view = visible && initially_visible.contains(&candidate.id) && !seal_changed;
     let sealed = sealed || candidate.was_sealed;
+    let withheld = may_view && sealed && redact_sealed;
     View {
         sealed,
-        hidden: !may_view || seal_changed || (sealed && redact_sealed),
+        hidden: !may_view || withheld,
+        withheld,
     }
 }
 
@@ -93,6 +95,7 @@ impl CrmAccess {
         View {
             sealed: false,
             hidden: !may_view,
+            withheld: false,
         }
     }
 }
@@ -133,6 +136,8 @@ async fn current_case_state(
 struct View {
     sealed: bool,
     hidden: bool,
+    /// Hidden only here, in the refusal of a win: the check itself shows it to this actor.
+    withheld: bool,
 }
 
 /// What the disclosure collects while it walks the hits: the visible rows, the restricted ones and the audit counts.
@@ -140,8 +145,9 @@ struct Disclosure {
     places: Places,
     may_open_records: bool,
     visible_hits: Vec<VisibleHit>,
-    people: Vec<String>,
+    people: HashMap<String, usize>,
     restricted_case: Option<bool>,
+    withheld_case: Option<bool>,
     restricted_crm: Option<bool>,
     sealed_unresolved: Option<bool>,
     audit_hits: usize,
@@ -160,8 +166,9 @@ impl Disclosure {
             places,
             may_open_records,
             visible_hits: Vec::new(),
-            people: Vec::new(),
+            people: HashMap::new(),
             restricted_case: None,
+            withheld_case: None,
             restricted_crm: None,
             sealed_unresolved: None,
             audit_hits: 0,
@@ -179,8 +186,9 @@ impl Disclosure {
             self.audit_unresolved += usize::from(!hit.cleared);
         }
         if view.hidden {
-            let is_case = candidate.source.is_case();
-            let bucket = if is_case {
+            let bucket = if view.withheld {
+                &mut self.withheld_case
+            } else if candidate.source.is_case() {
                 &mut self.restricted_case
             } else {
                 &mut self.restricted_crm
@@ -213,8 +221,8 @@ impl Disclosure {
             name: candidate.name.clone(),
             group,
             case_id: is_case.then_some(candidate.id),
-            title: text.map(|text| text.title.clone()),
-            number: text.and_then(|text| text.case_number.clone()),
+            title: text.and_then(|text| text.title.clone()),
+            number: text.and_then(|text| text.number.clone()),
             contact_id: contact_id.or(lead.map(|(id, _)| *id)),
             contact_name: lead.map(|(_, name)| name.clone()),
             record_id: (candidate.source.is_record() && self.may_open_records).then_some(candidate.id),
@@ -230,13 +238,12 @@ impl Disclosure {
             None if candidate.source.is_record() => format!("record:{}", candidate.id),
             None => format!("name:{}", normalize_name(&candidate.name)),
         };
-        self.people
-            .iter()
-            .position(|known| *known == person)
-            .unwrap_or_else(|| {
-                self.people.push(person);
-                self.people.len() - 1
-            })
+        self.group_number(person)
+    }
+
+    fn group_number(&mut self, person: String) -> usize {
+        let next = self.people.len();
+        *self.people.entry(person).or_insert(next)
     }
 
     fn add_restricted_rows(&mut self) {
@@ -247,17 +254,22 @@ impl Disclosure {
                 "Possível conflito com processo restrito",
             ),
             (
+                self.withheld_case,
+                "withheld_case",
+                "Possível conflito com processo sigiloso",
+            ),
+            (
                 self.restricted_crm,
                 "restricted_crm",
                 "Possível conflito com atendimento restrito",
             ),
         ] {
             let Some(unresolved) = bucket else { continue };
-            self.people.push(source.to_owned());
+            let group = self.group_number(source.to_owned());
             self.visible_hits.push(VisibleHit {
                 source,
                 name: name.to_owned(),
-                group: self.people.len() - 1,
+                group,
                 cleared: !unresolved,
                 ..VisibleHit::default()
             });
@@ -279,6 +291,8 @@ impl Disclosure {
             similar_names_available: false,
             can_clear: false,
             message: None,
+            unreadable_record: false,
+            unnamed_party: false,
             sealed_disclosures: self.sealed_disclosures,
         };
         (

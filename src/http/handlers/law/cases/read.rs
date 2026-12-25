@@ -224,11 +224,19 @@ async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Activi
         .map(|l| ActivityRow {
             user_name: l.user_id.and_then(|id| actor_names.get(&id).cloned()),
             id: l.id,
+            metadata: shown_metadata(&l.action, l.metadata),
             action: l.action,
-            metadata: l.metadata,
             created_at: l.created_at,
         })
         .collect())
+}
+
+/// The counts of a conflict check include matches in cases that the reader may not know of (#519).
+fn shown_metadata(action: &str, metadata: serde_json::Value) -> serde_json::Value {
+    if action.starts_with("legal_case.conflict_") {
+        return json!({});
+    }
+    metadata
 }
 
 async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models::Firm, legal_case: &LegalCase) {

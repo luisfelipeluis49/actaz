@@ -3,9 +3,12 @@
 
 use laravel::db::query;
 
-use crate::models::legal_case::{CONFLICT_CLEAR, CONFLICT_INCOMPLETE, CONFLICT_POSSIBLE, CONFLICT_RELEASED};
+use crate::models::legal_case::{
+    CONFLICT_CLEAR, CONFLICT_INCOMPLETE, CONFLICT_PARTIAL, CONFLICT_POSSIBLE, CONFLICT_RELEASED,
+};
 use crate::models::{LegalCase, User};
 
+use super::matching::names_somebody;
 use super::{Report, screen};
 
 impl Report {
@@ -15,10 +18,12 @@ impl Report {
             CONFLICT_INCOMPLETE
         } else if self.unresolved {
             CONFLICT_POSSIBLE
-        } else if self.hits.is_empty() {
-            CONFLICT_CLEAR
-        } else {
+        } else if !self.hits.is_empty() {
             CONFLICT_RELEASED
+        } else if self.unreadable_record || self.unnamed_party {
+            CONFLICT_PARTIAL
+        } else {
+            CONFLICT_CLEAR
         }
     }
 }
@@ -27,7 +32,7 @@ impl Report {
 /// neither: nothing was compared, so the case has no status. Needs the firm lock (`crm_funnel::lock_funnel`).
 pub async fn check_case(legal_case: &LegalCase, actor: &User) -> laravel::Result<Option<Report>> {
     let opposing_party = legal_case.text().opposing_party;
-    let named = opposing_party.is_some_and(|name| !name.trim().is_empty());
+    let named = opposing_party.is_some_and(|text| names_somebody(&text));
     if legal_case.contact_id.is_none() && !named {
         save_status(legal_case, None).await?;
         return Ok(None);

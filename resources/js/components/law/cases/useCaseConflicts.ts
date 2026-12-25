@@ -7,7 +7,7 @@ import { useClearance } from '../../crm/useClearance';
 import type { Report } from '../../crm/useConflictEditor';
 
 /** The outcome of the last check. `null`: nobody checked the case, which is not "no conflict". */
-export type ConflictStatus = 'clear' | 'possible' | 'incomplete' | 'released' | null;
+export type ConflictStatus = 'clear' | 'partial' | 'possible' | 'incomplete' | 'released' | null;
 
 interface CaseConflictState {
     status: ConflictStatus;

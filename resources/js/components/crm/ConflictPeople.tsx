@@ -2,14 +2,14 @@ import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { conflictText as text } from '../../i18n/crm';
-import type { Hit } from './useConflictEditor';
+import type { Hit, RestrictedSource } from './useConflictEditor';
 
 /** What was compared: it decides the words, not the rows. */
 export type ConflictSubject = 'opportunity' | 'legalCase';
 
 const LINK = 'ax-focus-ring rounded-sm font-medium underline underline-offset-2';
 
-const isRestricted = (source: Hit['source']) => source === 'restricted_case' || source === 'restricted_crm';
+const isRestricted = (source: Hit['source']): source is RestrictedSource => source in text.restricted;
 
 /** The rows of each person, in the order of the report. */
 function peopleOf(hits: Hit[]): Hit[][] {
@@ -21,7 +21,7 @@ function peopleOf(hits: Hit[]): Hit[][] {
 /** The case, the contact or the record of a row. The server sends only what the reader may open. */
 function targetOf(hit: Hit): { href: string; label: string } | null {
     if (hit.case_id) {
-        const label = [hit.title, hit.number].filter(Boolean).join(' · ');
+        const label = [hit.title, hit.number].filter(Boolean).join(' · ') || text.openCase;
         return { href: `/erp/juridico/cases/${hit.case_id}`, label };
     }
     if (hit.contact_id) {
@@ -34,7 +34,7 @@ function targetOf(hit: Hit): { href: string; label: string } | null {
 }
 
 function Place({ hit }: { hit: Hit }): ReactNode {
-    if (hit.source === 'restricted_case' || hit.source === 'restricted_crm') return text.restricted[hit.source];
+    if (isRestricted(hit.source)) return hit.cleared ? null : text.restricted[hit.source];
     const target = targetOf(hit);
     const isRecord = hit.source === 'former_lead_record' || hit.source === 'former_client_record';
     return (
@@ -73,7 +73,7 @@ export function ConflictPeople({ hits, subject }: { hits: Hit[]; subject: Confli
         <ul className="mt-1.5 divide-y divide-current/15">
             {peopleOf(hits).map((rows) => (
                 <li key={rows[0].group} className="py-2 [overflow-wrap:anywhere]">
-                    <p className="font-medium">{rows[0].name}</p>
+                    <p className="font-medium">{rows[0].name || text.conflictRecord}</p>
                     <ul className={isRestricted(rows[0].source) ? undefined : 'mt-1 space-y-1.5'}>
                         {rows.map((hit, index) => (
                             <Row key={index} hit={hit} subject={subject} />

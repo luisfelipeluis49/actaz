@@ -149,37 +149,61 @@ pub async fn update(
     Valid(input): Valid<CaseInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::update, &legal_case).await?;
+    let firm_id = ctx.firm.id;
+    db::transaction(async |tx| {
+        let legal_case = lock_case(tx, &user, firm_id, case_id).await?;
+        Box::pin(save_update(tx, &user, legal_case, input)).await
+    })
+    .await?;
 
-    let can_seal = LegalCasePolicy::manage_sealed(&user, ctx.firm.id).await;
-    let sealed = if can_seal {
+    Ok(Redirect::to(show_path(case_id)).with("status", "Caso atualizado com sucesso."))
+}
+
+/// The case as it is now, held until the commit. An edit that read it before the lock would compare with the parties of
+/// another edit, and leave a conflict status that belongs to neither (#519).
+async fn lock_case(
+    tx: &mut db::Transaction<'_>,
+    user: &User,
+    firm_id: i64,
+    case_id: i64,
+) -> laravel::Result<LegalCase> {
+    lock_funnel(tx, firm_id).await?;
+    tx.query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(case_id)
+        .scalar::<i64>()
+        .await?;
+    let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+    user.authorize(LegalCasePolicy::update, &legal_case).await?;
+    Ok(legal_case)
+}
+
+async fn save_update(
+    tx: &mut db::Transaction<'_>,
+    user: &User,
+    mut legal_case: LegalCase,
+    input: CaseInput,
+) -> laravel::Result<()> {
+    let (firm_id, user_id) = (legal_case.firm_id, user.id);
+    let sealed = if LegalCasePolicy::manage_sealed(user, firm_id).await {
         input.is_sealed
     } else {
         legal_case.is_sealed
     };
     ensure_not_unsealing(legal_case.is_sealed, sealed)?;
-    let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
+    let attrs = CaseAttributes::resolve(input, firm_id, legal_case.responsible_user_id).await?;
     let before = legal_case.clone();
-    db::transaction(async |tx| {
-        let firm_id = ctx.firm.id;
-        lock_funnel(tx, firm_id).await?;
-        apply_attributes(&mut legal_case, attrs, sealed).await?;
-        let user_id = user.id;
-        reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;
-        record_seal_changes(firm_id, user_id, &before, &legal_case).await?;
-        record_update_activity(firm_id, user_id, &before, &legal_case).await?;
-        recompute_retention(tx, &before, &legal_case).await?;
-        notify_case_updated(firm_id, &legal_case).await?;
-        cancel_contact_follow_ups(firm_id, user_id, &legal_case).await?;
-        if names_other_people(&before, &legal_case) {
-            Box::pin(crm_conflicts::check_case(&legal_case, &user)).await?;
-        }
-        Ok(())
-    })
-    .await?;
-
-    Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso atualizado com sucesso."))
+    apply_attributes(&mut legal_case, attrs, sealed).await?;
+    reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;
+    record_seal_changes(firm_id, user_id, &before, &legal_case).await?;
+    record_update_activity(firm_id, user_id, &before, &legal_case).await?;
+    recompute_retention(tx, &before, &legal_case).await?;
+    notify_case_updated(firm_id, &legal_case).await?;
+    cancel_contact_follow_ups(firm_id, user_id, &legal_case).await?;
+    if names_other_people(&before, &legal_case) {
+        Box::pin(crm_conflicts::check_case(&legal_case, user)).await?;
+    }
+    Ok(())
 }
 
 /// The retention of the documents counts from the day the case was closed.

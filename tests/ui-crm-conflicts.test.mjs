@@ -87,3 +87,33 @@ await test('a check that did not end is never "no conflict"', async () => {
     assert.match(document.body.textContent, /não concluída/);
     assert.doesNotMatch(document.body.textContent, /Nenhum possível conflito/);
 });
+
+await test('a win that was refused sends the person who may see the case to the check', async () => {
+    const people = await show([hit(0, 'withheld_case', 'Possível conflito com processo sigiloso', { kind: null })]);
+    assert.match(people[0].textContent, /Use “Verificar conflitos”/);
+    assert.doesNotMatch(people[0].textContent, /não pode ver/);
+});
+
+await test('a restricted row that was cleared asks for nothing', async () => {
+    const people = await show([hit(0, 'restricted_case', 'Processo restrito', { kind: null, cleared: true })]);
+    assert.match(people[0].textContent, /Liberado com justificativa/);
+    assert.doesNotMatch(people[0].textContent, /Peça a um administrador/);
+});
+
+await test('a record without a name has a heading', async () => {
+    const people = await show([hit(0, 'former_lead_record', '')]);
+    assert.equal(people[0].querySelector('p').textContent, 'Registro de conflito');
+});
+
+await test('only who may clear the matches is told to clear them', async () => {
+    await show([hit(0, 'client', 'Ana Lima')], { can_clear: false });
+    assert.match(document.body.textContent, /Peça a um administrador ou ao advogado responsável/);
+    await show([hit(0, 'client', 'Ana Lima')]);
+    assert.doesNotMatch(document.body.textContent, /Peça a um administrador/);
+});
+
+await test('what was not compared stands beside "no match"', async () => {
+    await show([], { unresolved: false, can_clear: false, unreadable_record: true, unnamed_party: true });
+    assert.match(document.body.textContent, /não pôde ser lido/);
+    assert.match(document.body.textContent, /Só o cliente foi verificado/);
+});

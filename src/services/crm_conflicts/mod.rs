@@ -18,6 +18,7 @@ use laravel::db::{self, query};
 use serde::Serialize;
 use serde_json::json;
 
+use crate::config::services::CrmConflicts;
 use crate::models::sealed_case_view::SURFACE_CRM_CONFLICTS;
 use crate::models::{SealedCaseView, User};
 use crate::support::blind_index::firm_index;
@@ -33,12 +34,12 @@ pub use matching::normalize_name;
 use screening::run_screening;
 pub use subject::Subject;
 
-const PAGE_SIZE: i64 = 128;
-const MAX_COMPARISONS: usize = 100_000;
-const MAX_DOCUMENTS: usize = 20_000;
+const PAGE_SIZE: i64 = 1_000;
+/// Pairs of names. An opposing party with ten names against 200,000 rows with ten names each.
+const MAX_COMPARISONS: usize = 20_000_000;
+const MAX_DOCUMENTS: usize = 200_000;
 const MAX_VISIBLE_CASES: u64 = 100_000;
 const MAX_MATCHES: usize = 10_000;
-const TIME_LIMIT: Duration = Duration::from_secs(2);
 pub const INCOMPLETE_MESSAGE: &str = "Verificação de conflitos não concluída.";
 
 /// The fewest characters of a reason that clears a match.
@@ -101,6 +102,10 @@ pub struct Report {
     similar_names_available: bool,
     pub can_clear: bool,
     pub message: Option<&'static str>,
+    /// A stored name or number that no key opens was left out. The rest was compared.
+    unreadable_record: bool,
+    /// The opposing party of the case is no name, "-" or "Ltda.", so only the client was compared.
+    unnamed_party: bool,
     #[doc(hidden)]
     #[serde(skip)]
     pub sealed_disclosures: HashSet<i64>,
@@ -183,11 +188,12 @@ impl Report {
     }
 }
 
-/// Compares the subject with the records of the firm and writes the outcome to the audit log. A check that hits a limit
-/// says so in its report: it is never "no conflict".
+/// Compares the subject with the records of the firm and writes the outcome to the audit log. A check that hits a limit or
+/// fails says so in its report: it is never "no conflict", and it never stops the write around it.
 pub async fn screen(subject: impl Into<Subject<'_>>, actor: &User, redact_sealed: bool) -> laravel::Result<Screening> {
     let subject = subject.into();
-    let deadline = Instant::now() + TIME_LIMIT;
+    let time_limit = laravel::config().section::<CrmConflicts>().time_limit_ms;
+    let deadline = Instant::now() + Duration::from_millis(time_limit);
     // A savepoint recovers a canceled statement so the enclosing write can still audit the blocked check.
     let result = Box::pin(db::transaction(async |_| {
         let previous_timeout = query!("SHOW statement_timeout").scalar::<String>().await?.unwrap();
@@ -200,21 +206,30 @@ pub async fn screen(subject: impl Into<Subject<'_>>, actor: &User, redact_sealed
     .await;
     let completed = match result {
         Ok(completed) => completed,
-        Err(error) if is_canceled_statement(&error) => None,
-        Err(error) => return Err(error),
+        Err(error) => {
+            log_failure(subject, &error);
+            None
+        }
     };
     let (screening, metadata) = completed.unwrap_or_else(incomplete_screening);
     subject.log(actor, "conflict_checked", metadata).await?;
     Ok(screening)
 }
 
-/// A statement canceled by the time limit (57014) or a lock that could not be taken at once (55P03).
-fn is_canceled_statement(error: &laravel::Error) -> bool {
-    error
+/// The ids and the code of the database: the text of an error may repeat a name. A statement canceled by the time limit
+/// (57014) and a lock that could not be taken at once (55P03) belong to daily work.
+fn log_failure(subject: Subject<'_>, error: &laravel::Error) {
+    let code = error
         .downcast_ref::<db::DatabaseError>()
         .and_then(db::DatabaseError::as_server_error)
-        .and_then(|server| server.code.as_deref())
-        .is_some_and(|code| matches!(code, "57014" | "55P03"))
+        .and_then(|server| server.code.clone())
+        .unwrap_or_else(|| "none".to_owned());
+    let (firm_id, case_id, opportunity_id) = (subject.firm_id(), subject.case_id(), subject.opportunity_id());
+    if matches!(code.as_str(), "57014" | "55P03") {
+        tracing::warn!(firm_id, case_id, opportunity_id, code, "conflict check stopped");
+    } else {
+        tracing::error!(firm_id, case_id, opportunity_id, code, "conflict check failed");
+    }
 }
 
 fn incomplete_screening() -> (Screening, serde_json::Value) {
@@ -225,6 +240,8 @@ fn incomplete_screening() -> (Screening, serde_json::Value) {
         similar_names_available: false,
         can_clear: false,
         message: Some(INCOMPLETE_MESSAGE),
+        unreadable_record: false,
+        unnamed_party: false,
         sealed_disclosures: HashSet::new(),
     };
     (
