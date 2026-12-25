@@ -26,6 +26,7 @@ pub mod document_requirement;
 pub mod expert_examination;
 pub mod federal_norm;
 pub mod filing_credential;
+pub mod filing_member_cpf;
 pub mod filing_package;
 pub mod filing_proof;
 pub mod finance;
@@ -125,6 +126,7 @@ pub use federal_norm::{
     norm_validity_warning_pt,
 };
 pub use filing_credential::{CertificateUsageLog, FilingCredential, FilingCredentialPolicy};
+pub use filing_member_cpf::FilingMemberCpf;
 pub use filing_package::{
     FilingAttempt, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, ResolvedPackageMetadata,
     SealedFilingPackageMetadata,
@@ -146,7 +148,7 @@ pub use legal_authority::{
     CHANGE_KINDS, COURTS, KINDS, LegalAuthority, LegalAuthorityPolicy, LegalAuthorityRevision, VALIDITY_STATUSES,
     change_kind_label_pt, kind_label_pt, validity_status_label_pt, validity_warning_pt,
 };
-pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy};
+pub use legal_case::{LegalCase, LegalCaseFactory, LegalCasePolicy, VIEW_CASES_PERMISSION};
 pub use marketing_inquiry::MarketingInquiry;
 pub use member_oab_registration::{MemberOabRegistration, MemberOabRegistrationFactory, MemberOabRegistrationPolicy};
 pub use notification::{MailOutbox, MailOutboxPolicy, NotificationPreference, NotificationPreferencePolicy};

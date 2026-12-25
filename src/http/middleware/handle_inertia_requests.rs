@@ -3,8 +3,11 @@ use laravel::prelude::*;
 
 use serde_json::{Value, json};
 
+use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
 use crate::models::{Firm, FirmPolicy, FirmUser, InAppNotification, Profile, User};
 use crate::services::security_hardening::note_remember_token;
+use crate::services::{certificates, site_theme, vault};
+use crate::support::upload_limits;
 
 pub struct HandleInertiaRequests;
 
@@ -64,6 +67,7 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
         notifications => notifications,
         unread_notifications_count => unread_notifications_count,
         copyrightYear => copyright_year,
+        upload_limits => upload_limits(),
         name => laravel::config().app.name.clone(),
         status => request.session().ok().and_then(|session| session.get::<String>("status")),
         auth => props! {
@@ -72,6 +76,21 @@ async fn share_inner(request: &Request) -> laravel::Result<Props> {
             can_receive_follow_ups => can_receive_follow_ups,
             is_administrator => is_administrator,
         },
+    })
+}
+
+/// The largest file of each kind that the server takes, in bytes, so that the page can say it before an upload.
+fn upload_limits() -> Value {
+    const KILOBYTE: u64 = 1024;
+    json!({
+        "document": vault::MAX_DOCUMENT_BYTES,
+        "proof": MAX_PROOF_KILOBYTES * KILOBYTE,
+        "expense_receipt": upload_limits::EXPENSE_RECEIPT_KILOBYTES * KILOBYTE,
+        "invoice_xml": upload_limits::INVOICE_XML_KILOBYTES * KILOBYTE,
+        "bank_statement": upload_limits::BANK_STATEMENT_KILOBYTES * KILOBYTE,
+        "logo": site_theme::MAX_LOGO_BYTES,
+        "favicon": site_theme::MAX_FAVICON_BYTES,
+        "certificate": certificates::MAX_PFX_BYTES,
     })
 }
 

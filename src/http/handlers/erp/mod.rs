@@ -28,6 +28,7 @@ mod proposal_settings;
 pub mod proposals;
 pub mod report_schedules;
 pub mod reports;
+pub mod search;
 pub mod timesheets;
 pub mod whatsapp;
 

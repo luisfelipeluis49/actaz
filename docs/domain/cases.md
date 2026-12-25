@@ -10,11 +10,17 @@ unit tests in `src/support/cnj.rs` and `src/support/money.rs`.
 | Method | Path | Handler | Permission |
 | --- | --- | --- | --- |
 | GET | `/erp/juridico/processos` | `law::cases::index` | `law.cases.view` |
-| GET | `/erp/juridico/processos/novo` | `law::cases::create` | `law.cases.manage`; with `?oportunidade=` also `crm.contacts.view` |
+| GET | `/erp/juridico/processos/novo` | `law::cases::create` | `law.cases.manage`; with `?oportunidade=` or `?cliente=` also `crm.contacts.view` |
 | POST | `/erp/juridico/processos` | `law::cases::store` | `law.cases.manage` |
+| POST | `/erp/juridico/processos/mesmo-numero` | `law::cases::same_number` (JSON) | `law.cases.manage` |
+| GET | `/erp/juridico/processos/sem-encerramento` | `law::cases::missing_closing_dates` | `law.cases.manage` |
 | GET | `/erp/juridico/cases/{id}` | `law::cases::show` (dossier) | `law.cases.view` |
 | GET | `/erp/juridico/cases/{id}/editar` | `law::cases::edit` | `law.cases.manage` |
 | PUT | `/erp/juridico/cases/{id}` | `law::cases::update` | `law.cases.manage` |
+| PUT | `/erp/juridico/cases/{id}/encerramento` | `law::cases::set_closing_date` | `law.cases.manage` (and the case must be visible) |
+| PATCH | `/erp/juridico/cases/{id}/confidencialidade` | `law::cases::update_confidentiality` | `LegalCasePolicy::manage_access` |
+| POST | `/erp/juridico/cases/{id}/membros` | `law::case_members::store` | `LegalCasePolicy::manage_access`; a sealed case has its own rule (`sealed-cases.md`) |
+| DELETE | `/erp/juridico/cases/{id}/membros/{user_id}` | `law::case_members::destroy` | same |
 | PUT | `/erp/juridico/cases/{id}/desfecho` | `law::case_outcomes::update` | `law.cases.manage` (and the case must be visible) |
 
 There is no delete route. A case leaves the active list by moving to `closed` or `archived`.
@@ -126,15 +132,82 @@ fail nor silently clear the responsible member. Assigning a deactivated member t
 
 ### Closing and archiving
 
-Saving a case as `closed` or `archived` keeps `closed_on` as entered: it is never filled in automatically
-(product decision, 2026-12-03). The phase "encerrado" and the status "closed" are independent: a case may be in its
-final phase and still active, so both stay.
+The 5 years of retention start on `closed_on` (`retention.md`), so a case that ends always gets one (#519). This replaces the
+decision of 2026-12-03, which left the date empty when nobody typed it.
+
+| Before | After | Stored `closed_on` |
+| --- | --- | --- |
+| open, or new | `closed` or `archived` | the date in the form, or today in São Paulo time when it is empty |
+| `closed` or `archived` | `closed` or `archived` | what the form says; empty stays empty |
+| any | `active` or `suspended` | empty |
+
+A date that is left from an earlier closing doesn't count for a new one, because it would end the retention too early. The
+form shows the date as soon as the person chooses "Encerrado" or "Arquivado", so they can change it before they save. A new
+date in the future is refused, here and in the list below. A new date more than 5 years ago ends the retention at once and
+the data goes in the next night, so the browser asks **Salvar e eliminar** first.
+
+Cases that ended before this rule may have no date. Today would be wrong for them, so nothing is filled in by itself. The
+list of cases says how many there are and links to **Processos encerrados sem data**. That page shows only the cases which
+the person may see, and proposes the day on which somebody closed the case in ActaZ (from the activity log). The person
+confirms or changes it, and stays on the same page of the list. A date before `opened_on` is refused too.
+
+The phase "encerrado" and the status "closed" are independent: a case may be in its final phase and still active, so both
+stay.
+
+### Who can see a case (#519, ADR 0064)
+
+The level is chosen on the form of a new case, with one sentence that explains each choice. It starts at the default of the
+firm. For **Confidencial** the form also asks for the team. Whoever creates the case and its responsible lawyer are on the
+team anyway.
+
+On the case page, the panel **Quem pode ver** shows the level and, for a confidential case, every person who sees it with the
+reason: responsible, team, a profile that opens every case, or emergency access with its end. A normal case has no list,
+because everybody who sees cases sees it. A sealed case doesn't have this panel; it keeps its own (`sealed-cases.md`). A person
+of the case who is suspended, or whose profile may not see cases, stays in the list marked "sem acesso agora", because they
+see the case again when that changes.
+
+- **Who may change it:** `LegalCasePolicy::manage_access`, which is `law.cases.manage` and standing access: the responsible
+  lawyer, a person of the team, or a profile that sees every case. Emergency access is not enough, because it ends after
+  some hours and must not become permanent. For the same reason such a person can't choose another responsible lawyer or put
+  the case under seal, which would add them to its list.
+- **Adding:** only active members whose profile has `law.cases.view`; for others the team would change nothing.
+- **Removing:** not the responsible lawyer (change them in the form first), and not the last active person of the case. The
+  form has the same rule: the responsible lawyer can't be taken away from a confidential case when nobody active is on its
+  team. Suspended people don't count, and neither do administrators. Whoever leaves the team goes back to the list of cases.
+- **Level:** lowering it needs a reason. The activity log stores it as text, so the field asks not to write names.
+- **Activity log:** `legal_case.member_added` and `legal_case.member_removed` with `user_id`, also for each person who joins when
+  a case is created, raised to confidential or sealed; `legal_case.responsible_changed` and `legal_case.confidentiality_changed`
+  with `from` and `to`. The log holds ids. The history on the case page, which only people who may see the case can open, shows
+  the names, the old and new level and the reason.
+- `case_members` holds the team and also the allow-list of a sealed case. A team stays when the case is sealed, and an
+  allow-list becomes the team when the secrecy is lifted.
+
+### Two cases with one CNJ number (#519)
+
+An appeal or an incident can share the number of the main case, so ActaZ warns and lets the person confirm. The form asks
+`mesmo-numero` when a number was typed. It is a POST, so the number doesn't appear in addresses or server logs. Saving
+without the confirmation fails on `confirm_same_number`, after all other fields are right. An edit that keeps the number
+asks nothing, and neither does saving a sealed case, which keeps its own flow: the form only shows the warning. The question
+needs the right to edit cases. The case being edited is left out only when the person may see it, so trying ids shows nothing.
+
+| The other case | What the person reads |
+| --- | --- |
+| they may see it | its title, status and a link |
+| confidential, and they may not see it | that a case with this number exists, and to ask an administrator. No title, client or lawyer |
+| sealed, and they are not on its list | nothing (`sealed-cases.md`) |
+
+### From the client to the case (#519)
+
+The contact page lists the cases of the client which the person may open, open ones first. It never says that there are
+others. **Novo processo** opens the form with `?cliente={id}`. A lead suggests nothing, because winning its opportunity runs
+the conflict check. The case page and the client page also have **Gerar documento**, which opens the templates with the case
+and the client already chosen (ADR 0066).
 
 ### List
 
-- Search (`q`) matches title, subject, CNJ number (substring), the exact normalized CNJ number when
-  `q` parses as one (so bare digits find a masked number), and the client's name. All matches are
-  case-insensitive.
+- Search (`q`) matches title, subject, opposing party, CNJ number (substring, with or without punctuation), the exact
+  normalized CNJ number when `q` parses as one, and the client's name. Every word typed must be found; case and accents
+  do not count. The command menu (Ctrl+K) searches cases the same way ([ADR 0095](../adr/0095-finding-records.md)).
 - Filters: `status`, `case_type`, `practice_area`, `client_polo`, `responsible_user_id`. Invalid filter values are
   ignored rather than failing the page.
 - 20 cases per page, ordered by last update, with filters kept in the page links.

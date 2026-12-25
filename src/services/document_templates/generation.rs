@@ -21,6 +21,7 @@ use crate::services::crm_funnel::field_error;
 use crate::services::document_templates::draft_pdf;
 use crate::services::document_templates::fields::{self, FIELDS, Resolved};
 use crate::services::document_templates::grammar::{self, Context, Node, Values};
+use crate::services::document_templates::subject::Subject;
 use crate::services::document_templates::versioning::{PinnedRef, find_template};
 use crate::services::pdf::{self, PdfRenderer};
 use crate::services::vault::{self, NewDocument};
@@ -46,7 +47,11 @@ pub struct Preview {
     pub version: DocumentTemplateVersion,
     pub fields: Vec<PreviewField>,
     pub missing: Vec<String>,
-    pub case_visible: bool,
+    /// The records the values came from, as the pickers of the page show them (#519).
+    pub case: Option<Subject>,
+    pub contact: Option<Subject>,
+    /// The chosen case has a client, so only that client fits it.
+    pub case_has_client: bool,
 }
 
 struct Loaded {
@@ -128,7 +133,24 @@ pub async fn preview(
 ) -> laravel::Result<Preview> {
     let loaded = load(user, firm_id, template_id, legal_case_id, contact_id).await?;
     let missing = fields_to_type(&loaded);
-    let fields = FIELDS
+    let fields = preview_fields(&loaded, &missing);
+    Ok(Preview {
+        template: loaded.template,
+        version: loaded.version,
+        fields,
+        missing: missing.into_iter().collect(),
+        case_has_client: loaded
+            .resolved
+            .case
+            .as_ref()
+            .is_some_and(|case| case.contact_id.is_some()),
+        case: loaded.resolved.case.map(Subject::from),
+        contact: loaded.resolved.contact.map(Subject::from),
+    })
+}
+
+fn preview_fields(loaded: &Loaded, missing: &std::collections::BTreeSet<String>) -> Vec<PreviewField> {
+    FIELDS
         .iter()
         .filter(|(name, _, _)| loaded.used_fields.contains(*name))
         .map(|(name, label, _)| {
@@ -147,14 +169,7 @@ pub async fn preview(
                 status,
             }
         })
-        .collect();
-    Ok(Preview {
-        template: loaded.template,
-        version: loaded.version,
-        fields,
-        missing: missing.into_iter().collect(),
-        case_visible: loaded.resolved.case.is_some(),
-    })
+        .collect()
 }
 
 /// Every field the user has to type. Typing one can show a conditional block, whose own gaps are then needed too.

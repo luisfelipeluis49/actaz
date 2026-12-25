@@ -1,6 +1,7 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 
 import { formatTimestampBR } from '../../../i18n/cases';
+import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { FormField, Input, Textarea } from '../../ui';
 import { FormDialog, WIDE } from '../FormDialog';
 import { choiceClass, InlineError } from '../surface';
@@ -61,7 +62,13 @@ function ProtocolFields({ form }: { form: InertiaFormProps<FilingData> }) {
 
 export function FilingDialog({ base, maxProofKilobytes, onClose }: StepDialogProps & { maxProofKilobytes: number }) {
     const form = useForm<FilingData>({ proof: null, protocol_number: '', filed_at: '' });
-    const options = { forceFormData: true, preserveScroll: true, onSuccess: onClose };
+    const check = useUploadCheck('proof');
+    const options = {
+        forceFormData: true,
+        preserveScroll: true,
+        onSuccess: onClose,
+        onHttpException: check.onHttpException,
+    };
     return (
         <FormDialog
             title="Registrar protocolo"
@@ -73,7 +80,7 @@ export function FilingDialog({ base, maxProofKilobytes, onClose }: StepDialogPro
             <FormField
                 id="proof"
                 label="Comprovante de protocolo"
-                error={form.errors.proof}
+                error={check.problem ?? form.errors.proof}
                 hint={`PDF, JPG ou PNG, até ${Math.round(maxProofKilobytes / 1024)} MB.`}
                 required
                 className={WIDE}
@@ -81,7 +88,7 @@ export function FilingDialog({ base, maxProofKilobytes, onClose }: StepDialogPro
                 <Input
                     type="file"
                     accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
-                    onChange={(e) => form.setData('proof', e.target.files?.[0] ?? null)}
+                    onChange={(e) => form.setData('proof', check.take(e.target))}
                     className="py-1.5"
                 />
             </FormField>

@@ -16,6 +16,7 @@ use crate::models::{
 use crate::services::document_templates::grammar::Values;
 use crate::support::i18n::format_date_br;
 use crate::support::money::Money;
+use crate::support::practice_areas::practice_area_title;
 
 pub const CLIENT_NAME: &str = "cliente.nome";
 pub const CLIENT_DOCUMENT: &str = "cliente.documento";
@@ -215,7 +216,8 @@ async fn insert_contact_values(
 async fn insert_case_values(values: &mut Values, firm_id: i64, case: &LegalCase) -> laravel::Result<()> {
     insert_opt(values, CASE_NUMBER, case.case_number.clone());
     insert_opt(values, CASE_COURT, case.court.clone());
-    insert_opt(values, CASE_AREA, case.practice_area.clone());
+    let area = case.practice_area.as_deref().and_then(practice_area_title);
+    insert_opt(values, CASE_AREA, area.map(str::to_owned));
     insert_opt(values, CASE_OPPOSING_PARTY, case.opposing_party.clone());
     if let Some(cents) = case.contracted_fee_cents {
         values.insert(FEE_CONTRACTED.to_string(), Money::brl(cents).format_pt_br());

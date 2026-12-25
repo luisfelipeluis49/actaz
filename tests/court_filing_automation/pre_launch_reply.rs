@@ -174,6 +174,7 @@ fn assert_unbalanced_and_depth_refused() {
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 }
@@ -198,6 +199,7 @@ fn assert_repeated_field_refused(pdf_b64: &str) {
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 }
@@ -218,6 +220,7 @@ fn assert_foreign_namespace_refused(pdf_b64: &str) {
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 
@@ -234,6 +237,7 @@ fn assert_foreign_namespace_refused(pdf_b64: &str) {
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 }

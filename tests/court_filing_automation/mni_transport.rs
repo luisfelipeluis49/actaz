@@ -79,7 +79,7 @@ async fn real_icp_brasil_a1_cert_signs_cms_and_sets_manifestante_on_sealed_case(
     assert!(!xml.contains("<tip:senhaManifestante>"));
     assert!(xml.contains("nivelSigilo=\"1\""));
     assert!(xml.contains("BEGIN CERTIFICATE-----"));
-    assert!(xml.contains("algoritmoHash=\"SHA256withRSA\""));
+    assert!(xml.contains("algoritmoHash=\"SHA-256\""));
     assert!(!xml.contains("A1RealPin#2026"));
     Ok(())
 }
@@ -384,6 +384,7 @@ async fn enroll_real_a1(
     pfx_bytes: &[u8],
     pin: &str,
 ) -> laravel::Result<FilingCredential> {
+    super::put_cpf_on_file(firm.id, lawyer.id, "12345678901").await?;
     credentials::enroll_a1_certificate(
         firm,
         lawyer,

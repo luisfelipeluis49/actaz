@@ -41,7 +41,7 @@ async fn find_case(firm_id: i64, case_id: i64) -> laravel::Result<Option<LegalCa
         .await
 }
 
-async fn active_users_with_permission(firm_id: i64, permission: &str) -> laravel::Result<Vec<i64>> {
+pub(crate) async fn active_users_with_permission(firm_id: i64, permission: &str) -> laravel::Result<Vec<i64>> {
     let rows = db::query!(
         "SELECT DISTINCT fu.user_id
          FROM firm_user fu

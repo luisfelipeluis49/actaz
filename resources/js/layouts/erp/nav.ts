@@ -84,8 +84,11 @@ export interface NavItem {
     href?: string;
     icon?: NavIconName;
     children?: NavItem[];
-    /** `permission`: show the link only to users whose profile has it (the server still checks every request). */
-    permission?: string;
+    /**
+     * `permission`: show the link only to users whose profile has it, or one of them (the server still checks every
+     * request). `tests/nav_access.rs` compares this with what the server allows each profile.
+     */
+    permission?: string | string[];
     requiresFollowUpEligibility?: boolean;
     administratorOnly?: boolean;
 }
@@ -159,7 +162,8 @@ const LAW: NavSection = {
             children: [
                 { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
                 { label: documentTemplatesPtBR.pageTitle, href: '/erp/juridico/modelos', permission: 'modelos.usar' },
-                { label: signaturesPtBR.pageTitle, href: '/erp/juridico/assinaturas', permission: 'assinaturas.gerir' },
+                // Every member may open it; the rows are the documents they may see.
+                { label: signaturesPtBR.pageTitle, href: '/erp/juridico/assinaturas' },
                 {
                     label: connectorsPtBR.pageTitle,
                     href: '/erp/juridico/arquivos-externos',
@@ -308,7 +312,12 @@ const ADMIN: NavSection = {
     icon: 'settings',
     title: 'Administração',
     items: [
-        { label: 'Usuários & Perfis', href: '/adm/users', icon: 'users' },
+        {
+            label: 'Usuários & Perfis',
+            href: '/adm/users',
+            icon: 'users',
+            permission: ['adm.users.manage', 'equipe.gerir'],
+        },
         {
             label: 'LGPD',
             icon: 'shield',
@@ -360,11 +369,22 @@ export type NavAuth = {
 /** The same rule the server enforces: a link is shown only when the user may open it. */
 export function canSeeNavItem(item: NavItem, auth: NavAuth | undefined): boolean {
     const permissions = auth?.permissions ?? [];
+    const needed = item.permission ? [item.permission].flat() : [];
     return (
-        (!item.permission || permissions.includes(item.permission)) &&
+        (needed.length === 0 || needed.some((permission) => permissions.includes(permission))) &&
         (!item.administratorOnly || Boolean(auth?.is_administrator)) &&
         (!item.requiresFollowUpEligibility || Boolean(auth?.can_receive_follow_ups))
     );
+}
+
+/** The "Novo" menu: the new-record forms, each with the permission that the server asks for to save it. */
+export const QUICK_LINKS = [
+    { label: 'Processo', href: '/erp/juridico/processos/novo', permission: 'law.cases.manage' },
+    { label: 'Contato', href: '/erp/crm/triagem', permission: 'crm.contacts.manage' },
+];
+
+export function availableQuickLinks(auth: NavAuth | undefined) {
+    return QUICK_LINKS.filter((link) => canSeeNavItem(link, auth));
 }
 
 /** Keeps the links the user may open; a group survives only with at least one visible child. */

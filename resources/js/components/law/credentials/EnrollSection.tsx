@@ -50,14 +50,18 @@ function CloudA3Option({ available }: { available: boolean }) {
     );
 }
 
-function A1Option({ enabled }: { enabled: boolean }) {
+function A1Option({ enabled, cpfOnFile }: { enabled: boolean; cpfOnFile: boolean }) {
     return (
         <EnrollOption kind="a1_pfx" title={t.a1Title} badge={t.optional} tone="gold" description={t.a1Description}>
-            {enabled ? (
-                <A1EnrollDialog />
-            ) : (
+            {!enabled ? (
                 <Notice tone="info" data-cred="a1-disabled">
                     {t.a1Disabled}
+                </Notice>
+            ) : cpfOnFile ? (
+                <A1EnrollDialog />
+            ) : (
+                <Notice tone="warning" data-cred="a1-cpf-missing">
+                    {t.a1CpfMissing}
                 </Notice>
             )}
         </EnrollOption>
@@ -68,10 +72,12 @@ function A1Option({ enabled }: { enabled: boolean }) {
 export default function EnrollSection({
     canEnroll,
     a1Enabled,
+    ownCpfOnFile,
     cloudA3Available = false,
 }: {
     canEnroll: boolean;
     a1Enabled: boolean;
+    ownCpfOnFile: boolean;
     cloudA3Available?: boolean;
 }) {
     return (
@@ -79,7 +85,7 @@ export default function EnrollSection({
             {canEnroll ? (
                 <div className="grid gap-4 md:grid-cols-2">
                     <CloudA3Option available={cloudA3Available} />
-                    <A1Option enabled={a1Enabled} />
+                    <A1Option enabled={a1Enabled} cpfOnFile={ownCpfOnFile} />
                 </div>
             ) : (
                 <Notice tone="neutral">{t.noPermission}</Notice>
