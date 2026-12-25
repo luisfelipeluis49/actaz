@@ -12,6 +12,9 @@ pub mod runner;
 pub mod tools;
 pub mod workflows;
 
+pub use crate::services::erp_ai_availability::{
+    ERP_AI_SETTINGS_PATH, ErpAiOff, ErpAiOffNotice, erp_ai_off, erp_ai_off_notice, server_ai_off,
+};
 pub use case_context::{
     CaseAccess, CasePickerItem, PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest,
     PortalVisibleMovement, SEALED_PLACEHOLDER, list_visible_cases_for_picker, load_portal_visible_cases_for_contact,
@@ -47,10 +50,5 @@ pub struct RuntimeLlmOverride(pub Option<Arc<dyn LlmProvider>>);
 /// Shared gate predicate for "IA no ERP": requires `GEMINI_API_KEY`, `GEMINI_PAID_SERVICES=true`,
 /// and explicit firm administrator confirmation with ANPD transfer settings.
 pub fn effective_erp_ai_enabled(gemini: &Gemini, firm: Option<&Firm>) -> bool {
-    gemini.is_configured()
-        && firm.is_some_and(|firm| {
-            firm.public_site_identity
-                .as_ref()
-                .is_some_and(|identity| identity.erp_ai_is_enabled())
-        })
+    erp_ai_off(gemini, firm).is_none()
 }

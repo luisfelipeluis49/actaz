@@ -1,4 +1,5 @@
 /** Everything the shell knows about the assistant, and what it remembers between visits. */
+import type { AiOff } from '../../i18n/ai-off';
 import { assistantText as text } from '../../i18n/assistente';
 import { keepSame } from './merge';
 import { groupOf, isActive, isDraft, isPlanned, titleOf } from './runFacts';
@@ -28,6 +29,8 @@ export type AssistantState = {
     loaded: boolean;
     trouble: Trouble | null;
     aiEnabled: boolean | null;
+    /** Why it is off, once the server has said. */
+    aiOff: AiOff | null;
     agentTypes: AgentTypeOption[];
     /** Newest first; requests still on their way come before all. */
     runs: AgentRun[];
@@ -79,6 +82,7 @@ export function initialState(): AssistantState {
         loaded: false,
         trouble: null,
         aiEnabled: ai,
+        aiOff: null,
         agentTypes: [],
         runs: [],
         open,
@@ -147,6 +151,7 @@ export function withPanel(state: AssistantState, panel: AgentPanel, watched: boo
         loaded: true,
         trouble: null,
         aiEnabled: panel.ai_enabled,
+        aiOff: keepSame(state.aiOff, panel.ai_off ?? null),
         agentTypes: keepSame(state.agentTypes, panel.agent_types),
     };
 }

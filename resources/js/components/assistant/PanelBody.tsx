@@ -1,29 +1,10 @@
-import { Link } from '@inertiajs/react';
-
-import { assistantText as text, assistenteText } from '../../i18n/assistente';
+import { assistantText as text } from '../../i18n/assistente';
 import { NavIcon } from '../../layouts/erp/NavIcons';
-import { buttonClasses } from '../ui';
+import { NotConfigured } from './AiOffNotice';
 import { AskComposer } from './AskComposer';
 import { useAssistantState } from './context';
 import { RunList } from './RunList';
 import { TroubleLine } from './TroubleLine';
-
-const CONFIGURE_HREF = '/erp/site/publicacao';
-
-/** The firm has the AI switched off: what that means and where to change it. */
-export function NotConfigured({ as: Heading = 'h3', className }: { as?: 'h2' | 'h3'; className?: string }) {
-    return (
-        <div className={className} data-assistant="off">
-            <Heading className="text-sm font-medium text-foreground">{assistenteText.notConfiguredTitle}</Heading>
-            <p className="mt-1.5 max-w-[46rem] text-[0.8125rem] leading-5 text-pretty text-foreground-muted">
-                {assistenteText.notConfiguredBody}
-            </p>
-            <Link href={CONFIGURE_HREF} className={buttonClasses('secondary', 'sm', 'mt-4')}>
-                {assistenteText.configureLink}
-            </Link>
-        </div>
-    );
-}
 
 /** Nothing asked yet: what it is for, in one sentence. The suggestions are right below, by the field. */
 function Empty() {

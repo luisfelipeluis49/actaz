@@ -16,6 +16,7 @@ import {
     TableRow,
 } from '../../../components/ui';
 import { formatTimestampBR } from '../../../i18n/cases';
+import { accessActionWords, accessResourceWords, codeWords } from '../../../i18n/codes';
 import { securityText } from '../../../i18n/security';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -138,9 +139,9 @@ function AccessLogTable({ logs }: { logs: ConfidentialAccessRow[] }) {
                     <TableRow key={l.id}>
                         <TableCell>{l.user_name ?? 'Usuário removido'}</TableCell>
                         <TableCell>
-                            {l.resource_type} #{l.resource_id}
+                            {codeWords(accessResourceWords, l.resource_type)} #{l.resource_id}
                         </TableCell>
-                        <TableCell>{l.action}</TableCell>
+                        <TableCell>{codeWords(accessActionWords, l.action, 'Outra ação')}</TableCell>
                         <TableCell className="tabular-nums">{formatTimestampBR(l.accessed_at)}</TableCell>
                     </TableRow>
                 ))}
