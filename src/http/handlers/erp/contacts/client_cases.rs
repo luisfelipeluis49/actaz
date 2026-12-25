@@ -1,5 +1,6 @@
 //! The cases of a client on the client's page (#519).
 
+use laravel::db;
 use laravel::inertia::{Props, props};
 use serde::Serialize;
 
@@ -18,17 +19,17 @@ struct ClientCase {
 
 /// Only the cases the person may open, open ones first. Nothing says that there are others.
 async fn client_cases(user: &User, contact: &Contact) -> laravel::Result<Vec<ClientCase>> {
-    let cases = LegalCase::query()
+    Ok(LegalCase::query()
         .filter(LegalCase::contact_id.eq(contact.id) & LegalCase::disclosure_visibility(user.id, contact.firm_id))
+        .order_by(db::raw!("(status IN ('closed', 'archived'))"))
         .order_by(LegalCase::updated_at.desc())
         .order_by(LegalCase::id.desc())
         .limit(MAX_CASES)
         .get()
-        .await?;
-    let (open, ended): (Vec<_>, Vec<_>) = cases
+        .await?
         .into_iter()
-        .partition(|case| !matches!(case.status.as_str(), "closed" | "archived"));
-    Ok(open.into_iter().chain(ended).map(client_case).collect())
+        .map(client_case)
+        .collect())
 }
 
 fn client_case(case: LegalCase) -> ClientCase {

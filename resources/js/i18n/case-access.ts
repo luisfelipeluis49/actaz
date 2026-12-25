@@ -4,6 +4,9 @@ export type OpenLevel = 'normal' | 'confidencial';
 
 export const levelLabels: Record<OpenLevel, string> = { normal: 'Normal', confidencial: 'Confidencial' };
 
+/** The levels in the history, where a case may have been sealed. */
+export const historyLevelLabels: Record<string, string> = { ...levelLabels, sigiloso: 'Segredo de justiça' };
+
 /** What each level means, in one sentence. */
 export const levelMeanings: Record<OpenLevel, string> = {
     normal: 'Todas as pessoas do escritório que podem ver processos veem este.',
@@ -18,7 +21,7 @@ export const accessText = {
     saveLevel: 'Salvar nível',
     saving: 'Salvando…',
     reason: 'Motivo da redução',
-    reasonHint: 'Fica no histórico do processo. Não escreva nomes nem dados do cliente.',
+    reasonHint: 'Fica no histórico do processo, para quem pode vê-lo. Não escreva nomes nem dados do cliente.',
     raising:
         'Quem não está na equipe deixa de ver o processo, e o processo sai do portal do cliente. Você e o responsável entram na equipe.',
     people: 'Pessoas com acesso',
@@ -28,9 +31,13 @@ export const accessText = {
     remove: 'Remover',
     removeLabel: (name: string) => `Remover ${name} da equipe`,
     removeTitle: (name: string) => `Remover ${name} da equipe?`,
-    removeHint: 'Esta pessoa deixa de ver o processo, os prazos e os documentos dele.',
+    removeHint:
+        'Esta pessoa deixa de ver o processo, os prazos e os documentos dele, a menos que o perfil dela veja todos os processos.',
     removeSelf: 'Você deixa de ver o processo, a menos que o seu perfil veja todos.',
-    readOnly: 'Quem edita processos e já tem acesso a este pode alterar o nível e a equipe.',
+    readOnly:
+        'O nível e a equipe são alterados por quem edita processos e é responsável, está na equipe ou tem um perfil que vê todos. O acesso emergencial não permite isso.',
+    choose: 'Selecione…',
+    withoutAccess: 'sem acesso agora: pessoa suspensa ou sem permissão para ver processos',
     reasons: {
         responsible: 'Responsável',
         member: 'Equipe',
@@ -47,6 +54,7 @@ export const accessText = {
 
 export const sameNumberText = {
     known: 'Já existe um processo com este número:',
+    unconfirmed: 'Corrija o número ou confirme abaixo que é outro processo.',
     confirm: 'É outro processo com o mesmo número (recurso, incidente ou apenso)',
 };
 

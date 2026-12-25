@@ -4,6 +4,7 @@ use laravel::model::create;
 
 mod authentication;
 mod case_access;
+mod case_access_rules;
 mod governance;
 mod routes;
 mod visibility;

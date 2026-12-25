@@ -44,6 +44,77 @@ async fn closing_fills_in_today_and_reopening_takes_it_away(app: Application) ->
     Ok(())
 }
 
+/// The form of the case has the same rule as the list, and asks only about a new date.
+#[laravel::test]
+async fn the_form_refuses_a_date_in_the_future(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let tomorrow = today()?.tomorrow()?;
+    let closed = |title| {
+        with(
+            with(judicial_form(title), "status", "closed"),
+            "closed_on",
+            &tomorrow.to_string(),
+        )
+    };
+    app.post("/erp/juridico/processos")
+        .acting_as(&f.admin_a)
+        .form(closed("Novo"))
+        .await
+        .assert_invalid(&["closed_on"]);
+    let mut case = create!(LegalCase::factory() { firm_id: f.firm_a.id, status: "closed" }).await?;
+    let path = format!("/erp/juridico/cases/{}", case.id);
+    app.put(&path)
+        .acting_as(&f.admin_a)
+        .form(closed("Encerrado"))
+        .await
+        .assert_invalid(&["closed_on"]);
+
+    // A date stored before this rule does not block other changes.
+    update!(case { closed_on: tomorrow }).await?;
+    app.put(&path)
+        .acting_as(&f.admin_a)
+        .form(closed("Outro título"))
+        .await
+        .assert_redirect();
+    assert_eq!(LegalCase::find_or_fail(case.id).await?.title, "Outro título");
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_list_hides_sealed_cases_and_keeps_its_page(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let lawyer = lawyer(&f.firm_a).await?;
+    let mut sealed = undated_case(f.firm_a.id, "Em segredo", "closed").await?;
+    sealed.seal(f.admin_a.id).await?;
+    let open = undated_case(f.firm_a.id, "Encerrado sem data", "closed").await?;
+    app.get(LIST)
+        .acting_as(&lawyer)
+        .await
+        .assert_ok()
+        .assert_dont_see("Em segredo")
+        .assert_inertia()
+        .has_count("cases.data", 1);
+    app.put(format!("/erp/juridico/cases/{}/encerramento", sealed.id))
+        .acting_as(&lawyer)
+        .form([("closed_on", "2022-08-09")])
+        .await
+        .assert_not_found();
+
+    let second_page = format!("{LIST}?page=2");
+    app.put(format!("/erp/juridico/cases/{}/encerramento", open.id))
+        .acting_as(&lawyer)
+        .from(&second_page)
+        .form([("closed_on", "2022-08-09")])
+        .await
+        .assert_redirect_to(&second_page);
+    // The page is empty now, so the last one that exists opens.
+    app.get(&second_page)
+        .acting_as(&lawyer)
+        .await
+        .assert_redirect_to(format!("{LIST}?page=1"));
+    Ok(())
+}
+
 #[laravel::test]
 async fn closed_cases_without_a_date_are_listed_until_somebody_gives_it(app: Application) -> laravel::Result<()> {
     let f = fixture().await?;
@@ -72,6 +143,7 @@ async fn assert_a_date_is_given_once(app: &Application, f: &Fixture, undated: &L
     let path = format!("/erp/juridico/cases/{}/encerramento", undated.id);
     app.put(&path)
         .acting_as(&f.admin_a)
+        .from(LIST)
         .form([("closed_on", "2022-08-09")])
         .await
         .assert_redirect_to(LIST);
@@ -86,6 +158,7 @@ async fn assert_a_date_is_given_once(app: &Application, f: &Fixture, undated: &L
     // The date is there now. The list doesn't change it again.
     app.put(&path)
         .acting_as(&f.admin_a)
+        .from(LIST)
         .form([("closed_on", "2023-01-01")])
         .await
         .assert_redirect_to(LIST);

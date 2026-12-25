@@ -298,6 +298,7 @@ function ClosedOnField({ legalCase: c, errors, status }: SectionProps & { status
             errors={errors}
             hint={missing ? closingDateText.missing : closingDateText.hint}
             type="date"
+            max={dayInSaoPaulo()}
             defaultValue={endedBefore ? (c.closed_on ?? '') : dayInSaoPaulo()}
         />
     );
@@ -358,23 +359,39 @@ export function PartiesSection({
     );
 }
 
-export function SealedSection({ sealed, onSeal }: { sealed: boolean; onSeal: (sealed: boolean) => void }) {
+interface SealedProps {
+    sealed: boolean;
+    onSeal: (sealed: boolean) => void;
+    error?: string;
+}
+
+function SealedCheckbox({ sealed, onSeal, error }: SealedProps) {
+    return (
+        <>
+            {/* A sealed case is unsealed only by lifting the secrecy on the dossier (#105). */}
+            {sealed && <input type="hidden" name="is_sealed" value="1" />}
+            <input
+                id="case-is_sealed"
+                name={sealed ? undefined : 'is_sealed'}
+                type="checkbox"
+                value="1"
+                defaultChecked={sealed}
+                disabled={sealed}
+                onChange={(event) => onSeal(event.target.checked)}
+                aria-invalid={Boolean(error) || undefined}
+                aria-describedby={error ? 'case-is_sealed-hint case-is_sealed-error' : 'case-is_sealed-hint'}
+                className="ax-focus-ring mt-1 size-4 rounded border-border-strong accent-primary"
+            />
+        </>
+    );
+}
+
+export function SealedSection(props: SealedProps) {
+    const { sealed, error } = props;
     return (
         <Fieldset legend="Sigilo" tone="warning">
             <div className="flex items-start gap-3">
-                {/* A sealed case is unsealed only by lifting the secrecy on the dossier (#105). */}
-                {sealed && <input type="hidden" name="is_sealed" value="1" />}
-                <input
-                    id="case-is_sealed"
-                    name={sealed ? undefined : 'is_sealed'}
-                    type="checkbox"
-                    value="1"
-                    defaultChecked={sealed}
-                    disabled={sealed}
-                    onChange={(event) => onSeal(event.target.checked)}
-                    aria-describedby="case-is_sealed-hint"
-                    className="ax-focus-ring mt-1 size-4 rounded border-border-strong accent-primary"
-                />
+                <SealedCheckbox {...props} />
                 <div>
                     <label htmlFor="case-is_sealed" className="text-sm font-medium text-foreground">
                         Tramita em segredo de justiça (art. 189 do CPC)
@@ -386,6 +403,11 @@ export function SealedSection({ sealed, onSeal }: { sealed: boolean; onSeal: (se
                         CNJ, assunto, parte contrária, descrição e publicações do processo passam a ser armazenados
                         criptografados. O sigilo estrito pode ser relaxado no dossiê para incluir os sócios.
                     </p>
+                    {error && (
+                        <p id="case-is_sealed-error" className="mt-1 text-sm font-medium text-danger">
+                            {error}
+                        </p>
+                    )}
                     {sealed && (
                         <p className="mt-1 text-xs font-medium text-warning-emphasis">
                             Para retirar o sigilo, registre o levantamento (data e decisão) no painel “Sigilo e

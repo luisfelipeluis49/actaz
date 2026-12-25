@@ -142,12 +142,14 @@ decision of 2026-12-03, which left the date empty when nobody typed it.
 | any | `active` or `suspended` | empty |
 
 A date that is left from an earlier closing doesn't count for a new one, because it would end the retention too early. The
-form shows the date as soon as the person chooses "Encerrado" or "Arquivado", so they can change it before they save.
+form shows the date as soon as the person chooses "Encerrado" or "Arquivado", so they can change it before they save. A new
+date in the future is refused, here and in the list below. A new date more than 5 years ago ends the retention at once and
+the data goes in the next night, so the browser asks **Salvar e eliminar** first.
 
 Cases that ended before this rule may have no date. Today would be wrong for them, so nothing is filled in by itself. The
 list of cases says how many there are and links to **Processos encerrados sem data**. That page shows only the cases which
 the person may see, and proposes the day on which somebody closed the case in ActaZ (from the activity log). The person
-confirms or changes it. A date in the future or before `opened_on` is refused.
+confirms or changes it, and stays on the same page of the list. A date before `opened_on` is refused too.
 
 The phase "encerrado" and the status "closed" are independent: a case may be in its final phase and still active, so both
 stay.
@@ -160,15 +162,23 @@ team anyway.
 
 On the case page, the panel **Quem pode ver** shows the level and, for a confidential case, every person who sees it with the
 reason: responsible, team, a profile that opens every case, or emergency access with its end. A normal case has no list,
-because everybody who sees cases sees it. A sealed case doesn't have this panel; it keeps its own (`sealed-cases.md`).
+because everybody who sees cases sees it. A sealed case doesn't have this panel; it keeps its own (`sealed-cases.md`). A person
+of the case who is suspended, or whose profile may not see cases, stays in the list marked "sem acesso agora", because they
+see the case again when that changes.
 
 - **Who may change it:** `LegalCasePolicy::manage_access`, which is `law.cases.manage` and standing access: the responsible
   lawyer, a person of the team, or a profile that sees every case. Emergency access is not enough, because it ends after
-  some hours and must not become permanent. For the same reason such a person can't choose another responsible lawyer.
+  some hours and must not become permanent. For the same reason such a person can't choose another responsible lawyer or put
+  the case under seal, which would add them to its list.
 - **Adding:** only active members whose profile has `law.cases.view`; for others the team would change nothing.
-- **Removing:** not the responsible lawyer (change them in the form first), and not the last person of a case without one.
-  Whoever leaves the team goes back to the list of cases.
+- **Removing:** not the responsible lawyer (change them in the form first), and not the last active person of the case. The
+  form has the same rule: the responsible lawyer can't be taken away from a confidential case when nobody active is on its
+  team. Suspended people don't count, and neither do administrators. Whoever leaves the team goes back to the list of cases.
 - **Level:** lowering it needs a reason. The activity log stores it as text, so the field asks not to write names.
+- **Activity log:** `legal_case.member_added` and `legal_case.member_removed` with `user_id`, also for each person who joins when
+  a case is created, raised to confidential or sealed; `legal_case.responsible_changed` and `legal_case.confidentiality_changed`
+  with `from` and `to`. The log holds ids. The history on the case page, which only people who may see the case can open, shows
+  the names, the old and new level and the reason.
 - `case_members` holds the team and also the allow-list of a sealed case. A team stays when the case is sealed, and an
   allow-list becomes the team when the secrecy is lifted.
 
@@ -177,7 +187,8 @@ because everybody who sees cases sees it. A sealed case doesn't have this panel;
 An appeal or an incident can share the number of the main case, so ActaZ warns and lets the person confirm. The form asks
 `mesmo-numero` when a number was typed. It is a POST, so the number doesn't appear in addresses or server logs. Saving
 without the confirmation fails on `confirm_same_number`, after all other fields are right. An edit that keeps the number
-asks nothing, and neither does saving a sealed case, which keeps its own flow: the form only shows the warning.
+asks nothing, and neither does saving a sealed case, which keeps its own flow: the form only shows the warning. The question
+needs the right to edit cases. The case being edited is left out only when the person may see it, so trying ids shows nothing.
 
 | The other case | What the person reads |
 | --- | --- |

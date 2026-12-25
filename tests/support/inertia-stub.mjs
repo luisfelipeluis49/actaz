@@ -31,7 +31,10 @@ export const router = {
         globalThis.__INERTIA_CALLS__.push(['post', url]);
     },
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
-    delete: (url) => globalThis.__INERTIA_CALLS__.push(['delete', url]),
+    delete: (url, options) => {
+        globalThis.__INERTIA_DELETE_OPTIONS__ = options;
+        globalThis.__INERTIA_CALLS__.push(['delete', url]);
+    },
     reload: (options) => {
         globalThis.__INERTIA_RELOAD_OPTIONS__ = options;
         globalThis.__INERTIA_CALLS__.push(['reload']);

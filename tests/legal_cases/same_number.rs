@@ -5,19 +5,6 @@ use super::*;
 const NUMBER: &str = "1000123-35.2024.8.26.0100";
 const CHECK: &str = "/erp/juridico/processos/mesmo-numero";
 
-/// An editor who sees only their own confidential cases.
-async fn lawyer(firm: &Firm) -> laravel::Result<User> {
-    let user = User::factory().create().await?;
-    create!(FirmUser {
-        firm_id: firm.id,
-        user_id: user.id,
-        profile_id: profile("AutonomousLawyer").await?.id,
-        active: true,
-    })
-    .await?;
-    Ok(user)
-}
-
 async fn case_with_number(firm: &Firm, title: &str, level: &str) -> laravel::Result<LegalCase> {
     create!(LegalCase::factory() {
         firm_id: firm.id,
@@ -109,5 +96,30 @@ async fn a_hidden_case_gives_a_neutral_warning_and_a_sealed_one_none(app: Applic
         .await
         .assert_ok()
         .assert_json(json!({ "cases": [], "hidden": null }));
+    Ok(())
+}
+
+#[laravel::test]
+async fn the_check_needs_edit_rights_and_no_id_reveals_the_hidden_case(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let lawyer = lawyer(&f.firm_a).await?;
+    let hidden = case_with_number(&f.firm_a, "Título reservado", "confidencial").await?;
+
+    app.post(CHECK)
+        .acting_as(&f.collaborator_a)
+        .json(json!({ "case_number": NUMBER }))
+        .await
+        .assert_forbidden();
+    for id in [hidden.id, hidden.id + 1] {
+        let answer = app
+            .post(CHECK)
+            .acting_as(&lawyer)
+            .json(json!({ "case_number": NUMBER, "case_id": id }))
+            .await;
+        answer
+            .assert_ok()
+            .assert_json_path("cases", json!([]))
+            .assert_see("Fale com um administrador");
+    }
     Ok(())
 }

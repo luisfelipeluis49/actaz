@@ -207,6 +207,16 @@ async fn task_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<TaskRow>> 
         .collect())
 }
 
+/// The people an entry is about: who was added, removed or made responsible, and who was responsible before.
+fn people_in(log: &ActivityLog) -> (Option<i64>, Option<i64>) {
+    let id = |key: &str| log.metadata[key].as_i64();
+    match log.action.as_str() {
+        "legal_case.member_added" | "legal_case.member_removed" => (id("user_id"), None),
+        "legal_case.responsible_changed" => (id("to"), id("from")),
+        _ => (None, None),
+    }
+}
+
 async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<ActivityRow>> {
     let logs = ActivityLog::query()
         .filter(
@@ -219,11 +229,18 @@ async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Activi
         .limit(ACTIVITY_LIMIT)
         .get()
         .await?;
-    let actor_names = user_names(logs.iter().filter_map(|l| l.user_id)).await?;
+    let mentioned = logs.iter().flat_map(|log| {
+        let (person, previous) = people_in(log);
+        [log.user_id, person, previous]
+    });
+    let names = user_names(mentioned.flatten()).await?;
+    let name = |id: Option<i64>| id.and_then(|id| names.get(&id).cloned());
     Ok(logs
         .into_iter()
         .map(|l| ActivityRow {
-            user_name: l.user_id.and_then(|id| actor_names.get(&id).cloned()),
+            user_name: name(l.user_id),
+            person_name: name(people_in(&l).0),
+            previous_name: name(people_in(&l).1),
             id: l.id,
             action: l.action,
             metadata: l.metadata,

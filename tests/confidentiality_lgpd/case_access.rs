@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::setup_fixture;
 
-async fn case_of(firm: &Firm, responsible: &User, level: &str) -> laravel::Result<LegalCase> {
+pub(super) async fn case_of(firm: &Firm, responsible: &User, level: &str) -> laravel::Result<LegalCase> {
     create!(LegalCase::factory() {
         firm_id: firm.id,
         title: "Caso Reservado",
@@ -24,11 +24,11 @@ fn members_path(case: &LegalCase) -> String {
     format!("/erp/juridico/cases/{}/membros", case.id)
 }
 
-fn case_path(case: &LegalCase) -> String {
+pub(super) fn case_path(case: &LegalCase) -> String {
     format!("/erp/juridico/cases/{}", case.id)
 }
 
-async fn grant_emergency_access(
+pub(super) async fn grant_emergency_access(
     app: &Application,
     requester: &User,
     admin: &User,
@@ -51,20 +51,26 @@ async fn grant_emergency_access(
     Ok(())
 }
 
-async fn add_member(app: &Application, actor: &User, case: &LegalCase, user_id: i64) -> TestResponse {
+pub(super) async fn add_member(app: &Application, actor: &User, case: &LegalCase, user_id: i64) -> TestResponse {
     app.post(members_path(case))
         .acting_as(actor)
         .form([("user_id", user_id)])
         .await
 }
 
-async fn remove_member(app: &Application, actor: &User, case: &LegalCase, user_id: i64) -> TestResponse {
+pub(super) async fn remove_member(app: &Application, actor: &User, case: &LegalCase, user_id: i64) -> TestResponse {
     app.delete(format!("{}/{user_id}", members_path(case)))
         .acting_as(actor)
         .await
 }
 
-async fn change_level(app: &Application, actor: &User, case: &LegalCase, level: &str, reason: &str) -> TestResponse {
+pub(super) async fn change_level(
+    app: &Application,
+    actor: &User,
+    case: &LegalCase,
+    level: &str,
+    reason: &str,
+) -> TestResponse {
     app.patch(format!("{}/confidencialidade", case_path(case)))
         .acting_as(actor)
         .form([("confidentiality_level", level), ("reason", reason)])
@@ -199,7 +205,7 @@ async fn lowering_the_level_needs_a_reason_and_is_logged(app: Application) -> la
     Ok(())
 }
 
-fn new_case(level: &str, team: &[i64]) -> Vec<(&'static str, String)> {
+pub(super) fn new_case(level: &str, team: &[i64]) -> Vec<(&'static str, String)> {
     let mut form = vec![
         ("case_type", "extrajudicial".to_string()),
         ("title", "Consulta nova".to_string()),

@@ -11,7 +11,6 @@ import {
     TableHead,
     TableHeaderCell,
     TableRow,
-    useConfirm,
 } from '@/components/ui';
 
 import { LeadLink } from '../../../../components/deadlines/surface';
@@ -19,6 +18,7 @@ import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import { textLinkClass } from '../../../../components/law/cases/links';
+import { retentionIsOver, useOldClosingDate } from '../../../../components/law/cases/oldClosingDate';
 import { closingDateText as text } from '../../../../i18n/case-access';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -38,23 +38,14 @@ interface Props {
     today: string;
 }
 
-/** The same day five years earlier, as `yyyy-MM-dd`. */
-const fiveYearsBefore = (day: string) => `${Number(day.slice(0, 4)) - 5}${day.slice(4)}`;
-
 /** Saves the date. A day more than 5 years ago ends the retention at once, so that asks first. */
 function useClosingDate(row: UndatedCase, today: string) {
-    const confirm = useConfirm();
+    const confirmOld = useOldClosingDate();
     const form = useForm({ closed_on: row.ended_here_on ?? '' });
     const submit = async (event: FormEvent) => {
         event.preventDefault();
         const { closed_on: day } = form.data;
-        const question = {
-            title: text.oldTitle,
-            description: text.oldHint,
-            confirmLabel: text.oldConfirm,
-            tone: 'danger' as const,
-        };
-        if (day !== '' && day < fiveYearsBefore(today) && !(await confirm(question))) return;
+        if (retentionIsOver(day, today) && !(await confirmOld())) return;
         form.put(`/erp/juridico/cases/${row.id}/encerramento`, { preserveScroll: true });
     };
     return { form, submit };

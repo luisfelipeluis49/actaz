@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::http::handlers::law::case_access;
+use crate::http::handlers::law::case_members::{NOBODY_LEFT, log_added};
 use crate::http::handlers::law::confidentiality::{self, Confidentiality};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::confidentiality::level_rank;
