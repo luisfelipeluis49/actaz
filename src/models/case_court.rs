@@ -143,9 +143,9 @@ impl CourtDirectory {
         Some(&unit.name)
     }
 
+    /// The tribunal of a reference, with or without a unit.
     fn row_of(&self, court: &CourtRef) -> Option<&Court> {
-        let code = court.code()?;
-        self.courts.iter().find(|row| row.code() == code)
+        self.courts.iter().find(|row| reference(row).same_tribunal(court))
     }
 
     fn units_of(&self, row: &Court) -> impl Iterator<Item = &CourtUnit> {

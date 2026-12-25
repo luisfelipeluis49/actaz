@@ -273,7 +273,7 @@ async fn settle_deadline(
         title: title_of(&communication, provisional.then_some(length)),
         assignee_id: responsible_for(legal_case).await?,
         request: deadline_request(criminal, court, portal, length, publication.as_ref()),
-        acts: vec![Act::of_communication(&communication)],
+        acts: acts_behind(&communication, publication.as_ref()),
     };
     let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
     if calendar.calculate(&new.request).is_err() {
@@ -289,6 +289,14 @@ async fn settle_deadline(
     let action = "domicilio.deadline_created";
     finish_deadline(&mut communication, deadline.id, action, metadata, actor_id).await?;
     Ok(Outcome::Created(deadline))
+}
+
+fn acts_behind(communication: &DomicilioCommunication, publication: Option<&Publication>) -> Vec<Act> {
+    let published = publication.map(Act::of_publication);
+    published
+        .into_iter()
+        .chain([Act::of_communication(communication)])
+        .collect()
 }
 
 /// Gives the portal date to the open deadline of the paired DJEN publication. A date set by hand and a filed deadline

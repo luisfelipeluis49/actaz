@@ -89,3 +89,19 @@ async fn it_moves_the_deadline_of_the_gazette_earlier(app: Application) -> larav
     assert_eq!(found[0].fatal_deadline, date(2027, 3, 11));
     Ok(())
 }
+
+/// Not a criminal case. Only the publication of the same act says that the organ is the vara da infância.
+#[laravel::test]
+async fn the_organ_of_the_publication_of_the_act_warns_too(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let mut publication = same_act(&w).await?;
+    update!(publication {
+        court_unit: Some("Vara da Infância e da Juventude".to_string())
+    })
+    .await?;
+    let found = confirmed_citation(&app, &w).await?;
+    assert_eq!(found.len(), 1);
+    let stored = found[0].calculation.as_ref().expect("a stored count").to_string();
+    assert!(stored.contains("Art. 152, § 2º, da Lei 8.069/1990"), "{stored}");
+    Ok(())
+}
