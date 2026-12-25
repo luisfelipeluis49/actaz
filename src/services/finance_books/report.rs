@@ -239,10 +239,11 @@ async fn autonomo_sections(
 }
 
 async fn personal_expenses_total(firm_id: i64, from: &str, until: &str) -> laravel::Result<String> {
+    let today = crate::services::finance::today()?;
     db::query!(
         "SELECT COALESCE(sum(CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END),0)::text FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal' AND e.occurred_on >= ({from}||'-01')::date
-          AND e.occurred_on < (({until}||'-01')::date + interval '1 month')"
+          AND e.occurred_on < (({until}||'-01')::date + interval '1 month') AND e.occurred_on<={today}::date"
     ).scalar::<String>().await.map(|value| value.unwrap_or_else(|| "0".to_owned()))
 }
 
@@ -286,37 +287,26 @@ pub(super) async fn visible_client_fund_subledger(
 
 async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> laravel::Result<Vec<BasisRow>> {
     if basis == "cash" {
+        let today = crate::services::finance::today()?;
         db::query!(
             "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,e.direction,sum(e.amount_cents)::text AS total_cents
              FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
-             WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
+             WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month') AND e.occurred_on<={today}::date
               AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal') GROUP BY 1,2 ORDER BY 1,2"
         ).select_as::<BasisRow>().await
     } else {
         db::query!(
-            "WITH recognized AS (
-               SELECT e.competence_month AS month,e.direction,e.amount_cents
-               FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
-               WHERE e.firm_id={firm_id} AND e.competence_month >= ({from}||'-01')::date AND e.competence_month < (({until}||'-01')::date + interval '1 month')
-                 AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal')
-                 AND NOT EXISTS (SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=e.firm_id AND (s.entry_id=e.id OR s.reversed_by_entry_id=e.id))
-               UNION ALL
-               SELECT i.competence_month,'entrada',i.gross_cents FROM invoices i
-               WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.competence_month >= ({from}||'-01')::date
-                 AND i.competence_month < (({until}||'-01')::date + interval '1 month')
-               UNION ALL
-               SELECT t.competence_month,CASE t.kind WHEN 'receber' THEN 'entrada' ELSE 'saida' END,t.amount_cents
-               FROM finance_titles t WHERE t.firm_id={firm_id} AND t.status<>'cancelado'
-                 AND t.competence_month >= ({from}||'-01')::date AND t.competence_month < (({until}||'-01')::date + interval '1 month')
-                 AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida')
-             ) SELECT to_char(month,'YYYY-MM') AS month,direction,sum(amount_cents)::text AS total_cents
-               FROM recognized GROUP BY 1,2 ORDER BY 1,2"
+            "SELECT to_char(m.month,'YYYY-MM') AS month,m.direction,sum(m.amount_cents)::text AS total_cents
+             FROM finance_accrual_movements m
+             WHERE m.firm_id={firm_id} AND m.month >= ({from}||'-01')::date AND m.month < (({until}||'-01')::date + interval '1 month')
+              AND m.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal') GROUP BY 1,2 ORDER BY 1,2"
         ).select_as::<BasisRow>().await
     }
 }
 
 /// The document says whether the payer is a company. While an old number waits for a person (ADR 0096), the contact does.
 async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<AutonomoRow>> {
+    let today = crate::services::finance::today()?;
     db::query!(
         "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,
           CASE WHEN fc.nature='receita' THEN CASE WHEN d.document_kind='cnpj' THEN 'PJ' WHEN d.document_kind='cpf' THEN 'PF'
@@ -330,7 +320,7 @@ async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result
          LEFT JOIN finance_entry_links l ON l.firm_id=e.firm_id AND l.entry_id=COALESCE(e.reverses_entry_id,e.id)
          LEFT JOIN finance_contact_documents d ON d.firm_id=l.firm_id AND d.contact_id=l.contact_id
          LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
-         WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
+         WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month') AND e.occurred_on<={today}::date
            AND ((e.direction='entrada' AND fc.nature='receita') OR (e.direction='saida' AND fc.nature='despesa')
              OR (e.direction='saida' AND fc.nature='receita') OR (e.direction='entrada' AND fc.nature='despesa'))
          GROUP BY 1,2,3 ORDER BY 1,2,3"

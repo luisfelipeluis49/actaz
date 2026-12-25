@@ -189,6 +189,9 @@ fn federal_for_payer(fee: &TaxedFee<'_>, payer: &PayerFiscal, start: TaxStart) -
         return Ok(Withholding::NONE);
     }
     let ordinary = federal_withholding(fee.gross_cents, fee.issued_on, start);
+    // TODO(legal): art. 27 of IN RFB 2.356/2026 dispenses a client in Simples from the IRRF. Whether it already counts for
+    // invoices from before the new rules start (January and February 2027) is an open question (#519). Until it is
+    // answered the IRRF stays as it is, and `clientSimplesHint` on the screen says so.
     if !start.covers(fee.issued_on) {
         return Ok(ordinary);
     }

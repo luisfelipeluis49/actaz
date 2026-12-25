@@ -7,6 +7,7 @@ import { today } from '../dates';
 import { bind, bindMonth } from '../forms/bind';
 import { FormDialog, WIDE } from '../forms/FormDialog';
 import { MoreOptions } from '../forms/MoreOptions';
+import { IncomeRefund } from '../IncomeRefund';
 import {
     activeAccounts,
     LEDGER_URL,
@@ -28,6 +29,7 @@ type EntryData = {
     description: string;
     contact_id: string;
     legal_case_id: string;
+    income_refund: boolean;
 };
 type EntryForm = InertiaFormProps<EntryData>;
 
@@ -45,6 +47,7 @@ function useNewEntry(accounts: LedgerAccount[], onSaved: () => void) {
         description: '',
         contact_id: '',
         legal_case_id: '',
+        income_refund: false,
     });
     const submit = () => {
         form.transform((data) => ({
@@ -193,6 +196,13 @@ export function NewEntryDialog({ page, onClose, onSaved }: NewEntryProps) {
             <DirectionAndAmount form={form} />
             <Classification form={form} accounts={accounts} categories={categories} />
             <PersonalExpense page={page} categoryId={form.data.category_id} />
+            <IncomeRefund
+                category={categories.find(({ id }) => String(id) === form.data.category_id)}
+                direction={form.data.direction}
+                checked={form.data.income_refund}
+                error={form.errors.income_refund}
+                onChange={(refund) => form.setData('income_refund', refund)}
+            />
             <Dates form={form} />
             <MoreOptions fields={['contact_id', 'legal_case_id']} errors={form.errors} summary="Contato e processo">
                 <Links form={form} />

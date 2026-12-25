@@ -170,7 +170,7 @@ export function Balance({ flow, frame, points }: { flow: Flow; frame: Frame; poi
     const [last, low] = [ahead[ahead.length - 1], lowestOf(flow)!];
     const [end, lowest] = [points[points.length - 1], points[ahead.indexOf(low) + 1]];
     const apart = Math.abs(end.x - lowest.x) > 150 || Math.abs(end.y - lowest.y) > 40;
-    const dips = BigInt(low.balance!) < BigInt(flow.balanceToday!) && low !== last && apart;
+    const dips = BigInt(low.balance!) < BigInt(flow.startingBalance!) && low !== last && apart;
     const shared = { d: path, fill: 'none', strokeLinejoin: 'round', strokeLinecap: 'round' } as const;
     return (
         <g data-line>

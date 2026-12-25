@@ -298,6 +298,12 @@ export const formatCnpj = (value: string) =>
 export const money = (value: string) => formatFinanceCents(value);
 export const shortMonth = (value: string) => value.slice(0, 7);
 export const hours = (minutes: number) => `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+/** Whether the firm issues notes, and in which environment. */
+export function nfseState({ enabled, environment }: Pick<FirmNfseSettings, 'enabled' | 'environment'>): string {
+    if (!enabled) return 'Desativada';
+    return environment === 'producao' ? 'Ativa · Produção' : 'Ativa · Homologação (sem valor fiscal)';
+}
+
 export const brDate = (value: string) => value.split('-').reverse().join('/');
 export const statusLabel = (status: string) =>
     status === 'rascunho' ? text.draftStatus : status === 'emitida' ? text.issuedStatus : text.canceledStatus;

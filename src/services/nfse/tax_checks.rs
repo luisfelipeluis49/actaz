@@ -17,7 +17,7 @@ use super::tax_start::TaxStart;
 const TYPED_WITHHOLDING: &str = "Esta fatura tem um valor de tributos federais retidos digitado à mão, e a NFS-e emitida pelo ActaZ só leva o que ele calculou. Emita a nota no portal da prefeitura ou da NFS-e, com os valores confirmados pelo seu contador, e registre a nota manualmente.";
 
 const UNUSABLE_CODES: &str = "Os códigos de IBS e CBS das configurações de NFS-e não podem ser usados. Escolha a alíquota cheia, ou a redução de 30% com a confirmação, por um administrador, dos requisitos do art. 127 da LC 214/2025.";
-const MISSING_ISS_RATE: &str = "Informe na \"Configuração de ISS\" do faturamento a alíquota de ISS da prefeitura, entre 0,01% e 5,00%. Sem ela o ActaZ não separa CBS e IBS do valor combinado.";
+const MISSING_ISS_RATE: &str = "Informe na \"Configuração de ISS\", em Configurações fiscais, a alíquota de ISS da prefeitura, entre 0,01% e 5,00%. Sem ela o ActaZ não separa CBS e IBS do valor combinado.";
 
 /// Checks tax consistency between `firms` (invoicing source) and `firm_nfse_settings` (H6).
 pub(crate) fn collect_tax_consistency_issues(
@@ -54,7 +54,7 @@ fn check_iss_consistency(inv: &InvoiceForNfse, check: &EmissionCheck<'_>, issues
     let settings = check.settings;
     if settings.op_simp_nac.as_deref() == Some("1") && inv.firm_iss_fixo != (settings.reg_esp_trib == "6") {
         issues.push(
-            "Divergência de ISS fixo: alinhe a opção 'ISS fixo' do faturamento com o 'Regime especial (Sociedade de Profissionais)' da NFS-e."
+            "Divergência de ISS fixo: alinhe a opção 'ISS fixo' da \"Configuração de ISS\" com o 'Regime especial (Sociedade de Profissionais)' da NFS-e."
                 .to_owned(),
         );
     }
@@ -76,7 +76,7 @@ fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, check: &EmissionChec
     let percent = |bps: i32| format!("{},{:02}%", bps / 100, bps % 100);
     let Some(noted) = usable_iss_rate(check.settings) else {
         issues.push(
-            "A fatura possui ISS retido maior que zero, mas a alíquota de ISS não está informada na \"Configuração de ISS\" do faturamento. Informe a mesma alíquota usada na fatura."
+            "A fatura possui ISS retido maior que zero, mas a alíquota de ISS não está informada na \"Configuração de ISS\", em Configurações fiscais. Informe a mesma alíquota usada na fatura."
                 .to_owned(),
         );
         return;
@@ -84,7 +84,7 @@ fn check_retained_iss_rate_and_amount(inv: &InvoiceForNfse, check: &EmissionChec
     if let Some(invoiced) = inv.iss_rate_bps.filter(|bps| *bps != noted) {
         let (invoiced, noted) = (percent(invoiced), percent(noted));
         issues.push(format!(
-            "Divergência de alíquota de ISS: a fatura reteve {invoiced} e a \"Configuração de ISS\" do faturamento usa {noted}. Confira a alíquota da prefeitura. Se for {invoiced}, corrija a configuração. Se for {noted}, cancele a fatura e emita outra."
+            "Divergência de alíquota de ISS: a fatura reteve {invoiced} e a \"Configuração de ISS\", em Configurações fiscais, usa {noted}. Confira a alíquota da prefeitura. Se for {invoiced}, corrija a configuração. Se for {noted}, cancele a fatura e emita outra."
         ));
         return;
     }

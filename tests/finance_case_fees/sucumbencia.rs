@@ -13,9 +13,11 @@ struct SplitFixture {
 
 #[laravel::test]
 async fn split_sucumbencia_receives_by_title_and_realizes_only_after_all_titles_settle(
-    _: Application,
+    app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, legal_case, _, opposing_id) = setup().await?;
+    // The movements below have happened: a later one would be forecast.
+    app.travel_to("2027-04-05T15:00:00Z".parse::<Timestamp>()?);
     let account_id = account(firm.id, &admin).await?;
     let admin_member = member(firm.id, admin.id).await?;
     set_sociedade_caixa(firm.id).await?;

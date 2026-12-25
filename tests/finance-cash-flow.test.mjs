@@ -105,6 +105,30 @@ await test('cash flow: the table says the same: what happened, the cash of today
     await unmount();
 });
 
+await test('cash flow: a period that starts after today starts from a forecast, and says so', async () => {
+    const rows = [row('2027-01-04', 'Projetado', { projected_in_cents: '90000' }, '170000')];
+    const unmount = await open({ rows, filters: { ...FILTERS, from: '2027-01-04' } });
+    const page = text(document.querySelector('main'));
+    assert.ok(page.includes('R$ 800,00 previstos em caixa no início de 04/01/2027, R$ 1.700,00 previstos'), page);
+    assert.ok(page.includes('O saldo no início de 04/01/2027 é uma previsão'), page);
+    assert.deepEqual(lines()[0], ['Previsto no início de 04/01/2027', 'R$ 800,00']);
+    assert.doesNotMatch(page, /em caixa hoje, 22/i);
+    await unmount();
+    const now = await open();
+    assert.doesNotMatch(text(document.querySelector('main')), /é uma previsão/);
+    await now();
+});
+
+await test('cash flow: a later period in which nothing moves still says what is expected by then', async () => {
+    const filters = { ...FILTERS, from: '2027-01-04' };
+    const unmount = await open({ rows: [], filters, starting_balance_cents: '70000' });
+    const page = text(document.querySelector('main'));
+    assert.ok(page.includes('R$ 700,00 previstos em caixa no início de 04/01/2027'), page);
+    assert.ok(page.includes('O saldo no início de 04/01/2027 é uma previsão'), page);
+    assert.ok(page.includes('Nada entra nem sai com estes filtros'), page);
+    await unmount();
+});
+
 await test('cash flow: another size of period keeps the dates and the account', async () => {
     const unmount = await open({ filters: { ...FILTERS, account_id: 1 } });
     assert.ok(text(document.querySelector('main header')).includes('R$ 1.000,00 em Conta corrente hoje'));

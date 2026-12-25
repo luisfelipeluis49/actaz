@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import { financeText as text } from '../../../../i18n/finance';
+import { impostosPtBR, TAX_SETTINGS } from '../../../../i18n/impostos';
 import { Button, Menu, type MenuItem, Notice, Stat } from '../../../ui';
 import { Figure, longest } from '../Figure';
 import { isZero, money, sumCents } from '../money';
@@ -91,7 +92,7 @@ export function LedgerActions({ accounts, canManage, isAdministrator, onTask }: 
         canManage && task('Transferir entre contas', 'transfer', { disabled: activeAccounts(accounts).length < 2 }),
         canManage && task('Nova conta', 'account'),
         canManage && task('Nova categoria', 'category'),
-        canManage && task(text.fiscal, 'fiscal', { separated: true }),
+        canManage && { label: impostosPtBR.configTitle, href: `${TAX_SETTINGS}#regime`, separated: true },
         isAdministrator && task(text.book, 'book', { separated: !canManage }),
     ];
     return (
