@@ -42,14 +42,17 @@ impl CaseAttributes {
         if errors.is_empty() { Ok(()) } else { Err(errors.into()) }
     }
 
-    /// `current_responsible` is the case's stored responsible member: keeping it is allowed even if
-    /// that member was deactivated since, so unrelated edits don't fail or clear it...
+    /// `current` is the stored case on an edit. Keeping its responsible member is allowed even if that member was
+    /// deactivated since, so unrelated edits don't fail or clear it.
     pub(super) async fn resolve(
-        input: CaseInput,
+        mut input: CaseInput,
         firm_id: i64,
-        current_responsible: Option<i64>,
+        current: Option<&LegalCase>,
     ) -> laravel::Result<Self> {
-        Self::validate_links(&input, firm_id, current_responsible).await?;
+        Self::validate_links(&input, firm_id, current.and_then(|c| c.responsible_user_id)).await?;
+        let before = current.map(|c| (c.status.as_str(), c.closed_on));
+        input.closed_on = closing_date(&input.status, input.closed_on, before, retention::today()?);
+        ensure_closed_after_opened(input.opened_on, input.closed_on)?;
         Ok(Self::from_input(input))
     }
 
@@ -61,8 +64,6 @@ impl CaseAttributes {
             .as_deref()
             .and_then(|n| CnjNumber::parse(n).ok())
             .map(|n| n.to_string());
-        // The closing date is only what the user entered: closing or archiving never fills it in.
-        let closed_on = input.closed_on;
 
         Self {
             text: CaseText {
@@ -88,9 +89,86 @@ impl CaseAttributes {
             client_polo: input.client_polo.filter(|s| !s.trim().is_empty()),
             cause_value_cents: input.cause_value.as_deref().and_then(parse_brl_cents),
             opened_on: input.opened_on,
-            closed_on,
+            closed_on: input.closed_on,
             contact_id: input.contact_id,
             responsible_user_id: input.responsible_user_id,
         }
+    }
+}
+
+/// The closing date to store (#519). The 5 years of retention start on it, so a case that ends always gets one:
+/// today, unless the person chose another day. An open case has none. A date left from an earlier closing does not
+/// count for a new one, because it would end the retention too early. An old closed case without a date stays
+/// without it, because today would be wrong for it; the list of these cases asks for it.
+fn closing_date(
+    status: &str,
+    typed: Option<civil::Date>,
+    before: Option<(&str, Option<civil::Date>)>,
+    today: civil::Date,
+) -> Option<civil::Date> {
+    let ended = |status: &str| retention::FINAL_STATUSES.contains(&status);
+    if !ended(status) {
+        return None;
+    }
+    let was_ended = before.is_some_and(|(status, _)| ended(status));
+    if was_ended {
+        return typed;
+    }
+    let left_over = before.and_then(|(_, closed_on)| closed_on);
+    typed.filter(|date| left_over != Some(*date)).or(Some(today))
+}
+
+fn ensure_closed_after_opened(opened: Option<civil::Date>, closed: Option<civil::Date>) -> laravel::Result<()> {
+    if let (Some(opened), Some(closed)) = (opened, closed)
+        && closed < opened
+    {
+        let mut errors = InvalidInput::new();
+        errors.add("closed_on", CLOSED_BEFORE_OPENED);
+        return Err(errors.into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use laravel::time::civil::date;
+
+    const TODAY: civil::Date = date(2026, 12, 25);
+
+    #[test]
+    fn a_case_that_ends_gets_today_or_the_day_the_person_chose() {
+        let chosen = date(2026, 11, 3);
+        for status in ["closed", "archived"] {
+            assert_eq!(closing_date(status, None, None, TODAY), Some(TODAY));
+            assert_eq!(closing_date(status, None, Some(("active", None)), TODAY), Some(TODAY));
+            assert_eq!(
+                closing_date(status, Some(chosen), Some(("active", None)), TODAY),
+                Some(chosen)
+            );
+        }
+    }
+
+    #[test]
+    fn a_reopened_case_loses_its_date_and_an_old_one_does_not_count_again() {
+        let old = date(2020, 1, 10);
+        assert_eq!(
+            closing_date("active", Some(old), Some(("closed", Some(old))), TODAY),
+            None
+        );
+        assert_eq!(
+            closing_date("closed", Some(old), Some(("active", Some(old))), TODAY),
+            Some(TODAY)
+        );
+    }
+
+    #[test]
+    fn editing_a_closed_case_keeps_what_the_form_says() {
+        let old = date(2020, 1, 10);
+        assert_eq!(closing_date("closed", None, Some(("closed", None)), TODAY), None);
+        assert_eq!(
+            closing_date("archived", Some(old), Some(("closed", Some(old))), TODAY),
+            Some(old)
+        );
     }
 }

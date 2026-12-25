@@ -60,8 +60,8 @@ export const activityLabels: Record<string, string> = {
     'legal_case.status_changed': 'Situação alterada',
     'legal_case.sealed': 'Processo colocado em segredo de justiça',
     'legal_case.unsealed': 'Segredo de justiça retirado',
-    'legal_case.member_added': 'Acesso ao processo sigiloso concedido',
-    'legal_case.member_removed': 'Acesso ao processo sigiloso removido',
+    'legal_case.member_added': 'Pessoa incluída entre as que podem ver o processo',
+    'legal_case.member_removed': 'Pessoa retirada das que podem ver o processo',
     'legal_case.strict_seal_enabled': 'Sigilo estrito ativado',
     'legal_case.strict_seal_disabled': 'Sigilo estrito desativado',
     // #105

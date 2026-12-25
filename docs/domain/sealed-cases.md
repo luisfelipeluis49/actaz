@@ -170,7 +170,7 @@ anyone outside the allow-list can see the case. Who: `LegalCasePolicy::lift_secr
    strict secrecy is turned off, and `legal_case.unsealed`, `legal_case.released` (and
    `legal_case.strict_seal_disabled` if it was strict) are logged with `{}`.
 
-The allow-list rows are **kept** but have no effect while the case is unsealed; sealing again restores the same members
+The allow-list rows are **kept**. While the case is `normal` they have no effect; while it is `confidencial` they are its team (ADR 0064, #519); sealing again restores the same members
 (plus the actor and responsible lawyer) and clears the previous lifting. After the release the panel shows
 "Segredo de justiça levantado por decisão de dd/MM/yyyy".
 

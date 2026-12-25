@@ -85,9 +85,9 @@ pub(super) async fn generate_form(
             version_number => preview.version.version_number,
             fields => fields,
             missing => preview.missing,
-            case_visible => preview.case_visible,
-            legal_case_id => query.legal_case_id,
-            contact_id => query.contact_id,
+            legal_case => preview.case,
+            contact => preview.contact,
+            case_has_client => preview.case_has_client,
             request_id => request_id,
         },
     )

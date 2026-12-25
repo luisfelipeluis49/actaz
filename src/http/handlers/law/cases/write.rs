@@ -7,9 +7,10 @@ pub async fn create(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
 
-    let suggestion = match query.oportunidade {
-        Some(opportunity_id) => suggestion_from(&user, ctx.firm.id, opportunity_id).await?,
-        None => None,
+    let suggestion = match (query.oportunidade, query.cliente) {
+        (Some(opportunity_id), _) => suggestion_from(&user, ctx.firm.id, opportunity_id).await?,
+        (None, Some(contact_id)) => suggestion_for_client(&user, ctx.firm.id, contact_id).await?,
+        (None, None) => None,
     };
     render_form(&user, &ctx, None, suggestion).await
 }
@@ -22,10 +23,17 @@ pub async fn store(
     user.authorize(LegalCasePolicy::create, ctx.firm.id).await?;
 
     let (sealed, confidentiality_level) = new_case_level(&user, ctx.firm.id, &input).await?;
+    let team = if !sealed && confidentiality_level == LEVEL_CONFIDENCIAL {
+        new_case_team(ctx.firm.id, &input).await?
+    } else {
+        Vec::new()
+    };
+    same_number::ensure_confirmed(&user, ctx.firm.id, None, &input).await?;
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
     let legal_case = db::transaction(async |_| {
         let legal_case = insert_case(ctx.firm.id, sealed, &confidentiality_level, attrs).await?;
         finish_new_case(&user, ctx.firm.id, &legal_case, sealed, &confidentiality_level).await?;
+        add_team(ctx.firm.id, user.id, legal_case.id, &team).await?;
         Ok(legal_case)
     })
     .await?;
@@ -46,6 +54,30 @@ async fn new_case_level(user: &User, firm_id: i64, input: &CaseInput) -> laravel
         FirmSecurityPolicy::default_case_level(firm_id).await?
     };
     Ok((sealed, level))
+}
+
+/// The people chosen for the team of a confidential case. Whoever creates the case and its responsible lawyer join too.
+async fn new_case_team(firm_id: i64, input: &CaseInput) -> laravel::Result<Vec<i64>> {
+    let known = FirmUser::active_with_permission(firm_id, VIEW_CASES_PERMISSION).await?;
+    let mut team = input.member_ids.clone();
+    team.sort_unstable();
+    team.dedup();
+    if team.iter().all(|id| known.iter().any(|(known_id, _)| known_id == id)) {
+        return Ok(team);
+    }
+    let mut errors = InvalidInput::new();
+    errors.add(
+        "member_ids",
+        "Escolha só pessoas ativas do escritório que podem ver processos.",
+    );
+    Err(errors.into())
+}
+
+async fn add_team(firm_id: i64, actor_id: i64, case_id: i64, team: &[i64]) -> laravel::Result<()> {
+    for member_id in team {
+        CaseMember::add(firm_id, case_id, *member_id, Some(actor_id)).await?;
+    }
+    Ok(())
 }
 
 async fn insert_case(
@@ -156,7 +188,9 @@ pub async fn update(
         legal_case.is_sealed
     };
     ensure_not_unsealing(legal_case.is_sealed, sealed)?;
-    let attrs = CaseAttributes::resolve(input, ctx.firm.id, legal_case.responsible_user_id).await?;
+    ensure_may_hand_over(&user, &legal_case, input.responsible_user_id).await?;
+    same_number::ensure_confirmed(&user, ctx.firm.id, Some(&legal_case), &input).await?;
+    let attrs = CaseAttributes::resolve(input, ctx.firm.id, Some(&legal_case)).await?;
     let before = legal_case.clone();
     db::transaction(async |tx| {
         let firm_id = ctx.firm.id;
@@ -201,6 +235,20 @@ fn ensure_not_unsealing(was_sealed: bool, sealed: bool) -> laravel::Result<()> {
         return Err(errors.into());
     }
     Ok(())
+}
+
+/// The responsible lawyer always sees the case, so whoever has emergency access only for a few hours may not choose
+/// them: that would make the access permanent.
+async fn ensure_may_hand_over(user: &User, legal_case: &LegalCase, chosen: Option<i64>) -> laravel::Result<()> {
+    if legal_case.responsible_user_id == chosen || LegalCasePolicy::has_standing_access(user, legal_case).await {
+        return Ok(());
+    }
+    let mut errors = InvalidInput::new();
+    errors.add(
+        "responsible_user_id",
+        "Seu acesso a este processo é emergencial. Peça a alguém da equipe para trocar o responsável.",
+    );
+    Err(errors.into())
 }
 
 async fn apply_attributes(legal_case: &mut LegalCase, attrs: CaseAttributes, sealed: bool) -> laravel::Result<()> {
@@ -296,102 +344,4 @@ async fn record_update_activity(
         .await?;
     }
     Ok(())
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct UpdateCaseConfidentialityInput {
-    #[validate(required, one_of(["normal", "confidencial"]))]
-    pub confidentiality_level: String,
-    #[validate(max_length(500))]
-    pub reason: Option<String>,
-}
-
-pub async fn update_confidentiality(
-    Authenticated(user): Authenticated<User>,
-    Params(case_id): Params<i64>,
-    Valid(input): Valid<UpdateCaseConfidentialityInput>,
-) -> laravel::Result<Redirect> {
-    let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::update, &legal_case).await?;
-
-    ensure_not_sealed(&legal_case)?;
-
-    let current = legal_case.confidentiality_level.clone();
-    let target = input.confidentiality_level.clone();
-    if current == target {
-        return Ok(Redirect::to(show_path(legal_case.id)));
-    }
-    let reason = required_reduction_reason(&current, &target, input.reason.as_deref())?;
-
-    let change = json!({ "from": current, "to": target, "reason": reason });
-    save_confidentiality(&user, ctx.firm.id, &mut legal_case, &target, change).await?;
-
-    Ok(Redirect::to(show_path(legal_case.id)).with("status", "Nível de confidencialidade atualizado."))
-}
-
-fn ensure_not_sealed(legal_case: &LegalCase) -> laravel::Result<()> {
-    if legal_case.is_sealed {
-        let mut errors = InvalidInput::new();
-        errors.add(
-            "confidentiality_level".to_string(),
-            "Para alterar o sigilo de um processo em segredo de justiça, use o fluxo de levantamento de sigilo."
-                .to_string(),
-        );
-        return Err(errors.into());
-    }
-    Ok(())
-}
-
-async fn save_confidentiality(
-    user: &User,
-    firm_id: i64,
-    legal_case: &mut LegalCase,
-    target: &str,
-    change: serde_json::Value,
-) -> laravel::Result<()> {
-    db::transaction(async |_| {
-        update!(legal_case {
-            confidentiality_level: target.to_string(),
-        })
-        .await?;
-        if target == LEVEL_CONFIDENCIAL {
-            legal_case.add_initial_members(user.id).await?;
-        }
-        if target != LEVEL_NORMAL {
-            Box::pin(crate::services::case_act_explanations::revoke_for_sealed_case(
-                firm_id,
-                legal_case.id,
-            ))
-            .await?;
-            Box::pin(crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id)).await?;
-        }
-        let activity = "legal_case.confidentiality_changed";
-        record_activity(
-            Some(firm_id),
-            Some(user.id),
-            activity,
-            Some(SUBJECT_TYPE),
-            Some(legal_case.id),
-            change,
-        )
-        .await?;
-        Ok(())
-    })
-    .await
-}
-
-/// The trimmed reason; lowering the level requires one.
-fn required_reduction_reason(current: &str, target: &str, reason: Option<&str>) -> laravel::Result<Option<String>> {
-    let reason = reason.map(str::trim).filter(|r| !r.is_empty()).map(str::to_string);
-    if level_rank(target) < level_rank(current) && reason.is_none() {
-        let mut errors = InvalidInput::new();
-        errors.add(
-            "reason".to_string(),
-            "Informe o motivo para reduzir o nível de confidencialidade.".to_string(),
-        );
-        return Err(errors.into());
-    }
-    Ok(reason)
 }

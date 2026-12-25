@@ -3,6 +3,7 @@ use laravel::db;
 use laravel::model::create;
 
 mod authentication;
+mod case_access;
 mod governance;
 mod routes;
 mod visibility;

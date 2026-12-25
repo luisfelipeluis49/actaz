@@ -2,6 +2,7 @@ pub mod agent_audits;
 pub mod agents;
 pub mod break_glass;
 pub mod calculators;
+pub mod case_access;
 pub mod case_act_explanations;
 pub mod case_fees;
 pub mod case_members;

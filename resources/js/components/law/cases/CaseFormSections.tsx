@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { Select } from '@/components/ui';
 
+import { closingDateText } from '../../../i18n/case-access';
 import {
     brazilianStates,
     caseInstanceLabels,
@@ -9,6 +10,7 @@ import {
     caseStatusLabels,
     caseTypeLabels,
     clientPoloOptions,
+    dayInSaoPaulo,
 } from '../../../i18n/cases';
 import {
     CaseField,
@@ -21,6 +23,9 @@ import {
     TextareaField,
     TextField,
 } from './CaseFormFields';
+import CaseNumberField from './CaseNumberField';
+
+const hasEnded = (status: string) => status === 'closed' || status === 'archived';
 
 type Option = { value: string; label: string };
 const people = (list: { id: number; name: string }[]): Option[] =>
@@ -55,17 +60,7 @@ function CaseTypeField({
 
 function NumberOrSubject({ legalCase: c, errors, judicial }: SectionProps & { judicial: boolean }) {
     return judicial ? (
-        <TextField
-            name="case_number"
-            label="Número CNJ"
-            errors={errors}
-            hint="Formato NNNNNNN-DD.AAAA.J.TR.OOOO. Deixe em branco se o processo ainda não foi distribuído."
-            className="md:col-span-2"
-            inputMode="numeric"
-            autoComplete="off"
-            placeholder="0000000-00.0000.0.00.0000"
-            defaultValue={c?.case_number ?? ''}
-        />
+        <CaseNumberField caseId={c?.id ?? null} stored={c?.case_number ?? ''} errors={errors} />
     ) : (
         <TextField
             name="subject"
@@ -80,24 +75,30 @@ function NumberOrSubject({ legalCase: c, errors, judicial }: SectionProps & { ju
     );
 }
 
-interface IdentificationProps extends SectionProps {
+/** The state of the case, which also decides whether it has a closing date. */
+interface StatusProps {
+    status: string;
+    onStatus: (value: string) => void;
+}
+
+interface IdentificationProps extends SectionProps, StatusProps {
     caseType: string;
     onCaseType: (value: string) => void;
     practiceAreas: Option[];
     members: { id: number; name: string }[];
 }
 
-function StatusAndTitle({ legalCase: c, errors }: SectionProps) {
+function StatusAndTitle({ legalCase: c, errors, status, onStatus }: SectionProps & StatusProps) {
     return (
         <>
-            <SelectField
-                name="status"
-                label="Situação"
-                errors={errors}
-                required
-                options={labelOptions(caseStatusLabels)}
-                defaultValue={c?.status ?? 'active'}
-            />
+            <CaseField name="status" label="Situação" errors={errors} required>
+                <Select
+                    name="status"
+                    value={status}
+                    onChange={(event) => onStatus(event.target.value)}
+                    options={labelOptions(caseStatusLabels)}
+                />
+            </CaseField>
             <TextField
                 name="title"
                 label="Título"
@@ -164,12 +165,13 @@ export function IdentificationSection({
     onCaseType,
     practiceAreas,
     members,
+    ...status
 }: IdentificationProps) {
     return (
         <Fieldset legend="Identificação">
             <div className="grid gap-4 md:grid-cols-2">
                 <CaseTypeField errors={errors} caseType={caseType} onCaseType={onCaseType} />
-                <StatusAndTitle legalCase={c} errors={errors} />
+                <StatusAndTitle legalCase={c} errors={errors} {...status} />
                 <NumberOrSubject legalCase={c} errors={errors} judicial={caseType === 'judicial'} />
                 <AreaAndResponsible
                     legalCase={c}
@@ -242,6 +244,7 @@ export function CourtSection({ legalCase: c, errors }: SectionProps) {
 
 interface PartiesProps extends SectionProps {
     judicial: boolean;
+    status: string;
     clients: { id: number; name: string }[];
     clientPolos: string[];
 }
@@ -253,7 +256,7 @@ function ClientAndSides({
     errors,
     clients,
     clientPolos,
-}: SectionProps & Omit<PartiesProps, 'judicial'>) {
+}: SectionProps & Omit<PartiesProps, 'judicial' | 'status'>) {
     return (
         <>
             <SelectField
@@ -283,7 +286,24 @@ function ClientAndSides({
     );
 }
 
-function DatesAndNotes({ legalCase: c, errors }: SectionProps) {
+/** Only a case that ended has a closing date. It proposes today, or shows that an old one is missing. */
+function ClosedOnField({ legalCase: c, errors, status }: SectionProps & { status: string }) {
+    if (!hasEnded(status)) return null;
+    const endedBefore = c !== null && hasEnded(c.status);
+    const missing = endedBefore && c.closed_on === null;
+    return (
+        <TextField
+            name="closed_on"
+            label={closingDateText.label}
+            errors={errors}
+            hint={missing ? closingDateText.missing : closingDateText.hint}
+            type="date"
+            defaultValue={endedBefore ? (c.closed_on ?? '') : dayInSaoPaulo()}
+        />
+    );
+}
+
+function DatesAndNotes({ legalCase: c, errors, status }: SectionProps & { status: string }) {
     return (
         <>
             <TextField
@@ -293,14 +313,7 @@ function DatesAndNotes({ legalCase: c, errors }: SectionProps) {
                 type="date"
                 defaultValue={c?.opened_on ?? ''}
             />
-            <TextField
-                name="closed_on"
-                label="Data de encerramento"
-                errors={errors}
-                hint="Preenchida automaticamente com a data de hoje ao encerrar ou arquivar sem data."
-                type="date"
-                defaultValue={c?.closed_on ?? ''}
-            />
+            <ClosedOnField legalCase={c} errors={errors} status={status} />
             <TextareaField
                 name="description"
                 label="Descrição / observações"
@@ -312,7 +325,15 @@ function DatesAndNotes({ legalCase: c, errors }: SectionProps) {
     );
 }
 
-export function PartiesSection({ legalCase: c, suggestion, errors, judicial, clients, clientPolos }: PartiesProps) {
+export function PartiesSection({
+    legalCase: c,
+    suggestion,
+    errors,
+    judicial,
+    status,
+    clients,
+    clientPolos,
+}: PartiesProps) {
     return (
         <Fieldset legend="Partes e valores">
             <div className="grid gap-4 md:grid-cols-2">
@@ -331,13 +352,13 @@ export function PartiesSection({ legalCase: c, suggestion, errors, judicial, cli
                     inputMode="decimal"
                     defaultValue={c?.cause_value ?? ''}
                 />
-                <DatesAndNotes legalCase={c} errors={errors} />
+                <DatesAndNotes legalCase={c} errors={errors} status={status} />
             </div>
         </Fieldset>
     );
 }
 
-export function SealedSection({ sealed }: { sealed: boolean }) {
+export function SealedSection({ sealed, onSeal }: { sealed: boolean; onSeal: (sealed: boolean) => void }) {
     return (
         <Fieldset legend="Sigilo" tone="warning">
             <div className="flex items-start gap-3">
@@ -350,6 +371,7 @@ export function SealedSection({ sealed }: { sealed: boolean }) {
                     value="1"
                     defaultChecked={sealed}
                     disabled={sealed}
+                    onChange={(event) => onSeal(event.target.checked)}
                     aria-describedby="case-is_sealed-hint"
                     className="ax-focus-ring mt-1 size-4 rounded border-border-strong accent-primary"
                 />
@@ -360,9 +382,9 @@ export function SealedSection({ sealed }: { sealed: boolean }) {
                     <p id="case-is_sealed-hint" className="mt-1 text-xs text-warning-emphasis">
                         Somente os membros autorizados e os administradores do escritório verão este processo (sigilo
                         estrito, ativado automaticamente). Ao marcar, você e o responsável são autorizados
-                        automaticamente, e título, número CNJ, assunto, parte contrária, descrição e publicações do
-                        processo passam a ser armazenados criptografados. O sigilo estrito pode ser relaxado no dossiê
-                        para incluir os sócios.
+                        automaticamente (se o processo já tinha uma equipe, ela continua autorizada), e título, número
+                        CNJ, assunto, parte contrária, descrição e publicações do processo passam a ser armazenados
+                        criptografados. O sigilo estrito pode ser relaxado no dossiê para incluir os sócios.
                     </p>
                     {sealed && (
                         <p className="mt-1 text-xs font-medium text-warning-emphasis">

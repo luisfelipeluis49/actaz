@@ -4,7 +4,8 @@ use laravel::time::Timestamp;
 
 use crate::models::{LegalCase, LegalCasePolicy, User};
 
-/// A member of a sealed case's allow-list (Art. 189 §1 CPC, #28). Managed with `law.cases.sealed.manage`.
+/// A person named on a restricted case: the allow-list of a sealed one (Art. 189 §1 CPC, #28), managed with
+/// `law.cases.sealed.manage`, or the team of a confidential one (#519), managed by `LegalCasePolicy::manage_access`.
 #[model]
 pub struct CaseMember {
     pub id: i64,

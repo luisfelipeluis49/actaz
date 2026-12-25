@@ -6,6 +6,7 @@ import { Button, buttonClasses, Notice } from '@/components/ui';
 
 import { LeadLink } from '../../../../components/deadlines/surface';
 
+import CaseAccessSection from '../../../../components/law/cases/CaseAccessFields';
 import type { CaseSuggestion, CaseView } from '../../../../components/law/cases/CaseFormFields';
 import {
     CourtSection,
@@ -13,6 +14,7 @@ import {
     PartiesSection,
     SealedSection,
 } from '../../../../components/law/cases/CaseFormSections';
+import type { OpenLevel } from '../../../../i18n/case-access';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -24,6 +26,8 @@ interface Props {
     practice_areas: { value: string; label: string }[];
     client_polos: string[];
     can_manage_sealed: boolean;
+    default_level: OpenLevel;
+    team_candidates: { id: number; name: string }[];
 }
 
 function ErrorSummary() {
@@ -58,6 +62,8 @@ interface BodyProps extends Omit<Props, 'firm'> {
 function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, onCaseType, ...props }: BodyProps) {
     const section = { legalCase: legal_case, suggestion, errors };
     const judicial = caseType === 'judicial';
+    const [status, setStatus] = useState(legal_case?.status ?? 'active');
+    const [sealed, setSealed] = useState(legal_case?.is_sealed ?? false);
     return (
         <>
             {Object.keys(errors).length > 0 && <ErrorSummary />}
@@ -65,6 +71,8 @@ function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, on
                 {...section}
                 caseType={caseType}
                 onCaseType={onCaseType}
+                status={status}
+                onStatus={setStatus}
                 practiceAreas={props.practice_areas}
                 members={props.members}
             />
@@ -73,8 +81,17 @@ function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, on
                     <CourtSection {...section} />
                 </Reveal>
             )}
-            <PartiesSection {...section} judicial={judicial} clients={props.clients} clientPolos={props.client_polos} />
-            {props.can_manage_sealed && <SealedSection sealed={legal_case?.is_sealed ?? false} />}
+            <PartiesSection
+                {...section}
+                judicial={judicial}
+                status={status}
+                clients={props.clients}
+                clientPolos={props.client_polos}
+            />
+            {legal_case === null && !sealed && (
+                <CaseAccessSection defaultLevel={props.default_level} people={props.team_candidates} errors={errors} />
+            )}
+            {props.can_manage_sealed && <SealedSection sealed={legal_case?.is_sealed ?? false} onSeal={setSealed} />}
             <FormActions processing={processing} cancelHref={props.cancelHref} />
         </>
     );

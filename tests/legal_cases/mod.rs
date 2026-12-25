@@ -104,6 +104,14 @@ fn with(mut form: Vec<(&'static str, String)>, key: &'static str, value: &str) -
     form
 }
 
+/// The day in the time zone of the firm.
+fn today() -> laravel::Result<laravel::time::civil::Date> {
+    Ok(laravel::now().timestamp().in_tz("America/Sao_Paulo")?.date())
+}
+
+mod client_page;
+mod closing_dates;
 mod polo;
 mod reads;
+mod same_number;
 mod writes;
