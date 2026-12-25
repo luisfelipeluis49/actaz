@@ -30,9 +30,19 @@ async fn leave_one_responsible_person(f: &LgpdFixture) -> laravel::Result<()> {
 }
 
 async fn decide(app: &Application, f: &LgpdFixture, req: &DataSubjectRequest, alone: Option<&str>) -> TestResponse {
+    decide_as(app, f, req, "negada", alone).await
+}
+
+async fn decide_as(
+    app: &Application,
+    f: &LgpdFixture,
+    req: &DataSubjectRequest,
+    status: &str,
+    alone: Option<&str>,
+) -> TestResponse {
     let mut form = vec![
         ("expected_revision", req.revision.to_string()),
-        ("status", "negada".to_string()),
+        ("status", status.to_string()),
         ("reason", "Processo em andamento".to_string()),
     ];
     form.extend(alone.map(|reason| ("alone_reason", reason.to_string())));
@@ -169,6 +179,30 @@ async fn the_only_responsible_person_decides_with_a_reason(app: Application) -> 
     .scalar::<laravel::crypt::Encrypted<String>>()
     .await?;
     assert_eq!(event.expect("event").as_str(), REASON);
+    Ok(())
+}
+
+/// The erasure cannot be undone, so the reason comes first.
+#[laravel::test]
+async fn nothing_is_erased_before_the_reason_is_there(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
+    leave_one_responsible_person(&f).await?;
+    let lead = create!(Contact::factory() { firm_id: f.firm_a.id, contact_type: "lead" }).await?;
+    let (firm_id, admin_id) = (f.firm_a.id, f.admin_a.id);
+    let req =
+        lgpd_requests::create_staff_request(firm_id, lead.id, "eliminacao", "manual", None, false, admin_id).await?;
+    let req = lgpd_requests::verify_identity(firm_id, req.id, admin_id, req.revision, "E-mail").await?;
+
+    decide_as(&app, &f, &req, "atendida", None)
+        .await
+        .assert_invalid(&["alone_reason"]);
+    assert!(Contact::find(lead.id).await?.is_some());
+    assert_eq!(DataSubjectRequest::find_or_fail(req.id).await?.revision, req.revision);
+
+    decide_as(&app, &f, &req, "atendida", Some(REASON))
+        .await
+        .assert_redirect();
+    assert!(Contact::find(lead.id).await?.is_none());
     Ok(())
 }
 

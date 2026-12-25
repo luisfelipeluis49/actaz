@@ -31,7 +31,7 @@ struct Table {
     values: usize,
 }
 
-const TABLES: [Table; 10] = [
+const TABLES: [Table; 11] = [
     Table {
         name: "domicilio_representatives",
         insert: "INSERT INTO domicilio_representatives (firm_id, domicilio_client_id, user_id, cpf, cpf_hint)
@@ -92,6 +92,19 @@ const TABLES: [Table; 10] = [
                  SELECT $1, max(id), 'created', $2 FROM security_incidents WHERE firm_id = $1",
         read: "SELECT summary_encrypted FROM security_incident_events WHERE firm_id = $1",
         values: 1,
+    },
+    Table {
+        name: "data_subject_requests",
+        insert:
+            "INSERT INTO data_subject_requests (firm_id, contact_id, request_type, channel, received_on, due_on, status,
+                     identity_verification_method_encrypted, decision_reason_encrypted, response_text_encrypted,
+                     interim_response_encrypted, interim_response_sent_at)
+                 SELECT $1, max(id), 'eliminacao', 'manual', '2026-12-01', '2026-12-16', 'em_analise', $2, $2, $2, $2, now()
+                 FROM contacts WHERE firm_id = $1",
+        read: "SELECT unnest(ARRAY[identity_verification_method_encrypted, decision_reason_encrypted,
+                   response_text_encrypted, interim_response_encrypted])
+               FROM data_subject_requests WHERE firm_id = $1",
+        values: 4,
     },
     Table {
         name: "lgpd_governance_records",

@@ -1,10 +1,12 @@
 //! What keeps the command at exit code 1, and how the operator takes it off the list.
 
+use app::config::filesystems::FILING_PROOFS_DISK;
 use app::models::{Contact, Deadline, FirmUser, LegalCase};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use super::{app_with_previous_key, lost, member, previous};
 use crate::common::members::{ADMIN_EMAIL, seeded_user};
@@ -107,15 +109,17 @@ async fn only_a_listed_record_can_be_accepted(app: Application) -> laravel::Resu
 
 /// A proof from before the Vault: its file is encrypted with `APP_KEY` itself.
 async fn proof_outside_the_vault(member: &FirmUser) -> laravel::Result<i64> {
+    let sha256 = hex::encode(Sha256::digest(b"x"));
     let firm_id = member.firm_id;
     let legal_case = create!(LegalCase::factory() { firm_id: firm_id }).await?;
     let deadline = create!(Deadline::factory() { firm_id: firm_id, legal_case_id: legal_case.id }).await?;
     let protocol = previous("2026.0001")?;
     let proof = db::query!(
         "INSERT INTO filing_proofs
-             (firm_id, deadline_id, protocol_number, filed_at, disk, storage_path, size, mime, sha256, is_encrypted)
-         VALUES ({firm_id}, {deadline.id}, {protocol}, now(), 'filing_proofs', 'x', 1, 'application/pdf',
-             repeat('a', 64), true)
+             (firm_id, deadline_id, protocol_number, filed_at, disk, storage_path, size, mime, sha256, is_encrypted,
+              created_at, updated_at)
+         VALUES ({firm_id}, {deadline.id}, {protocol}, now(), {FILING_PROOFS_DISK}, 'x', 1, 'application/pdf',
+             {sha256}, true, now(), now())
          RETURNING id"
     );
     Ok(proof.scalar::<i64>().await?.expect("proof"))
@@ -135,6 +139,23 @@ async fn a_proof_file_outside_the_vault_still_needs_the_old_key(app: Application
     db::query!("UPDATE filing_proofs SET erased_at = now() WHERE id = {proof_id}")
         .update()
         .await?;
+    app.command("sealed:rotate-keys").await.assert_exit_code(0);
+    Ok(())
+}
+
+#[laravel::test(app = app_with_previous_key)]
+async fn a_proof_file_that_still_opens_cannot_be_given_up(app: Application) -> laravel::Result<()> {
+    let disk = laravel::storage::fake(FILING_PROOFS_DISK)?;
+    let proof_id = proof_outside_the_vault(&member().await?).await?;
+    let command = format!("sealed:rotate-keys --accept-lost filing_proof_files:{proof_id}");
+    disk.put("x", previous(&hex::encode("x"))?.into_bytes()).await?;
+
+    let run = app.command(&command).await;
+    run.assert_exit_code(1);
+    run.assert_error_output_contains("o arquivo ainda abre");
+
+    disk.put("x", lost()?.into_bytes()).await?;
+    app.command(&command).await.assert_exit_code(0);
     app.command("sealed:rotate-keys").await.assert_exit_code(0);
     Ok(())
 }
