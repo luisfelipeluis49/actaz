@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
-use super::submit_response::submit_response;
+use super::submit_response::{answer_not_saved, submit_response};
 use crate::http::handlers::law::secure_upload::{self, SecureMultipartRequest};
+use crate::http::middleware::LastWord;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{invalid, parse_local_timestamp};
 use crate::models::filing_proof::MAX_PROOF_KILOBYTES;
@@ -14,9 +15,10 @@ use crate::models::{FilingPackage, FilingPackagePolicy, LegalCase, LegalCasePoli
 use crate::services::court_filing::credentials;
 use crate::services::court_filing::{
     AttachDocumentInput, AutomatedFilerSource, ChannelCapabilitySource, CreatePackageInput, FilingTarget,
-    ManualCourtFiler, ManualReceiptInput, attach_document, cancel_package, confirm_package, create_package,
-    double_check_package, ensure_channel_runnable, ensure_credential_runnable, record_handoff_court_check_with_reason,
-    remove_attachment, run_preflight, runnable_channels_for_package, submit_filing, submit_filing_detached,
+    ManualCourtFiler, ManualReceiptInput, SubmitOutcome, attach_document, cancel_package, confirm_package,
+    court_time_for, create_package, double_check_package, ensure_channel_runnable, ensure_credential_runnable,
+    record_handoff_court_check_with_reason, remove_attachment, run_preflight, runnable_channels_for_package,
+    submit_filing, submit_filing_detached,
 };
 
 #[laravel::input]
@@ -204,7 +206,13 @@ pub async fn submit(
     let upload = secure_upload::parse(request, "receipt", MAX_PROOF_KILOBYTES as usize * 1024).await?;
     let revision = parse_revision(&upload.fields)?;
     let protocol_number = parse_protocol_number(&upload.fields)?;
-    let filed_at = parse_filed_at(&upload.fields)?;
+    let filed_at = match parse_filed_at(&upload.fields)? {
+        Some(typed) => typed,
+        // The court may have said when it received the petition: now would make a filing in time look late.
+        None => court_time_for(&package, &protocol_number)
+            .await?
+            .unwrap_or_else(|| laravel::now().timestamp()),
+    };
     let receipt = ManualReceiptInput {
         protocol_number,
         filed_at,
@@ -229,6 +237,7 @@ pub async fn submit_bot(
     Params(package_id): Params<i64>,
     caps: Inject<dyn ChannelCapabilitySource>,
     filers: Inject<dyn AutomatedFilerSource>,
+    last_word: LastWord,
     Valid(input): Valid<SubmitBotInput>,
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
@@ -252,7 +261,10 @@ pub async fn submit_bot(
     ))
     .await?;
 
-    Ok(submit_response(package_id, &outcome))
+    Ok(match &outcome {
+        SubmitOutcome::AnswerNotSaved(answer) => answer_not_saved(&last_word, package_id, answer),
+        saved => submit_response(package_id, saved),
+    })
 }
 
 fn enforce_bot_preconditions(package: &FilingPackage, actor: &User) -> laravel::Result<()> {
@@ -325,9 +337,11 @@ fn parse_protocol_number(fields: &HashMap<String, String>) -> laravel::Result<St
     Ok(number.to_string())
 }
 
-fn parse_filed_at(fields: &HashMap<String, String>) -> laravel::Result<laravel::time::Timestamp> {
+fn parse_filed_at(fields: &HashMap<String, String>) -> laravel::Result<Option<laravel::time::Timestamp>> {
     let Some(raw) = fields.get("filed_at").map(|v| v.trim()).filter(|v| !v.is_empty()) else {
-        return Ok(laravel::now().timestamp());
+        return Ok(None);
     };
-    parse_local_timestamp(raw).ok_or_else(|| invalid("filed_at", "Informe uma data e hora válidas."))
+    parse_local_timestamp(raw)
+        .map(Some)
+        .ok_or_else(|| invalid("filed_at", "Informe uma data e hora válidas."))
 }

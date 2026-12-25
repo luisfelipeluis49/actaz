@@ -287,6 +287,7 @@ fn build_vault_secrecy_request(fx: &AutoFilingFixture, doc: &app::models::VaultD
     FilingRequest {
         firm_id: fx.firm.id,
         package_id: 999,
+        legal_case_id: fx.legal_case.id,
         case_is_sealed: false,
         case_confidentiality_level: LEVEL_NORMAL.to_string(),
         case_instance: Some("first".to_string()),
