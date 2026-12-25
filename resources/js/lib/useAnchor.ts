@@ -7,13 +7,23 @@ function target(hash: string): HTMLElement | null {
     return document.getElementById(id) ?? document.getElementById(id.split('-')[0] ?? id);
 }
 
+/** Two seconds of frames: more than the time that a `<details>` takes to open. */
+const TRIES = 120;
+
+/** A field cannot take the focus while its part is still opening. */
+function focusWhenShown(element: HTMLElement, tries = TRIES) {
+    element.focus({ preventScroll: true });
+    if (document.activeElement === element || tries === 0) return;
+    requestAnimationFrame(() => focusWhenShown(element, tries - 1));
+}
+
 function reveal() {
     const element = target(window.location.hash);
     if (!element) return;
     const closed = element.closest('details') ?? element.querySelector('details');
     if (closed) closed.open = true;
     element.scrollIntoView({ block: 'center' });
-    element.focus({ preventScroll: true });
+    focusWhenShown(element);
 }
 
 /** Leads to the field that the address names, also when it is inside a closed `<details>`. */

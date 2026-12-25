@@ -490,6 +490,23 @@ await test('a notice about a missing answer leads to the field, for who may open
     }
 });
 
+await test('the field takes the focus when its part has finished opening', async () => {
+    const elements = window.HTMLElement.prototype;
+    const focus = Object.getOwnPropertyDescriptor(elements, 'focus');
+    let hidden = 3;
+    elements.focus = function (options) {
+        if (this.id !== 'nfse-ibscbs' || hidden-- <= 0) focus.value.call(this, options);
+    };
+    window.location.hash = '#nfse-ibscbs';
+    const props = taxSettingsProps({ nfse_settings: { op_simp_nac: '1' } });
+    const view = await mount(React.createElement(ImpostosConfig, props));
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal(document.activeElement.id, 'nfse-ibscbs');
+    Object.defineProperty(elements, 'focus', focus);
+    window.location.hash = '';
+    await view.unmount();
+});
+
 await test('the settings open the part that the address names, and say who changes the rest', async () => {
     const open = async (hash, props) => {
         await (await render(ImpostosConfig, taxSettingsProps(props))).unmount();
