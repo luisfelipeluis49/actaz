@@ -52,7 +52,7 @@ an equal name. Two contacts with the same name stay two people, because they may
 
 Screening pages through candidates by ID. It stops after a two-second scan budget or when it exceeds a count limit for inputs, candidates, comparisons, documents or hits. An incomplete check returns no partial results or clearance token and blocks winning with “Verificação de conflitos não concluída.” The check audit records an incomplete outcome.
 
-Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. A number that no key opens is skipped with a warning in the log (IDs only) and the name still counts. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
+Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. A number that no key opens is skipped with a warning in the log (IDs only) and the name still counts. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. A number that is only in the older column `contacts.tax_document_encrypted` is not compared until #525 moves it to `finance_contact_documents`. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
 
 ## Conversion and clearance
 
@@ -67,7 +67,7 @@ The `conflict_clearances` table stores the firm, opportunity, actor, timestamp, 
 ## Registered cases (#519)
 
 Registering a case runs the same check on its client and its opposing party, and so does an edit that changes one of the
-two. The case is always saved. The outcome is in `legal_cases.conflict_status`:
+two. Merging two contacts does not check their cases again: it is one person. The case is always saved. The outcome is in `legal_cases.conflict_status`:
 
 | Value | Meaning | Dossier |
 | --- | --- | --- |
