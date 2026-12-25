@@ -7,6 +7,16 @@ use super::cases::{check, form, register, status};
 use super::matrix::{case_of, opposing_party, report};
 use super::{client, opportunity, path, seeded};
 
+fn clients_in(hits: &Value) -> Vec<i64> {
+    let hits = hits.as_array().unwrap().iter();
+    let mut found: Vec<_> = hits
+        .filter(|hit| hit["source"] == "client")
+        .filter_map(|hit| hit["contact_id"].as_i64())
+        .collect();
+    found.sort_unstable();
+    found
+}
+
 #[laravel::test]
 async fn every_person_in_a_list_is_compared(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, _) = seeded().await?;
@@ -36,16 +46,7 @@ async fn every_person_in_a_list_is_compared(app: Application) -> laravel::Result
     for (text, expected) in texts {
         let case = register(&app, &admin, form(text)).await?;
         let checked = check(&app, &admin, &case).await;
-        let hits = checked.json()["report"]["hits"].clone();
-        let mut found: Vec<_> = hits
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|hit| hit["source"] == "client")
-            .filter_map(|hit| hit["contact_id"].as_i64())
-            .collect();
-        found.sort_unstable();
-        assert_eq!(found, expected, "{text}");
+        assert_eq!(clients_in(&checked.json()["report"]["hits"]), expected, "{text}");
         assert_eq!(status(&case).await?.as_deref(), Some("possible"), "{text}");
     }
     Ok(())
