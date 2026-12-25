@@ -11,7 +11,7 @@ use tracing::{Event, Level, Metadata, Subscriber};
 use super::args;
 
 /// A production application without a database. Nothing listens at the address, so no test touches a real one.
-fn production(extra: &[(&'static str, &'static str)]) -> ApplicationBuilder {
+pub(super) fn production(extra: &[(&'static str, &'static str)]) -> ApplicationBuilder {
     app::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
