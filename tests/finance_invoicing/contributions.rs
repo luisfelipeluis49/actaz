@@ -326,9 +326,10 @@ pub(super) async fn mark_client_as_union_public_body(
     .await
 }
 
-/// Pre-change historical invoices with `csrf_cents = 0` must not show "CSLL retida (1%)" and must keep IN 1.234/2012.
+/// A historical invoice with `csrf_cents = 0` must not show "CSLL retida (1%)". The rule of a public payer is a note for
+/// the firm: the client does not read it (#519).
 #[laravel::test]
-async fn legacy_historical_invoice_hides_csll_and_keeps_in_1234(app: Application) -> laravel::Result<()> {
+async fn legacy_historical_invoice_hides_csll_and_the_notes_of_the_firm(app: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
     let cat = category(firm.id, "honorarios_contratuais").await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 50_000).await?;
@@ -341,9 +342,9 @@ async fn legacy_historical_invoice_hides_csll_and_keeps_in_1234(app: Application
     let renderer = fake_renderer(&app);
     app.get(format!("{path}.pdf")).acting_as(&admin).await.assert_ok();
     let html = &renderer.pages()[0].html;
-    assert!(html.contains("IN RFB nº 1.234/2012"), "{html}");
-    assert!(!html.contains("CSLL retida"), "{html}");
-    assert!(!html.contains("IN RFB 2.356/2026"), "{html}");
+    for note in ["1.234/2012", "CSLL retida", "IN RFB 2.356/2026", "Conferir retenções"] {
+        assert!(!html.contains(note), "{note}: {html}");
+    }
     Ok(())
 }
 

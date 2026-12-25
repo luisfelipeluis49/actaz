@@ -54,7 +54,7 @@ await test('a due fee is ticked, and hours that it may already pay for are not',
     assert.match(plain(queue), /Honorários mensais — 03\/2027/);
     assert.match(plain(queue), /pode já pagar estas horas/);
     assert.match(plain(queue), /R\$ 1\.850,00/, 'the fee and the hours of the other case');
-    await press('Criar rascunho com atividades selecionadas', queue);
+    await press('Criar rascunho com os itens selecionados', queue);
     const [method, address, data] = takeCalls()[0];
     assert.deepEqual([method, address], ['post', URL]);
     assert.deepEqual([data.fees, data.time_entry_ids, data.client_id], [['mensal:4:2027-03'], [2], 7]);

@@ -166,7 +166,6 @@ function DraftActions({ invoice, props }: ActionsProps) {
                 />
             )}
             <IssueDraft invoice={invoice} preview={preview} props={props} />
-            <RemoveDraft invoiceId={invoice.id} />
         </>
     );
 }
@@ -298,7 +297,32 @@ function StatusCell({ invoice }: { invoice: Invoice }) {
     );
 }
 
-function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
+const COLUMNS = 8;
+
+/** The forms of a draft need the whole width: under its row, and still in sight when the table scrolls sideways. */
+function DraftRow({ invoice, props }: ActionsProps) {
+    return (
+        <TableRow>
+            <TableCell colSpan={COLUMNS} className="whitespace-normal">
+                <div className="sticky left-4 max-w-[calc(100cqw-2.125rem)]">
+                    <InvoiceActions invoice={invoice} props={props} />
+                </div>
+            </TableCell>
+        </TableRow>
+    );
+}
+
+function InvoiceRows({ invoice, props }: ActionsProps) {
+    const isOpenDraft = invoice.status === 'rascunho' && props.canManage;
+    return (
+        <>
+            <SummaryRow invoice={invoice} props={props} isOpenDraft={isOpenDraft} />
+            {isOpenDraft && <DraftRow invoice={invoice} props={props} />}
+        </>
+    );
+}
+
+function SummaryRow({ invoice, props, isOpenDraft }: ActionsProps & { isOpenDraft: boolean }) {
     return (
         <TableRow>
             <TableCell className="whitespace-nowrap">
@@ -313,8 +337,12 @@ function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListPr
                 <p>{money(invoice.net_cents)}</p>
                 <FederalNote invoice={invoice} />
             </TableCell>
-            <TableCell className="min-w-72">
-                <InvoiceActions invoice={invoice} props={props} />
+            <TableCell className={isOpenDraft ? undefined : 'min-w-72'}>
+                {isOpenDraft ? (
+                    <RemoveDraft invoiceId={invoice.id} />
+                ) : (
+                    <InvoiceActions invoice={invoice} props={props} />
+                )}
             </TableCell>
         </TableRow>
     );
@@ -342,7 +370,7 @@ function InvoiceTable(props: InvoiceListProps) {
             </TableHead>
             <TableBody>
                 {props.invoices.map((invoice) => (
-                    <InvoiceRow key={invoice.id} invoice={invoice} props={props} />
+                    <InvoiceRows key={invoice.id} invoice={invoice} props={props} />
                 ))}
             </TableBody>
         </Table>
@@ -379,7 +407,9 @@ export function InvoiceListSection(props: InvoiceListProps) {
                     title={isFiltered(props.filters) ? 'Nenhuma fatura com estes filtros' : 'Nenhuma fatura ainda'}
                 />
             ) : (
-                <InvoiceTable {...props} />
+                <div className="@container">
+                    <InvoiceTable {...props} />
+                </div>
             )}
             <InvoicePager pages={props.pages} filters={props.filters} />
         </Card>
