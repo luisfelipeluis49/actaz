@@ -22,4 +22,8 @@ export const signatureEventWords: Record<string, string> = {
     cancelada: 'Cancelada',
     falha_leitura: 'Falha ao ler o documento',
     falha_envio: 'Falha no envio',
+    envio_expirado: 'Envio sem resposta do provedor',
+    documento_removido: 'Documento removido do Cofre',
+    documento_alterado: 'Documento alterado depois da solicitação',
+    arquivo_invalido: 'Arquivo que não pode ser enviado para assinatura',
 };
