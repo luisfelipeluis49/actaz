@@ -10,7 +10,6 @@ use crate::models::contact::{can_perform_legal_triage, find_contact};
 use crate::models::funnel_stage::FunnelStage;
 use crate::models::opportunity::{LOSS_REASONS, Opportunity, OpportunityPolicy, PRACTICE_AREAS};
 use crate::models::{User, record_activity};
-use crate::services::crm_conflicts;
 use crate::services::crm_funnel::{self, field_error, find_opportunity, find_stage, lock_funnel};
 use crate::services::funnel_board::BOARD;
 
@@ -72,9 +71,8 @@ async fn move_card_tx(
     validate_loss_reason(&stage, reason)?;
     let newly_won = stage.kind == "won" && stage.id != opportunity.stage_id;
     if let Some(report) = crm_funnel::move_to_stage(opportunity, stage, user, reason).await? {
-        let message = report.message.unwrap_or(crm_conflicts::BLOCK_MESSAGE);
         let mut body = json!(report);
-        body["message"] = json!(message);
+        body["message"] = json!(report.win_refusal());
         let response = super::super::opportunity_conflicts::json_response(StatusCode::CONFLICT, body);
         return Ok((false, Some(response)));
     }

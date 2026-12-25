@@ -170,6 +170,63 @@ async fn a_lead_on_the_other_side_of_a_matter_is_stopped(app: Application) -> la
     assert_refused(&app, &admin, lead.id, "possível conflito de interesses").await
 }
 
+/// What "Ganho" answers for the deal: the conversion has to say the same.
+async fn refused_win(app: &Application, actor: &User, firm_id: i64, deal: i64) -> laravel::Result<String> {
+    let won = query!("SELECT id FROM funnel_stages WHERE firm_id={firm_id} AND kind='won'");
+    let stage = won.scalar::<i64>().await?.expect("won stage");
+    let answer = app
+        .patch(deal_path(deal, "etapa"))
+        .acting_as(actor)
+        .json(json!({"stage_id":stage}))
+        .await;
+    answer.assert_status(409);
+    Ok(answer.json()["message"].as_str().expect("message").to_owned())
+}
+
+/// The firm has a registered case against the lead.
+#[laravel::test]
+async fn a_lead_on_the_other_side_of_a_case_is_stopped(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = setup().await?;
+    let lead = lead(firm.id).await?;
+    let deal = open_deal(firm.id, lead.id).await?;
+    let against = format!("{}, brasileira, casada", lead.name);
+    create!(LegalCase::factory() { firm_id: firm.id, contact_id: None::<i64>, opposing_party: against }).await?;
+
+    let message = refused_win(&app, &admin, firm.id, deal).await?;
+    assert!(message.contains("possível conflito de interesses"), "{message}");
+    assert_refused(&app, &admin, lead.id, &format!("{message} Abra a oportunidade")).await?;
+    assert_eq!(logged(deal, "opportunity.conflict_blocked").await?, 2);
+    Ok(())
+}
+
+/// Nobody knows whom the unread record names, and nothing on the deal can release it.
+#[laravel::test]
+async fn a_record_that_cannot_be_read_stops_the_conversion(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = setup().await?;
+    let lead = lead(firm.id).await?;
+    let deal = open_deal(firm.id, lead.id).await?;
+    let broken = create!(LegalCase::factory() { firm_id: firm.id, contact_id: None::<i64> }).await?;
+    query!(
+        "UPDATE legal_cases SET is_sealed=true, opposing_party=NULL, sealed_text='no ciphertext' WHERE id={broken.id}"
+    )
+    .update()
+    .await?;
+
+    let message = refused_win(&app, &admin, firm.id, deal).await?;
+    assert!(message.contains("Avise o suporte"), "{message}");
+    assert_refused(&app, &admin, lead.id, &message).await?;
+    let answer = make_client(&app, &admin, lead.id).await.json()["errors"]["contact"].to_string();
+    assert!(!answer.contains("Abra a oportunidade"), "{answer}");
+    assert_eq!(logged(deal, "opportunity.conflict_blocked").await?, 3);
+
+    query!("UPDATE legal_cases SET is_sealed=false, sealed_text=NULL WHERE id={broken.id}")
+        .update()
+        .await?;
+    make_client(&app, &admin, lead.id).await.assert_redirect();
+    assert_eq!(kind_of(lead.id).await?, "client");
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_lead_without_an_open_deal_is_sent_to_open_one(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, _) = setup().await?;
@@ -189,7 +246,7 @@ async fn a_lead_without_an_open_deal_is_sent_to_open_one(app: Application) -> la
 
 fn with_screening_limit() -> Application {
     app::testing::configure()
-        .with_env("CRM_CONFLICT_MAX_CANDIDATES", "1")
+        .with_env("CRM_CONFLICT_MAX_ROWS", "1")
         .create()
 }
 

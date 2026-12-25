@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
 use crate::models::opportunity::{Opportunity, OpportunityPolicy};
-use crate::services::crm_conflicts::{self, STALE_MESSAGE};
+use crate::services::crm_conflicts::{self, MIN_JUSTIFICATION, STALE_MESSAGE};
 use crate::services::crm_funnel::{field_error, find_opportunity, lock_funnel};
 use crate::support::br_documents::{parse_cnpj, parse_cpf};
 
@@ -160,7 +160,7 @@ async fn clear_tx(
     user.authorize(OpportunityPolicy::clear_conflicts, &opportunity).await?;
     let input: ClearanceInput = request.validate().await?;
     let justification = input.justification.trim();
-    if justification.chars().count() < 20 {
+    if justification.chars().count() < MIN_JUSTIFICATION {
         return Err(field_error(
             "justification",
             "Informe uma justificativa com pelo menos 20 caracteres.",

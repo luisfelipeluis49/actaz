@@ -9,10 +9,11 @@ use super::resolve::{Resolved, lock_actor_membership, log_activity};
 use super::{CaptureChannel, MatchedBy, matching};
 use crate::models::Contact;
 use crate::models::contact_interaction::ContactInteraction;
-use crate::services::crm_funnel;
+use crate::services::{crm_funnel, follow_ups};
 
 /// Opens an opportunity for the contact and keeps all that was typed in an internal note. The contact row and the pending
-/// follow-ups of their other matters stay as they are: the member registered something, the person did not reply.
+/// follow-ups of their other matters stay as they are: the member registered something, the person did not reply. When
+/// none is pending, this matter starts the reminders.
 pub(super) async fn add_matter(
     tx: &mut Transaction<'_>,
     ctx: &CaptureCtx<'_>,
@@ -31,6 +32,7 @@ pub(super) async fn add_matter(
     let (firm_id, actor_id) = (ctx.firm_id, ctx.payload.actor_user_id);
     let opportunity_id = crm_funnel::create_opportunity(tx, firm_id, contact_id, actor_id, &ctx.practice_area).await?;
     let note = write_note(ctx, contact_id, opportunity_id).await?;
+    follow_ups::schedule_for_new_matter(firm_id, opportunity_id, contact_id, ctx.requested_on, actor_id).await?;
     let details = json!({
         "contact_id": contact_id,
         "opportunity_id": opportunity_id,

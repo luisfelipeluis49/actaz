@@ -29,6 +29,8 @@ use crate::models::{
     FirmSecurityPolicy, FirmUser, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LEVEL_SIGILOSO, LegalCase, LegalCasePolicy,
     SealedCaseView, Task, User, VIEW_CASES_PERMISSION, record_activity,
 };
+use crate::services::crm_conflicts;
+use crate::services::crm_funnel::lock_funnel;
 use crate::services::follow_ups::{self, Scope};
 use crate::services::retention;
 use crate::support::cnj::{CnjError, CnjNumber};

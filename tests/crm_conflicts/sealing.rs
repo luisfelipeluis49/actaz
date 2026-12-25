@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use app::models::legal_case::CaseText;
 use app::models::opportunity::Opportunity;
 use app::models::{Contact, Firm, LegalCase, User};
-use app::services::crm_conflicts::candidates::{Candidate, Source, candidate_page};
-use app::services::crm_conflicts::{Hit, MatchKind, MatchedCandidate, disclose_hits};
+use app::services::crm_conflicts::candidates::{Candidate, Own, Source, candidate_page};
+use app::services::crm_conflicts::{Hit, MatchKind, MatchedCandidate, Side, disclose_hits};
 use laravel::db::{self, query};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -58,6 +58,7 @@ async fn seal_case(legal_case: &mut LegalCase, opposing_party: &str) -> laravel:
 fn matched_fixture(candidate: &Candidate) -> MatchedCandidate {
     MatchedCandidate {
         id: candidate.id,
+        contact_id: None,
         source: Source::CaseOpponent,
         label: "case_opponent",
         was_sealed: candidate.sealed,
@@ -65,6 +66,7 @@ fn matched_fixture(candidate: &Candidate) -> MatchedCandidate {
         hits: vec![Hit {
             fingerprints: vec!["fixture".into()],
             kind: MatchKind::ExactName,
+            side: Side::OpposingParty,
             cleared: false,
         }],
     }
@@ -77,7 +79,11 @@ async fn sealing_after_candidate_load_redacts_before_disclosure(_: Application) 
     let opportunity = create_opportunity(&firm, &contact).await?;
     let name = "Companhia Acácia";
     let mut legal_case = create!(LegalCase::factory() { firm_id: firm.id, opposing_party: name }).await?;
-    let candidate = candidate_page(Source::CaseOpponent, firm.id, contact.id, legal_case.id - 1, 1)
+    let own = Own {
+        contact_id: Some(contact.id),
+        case_id: None,
+    };
+    let candidate = candidate_page(Source::CaseOpponent, firm.id, own, legal_case.id - 1, 1)
         .await?
         .pop()
         .unwrap();
@@ -88,14 +94,20 @@ async fn sealing_after_candidate_load_redacts_before_disclosure(_: Application) 
 
     for redact_sealed in [false, true] {
         let matched = vec![matched_fixture(&candidate)];
-        let (screening, metadata) =
-            disclose_hits(&opportunity, &actor, matched, &initially_visible, redact_sealed).await?;
+        let (screening, metadata) = disclose_hits(
+            (&opportunity).into(),
+            &actor,
+            matched,
+            &initially_visible,
+            redact_sealed,
+        )
+        .await?;
         assert!(screening.report.unresolved);
         assert!(screening.fingerprints.is_empty());
         assert!(screening.report.sealed_disclosures.is_empty());
         assert_eq!(metadata, json!({"hits":1,"unresolved":1}));
         let report = json!(screening.report);
-        assert_eq!(report["hits"][0]["source"], "sealed_case");
+        assert_eq!(report["hits"][0]["source"], "restricted_case");
         assert_eq!(report["hits"][0]["case_id"], serde_json::Value::Null);
         assert!(!report.to_string().contains(name));
     }
