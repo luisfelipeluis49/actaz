@@ -2,7 +2,7 @@ use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
-use super::{audit_tx, field_error, lock_firm};
+use super::{GENERIC_SERVICE, audit_tx, field_error, lock_firm};
 use crate::services::finance::parse_brl_cents;
 
 pub async fn add_time_entry(

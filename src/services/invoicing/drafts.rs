@@ -6,7 +6,8 @@ use serde_json::json;
 
 use super::fees::{FeeKey, add_fee_item_tx};
 use super::{
-    audit_contact_classification_tx, audit_tx, field_error, lock_firm, member_id, refresh_draft_total, valid_month,
+    GENERIC_SERVICE, audit_contact_classification_tx, audit_tx, field_error, lock_firm, member_id, refresh_draft_total,
+    valid_month,
 };
 
 // This command is intentionally explicit so each user-controlled draft field stays visible at call sites.
