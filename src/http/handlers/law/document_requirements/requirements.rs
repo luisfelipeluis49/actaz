@@ -163,7 +163,7 @@ pub(super) async fn update_requirement(
             portal_due_on: None::<civil::Date>,
         })
         .await?;
-        portal::withdraw_notice_without_requests(ctx.firm.id, former_person).await?;
+        portal::withdraw_empty_notices(ctx.firm.id, former_person).await?;
     }
 
     Ok(case_redirect(case_id))
@@ -190,7 +190,7 @@ pub(super) async fn destroy(
         Ok(())
     })
     .await?;
-    portal::withdraw_notice_without_requests(ctx.firm.id, req.contact_id).await?;
+    portal::withdraw_empty_notices(ctx.firm.id, req.contact_id).await?;
 
     Ok(case_redirect(case_id))
 }

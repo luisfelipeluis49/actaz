@@ -2,6 +2,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, User};
 use crate::services::finance::{self, ReceivingAccount};
 use crate::services::invoicing::{self, InvoiceParties, PublicRule};
+use crate::support::file_name::file_stem;
 
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -9,18 +10,21 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use super::client_lines::{collect_item_lines, load_items};
+use super::client_lines::{Reader, collect_item_lines, load_items};
+use super::portal::portal_choice;
 
 pub(super) async fn client_view(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
 ) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let document = client_document(&user, &ctx, id).await?;
-    let data = invoice_data(&document.invoice, &document.description, document.total_minutes);
+    let document = member_document(&user, &ctx, id).await?;
+    let portal = portal_choice(&user, ctx.firm.id, &document.invoice).await?;
+    let data = invoice_data(&document);
     Ok(inertia::render(
         "Erp/Finance/InvoiceClient",
-        props! {invoice=>data,items=>document.lines,parties=>document.parties,payment=>document.payment},
+        props! {invoice=>data,items=>document.lines,parties=>document.parties,payment=>document.payment,
+        pdf_url=>format!("{}/{id}/cliente.pdf", super::PATH),portal=>portal},
     )
     .without_ssr()
     .encrypt_history(true)
@@ -28,27 +32,46 @@ pub(super) async fn client_view(
 }
 
 /// What the client may see of an issued or cancelled invoice, on screen and in the PDF.
-pub(super) struct ClientDocument {
+pub(in crate::http::handlers) struct ClientDocument {
     pub(super) invoice: ClientInvoice,
-    pub(super) parties: InvoiceParties,
+    pub(in crate::http::handlers) parties: InvoiceParties,
     /// Where to pay; nothing for a cancelled invoice or a firm that has not chosen an account.
-    pub(super) payment: Option<ReceivingAccount>,
+    pub(in crate::http::handlers) payment: Option<ReceivingAccount>,
     pub(super) description: String,
-    pub(super) lines: Vec<Value>,
+    pub(in crate::http::handlers) lines: Vec<Value>,
     pub(super) total_minutes: i64,
 }
 
-/// Loads the invoice for a member who may see finance, masks its lines, and records views of sealed cases.
-pub(super) async fn client_document(user: &User, ctx: &FirmContext, id: i64) -> laravel::Result<ClientDocument> {
+impl ClientDocument {
+    /// The name of the PDF for the client: the number they read on it, never an id of the firm.
+    pub(in crate::http::handlers) fn file_name(&self) -> String {
+        let number = self.invoice.invoice_number.as_deref().unwrap_or_default();
+        let stem = file_stem(&number.replace('/', "-"), "pdf");
+        stem.map_or_else(|| "fatura.pdf".to_owned(), |stem| format!("fatura-{stem}.pdf"))
+    }
+}
+
+/// The document for a member who may see finance.
+pub(super) async fn member_document(user: &User, ctx: &FirmContext, id: i64) -> laravel::Result<ClientDocument> {
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
-    let invoice = load_invoice(ctx, id).await?;
-    let items = load_items(ctx, id).await?;
+    client_document(Reader::Member(user), ctx.firm.id, id).await
+}
+
+/// Loads the invoice, masks its lines for the reader, and records a member's views of sealed cases. The caller checks
+/// that the reader may open this invoice.
+pub(in crate::http::handlers) async fn client_document(
+    reader: Reader<'_>,
+    firm_id: i64,
+    id: i64,
+) -> laravel::Result<ClientDocument> {
+    let invoice = load_invoice(firm_id, id).await?;
+    let items = load_items(firm_id, id).await?;
     let description = invoice_description(&invoice);
-    let (lines, total_minutes) = collect_item_lines(user, ctx, items).await?;
-    let parties = invoicing::parties(ctx.firm.id, invoice.client_id).await?;
+    let (lines, total_minutes) = collect_item_lines(reader, firm_id, items).await?;
+    let parties = invoicing::parties(firm_id, invoice.client_id).await?;
     let payment = match invoice.is_cancelled() {
         true => None,
-        false => finance::receiving_account(ctx.firm.id).await?,
+        false => finance::receiving_account(firm_id).await?,
     };
     Ok(ClientDocument {
         invoice,
@@ -60,7 +83,7 @@ pub(super) async fn client_document(user: &User, ctx: &FirmContext, id: i64) -> 
     })
 }
 
-async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoice> {
+async fn load_invoice(firm_id: i64, id: i64) -> laravel::Result<ClientInvoice> {
     let row = db::query!(
         "SELECT i.id,i.client_contact_id AS client_id,i.status,i.invoice_number,i.issued_on::text AS issued_on,i.due_on::text AS due_on,
          i.competence_month::text AS competence_month,i.gross_cents::text,i.expense_cents::text,
@@ -69,7 +92,7 @@ async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoi
          i.iss_cents::text,i.net_cents::text,i.nsfe_number,i.nsfe_issued_on::text,
          i.withholding_rule,(SELECT legal_form FROM firms WHERE id=i.firm_id)='autonomo_pf' AS autonomous
          FROM invoices i
-         WHERE i.firm_id={ctx.firm.id} AND i.id={id} AND i.status IN ('emitida','cancelada')"
+         WHERE i.firm_id={firm_id} AND i.id={id} AND i.status IN ('emitida','cancelada')"
     )
     .select_as::<StoredClientInvoice>()
     .await?
@@ -93,8 +116,15 @@ fn invoice_description(invoice: &ClientInvoice) -> String {
     )
 }
 
-fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64) -> Value {
-    json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
+/// The invoice as the page draws it. It has no id: the portal shows it too.
+pub(in crate::http::handlers) fn invoice_data(document: &ClientDocument) -> Value {
+    let ClientDocument {
+        invoice,
+        description,
+        total_minutes,
+        ..
+    } = document;
+    json!({"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
         "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csll_cents":invoice.csll_cents,
         "typed_withheld_cents":invoice.typed_withheld_cents,"typed_withheld_kind":invoice.typed_withheld_kind,"csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
         "withholding_basis":invoice.withholding_basis(),"is_exempt":invoice.is_exempt(),"irrf_rate_bps":invoicing::irrf_rate_bps(invoice.rule),

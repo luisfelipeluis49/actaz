@@ -2,6 +2,7 @@ import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { CaseMeta } from '../../components/portal/CaseMeta';
+import { type ReleasedFileView, ReleasedFiles } from '../../components/portal/ReleasedFiles';
 import { DocumentRequestCard, type DocumentRequestView } from '../../components/portal/DocumentRequestCard';
 import PortalActExplanations, {
     type PortalCaseActExplanationView,
@@ -43,6 +44,8 @@ interface Props {
     act_explanations?: PortalCaseActExplanationView[];
     deadlines: DeadlineView[];
     document_requests: DocumentRequestView[];
+    /** What the firm released to the client, newest first. */
+    documents: ReleasedFileView[];
 }
 
 /** One solid content section with a heading and an empty state. */
@@ -112,8 +115,27 @@ function MovementList({ movements }: { movements: MovementView[] }) {
     );
 }
 
+function DocumentsSection({ files }: { files: ReleasedFileView[] }) {
+    const strings = portalStrings.cases;
+    return (
+        <CaseSection title={strings.documentsHeading} empty={files.length === 0 ? strings.documentsEmpty : null}>
+            <ReleasedFiles files={files} />
+        </CaseSection>
+    );
+}
+
+function RequestList({ requests }: { requests: DocumentRequestView[] }) {
+    return (
+        <ul className="mt-3 space-y-3">
+            {requests.map((req) => (
+                <DocumentRequestCard key={req.id} req={req} />
+            ))}
+        </ul>
+    );
+}
+
 export default function PortalCaseShow(props: Props) {
-    const { firm, contact_name, legal_case, movements, deadlines, document_requests } = props;
+    const { firm, contact_name, legal_case, movements, deadlines, document_requests, documents } = props;
     const strings = portalStrings.cases;
     return (
         <PortalLayout title={legal_case.title} firmName={firm.name} authenticated contactName={contact_name}>
@@ -125,15 +147,12 @@ export default function PortalCaseShow(props: Props) {
                     </CaseSection>
                 )}
                 <PortalActExplanations explanations={props.act_explanations} />
+                <DocumentsSection files={documents} />
                 <CaseSection
                     title={strings.requestsHeading}
                     empty={document_requests.length === 0 ? strings.requestsEmpty : null}
                 >
-                    <ul className="mt-3 space-y-3">
-                        {document_requests.map((req) => (
-                            <DocumentRequestCard key={req.id} req={req} />
-                        ))}
-                    </ul>
+                    <RequestList requests={document_requests} />
                 </CaseSection>
                 <CaseSection
                     title={strings.deadlinesHeading}

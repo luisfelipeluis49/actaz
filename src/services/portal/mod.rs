@@ -1,23 +1,34 @@
 //! Client portal authentication, visibility, auditing, retention, and erasure (#62, ADR 0058).
 
 mod access;
+mod document_releases;
 mod document_requests;
 mod invitation;
+mod invoice_releases;
 mod login;
 mod login_tx;
 mod maintenance;
+mod news;
 mod session;
 
 pub use access::{
-    cancel_waiting_mails, disable_for_sealed_case, revoke_access, revoke_all_for_contact, suspend_access,
+    cancel_waiting_mails, disable_for_sealed_case, end_releases_of_contact, revoke_access, revoke_all_for_contact,
+    suspend_access, withdraw_empty_notices_of_case,
 };
-pub use document_requests::{
-    OPEN_REQUEST_STATUSES, RequestNotice, notify_open_requests, withdraw_notice_without_requests,
+pub use document_releases::{
+    CaseRelease, NewDocumentRelease, ReleasedDocument, find_released_document, record_download, release_document,
+    released_documents, releases_of_case, withdraw_document,
 };
+pub use document_requests::{OPEN_REQUEST_STATUSES, RequestNotice, notify_open_requests, withdraw_empty_notices};
 pub use invitation::{Invitation, InvitationOutcome, invitation_mail_status, invite_contact};
+pub use invoice_releases::{
+    ClientInvoiceRow, find_released_invoice, hide_invoice, invoice_shown_since, invoices_for_client,
+    lock_cases_of_invoice, record_invoice_view, show_invoice, show_invoice_in,
+};
 pub use login::{email_opens_another_access, request_login, verify_magic_token, verify_otp_code};
 pub(crate) use login_tx::end_access_of_old_email_tx;
 pub use maintenance::{rotate_encrypted_fields, scrub_for_contact, sweep_expired};
+pub use news::notify_news;
 pub use session::{AuthenticatedPortalClient, authenticate_session, logout_everywhere, logout_session};
 
 use crate::models::PortalAuditLog;
@@ -53,6 +64,16 @@ pub fn email_hash(firm_id: i64, email: &str) -> String {
 pub fn generate_token() -> String {
     let key = Encrypter::generate_key(Cipher::Aes256Gcm);
     hex::encode(key.as_bytes())
+}
+
+/// The id of a release in an address: random, so nobody can count or guess it.
+fn new_public_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// Whether an address can name a release at all. PostgreSQL refuses some texts, which must be a `404` too.
+fn is_public_id(text: &str) -> bool {
+    text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 pub fn generate_otp_code() -> String {

@@ -180,6 +180,7 @@ mod agreed_fees;
 mod agreed_fees_rules;
 mod blocked;
 mod client_document;
+mod client_portal;
 mod client_view;
 mod contributions;
 mod expense_emission;

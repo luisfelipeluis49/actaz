@@ -35,6 +35,7 @@ import {
     useCaseConflicts,
 } from '../../../../components/law/cases/useCaseConflicts';
 import NextSteps from '../../../../components/law/cases/NextSteps';
+import type { CaseReleases } from '../../../../components/law/cases/PortalReleases';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
 import CaseDocumentRequirements, {
     type CaseContactOption,
@@ -83,6 +84,7 @@ interface Props {
     portal_enabled: boolean;
     portal_status_summary: string | null;
     portal_publications: PortalPublicationRow[];
+    portal_releases?: CaseReleases | null;
     filing_packages?: DossierPackageSummary[];
     act_explanations?: CaseActExplanationView[];
     explainable_acts?: ExplainableActView[];
@@ -191,6 +193,7 @@ function PortalAndSecrecy(props: Props) {
             deadlines={props.deadlines}
             publications={props.portal_publications}
             requirements={props.document_requirements}
+            releases={props.portal_releases}
         />
     );
     const secrecy = <CaseConfidentialityPanel caseId={c.id} confidentiality={confidentiality} />;

@@ -1,12 +1,15 @@
 mod auth;
+mod document_releases;
 mod invitation;
 mod lifecycle;
 mod login_race;
 mod logout;
+mod news;
 mod notices;
 mod outbox_and_hardening;
 mod own_files;
 mod release;
+mod release_ends;
 mod shared_email;
 mod visibility;
 

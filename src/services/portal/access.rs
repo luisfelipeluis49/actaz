@@ -4,7 +4,10 @@ use laravel::db;
 use laravel::model::update;
 use serde_json::json;
 
-use super::document_requests::{forget_announcements, withdraw_notice_without_requests};
+use super::document_releases::{EndOf, end_document_releases};
+use super::document_requests::{forget_announcements, withdraw_empty_notices};
+use super::invoice_releases::end_invoice_releases;
+use super::news::forget_cancelled_news;
 use super::record_audit;
 
 /// Disables portal visibility on a case and its child items when the case is sealed (Art. 189 CPC) or gets another
@@ -34,15 +37,40 @@ pub async fn disable_for_sealed_case(firm_id: i64, legal_case_id: i64) -> larave
     )
     .update()
     .await?;
-    // A notice about these requests may still wait in the outbox.
+    end_releases(firm_id, EndOf::Case(legal_case_id)).await?;
+    withdraw_empty_notices_of_case(firm_id, legal_case_id).await
+}
+
+/// [`withdraw_empty_notices`] for the client of a case.
+pub async fn withdraw_empty_notices_of_case(firm_id: i64, legal_case_id: i64) -> laravel::Result<()> {
     let client = db::query!("SELECT contact_id FROM legal_cases WHERE firm_id = {firm_id} AND id = {legal_case_id}")
         .scalar::<Option<i64>>()
         .await?
         .flatten();
     if let Some(contact_id) = client {
-        withdraw_notice_without_requests(firm_id, contact_id).await?;
+        withdraw_empty_notices(firm_id, contact_id).await?;
     }
     Ok(())
+}
+
+async fn end_releases(firm_id: i64, end: EndOf) -> laravel::Result<()> {
+    end_document_releases(firm_id, end).await?;
+    end_invoice_releases(firm_id, end).await
+}
+
+/// Ends everything released to a contact who loses the portal for good, goes into another contact, or is erased. Nobody
+/// inherits it, and a new access starts with nothing.
+pub async fn end_releases_of_contact(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    end_releases(firm_id, EndOf::Contact(contact_id)).await
+}
+
+/// `404` unless this contact may still sign in, for a file that took a while to prepare.
+pub(super) async fn ensure_live(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
+    match access {
+        Some(access) if access.is_login_allowed() => Ok(()),
+        _ => Err(laravel::abort(404)),
+    }
 }
 
 pub async fn suspend_access(
@@ -93,6 +121,7 @@ pub async fn revoke_access(
         revoked_at: Some(now),
     })
     .await?;
+    end_releases_of_contact(firm_id, contact_id).await?;
     revoke_all_for_contact(firm_id, contact_id).await?;
     cancel_waiting_mails(firm_id, contact_id).await?;
     record_audit(
@@ -123,11 +152,12 @@ pub async fn revoke_all_for_contact(firm_id: i64, contact_id: i64) -> laravel::R
     Ok(())
 }
 
-/// Nothing goes out to a client who may no longer sign in, or to an address that is no longer theirs. Requests whose
-/// e-mail is stopped count as unannounced, so the next invitation, release or request tells the client.
+/// Nothing goes out to a client who may no longer sign in, or to an address that is no longer theirs. Requests and
+/// releases whose e-mail is stopped count as unannounced, so the next one, or an invitation, tells the client.
 pub async fn cancel_waiting_mails(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     if mail_outbox::cancel_for_contact(firm_id, contact_id, None).await? > 0 {
         forget_announcements(firm_id, contact_id).await?;
+        forget_cancelled_news(firm_id, contact_id).await?;
     }
     Ok(())
 }

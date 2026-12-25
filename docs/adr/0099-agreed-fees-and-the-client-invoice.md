@@ -39,6 +39,7 @@ An invoice could only be made from approved hours or a paid expense. A firm that
 - **The case is named by its number only.** The title is the firm's own name for it, so an invoice does not print it. Expenses issued before this decision keep the text that the client has read. A line without a number has its own text ("Honorários mensais — 02/2027").
 - **A sealed case is not named at all.** The page and the PDF look at the case as it is now. The issue writes the numbers again, and sealing a case takes its number out of every item, also of issued invoices. A trigger allows only this one change to an issued item.
 - **Withheld tax typed by hand** stays marked "(valor informado)", because a typed amount is never shown as calculated (#485). Where ActaZ does not calculate a withholding, the client reads a neutral sentence instead of the reminder to the firm.
+- **In the portal (#519).** The same page and PDF, when the firm shows the invoice there ([ADR 0058](0058-client-portal.md), section 5). An old expense line that kept a title prints only the number there.
 
 ### Where the client pays
 

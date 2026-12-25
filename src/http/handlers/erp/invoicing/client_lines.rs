@@ -1,11 +1,18 @@
 //! The lines of the client's invoice, with the case of each one masked as the firm and the case ask.
-use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{LegalCase, SealedCaseView, User};
 use crate::services::invoicing::GENERIC_SERVICE;
 use laravel::crypt::Encrypted;
 use laravel::db;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Who reads the invoice. It has the same lines for both, but a member may not see every case.
+#[derive(Clone, Copy)]
+pub(in crate::http::handlers) enum Reader<'a> {
+    Member(&'a User),
+    /// The client of the invoice, in the portal. No invoice with a case in secrecy gets there (ADR 0058).
+    Client,
+}
 
 type ItemRow = (
     i64,
@@ -22,13 +29,13 @@ type ItemRow = (
     Option<String>,
 );
 
-pub(super) async fn load_items(ctx: &FirmContext, id: i64) -> laravel::Result<Vec<ItemRow>> {
+pub(super) async fn load_items(firm_id: i64, id: i64) -> laravel::Result<Vec<ItemRow>> {
     db::query!(
         "SELECT ii.id,ii.kind,ii.description,ii.amount_cents,ii.legal_case_id_snapshot,ii.case_number_snapshot,
           ii.billing_mode_snapshot,ii.mask_rates_snapshot,ii.minutes_snapshot,ii.worked_on_snapshot::text,
           COALESCE((SELECT rb.name FROM rate_bands rb WHERE rb.firm_id=ii.firm_id AND rb.code=ii.band_code_snapshot),
             ii.band_code_snapshot),ii.rate_cents_snapshot::text
-         FROM invoice_items ii WHERE ii.firm_id={ctx.firm.id} AND ii.invoice_id={id} ORDER BY ii.id"
+         FROM invoice_items ii WHERE ii.firm_id={firm_id} AND ii.invoice_id={id} ORDER BY ii.id"
     )
     .select_as::<ItemRow>()
     .await
@@ -36,8 +43,8 @@ pub(super) async fn load_items(ctx: &FirmContext, id: i64) -> laravel::Result<Ve
 
 /// Builds the sorted client-facing lines and the visible total minutes.
 pub(super) async fn collect_item_lines(
-    user: &User,
-    ctx: &FirmContext,
+    reader: Reader<'_>,
+    firm_id: i64,
     items: Vec<ItemRow>,
 ) -> laravel::Result<(Vec<Value>, i64)> {
     let mut lines = Vec::<(i64, Value)>::new();
@@ -47,11 +54,11 @@ pub(super) async fn collect_item_lines(
         if item.1 == "manual" {
             lines.push(manual_line(&item));
         } else if item.1 == "despesa" {
-            lines.push(expense_line(user, ctx, &item).await?);
+            lines.push(expense_line(reader, firm_id, &item).await?);
         } else if item.1 == "honorario" {
-            lines.push(fee_line(user, ctx, &item).await?);
+            lines.push(fee_line(reader, firm_id, &item).await?);
         } else {
-            total_minutes += time_item(user, ctx, item, &mut lines, &mut cases).await?;
+            total_minutes += time_item(reader, firm_id, item, &mut lines, &mut cases).await?;
         }
     }
     for (_, group) in cases {
@@ -78,33 +85,47 @@ fn manual_line(item: &ItemRow) -> (i64, Value) {
     )
 }
 
-async fn expense_line(user: &User, ctx: &FirmContext, item: &ItemRow) -> laravel::Result<(i64, Value)> {
+async fn expense_line(reader: Reader<'_>, firm_id: i64, item: &ItemRow) -> laravel::Result<(i64, Value)> {
     let case_id = item.4.ok_or_else(|| laravel::abort(404))?;
-    let can_view = LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await?;
-    let sealed = if can_view {
-        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-        if case.is_sealed {
-            SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
-        }
-        case.is_sealed
-    } else {
-        false
+    let (masked, label) = match reader {
+        Reader::Member(user) => (expense_is_masked(user, firm_id, case_id).await?, item.5.clone()),
+        Reader::Client => (false, case_number_only(firm_id, case_id, item.5.as_deref()).await?),
     };
-    let masked = !can_view || sealed;
     Ok((
         item.0,
         json!({
             "kind":"despesa","description":"Reembolso de despesas","minutes":null,"worked_on":null,
             "amount_cents":if masked { Value::Null } else { Value::String(item.3.to_string()) },
-            "case_label":if masked { Some("Processo restrito") } else { item.5.as_deref() },"masked":masked,
+            "case_label":if masked { Some("Processo restrito") } else { label.as_deref() },"masked":masked,
             "band":null,"rate_cents":null
         }),
     ))
 }
 
+async fn expense_is_masked(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<bool> {
+    if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
+        return Ok(true);
+    }
+    let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+    if case.is_sealed {
+        SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
+    }
+    Ok(case.is_sealed)
+}
+
+/// Older invoices kept the firm's own title of a case without a number beside an expense. The client reads a number or
+/// nothing.
+async fn case_number_only(firm_id: i64, case_id: i64, stored: Option<&str>) -> laravel::Result<Option<String>> {
+    let number = db::query!("SELECT case_number FROM legal_cases WHERE firm_id={firm_id} AND id={case_id}")
+        .scalar::<Option<String>>()
+        .await?
+        .flatten();
+    Ok(number.filter(|number| Some(number.as_str()) == stored))
+}
+
 /// A month or an instalment of an agreed fee. Its text names no work, so only the case can be hidden.
-async fn fee_line(user: &User, ctx: &FirmContext, item: &ItemRow) -> laravel::Result<(i64, Value)> {
-    let (case_label, visible) = case_visibility(user, ctx, item).await?;
+async fn fee_line(reader: Reader<'_>, firm_id: i64, item: &ItemRow) -> laravel::Result<(i64, Value)> {
+    let (case_label, visible) = case_visibility(reader, firm_id, item).await?;
     let amount = visible.then(|| item.3.to_string());
     let line = json!({
         "kind":"honorario","description":item.2.as_str(),"minutes":null,"worked_on":null,
@@ -116,13 +137,13 @@ async fn fee_line(user: &User, ctx: &FirmContext, item: &ItemRow) -> laravel::Re
 /// Routes a time item into its case group (or a standalone line when it has no case).
 /// Returns the minutes to add to the visible total.
 async fn time_item(
-    user: &User,
-    ctx: &FirmContext,
+    reader: Reader<'_>,
+    firm_id: i64,
     item: ItemRow,
     lines: &mut Vec<(i64, Value)>,
     cases: &mut BTreeMap<i64, ClientCaseItems>,
 ) -> laravel::Result<i64> {
-    let (case_label, visible) = case_visibility(user, ctx, &item).await?;
+    let (case_label, visible) = case_visibility(reader, firm_id, &item).await?;
     let minutes = item.8.unwrap_or_default();
     if let Some(case_id) = item.4 {
         let group = cases.entry(case_id).or_insert_with(|| ClientCaseItems {
@@ -152,14 +173,14 @@ async fn time_item(
 
 /// The case as it is now: its label for the client, which a sealed case does not have, and whether this person may see
 /// the case.
-async fn case_visibility(user: &User, ctx: &FirmContext, item: &ItemRow) -> laravel::Result<(Option<String>, bool)> {
-    let Some(case_id) = item.4 else {
+async fn case_visibility(reader: Reader<'_>, firm_id: i64, item: &ItemRow) -> laravel::Result<(Option<String>, bool)> {
+    let (Reader::Member(user), Some(case_id)) = (reader, item.4) else {
         return Ok((item.5.clone(), true));
     };
-    if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
+    if !LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
         return Ok((Some("Processo restrito".to_owned()), false));
     }
-    let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    let case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
     if case.is_sealed {
         SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
         return Ok((Some("Processo restrito".to_owned()), true));

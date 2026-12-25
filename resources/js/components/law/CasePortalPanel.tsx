@@ -1,13 +1,15 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, useState } from 'react';
 
 import { Reveal, Swap } from '@/components/motion';
-import { Badge, Button, cn, FormField, Notice, Section, Textarea } from '@/components/ui';
+import { Badge, Button, FormField, Notice, Section, Textarea } from '@/components/ui';
 
 import { portalStrings } from '../../i18n/portal';
 import CheckLine from './cases/CheckLine';
 import FormFromButton, { FormEnd } from './cases/FormFromButton';
 import MoreButton from './cases/MoreButton';
+import PortalGroup from './cases/PortalGroup';
+import PortalReleases, { type CaseReleases } from './cases/PortalReleases';
 import { DeadlinePortalRowItem, PublicationPortalRowItem, RequirementPortalRowItem } from './cases/PortalRows';
 
 const t = portalStrings.erp;
@@ -46,6 +48,8 @@ interface Props {
     deadlines: PortalDeadlineRow[];
     publications: PortalPublicationRow[];
     requirements: PortalRequirementRow[];
+    /** Documents of the firm for the client; absent for who cannot release them. */
+    releases?: CaseReleases | null;
 }
 
 type PortalData = { portal_enabled: boolean; portal_status_summary: string };
@@ -117,29 +121,6 @@ function PortalState({ enabled, summary }: { enabled: boolean; summary: string |
             </p>
             {summary && <p className="mt-2 max-w-[75ch] leading-relaxed whitespace-pre-line">{summary}</p>}
         </>
-    );
-}
-
-function PortalGroup({
-    title,
-    shown,
-    className,
-    children,
-}: {
-    title: string;
-    /** How many of them the client sees. */
-    shown: string;
-    className?: string;
-    children: ReactNode;
-}) {
-    return (
-        <div className={cn('min-w-0', className)}>
-            <h3 className="flex flex-wrap items-baseline justify-between gap-x-4 border-b border-border pb-2 text-[0.8125rem] font-semibold text-foreground">
-                {title}
-                <span className="font-normal text-foreground-muted">{shown}</span>
-            </h3>
-            <ul className="divide-y divide-border">{children}</ul>
-        </div>
     );
 }
 
@@ -216,6 +197,7 @@ function PortalManager(props: Props) {
                 <PortalState enabled={portalEnabled} summary={portalStatusSummary} />
             </FormFromButton>
             {portalEnabled ? <PortalLists {...props} /> : <PreparedLists {...props} />}
+            {props.releases && <PortalReleases caseId={caseId} portalEnabled={portalEnabled} {...props.releases} />}
         </div>
     );
 }

@@ -2,6 +2,7 @@ mod filings;
 mod job;
 mod package;
 mod personal;
+mod portal;
 mod restricted;
 mod summary;
 mod types;

@@ -12,7 +12,7 @@ use super::{app_with_previous_key, member, previous};
 const TEXT: &str = "1000123-35.2024.8.26.0100";
 
 /// Rows that the tables point to. `$1` is the firm.
-const PARENTS: [&str; 4] = [
+const PARENTS: [&str; 6] = [
     "INSERT INTO contacts (firm_id, name, contact_type, status, source, created_at, updated_at)
      VALUES ($1, 'Empresa Teste', 'client', 'active', 'manual', now(), now())",
     "INSERT INTO legal_cases (firm_id, title, status, created_at, updated_at)
@@ -20,6 +20,14 @@ const PARENTS: [&str; 4] = [
     "INSERT INTO domicilio_clients (firm_id, contact_id, cnpj, legal_name)
      SELECT $1, max(id), '12345678000195', 'Empresa Teste' FROM contacts WHERE firm_id = $1",
     "INSERT INTO signature_requests (firm_id, vault_version_number, pre_sign_sha256) VALUES ($1, 1, repeat('a', 64))",
+    // Erased, because its keys are rotated with the Vault and not here.
+    "INSERT INTO vault_documents (firm_id, title_encrypted, kind, disk, storage_path, data_key_encrypted, mime_type,
+         size_bytes, sha256, deleted_at, erased_at)
+     VALUES ($1, '', 'other', 'vault', 'erased/rotation', '', 'application/pdf', 1, repeat('a', 64), now(), now())",
+    "INSERT INTO vault_document_versions (firm_id, document_id, version_number, disk, storage_path, data_key_encrypted,
+         mime_type, size_bytes, sha256, erased_at)
+     SELECT firm_id, id, 1, disk, storage_path, '', mime_type, size_bytes, sha256, now()
+     FROM vault_documents WHERE firm_id = $1 AND storage_path = 'erased/rotation'",
 ];
 
 struct Table {
@@ -31,7 +39,7 @@ struct Table {
     values: usize,
 }
 
-const TABLES: [Table; 13] = [
+const TABLES: [Table; 14] = [
     Table {
         name: "domicilio_representatives",
         insert: "INSERT INTO domicilio_representatives (firm_id, domicilio_client_id, user_id, cpf, cpf_hint)
@@ -143,6 +151,16 @@ const TABLES: [Table; 13] = [
                      reopened_at, reopen_reason_encrypted)
                  VALUES ($1, '2026-11-01', 'caixa', 0, 0, now(), $2)",
         read: "SELECT reopen_reason_encrypted FROM finance_month_closures WHERE firm_id = $1",
+        values: 1,
+    },
+    Table {
+        name: "portal_document_releases",
+        insert: "INSERT INTO portal_document_releases (firm_id, public_id, legal_case_id, contact_id,
+                     vault_document_id, version_number, name_encrypted, released_at)
+                 SELECT $1, 'rotation', max(c.id), (SELECT max(id) FROM contacts WHERE firm_id = $1),
+                     (SELECT max(id) FROM vault_documents WHERE firm_id = $1), 1, $2, now()
+                 FROM legal_cases c WHERE c.firm_id = $1",
+        read: "SELECT name_encrypted FROM portal_document_releases WHERE firm_id = $1",
         values: 1,
     },
 ];

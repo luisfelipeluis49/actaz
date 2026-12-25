@@ -1,15 +1,19 @@
 mod account;
 mod cases;
+mod invoices;
 mod login;
 mod own_files;
+mod released_files;
 mod uploads;
 
 pub use account::{
     PortalDataSubjectRequestInput, download_my_data_export, logout, logout_everywhere, my_data, store_my_data_request,
 };
 pub use cases::{index, show_case};
+pub use invoices::{download_invoice, list_invoices, show_invoice};
 pub use login::{privacy, request_login, show_code, show_login, show_magic_confirm, verify_code, verify_magic};
 pub use own_files::download_own_file;
+pub use released_files::download_released_file;
 pub use uploads::upload_document;
 
 use crate::config::deployment::counts_as_production;
@@ -54,6 +58,11 @@ impl ClientMeta {
             ip: request_ip(request),
             user_agent: request_ua(request),
         }
+    }
+
+    /// The address and the browser, as the log of the portal takes them.
+    fn as_pair(&self) -> (Option<&str>, Option<&str>) {
+        (self.ip.as_deref(), self.user_agent.as_deref())
     }
 }
 
@@ -177,6 +186,7 @@ pub struct MagicQuery {
 pub(super) const FIRM_AUTH_LIMIT_PER_MINUTE: u32 = 60;
 pub(super) const FIRM_UPLOAD_LIMIT_PER_MINUTE: u32 = 120;
 pub(super) const FIRM_IP_LOGIN_LIMIT_PER_HOUR: u32 = 15;
+pub(super) const CLIENT_DOWNLOAD_LIMIT_PER_MINUTE: u32 = 30;
 
 pub(super) async fn enforce_firm_auth_limit(firm_id: i64) -> laravel::Result<()> {
     rate_limit::attempt(
@@ -200,6 +210,16 @@ pub(super) async fn enforce_firm_upload_limit(firm_id: i64) -> laravel::Result<(
     rate_limit::attempt(
         &format!("portal-firm-upload:{firm_id}"),
         Limit::per_minute(FIRM_UPLOAD_LIMIT_PER_MINUTE),
+    )
+    .await??;
+    Ok(())
+}
+
+/// Reading a file and drawing a PDF cost more than a page.
+pub(super) async fn enforce_client_download_limit(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    rate_limit::attempt(
+        &format!("portal-download:{firm_id}:{contact_id}"),
+        Limit::per_minute(CLIENT_DOWNLOAD_LIMIT_PER_MINUTE),
     )
     .await??;
     Ok(())

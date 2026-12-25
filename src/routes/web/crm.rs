@@ -22,6 +22,7 @@ fn crm_modules(route: &mut Router) {
     erp::timesheets::routes(route);
     erp::contacts::routes(route);
     erp::portal::routes(route);
+    erp::portal_releases::routes(route);
     erp::whatsapp::routes(route);
     erp::follow_ups::routes(route);
     erp::crm_reports::routes(route);

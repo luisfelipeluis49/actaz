@@ -54,6 +54,7 @@ pub const CONTACT_REFERENCES: &[(&str, &str, Treatment)] = &[
     ("opportunities", "contact_id", Moved),
     ("portal_accesses", "contact_id", MovedIfAbsent),
     ("portal_audit_logs", "contact_id", Moved),
+    ("portal_document_releases", "contact_id", Deleted),
     ("portal_login_tokens", "contact_id", Deleted),
     ("portal_sessions", "contact_id", Deleted),
     ("publication_watchlist_hits", "contact_id", Moved),

@@ -12,7 +12,7 @@ use laravel::http::Download;
 use laravel::prelude::*;
 use serde_json::Value;
 
-use super::client::{ClientDocument, ClientInvoice, client_document};
+use super::client::{ClientDocument, ClientInvoice, member_document};
 
 const CONTRIBUTIONS_NOT_CALCULATED: &str = "PIS, COFINS e CSLL não foram descontados nesta fatura. Se o pagamento estiver sujeito a essa retenção, o valor a pagar será menor.";
 
@@ -28,15 +28,26 @@ pub(super) async fn client_pdf(
     renderer: Inject<dyn PdfRenderer>,
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let document = client_document(&user, &ctx, id).await?;
-    let bytes = pdf::render(&*renderer, page(&document)).await?;
-    Ok(Download::new(format!("fatura-{id}.pdf"), bytes)
+    let document = member_document(&user, &ctx, id).await?;
+    let bytes = draw_pdf(&*renderer, &document).await?;
+    Ok(pdf_response(format!("fatura-{id}.pdf"), bytes))
+}
+
+pub(in crate::http::handlers) async fn draw_pdf(
+    renderer: &dyn PdfRenderer,
+    document: &ClientDocument,
+) -> laravel::Result<Vec<u8>> {
+    pdf::render(renderer, page(document)).await
+}
+
+pub(in crate::http::handlers) fn pdf_response(name: String, bytes: Vec<u8>) -> Response {
+    Download::new(name, bytes)
         .content_type("application/pdf")
         .with_headers([
             ("cache-control", "private, no-store"),
             ("x-content-type-options", "nosniff"),
         ])
-        .into_response())
+        .into_response()
 }
 
 fn page(document: &ClientDocument) -> Document {

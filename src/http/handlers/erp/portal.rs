@@ -239,16 +239,17 @@ fn case_portal_status(notice: RequestNotice) -> &'static str {
     }
 }
 
-/// Tells the client of a released case about the requests they have not heard of. An e-mail about requests they no longer
-/// have is stopped.
+/// Tells the client of a released case about the requests and releases they have not heard of. An e-mail about what they
+/// no longer have is stopped.
 async fn notify_client_of_case(firm: &Firm, legal_case: &LegalCase, origin: &str) -> laravel::Result<RequestNotice> {
     let Some(contact_id) = legal_case.contact_id else {
         return Ok(RequestNotice::None);
     };
     if legal_case.is_released_to_client() {
+        portal::notify_news(firm, contact_id, origin).await?;
         return portal::notify_open_requests(firm, contact_id, origin).await;
     }
-    portal::withdraw_notice_without_requests(firm.id, contact_id).await?;
+    portal::withdraw_empty_notices(firm.id, contact_id).await?;
     Ok(RequestNotice::None)
 }
 
@@ -465,7 +466,7 @@ async fn update_requirement_portal(
     })
     .await?;
     if !req.portal_requested {
-        portal::withdraw_notice_without_requests(ctx.firm.id, req.contact_id).await?;
+        portal::withdraw_empty_notices(ctx.firm.id, req.contact_id).await?;
     }
     let notice = if new_request {
         notify_client_of_case(&ctx.firm, &legal_case, &origin).await?

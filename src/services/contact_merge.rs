@@ -38,6 +38,8 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         // Before the requests move: a waiting e-mail goes to the address of the contact that ends. Its requests count as
         // unannounced again, so the remaining contact hears of them.
         portal::cancel_waiting_mails(firm_id, source_id).await?;
+        // What was released to the contact that ends is not passed on: staff release it again to the remaining one.
+        portal::end_releases_of_contact(firm_id, source_id).await?;
         let mut moved = Map::new();
         move_crm_records(tx, ids, &mut moved).await?;
         move_watchlist_records(tx, ids, &mut moved).await?;

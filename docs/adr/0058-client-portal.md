@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-06
-- **Issue:** [#62](https://github.com/luisfelipeluis49/actaz/issues/62); changed by [#519](https://github.com/luisfelipeluis49/actaz/issues/519) (release rule, invitation, own files, notices)
+- **Issue:** [#62](https://github.com/luisfelipeluis49/actaz/issues/62); changed by [#519](https://github.com/luisfelipeluis49/actaz/issues/519) (release rule, invitation, own files, notices, documents and invoices of the firm)
 - **Related:** [ADR 0021](0021-crm-intake-and-consent.md) (CRM intake & consent), [ADR 0030](0030-crm-retention-and-erasure.md) (CRM retention & erasure), [ADR 0047](0047-vault.md) (Vault), [ADR 0054](0054-document-upload-validation.md) (Document upload validation)
 
 ## Context
@@ -43,7 +43,7 @@ Nothing is visible in the portal by default:
 - **Cases (`legal_cases.portal_enabled`, `portal_status_summary_encrypted`):** Staff explicitly enable the portal per case and optionally write a plain-language pt-BR status summary. A database `CHECK (NOT (is_sealed AND portal_enabled))` constraint guarantees a sealed case can never have `portal_enabled = true`. Sealing an enabled case, or making it `sigiloso`, via `LegalCase::write_text` immediately sets `portal_enabled = false`, clears `portal_status_summary_encrypted`, and clears `portal_visible`/`portal_requested` flags on its publications, deadlines, and document requirements. Giving the case to another client does the same and also hides its explanations (ADR 0082). Texts that were saved but not shown go too, and so do those of a document request whose person changes. A case that was released as `normal` and is made `confidencial` stays released: its client keeps seeing it.
 - **Movements / Publications (`publications.portal_visible`, `portal_summary_encrypted`):** Only publications explicitly flagged `portal_visible = true` with a staff-written or staff-approved plain-language summary (`portal_summary_approved_at IS NOT NULL`) are shown. AI-drafted summaries (`portal_summary_draft_encrypted`) are never shown to clients without human approval (AGENTS.md §5.6). A publication that is linked to another case, by hand or by the import, loses its release, summary, draft and approval in the same transaction (`withdraw_moved_publication`, #519); linking it to the same case again keeps them.
 - **Deadlines (`deadlines.portal_visible`):** Only deadlines flagged `portal_visible = true` are shown, reading dates directly from the deterministic deadline engine (`soft_deadline`, `fatal_deadline`, `kind`, `title`, `completed_at`, `cancelled_at`).
-- **Never exposed:** Internal notes, `activity_log`, finance/fees/conflict data, court credentials, opposing parties' personal data, or raw AI outputs.
+- **Never exposed:** Internal notes, `activity_log`, finance data beyond the client's own released invoices (section 5), fee and conflict data, court credentials, opposing parties' personal data, or raw AI outputs.
 
 ### 4. Document Requests & Upload Flow
 
@@ -54,12 +54,24 @@ Nothing is visible in the portal by default:
 - **Own files (#519):** the case page lists what the client sent for each request, with date, format and status, and `GET /portal/documentos/{id}/download` returns one of them. `vault_documents.portal_requirement_id`, set only by the portal upload, is the proof that the client sent the file, because staff can link a document of the firm to a request. The client gets the first version, as they sent it, never a version the firm added; not when staff deleted the file or made it `sigiloso`, and only while the case is released and the request stands. Each download writes `portal.document.downloaded` to the audit log.
 - **Notices to staff (#519):** an upload notifies the case's responsible lawyer, without one the case's team, and without a team the administrators, and an LGPD request from the portal notifies the holders of `lgpd.gerir`, in the inbox and by the member's own e-mail setting (`notify_client_activity`). Contacts from the website, which anybody can cause, send a member at most one immediate e-mail in 10 minutes; the notice in the app is stored for each. The texts are fixed and name no person, case or document.
 
-### 5. Retention, LGPD, and Erasure
+### 5. Documents and Invoices of the Firm (#519)
+
+Nothing goes out by itself. A row in `portal_document_releases` or `portal_invoice_releases` is the release, and taking it back deletes the row, so nothing comes back when a case is unsealed or returns to an earlier client. Both have a random `public_id`, the only id a client sees.
+
+- **Documents:** who manages the portal of a case and may see its Vault releases one document at a time, under a name for the client (prefilled with the title). Only a document of this case, with its own level `normal`, not erased, and not a file the client sent through the portal. The release is for the client of that moment and for **the version of that moment**: a newer version does not go out, staff read that there is one and release again.
+- **Every download asks again** (`services/portal/document_releases.rs`): live access, the release rule of the case (section 3), the same client, the same document. Anything else is the same `404`. The answer is `private, no-store` with a cleaned file name.
+- **What ends a release:** sealing the case or making it `sigiloso`, another client of the case, revoking the access, and a merge, erasure or anonymization of the contact, all in the transaction of that act. A database trigger ends it when the document gets another level, goes to another case or is deleted, whatever code does it. A suspension or a case whose portal is off only pauses.
+- **Invoices:** who manages the finances shows an issued invoice (`Mostrar no portal do cliente`), at the issue or later. The client gets the document of [ADR 0099](0099-agreed-fees-and-the-client-invoice.md) from the same function as the firm's page, with nothing beside it. A draft is never shown. A cancelled invoice that was shown stays, as "cancelada" and without a way to pay. An invoice that bills a case in secrecy is refused, and a release ends when one of its cases becomes secret or changes its client. It does not depend on `portal_enabled` of the case, because the invoice belongs to the client and not to a case.
+- **Notice:** one short e-mail (category `portal_news`) says that there is something new, without a name, an amount or a case, at most once in 10 minutes. A case that is off tells nothing until it is on. A waiting e-mail stops when all it told about was taken back.
+- **Logs:** releases, withdrawals, ends, views and downloads go into `portal_audit_logs` (`portal.document.*`, `portal.invoice.*`), and the acts of staff into `activity_log`, with ids only.
+- The assistant on WhatsApp does not read these tables.
+
+### 6. Retention, LGPD, and Erasure
 
 - **Audit log (`portal_audit_logs`):** Append-only table protected by database triggers rejecting `UPDATE`, `DELETE`, and `TRUNCATE` unless `actaz.erasure = 'on'`, `actaz.crm_erasure = 'on'`, or `actaz.portal_key_rotation = 'on'` is set transaction-locally. A contact merge (`actaz.crm_merge = 'on'`) may change `contact_id` and nothing else. Retained for 5 years.
 - **Daily sweep (`SweepPortal`):** Deletes expired/consumed `portal_login_tokens` and expired/revoked `portal_sessions` older than 24 hours; purges `portal_audit_logs` older than 5 years under `with_erasure`.
-- **Contact erasure / anonymization (`crm_retention::erase_contact`):** Revokes all `portal_sessions`, deletes `portal_login_tokens`, deletes `portal_accesses`, and scrubs/deletes `portal_audit_logs` and requirement portal messages.
-- **Key rotation (`sealed:rotate-keys`):** Re-wraps all encrypted portal fields (`ip_address_encrypted`, `user_agent_encrypted`, `portal_status_summary_encrypted`, `portal_summary_encrypted`, `portal_summary_draft_encrypted`, `portal_instruction_encrypted`, `portal_client_message_encrypted`).
+- **Contact erasure / anonymization (`crm_retention::erase_contact`):** Revokes all `portal_sessions`, deletes `portal_login_tokens`, deletes `portal_accesses` and the releases of section 5, and scrubs/deletes `portal_audit_logs` and requirement portal messages.
+- **Key rotation (`sealed:rotate-keys`):** Re-wraps all encrypted portal fields (`ip_address_encrypted`, `user_agent_encrypted`, `portal_status_summary_encrypted`, `portal_summary_encrypted`, `portal_summary_draft_encrypted`, `portal_instruction_encrypted`, `portal_client_message_encrypted`, `portal_document_releases.name_encrypted`).
 
 ## Known Limitations
 

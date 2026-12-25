@@ -392,7 +392,7 @@ async fn reset_portal_on_client_change(
     crate::services::case_act_explanations::hide_after_client_change(firm_id, legal_case.id).await?;
     crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id).await?;
     if let Some(former_client) = before.contact_id {
-        crate::services::portal::withdraw_notice_without_requests(firm_id, former_client).await?;
+        crate::services::portal::withdraw_empty_notices(firm_id, former_client).await?;
     }
     Ok(())
 }
