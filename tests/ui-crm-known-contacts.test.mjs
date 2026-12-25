@@ -45,6 +45,7 @@ await test('the question names the known contact and sends the answer with what 
     await submit(container);
 
     const question = container.querySelector('[data-question]');
+    assert.equal(document.activeElement, question, 'the question gets the focus');
     assert.match(question.textContent, /Já existe contato com este e-mail ou telefone/);
     assert.match(question.textContent, /Maria Souza.*mesmo telefone/);
     const link = question.querySelector('a');

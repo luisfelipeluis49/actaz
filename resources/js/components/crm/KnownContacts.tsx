@@ -1,3 +1,5 @@
+import { useEffect, useRef } from 'react';
+
 import { contactTypes, triageText } from '../../i18n/crm';
 import { Button, buttonClasses, Notice } from '../ui';
 
@@ -57,8 +59,11 @@ function Known({ contact, busy, onDecide }: Omit<Props, 'question' | 'contacts'>
 
 /** Asked before a lead with a known e-mail or phone is saved: the same person, or somebody else? */
 export function KnownContacts({ question, contacts, busy, onDecide }: Props) {
+    const box = useRef<HTMLDivElement>(null);
+    // The question appears at the end of a long form, below what the person sees.
+    useEffect(() => box.current?.focus(), []);
     return (
-        <div tabIndex={-1} data-question className="mt-6 outline-none">
+        <div ref={box} tabIndex={-1} data-question className="mt-6 outline-none">
             <Notice tone="warning" role="alert" title={text.title}>
                 <p>{question}</p>
                 <p>{contacts ? text.saved : text.hidden}</p>
