@@ -2,6 +2,8 @@
 # Shared by the scripts of deploy/server. Source it; it runs nothing by itself.
 # shellcheck disable=SC2034  # the scripts that source this file use these names
 set -euo pipefail
+# ssh brings the language of the person's own computer, which this server may not have.
+export LC_ALL=C.UTF-8
 
 SERVER_DIR=/opt/actaz/server        # these scripts, copied here by install.sh
 RELEASES=/opt/actaz/releases
@@ -89,8 +91,12 @@ run_app() {
 # A step of a deploy or a restore. Through cat, or the journal files the lines under another service.
 app_step() { run_app "$@" 2>&1 | cat; }
 
-# The names of the migrations that a release knows, whether they ran or not.
-known_migrations() { run_app "$1" migrate:status | awk '$1 ~ /^[a-z0-9]+(_[a-z0-9]+)+$/ { print $1 }' | LC_ALL=C sort; }
+# The names of the migrations that a release knows, whether they ran or not. The list also names those that only the
+# database has, as "ran, not registered".
+known_migrations() { run_app "$1" migrate:status | awk '!/not registered/ && $1 ~ /^[a-z0-9]+(_[a-z0-9]+)+$/ { print $1 }'; }
+
+# The migrations in the first list that the second one does not have.
+missing_from() { comm -23 <(sort <<< "$1") <(sort <<< "$2"); }
 
 as_postgres() { (cd / && runuser -u postgres -- "$@"); }
 as_actaz() { (cd / && runuser -u actaz -- "$@"); }

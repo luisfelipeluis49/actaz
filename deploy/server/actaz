@@ -63,7 +63,7 @@ run_task() {
     -- "$SERVER_DIR/$1" "${@:2}" || code=$?
   journalctl --sync
   sleep 1
-  kill "$follower"
+  kill "$follower" 2> /dev/null || true
   return "$code"
 }
 

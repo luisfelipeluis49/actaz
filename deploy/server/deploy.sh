@@ -15,9 +15,20 @@ source "$(dirname "$(readlink -f "$0")")/lib.sh"
 DUMPS=$DATA/predeploy
 incoming="" workers_stopped=""
 
-migration_count() {
-  [[ $(sql "$DB" "SELECT to_regclass('public.migrations') IS NOT NULL") == t ]] || { echo 0; return; }
-  sql "$DB" "SELECT count(*) FROM migrations"
+# The names of the migrations that ran; nothing before the first deploy.
+applied_migrations() {
+  [[ $(sql "$DB" "SELECT to_regclass('public.migrations') IS NOT NULL") == t ]] || return 0
+  sql "$DB" "SELECT migration FROM migrations"
+}
+
+migration_count() { applied_migrations | wc -l; }
+
+# An old release on a newer database could read columns that are gone.
+check_age() {
+  local unknown
+  unknown=$(missing_from "$(applied_migrations)" "$(known_migrations "$NEW")")
+  [[ -z $unknown ]] ||
+    die "this release is older than the database; to go back, use: actaz rollback. It does not know: $(head -3 <<< "$unknown" | tr '\n' ' ')"
 }
 
 # Only plain files and folders below one folder `actaz-<version>/`: no links, no `..`, no absolute paths.
@@ -143,6 +154,7 @@ deploy() {
   # The old release still serves: a wrong environment or a program that cannot run here stops the deploy without harm.
   "$SERVER_DIR/actaz" check-env 2>&1 | cat
   run_app "$NEW" route:list > /dev/null || die "the program of the new release does not run on this server"
+  check_age
   previous=$(current_release)
 
   say "stop ActaZ (a job that runs may need up to 5 minutes)"

@@ -116,9 +116,6 @@ fetch() {
   [[ -s $target$WORK/dump/database.dump ]] || die "the backup holds no database"
 }
 
-# The migrations in the first list that the second one does not have.
-missing_from() { LC_ALL=C comm -23 <(LC_ALL=C sort <<< "$1") <(LC_ALL=C sort <<< "$2"); }
-
 drill() {
   local release known code=0
   release=$(current_release)
