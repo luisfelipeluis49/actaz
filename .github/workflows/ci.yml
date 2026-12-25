@@ -169,6 +169,20 @@ jobs:
             - name: No layer of src/ uses a higher one
               run: python3 scripts/check-layers.py
 
+    # server-release.yml runs the same checks, but only when somebody builds a release: too late to find a setting that a
+    # pull request forgot in the template of the server.
+    server-scripts:
+        name: Server scripts
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Lint
+              run: shellcheck -x deploy/server/actaz deploy/server/*.sh scripts/restore-drill.sh
+
+            - name: Every setting is in the template, and unsafe values are refused
+              run: deploy/server/check-env.test.sh
+
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
