@@ -121,13 +121,29 @@ jobs:
                       echo "SP_NFSE_SCHEMAS_DIR=$RUNNER_TEMP/sp-nfse-schemas" >> "$GITHUB_ENV"
                   fi
 
-            - name: Test
-              run: cargo --config .cargo/cranelift.toml test
-
             # No test starts the server program, so `cargo test` does not link it. `--tests` keeps the dependency features
-            # of the step above; without it Cargo compiles `actaz-core` and `app` a second time.
+            # of the tests; without it Cargo compiles `actaz-core` and `app` a second time.
             - name: Build the server program
               run: cargo --config .cargo/cranelift.toml build --bins --tests
+
+            # For checks in a browser without a local build (docs/dev-builds.md). Before the tests, so that it is there
+            # after a few minutes and also when a test fails.
+            - name: Pack the server program
+              run: |
+                  mkdir -p "$RUNNER_TEMP/program"
+                  objcopy --strip-debug target/debug/app "$RUNNER_TEMP/program/app"
+                  tar -C "$RUNNER_TEMP/program" -cf - app | zstd -T0 -6 -o "$RUNNER_TEMP/server-program.tar.zst"
+
+            - name: Keep the server program
+              uses: actions/upload-artifact@v7
+              with:
+                  name: server-program
+                  path: ${{ runner.temp }}/server-program.tar.zst
+                  compression-level: 0
+                  retention-days: 5
+
+            - name: Test
+              run: cargo --config .cargo/cranelift.toml test
 
             # A dependency feature that only the tests turn on would be missing in a release. This second compile takes
             # about two minutes, so it runs after a merge and not for every push to a pull request.
@@ -184,3 +200,10 @@ jobs:
 
             - name: Build SSR bundle
               run: npm run build:ssr
+
+            - name: Keep the built screens
+              uses: actions/upload-artifact@v7
+              with:
+                  name: screens
+                  path: public/build
+                  retention-days: 5
