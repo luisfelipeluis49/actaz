@@ -10,9 +10,9 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use serde_json::json;
 
+use super::counting::{court_of, deadline_request, length_of, linked_case, title_of};
 use super::evaluation::{Decision, Facts, decide};
 use super::pairing::{link_publication, open_deadline_of, paired_publication};
-use crate::models::case_court::{CourtDirectory, is_at_a_superior_court, sits_in_a_comarca};
 use crate::models::court::time_zone_for;
 use crate::models::deadline::{
     NewDeadline, PortalDate, add_alternate_trigger, calendar_for, court_calendar, create_deadline_for_case_by,
@@ -21,22 +21,12 @@ use crate::models::domicilio::{
     ALERT_CITATION_NOT_CONFIRMED, ALERT_DEADLINE_FAILED, ALERT_NEEDS_CASE, DomicilioClient, DomicilioCommunication,
     DomicilioOpening, OPENING_ALREADY_OPENED, OPENING_OPENED, OUTCOME_CANCELLED, OUTCOME_CITATION_NOT_CONFIRMED,
     OUTCOME_DEADLINE, OUTCOME_DEADLINE_FAILED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED,
-    SUBJECT_COMMUNICATION, TYPE_CITATION,
+    SUBJECT_COMMUNICATION,
 };
 use crate::models::{Deadline, LegalCase, Publication, record_activity};
 use crate::services::deadline_assignees::can_take;
 use crate::services::notifications::events::{notify_needs_assignee, notify_portal_date_kept};
-use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
-
-/// CPC Art. 218 §3º: "Inexistindo preceito legal ou prazo determinado pelo juiz, será de 5 (cinco) dias o prazo para
-/// a prática de ato processual a cargo da parte." Used when the court sent no term in days: the shortest general
-/// term, so the earliest fatal date, until a lawyer reads the act.
-pub const DEFAULT_LENGTH_BUSINESS_DAYS: u32 = 5;
-/// The same in a criminal case, where CPC Art. 218 is not the rule: the shortest term of the CPP, the embargos de
-/// declaração (Arts. 382 and 619), in calendar days (#519).
-pub const DEFAULT_LENGTH_CRIMINAL_DAYS: u32 = 2;
-/// Internal target, in business days before the fatal date.
-pub const SOFT_OFFSET_DAYS: u32 = 2;
+use crate::support::deadlines::{AlternateTrigger, CourtRef, TriggerKind};
 
 /// What happened to one communication.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -333,41 +323,6 @@ async fn responsible_for(legal_case: &LegalCase) -> laravel::Result<Option<i64>>
     }
 }
 
-/// The procedural-deadline request; paired with a DJEN publication it counts from the availability date and the
-/// portal date becomes the alternate trigger. A criminal case counts calendar days (CPP Art. 798, #519); nobody answered
-/// about Art. 798-A yet, so the date is the earlier one, with a warning.
-fn deadline_request(
-    criminal: bool,
-    court: CourtRef,
-    portal: AlternateTrigger,
-    length: u32,
-    publication: Option<&Publication>,
-) -> DeadlineRequest {
-    let (trigger_kind, trigger_date, alternate_trigger) = match publication {
-        Some(publication) => (TriggerKind::Availability, publication.availability_date, Some(portal)),
-        None => (portal.kind, portal.date, None),
-    };
-    let (kind, unit) = if criminal {
-        (DeadlineKind::Criminal, LengthUnit::Days)
-    } else {
-        (DeadlineKind::Procedural, LengthUnit::BusinessDays)
-    };
-    DeadlineRequest {
-        kind,
-        trigger_kind,
-        trigger_date,
-        length,
-        unit,
-        // Doubling is always the lawyer's choice (Arts. 180, 183, 186, 229 CPC); without it the date is earlier.
-        doubled_reason: None,
-        substantive_nature: None,
-        court,
-        soft_offset_days: SOFT_OFFSET_DAYS,
-        alternate_trigger,
-        recess: None,
-    }
-}
-
 async fn fail_deadline(
     communication: &mut DomicilioCommunication,
     trigger: TriggerKind,
@@ -413,40 +368,6 @@ fn kept_alert(communication: &DomicilioCommunication) -> Option<String> {
         .map(|_| ALERT_CITATION_NOT_CONFIRMED.to_string())
 }
 
-/// The court of a communication (#519): the superior court it names, else its own `J.TR` (from the CNJ number), else the
-/// one of the linked case. The comarca of the case counts only for an act of an organ of the first instance: a câmara
-/// sits elsewhere, and the city holidays of the comarca would make the date late.
-pub async fn court_of(
-    communication: &DomicilioCommunication,
-    legal_case: Option<&LegalCase>,
-) -> laravel::Result<CourtRef> {
-    let courts = CourtDirectory::load().await?;
-    let (own, named) = (communication.court_ref.as_deref(), communication.court_name.as_deref());
-    let of_act = courts.court_of_act(own, named);
-    let Some(legal_case) = legal_case else {
-        return Ok(of_act.unwrap_or_default());
-    };
-    let case = courts.place_of(legal_case).court;
-    let moved_up = named.is_none() && (case.is_higher_court() || is_at_a_superior_court(legal_case));
-    let in_comarca = sits_in_a_comarca(communication.court_unit.as_deref());
-    Ok(match of_act {
-        Some(court) if moved_up || (court.unit.is_none() && in_comarca && court.same_tribunal(&case)) => case,
-        Some(court) => court,
-        None if in_comarca => case,
-        None => CourtRef { unit: None, ..case },
-    })
-}
-
-pub async fn linked_case(communication: &DomicilioCommunication) -> laravel::Result<Option<LegalCase>> {
-    let Some(case_id) = communication.legal_case_id else {
-        return Ok(None);
-    };
-    LegalCase::query()
-        .filter(LegalCase::id.eq(case_id) & LegalCase::firm_id.eq(communication.firm_id))
-        .first()
-        .await
-}
-
 /// The court-local date of the ciência actually taken: an opening in ActaZ, or the portal's `dataCiente` when the
 /// company opened it in the portal (`CIENTE`, `INTEIRO_TEOR_OBTIDO`).
 async fn aware_on(communication: &DomicilioCommunication) -> laravel::Result<Option<Date>> {
@@ -468,35 +389,6 @@ async fn aware_on(communication: &DomicilioCommunication) -> laravel::Result<Opt
         (Some(ours), Some(theirs)) => Some(ours.min(theirs)),
         (ours, theirs) => ours.or(theirs),
     })
-}
-
-/// `prazo` when the court sent it in days, else the default of the procedure (marked provisional).
-/// TODO(legal): a term the court sent in hours, months or years, or none at all, gets the shortest general term until a
-/// lawyer reads the act: the earliest date, never a later one.
-fn length_of(communication: &DomicilioCommunication, criminal: bool) -> (u32, bool) {
-    let default = if criminal {
-        DEFAULT_LENGTH_CRIMINAL_DAYS
-    } else {
-        DEFAULT_LENGTH_BUSINESS_DAYS
-    };
-    match (communication.term_unit.as_deref(), communication.term_length) {
-        (Some("DIAS"), Some(days)) if days > 0 => (u32::try_from(days).unwrap_or(default), false),
-        _ => (default, true),
-    }
-}
-
-/// No client or case text: a deadline title is shown wherever the deadline is.
-fn title_of(communication: &DomicilioCommunication, provisional: Option<u32>) -> String {
-    let act = if communication.communication_type == TYPE_CITATION {
-        "Resposta à citação"
-    } else {
-        "Prazo da intimação"
-    };
-    if let Some(days) = provisional {
-        format!("{act} (Domicílio Judicial Eletrônico) — prazo provisório de {days} dias, conferir o teor")
-    } else {
-        format!("{act} (Domicílio Judicial Eletrônico)")
-    }
 }
 
 async fn log(

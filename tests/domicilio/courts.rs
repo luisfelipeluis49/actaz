@@ -96,7 +96,7 @@ async fn an_act_of_the_stj_counts_at_the_stj(app: Application) -> laravel::Resul
     let communication = communication("C-0").await;
     let mut nameless = communication.clone();
     update!(nameless { court_name: None }).await?;
-    let court = app::services::domicilio::outcomes::court_of(&nameless, Some(&case)).await?;
+    let court = app::services::domicilio::counting::court_of(&nameless, Some(&case)).await?;
     assert_eq!(court.code(), None);
     Ok(())
 }

@@ -5,7 +5,7 @@
 - **Architecture:** [ADR 0020](../adr/0020-domicilio-integration.md). Processing activity: [ropa.md](ropa.md) row 13.
   Periods: [retention.md](retention.md).
 - **Code:** `src/models/domicilio.rs`, `src/services/domicilio/` (`mod.rs` parser and trait, `client.rs` the real API,
-  `fake.rs`, `sync.rs` the listing, `evaluation.rs` J4/J5, `outcomes.rs` deadlines and alerts, `opening.rs` J3,
+  `fake.rs`, `sync.rs` the listing, `evaluation.rs` J4/J5, `counting.rs` court, term and kind of count, `outcomes.rs` deadlines and alerts, `opening.rs` J3,
   `keys.rs` key rotation), `src/jobs/sync_domicilio.rs`, `src/http/handlers/law/domicilio/`,
   `resources/js/pages/Erp/Law/Domicilio/`, migration `2026_12_04_000400`.
 - **Tests:** `tests/domicilio.rs` (HTTP flows, firm isolation, sealed cases, hand-derived dates, the append-only log,
