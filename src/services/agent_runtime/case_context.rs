@@ -14,6 +14,10 @@ use crate::models::{
 };
 use crate::services::criminal_recount;
 
+use super::portal_visible::{
+    PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest, PortalVisibleMovement, WhatsappScope,
+};
+
 pub const SEALED_PLACEHOLDER: &str = "Processo restrito";
 
 #[derive(Clone, Debug, Serialize)]
@@ -279,46 +283,6 @@ pub async fn resolve_case_for_portal(firm_id: i64, case_id: i64) -> laravel::Res
     .await
 }
 
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleMovement {
-    pub id: i64,
-    pub availability_date: String,
-    pub summary: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleDeadline {
-    pub id: i64,
-    pub title: String,
-    pub kind: String,
-    pub soft_deadline: Option<String>,
-    pub fatal_deadline: String,
-    pub completed: bool,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleDocumentRequest {
-    pub id: i64,
-    pub label: String,
-    pub expected_kind_label: String,
-    pub instruction: Option<String>,
-    pub due_on: Option<String>,
-    pub status: String,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct PortalVisibleCase {
-    pub id: i64,
-    pub title: String,
-    pub case_number: Option<String>,
-    pub status: String,
-    pub court: Option<String>,
-    pub portal_status_summary: Option<String>,
-    pub movements: Vec<PortalVisibleMovement>,
-    pub deadlines: Vec<PortalVisibleDeadline>,
-    pub open_document_requests: Vec<PortalVisibleDocumentRequest>,
-}
-
 /// Loads ONLY the cases that WhatsApp may tell `contact_id` about (`LegalCase::told_on_whatsapp`: released and `normal`)
 /// and their curated portal-visible items (#61, ADR 0060). For the WhatsApp assistant; the portal has its own reads.
 pub async fn load_cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<PortalVisibleCase>> {
@@ -340,14 +304,6 @@ pub async fn load_cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> larav
         Ok(out)
     })
     .await
-}
-
-/// Which released cases of a contact WhatsApp may speak about at this moment.
-#[derive(Default)]
-pub struct WhatsappScope {
-    pub told: Vec<i64>,
-    /// The client can open a case in the portal that is not told on WhatsApp. Never which, nor how many.
-    pub keeps_cases_apart: bool,
 }
 
 /// Empty without access to the portal: a hint at the portal would give away that a case exists.
