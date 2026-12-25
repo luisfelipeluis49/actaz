@@ -1,6 +1,6 @@
 //! Shared ICP-Brasil A1 certificate loading, mutual-TLS identity, XMLDSig, and detached CMS signing (#439, #436).
 //!
-//! Pure Rust (no OpenSSL), compatible with Cranelift and `laravel-rust`'s `reqwest 0.13` (`rustls-no-provider` + `ring`).
+//! Pure Rust (no OpenSSL). The TLS connection itself uses `reqwest 0.13` with `rustls` and `aws-lc-rs` (ADR 0093).
 //! Secrets (`SecretBytes`, `SecretKey32`) are volatile-wiped on drop and never appear in `Debug`, logs, or errors.
 
 pub mod c14n;

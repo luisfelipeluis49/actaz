@@ -281,7 +281,7 @@ async fn rejects_non_icp_brasil_shapes_and_redacts_secrets() {
 
 #[tokio::test]
 async fn mutual_tls_identity_authenticates_against_local_rustls_server() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx("11222333000181", "MtlsPass#1");
     let loaded = open_test_pfx(pfx.pfx_bytes, "MtlsPass#1").await.expect("open");
 
@@ -304,13 +304,16 @@ async fn mutual_tls_identity_authenticates_against_local_rustls_server() {
 }
 
 async fn spawn_mtls_echo_server(ca_der: &[u8], ca_key_pem: &str) -> (u16, tokio::task::JoinHandle<Vec<u8>>) {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(ca_der.to_vec())).expect("add root");
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
         .build()
         .expect("verifier");
     let (server_cert_der, server_key_der) = generate_localhost_server_cert(ca_key_pem);
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![CertificateDer::from(server_cert_der)],
