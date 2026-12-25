@@ -104,7 +104,7 @@ await test('an administrator who does not see every case is told so', async () =
 });
 
 await test('the reset of a second factor asks for the code only from who uses one', async () => {
-    const label = 'Redefinir a verificação em duas etapas de Bia Lima';
+    const label = 'Redefinir 2FA de Bia Lima';
     await render([work]);
     await press(label);
     assert.ok(document.getElementById('reset-2fa-password'));

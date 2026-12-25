@@ -33,7 +33,7 @@ export const teamText = {
     },
     twoFactor: {
         open: 'Redefinir 2FA',
-        openFor: (name: string) => `Redefinir a verificação em duas etapas de ${name}`,
+        openFor: (name: string) => `Redefinir 2FA de ${name}`,
         title: (name: string) => `Redefinir a verificação em duas etapas de ${name}?`,
         description:
             'Use quando a pessoa perdeu o celular e os códigos de recuperação. Confirme antes, por telefone ou pessoalmente, que o pedido é dela. Ela será desconectada de todos os dispositivos e avisada por e-mail.',
