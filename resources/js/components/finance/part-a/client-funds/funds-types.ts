@@ -74,13 +74,6 @@ export type ClientFundsProps = {
 
 export const path = '/erp/financeiro/valores-de-terceiros';
 
-export function centsFromBrl(value: string): string {
-    const normalized = value.trim().replace(/\./g, '').replace(',', '.');
-    if (!/^\d+(\.\d{0,2})?$/.test(normalized)) return '0';
-    const [whole, fraction = ''] = normalized.split('.');
-    return (BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0'))).toString();
-}
-
 export const accountKindLabel = (kind: string) => text.accountKindLabels[kind as keyof typeof text.accountKindLabels];
 export const authorizationKindLabel = (kind: string) =>
     text.authorizationTypeLabels[kind as keyof typeof text.authorizationTypeLabels];

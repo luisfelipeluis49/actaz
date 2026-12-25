@@ -5,7 +5,7 @@ import { formatFinanceCents } from '../../../i18n/finance-money';
 import { AskAssistant } from '../../../components/assistant/AskAssistant';
 import { Notice } from '../../../components/finance/part-a/shared';
 import { BudgetCopyForm, BudgetYearForm } from '../../../components/finance/part-a/budget/BudgetControls';
-import { BudgetGrid } from '../../../components/finance/part-a/budget/BudgetGrid';
+import { BudgetGrid, cellId } from '../../../components/finance/part-a/budget/BudgetGrid';
 import { BudgetActualSection, BudgetSummarySection } from '../../../components/finance/part-a/budget/BudgetReports';
 import {
     type BudgetLine,
@@ -14,6 +14,7 @@ import {
     initialValues,
     serializeLines,
     summarized,
+    unclearCells,
 } from '../../../components/finance/part-a/budget/budget-math';
 
 type Props = {
@@ -77,9 +78,13 @@ function BudgetWorkspace(props: Props) {
     const { year, lines, budgets, categories, can_manage } = props;
     const rows = categories.filter(eligible);
     const [values, setValues] = useState(() => initialValues(lines));
+    const [tried, setTried] = useState(false);
+    const unclear = unclearCells(rows, values);
     const save = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        postBudget(props, rows, values);
+        setTried(unclear.length > 0);
+        if (unclear.length > 0) document.getElementById(cellId(unclear[0]))?.focus();
+        else postBudget(props, rows, values);
     };
     return (
         <>
@@ -98,6 +103,7 @@ function BudgetWorkspace(props: Props) {
                 values={values}
                 setValues={setValues}
                 canManage={can_manage}
+                unclear={tried ? unclear : []}
                 onSubmit={save}
             />
             <BudgetActualSection lines={lines} />

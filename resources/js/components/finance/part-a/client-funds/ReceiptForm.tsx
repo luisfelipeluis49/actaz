@@ -6,9 +6,10 @@ import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fund-account-warning.js';
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { Button, Card, FormField, Input, useConfirm } from '../../../ui';
+import { isZero, parseBrlCents, UNCLEAR_AMOUNT } from '../../part-b/money';
 import { checkboxClass, SectionTitle } from '../shared';
 import { AccountSelect, CaseSelect, ClientSelect, SelectField } from './FundsFields';
-import { centsFromBrl, type ClientFundsProps, path } from './funds-types';
+import { type ClientFundsProps, path } from './funds-types';
 import type { StatementBuilder } from './useStatementBuilder';
 
 type ReceiptData = {
@@ -86,7 +87,7 @@ function OriginSelect({ form }: { form: ReceiptFormState }) {
 function AmountDateFields({ form }: { form: ReceiptFormState }) {
     return (
         <>
-            <FormField label={text.receivedAmount}>
+            <FormField label={text.receivedAmount} error={form.errors.gross_brl}>
                 <Input
                     inputMode="decimal"
                     placeholder="0,00"
@@ -127,6 +128,12 @@ function useReceiptForm(props: ClientFundsProps) {
         });
     function submitReceipt(event: FormEvent) {
         event.preventDefault();
+        const gross = parseBrlCents(receiptForm.data.gross_brl);
+        if (gross === null || isZero(gross)) {
+            receiptForm.setError('gross_brl', UNCLEAR_AMOUNT);
+            return;
+        }
+        receiptForm.clearErrors('gross_brl');
         const account = props.accounts.find((item) => item.id === Number(receiptForm.data.account_id));
         const needsConfirmation = account && requiresClientFundAccountConfirmation(account.kind);
         void run(
@@ -134,7 +141,7 @@ function useReceiptForm(props: ClientFundsProps) {
                 receiptForm.transform((data) => ({
                     ...data,
                     legal_case_id: data.legal_case_id ? Number(data.legal_case_id) : null,
-                    gross_cents: centsFromBrl(data.gross_brl),
+                    gross_cents: gross,
                 }));
                 receiptForm.post(`${path}/recebimentos`, { onFinish: done });
             },

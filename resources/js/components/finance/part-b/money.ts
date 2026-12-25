@@ -22,5 +22,11 @@ export const parseBrlCents = (value: string): string | null => {
     return (BigInt(reais) * 100n + BigInt(centavos.padEnd(2, '0') || '0')).toString();
 };
 
+/** The answer to text that is no amount, with the same words as the server. */
+export const UNCLEAR_AMOUNT = 'Informe um valor em reais, como 1.500,00.';
+
+/** Cents of an amount that may stay empty: nothing typed is zero, unreadable text is null and must not be sent. */
+export const optionalCents = (value: string) => (value.trim() === '' ? '0' : parseBrlCents(value));
+
 export const sumCents = (values: string[]) => values.reduce((total, cents) => total + BigInt(cents), 0n).toString();
 export const isZero = (cents: string) => BigInt(cents) === 0n;

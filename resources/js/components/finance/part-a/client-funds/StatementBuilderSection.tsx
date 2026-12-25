@@ -112,20 +112,22 @@ function MoneyFields({ builder }: { builder: StatementBuilder }) {
     const { statementForm: form } = builder;
     return (
         <>
-            <FormField label={text.feeRetained}>
+            <FormField label={text.feeRetained} error={form.errors.fee_brl}>
                 <Input
                     inputMode="decimal"
                     value={form.data.fee_brl}
                     onChange={(event) => form.setData('fee_brl', event.target.value)}
+                    onBlur={builder.checkAmounts}
                 />
             </FormField>
             <AuthorizationUsedField builder={builder} />
             {builder.retentionAgreementsForSelection.length > 0 && <CaseFeeAgreementField builder={builder} />}
-            <FormField label={text.taxRetained}>
+            <FormField label={text.taxRetained} error={form.errors.tax_brl}>
                 <Input
                     inputMode="decimal"
                     value={form.data.tax_brl}
                     onChange={(event) => form.setData('tax_brl', event.target.value)}
+                    onBlur={builder.checkAmounts}
                 />
             </FormField>
             <FormField label={text.taxDescription}>
