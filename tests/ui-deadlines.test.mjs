@@ -68,6 +68,7 @@ const LIST = {
     can_manage: true,
     needs_assignee: { total: 0, nearest: [] },
     civil_in_criminal: [],
+    civil_without_area: { total: 0, can_edit_cases: true, nearest: [] },
     reviews: [],
     publication_reviews: [],
 };

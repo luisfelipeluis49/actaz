@@ -24,15 +24,15 @@ const ALL_TOOLS: [(SubagentType, &str); 5] = [
 ];
 
 /// The identifiers a tool call is executed against.
-struct ToolCtx<'a> {
-    user: &'a User,
-    firm_id: i64,
-    run_id: i64,
-    subtask_id: i64,
-    default_case_id: Option<i64>,
+pub(super) struct ToolCtx<'a> {
+    pub(super) user: &'a User,
+    pub(super) firm_id: i64,
+    pub(super) run_id: i64,
+    pub(super) subtask_id: i64,
+    pub(super) default_case_id: Option<i64>,
 }
 
-async fn run_tool(
+pub(super) async fn run_tool(
     ctx: &ToolCtx<'_>,
     agent_type: SubagentType,
     call_id: &str,
@@ -161,7 +161,11 @@ async fn tools_enforce_policies_allowlist_and_case_visibility(_: Application) ->
     assert_every_tool_outcome(&limited, case_a.id, "denied").await
 }
 
-async fn seed_running_subtask(firm: &Firm, admin: &User, case_id: i64) -> laravel::Result<(AgentRun, AgentSubtask)> {
+pub(super) async fn seed_running_subtask(
+    firm: &Firm,
+    admin: &User,
+    case_id: i64,
+) -> laravel::Result<(AgentRun, AgentSubtask)> {
     let session = create!(AgentSession {
         firm_id: firm.id,
         user_id: admin.id,
@@ -228,31 +232,6 @@ async fn the_deadline_tool_returns_the_articles_of_the_stored_trail(_: Applicati
         out.result["deadlines"][0]["legal_basis"],
         json!(["Art. 775 CLT; Art. 219 CPC c/c art. 769 CLT", "Art. 62 (a confirmar)"])
     );
-    Ok(())
-}
-
-/// A civil count in a criminal case may be too late: the assistant must say so, never repeat the date alone (#519).
-#[laravel::test]
-async fn the_deadline_tool_marks_a_civil_count_in_a_criminal_case(_: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup_firm_and_admin().await?;
-    for (area, marked) in [("direito-penal", true), ("direito-civil", false)] {
-        let case = create!(LegalCase::factory() { firm_id: firm.id, practice_area: Some(area.to_string()) }).await?;
-        create!(Deadline::factory() { firm_id: firm.id, legal_case_id: case.id, kind: "procedural" }).await?;
-        let (run, subtask) = seed_running_subtask(&firm, &admin, case.id).await?;
-        let ctx = ToolCtx {
-            user: &admin,
-            firm_id: firm.id,
-            run_id: run.id,
-            subtask_id: subtask.id,
-            default_case_id: Some(case.id),
-        };
-        let args = json!({ "legal_case_id": case.id });
-        let out = run_tool(&ctx, SubagentType::Prazos, area, "list_case_deadlines", args).await?;
-        assert_eq!(
-            out.result["deadlines"][0]["civil_count_in_criminal_case"], marked,
-            "{area}"
-        );
-    }
     Ok(())
 }
 

@@ -2,7 +2,7 @@ import { Reveal } from '../../motion';
 import { FormField, Input, Select } from '../../ui';
 import { DOUBLING } from '../DeadlineFields';
 import { MoreOptions, WIDE } from '../FormDialog';
-import { type CourtOption, PORTAL_TRIGGERS } from './options';
+import { type CourtOption, portalTriggers } from './options';
 import type { DeadlineFactsForm } from './useDeadlineCreateForm';
 
 /** The fields few deadlines need: the court, doubled time and the portal intimation of the same act. */
@@ -82,7 +82,7 @@ function PortalFields({ f }: Props) {
                         value={data.alternate_trigger_kind}
                         onChange={(e) => setData('alternate_trigger_kind', e.target.value)}
                         placeholder="Não houve"
-                        options={PORTAL_TRIGGERS}
+                        options={portalTriggers(data.kind)}
                     />
                 </FormField>
                 <FormField id="alternate_trigger_date" label="Data no portal" error={errors.alternate_trigger_date}>

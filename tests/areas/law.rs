@@ -20,7 +20,7 @@ mod court_calendar_2027;
 mod court_calendar_engine;
 #[path = "../court_calendar_expanded.rs"]
 mod court_calendar_expanded;
-#[path = "../criminal_deadlines.rs"]
+#[path = "../criminal_deadlines/mod.rs"]
 mod criminal_deadlines;
 #[path = "../deadline_changes/mod.rs"]
 mod deadline_changes;

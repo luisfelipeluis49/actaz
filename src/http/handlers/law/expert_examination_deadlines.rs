@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::court_events::{explicit_court_ref, field_error, find_visible_case, may_manage};
 use super::expert_examinations::find_for_user;
+use super::hearing_deadlines::refuse_criminal_case;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::case_court::court_for;
 use crate::models::deadline::NewDeadline;
@@ -62,6 +63,7 @@ pub async fn store(
     Valid(form): Valid<DerivedDeadlineForm>,
 ) -> laravel::Result<Redirect> {
     let (firm_id, examination, legal_case) = authorized_examination(&user, examination_id).await?;
+    refuse_criminal_case(&legal_case)?;
     let rule =
         DerivedDeadlineRule::parse(&form.rule).ok_or_else(|| field_error("rule", "Selecione um prazo válido."))?;
     let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;

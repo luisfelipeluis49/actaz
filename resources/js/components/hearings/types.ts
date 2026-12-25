@@ -77,4 +77,6 @@ export interface CourtEventsSection {
     hearing_rules?: HearingRule[];
     can_manage: boolean;
     can_create_deadlines: boolean;
+    /** The rules above are the ones of the CPC: in a criminal case they are not on offer (#519). */
+    criminal?: boolean;
 }

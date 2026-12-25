@@ -358,3 +358,68 @@ await test('LGPD erasure is a rare action: it opens from "Mais", with its rule',
     assert.match(dialog.textContent, /LGPD, art\. 7º, VI/);
     assert.equal($('form', dialog).getAttribute('action'), '/erp/juridico/cases/5/pedidos-eliminacao');
 });
+
+const PLACE = {
+    code: '8.26',
+    name: null,
+    answered: false,
+    asks_place: true,
+    can_change: true,
+    court: '8.26',
+    units: [{ court_id: 1, court_unit_id: 12, code: '8.26/12', label: 'TJSP — Comarca de Santos — 8.26/12' }],
+    counted_elsewhere: [],
+};
+const calendar = () => section('case-calendar');
+
+await test('the calendar of the deadlines: which comarca counts, who said it, and the way to change it', async () => {
+    await open();
+    assert.equal(calendar(), null, 'a court without places of its own has nothing to choose');
+    await open({ calendar_place: { ...PLACE, can_change: false } });
+    assert.match(textOf(calendar()), /Comarca não definida.*não entram no cálculo/);
+    assert.equal($$('button', calendar()).length, 0);
+
+    await open({ calendar_place: PLACE });
+    await press('Informar comarca', calendar());
+    await act(() => setValue($('#case_place'), '8.26/12'));
+    await act(() => $('#case_place').form.requestSubmit());
+    const [method, url, sent] = calls().at(-1);
+    assert.deepEqual([method, url], ['put', '/erp/juridico/cases/5/calendario']);
+    assert.equal(sent.case_place, '8.26/12');
+});
+
+await test('deadlines counted with another comarca are listed with both dates', async () => {
+    const row = {
+        id: 3,
+        title: 'Apelação',
+        fatal_deadline: '2027-01-26',
+        counted_with: null,
+        fatal_date: '2027-01-27',
+    };
+    const place = { ...PLACE, code: '8.26/12', name: 'Comarca de Santos', answered: true, asks_place: false };
+    const listed = (can_correct) => ({ calendar_place: { ...place, counted_elsewhere: [{ ...row, can_correct }] } });
+    await open(listed(true));
+    assert.match(
+        document.body.textContent,
+        /sem comarca, prazo fatal 26\/01\/2027; com Comarca de Santos, 27\/01\/2027/,
+    );
+    assert.equal($$('a[href="/erp/juridico/prazos/3/correcao?calendario=processo"]').length, 1);
+    await open(listed(false));
+    assert.equal($$('a[href*="correcao"]').length, 0);
+    assert.equal($$('a[href="/erp/juridico/prazos/3"]').length, 1);
+});
+
+await test('a criminal case sends people to the form that asks for the kind of count', async () => {
+    const hearing = {
+        id: 1,
+        date: day(5),
+        start_time: '14:00',
+        starts_at: `${day(5)}T14:00`,
+        hearing_type: 'instruction',
+        hearing_type_label: 'Audiência de instrução',
+        mode: 'virtual',
+        status: 'scheduled',
+    };
+    await open({}, { court_events: { ...courtEvents([hearing]), criminal: true } });
+    assert.equal($$('a[href="/erp/juridico/prazos/novo?processo=5"]').length >= 1, true);
+    assert.match(document.body.textContent, /processo penal|área penal/);
+});

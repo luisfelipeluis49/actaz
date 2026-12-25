@@ -132,6 +132,12 @@ async fn insert_dossier_extras(
     props.insert("process_monitoring", process_monitoring);
     let filing_packages = Box::pin(super::super::filing_packages::dossier_section(user, legal_case)).await?;
     props.insert("filing_packages", filing_packages);
+    if legal_case.case_type == CASE_TYPE_JUDICIAL {
+        props.insert(
+            "calendar_place",
+            Box::pin(calendar_place::section(user, legal_case)).await?,
+        );
+    }
     let explanations = Box::pin(super::super::case_act_explanations::dossier_section(user, legal_case)).await?;
     props.insert("act_explanations", explanations.act_explanations);
     props.insert("explainable_acts", explanations.explainable_acts);

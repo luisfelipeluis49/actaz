@@ -656,10 +656,13 @@ order: warning). NULL means nobody answered, and then the earlier date is used.
 3. `criminal_court_suspension`: does an act of the court that suspends deadlines reach the criminal ones?
 4. `criminal_defender_doubling`: does an appointed lawyer (*defensor dativo*) or a law school office have doubled time in
    criminal procedure?
-5. Substantive criminal periods, such as the six months of the *queixa*, include the start day (CP art. 10). ActaZ does not
+5. The procedures of the ECA count calendar days too, with no doubling for the Fazenda Pública and the Ministério Público (Lei
+   8.069/1990 art. 152 §2). ActaZ has no area and no count for them. In an ECA case the civil count is too late, and nothing
+   warns about it unless the case has the criminal area or none.
+6. Substantive criminal periods, such as the six months of the *queixa*, include the start day (CP art. 10). ActaZ does not
    count them: the substantive kind leaves the start day out and warns in a criminal case.
 
-### Worked examples (`tests/deadline_engine/criminal.rs`, `tests/criminal_deadlines.rs`)
+### Worked examples (`tests/deadline_engine/criminal.rs`, `tests/criminal_deadlines/`)
 
 | Facts | Count | Fatal |
 | --- | --- | --- |
@@ -667,6 +670,17 @@ order: warning). NULL means nobody answered, and then the earlier date is used.
 | Published Mon 14/12/2026, 10 days, accused in custody | 15 to 24/12 | Thu **24/12/2026** |
 | The same, no exception | 15 to 19/12 (5), 21 to 25/01 (10) | Mon **25/01/2027** |
 | Available Thu 10/12/2026, 5 days | published Fri 11/12; 14 to 18/12 | Fri **18/12/2026** |
+| Published Mon 14/12/2026, 5 days, no exception, TJSP | 15 to Sat 19/12; the next working day is in the suspension (question 1) | Mon **21/12/2026** |
+| Sent to the portal Wed 03/03/2027, 5 days | tacit on Sat 13/03; Mon 15 to 19/03 | Fri **19/03/2027** |
+| Published Mon 05/07/2027, 4 days, TJSP | 06 to 09/07, a holiday of the state | Mon **12/07/2027** |
+| Published Wed 07/07/2027, 2 days, at the STJ with a number of the TJSP | 08 and 09/07 | Fri **09/07/2027** |
+| Published Thu 21/01/2027, 5 days, on appeal in a case from Santos | 22 to 26/01; the holiday of Santos does not count | Tue **26/01/2027** |
+
+`tests/criminal_deadlines/examples.rs` has the 17 examples of the review of #519, each counted by hand.
+
+**Kind against the area** (`models::deadline_kind_check`). The warning `kind_against_area` depends on the case: a criminal case
+with a civil or a substantive count, a case without an area with a civil count, and a criminal count in a case of another
+area. It says that the right date may be earlier only where that is true: not for a count back from a hearing.
 
 ## 2e. Templates (#519)
 
@@ -680,8 +694,10 @@ order: warning). NULL means nobody answered, and then the earlier date is used.
 | Contrarrazões de apelação | 15 business days | CPC art. 1.010 §1 |
 | Embargos de declaração | 5 business days | CPC art. 1.023 |
 | Resposta à acusação | 10 days | CPP art. 396 |
-| Apelação (criminal) | 5 days; reasons in 8 (art. 600) | CPP art. 593 |
+| Apelação (criminal) | 5 days; reasons in 8, or 3 for a contravenção (art. 600) | CPP art. 593 |
 | Embargos de declaração (criminal) | 2 days | CPP arts. 382 and 619 |
 
 The civil ones are not offered in a labour court, whose appeals are in the CLT. In the Juizado Especial Criminal an appeal has
-10 days and embargos 5 (Lei 9.099/1995 arts. 82 §1 and 83 §1): the hint of the template says so.
+10 days and embargos 5 (Lei 9.099/1995 arts. 82 §1 and 83 §1). In the Juizado Especial Cível the recurso inominado and its answer
+have 10 business days (arts. 12-A, 42 and 42 §2). The hints of the templates say so. "Resposta à acusação" starts from the
+citation (`manual`), never from the gazette.

@@ -52,5 +52,7 @@ export const courtUnitStrings = {
     fromOrgan: (organ: string) =>
         `Preenchida a partir do órgão da publicação (“${organ}”). Confira e troque se for outra.`,
     fromCase: 'É a comarca do processo. Confira e troque se o prazo corre em outro lugar.',
+    remember: 'Usar também nos próximos prazos deste processo',
+    rememberHint: 'Sem marcar, vale só para este prazo.',
     saved: 'Unidade registrada no prazo',
 };

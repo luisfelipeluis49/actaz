@@ -128,7 +128,8 @@ window (rule version `2026-12-03.2`). Skipped days cite the entry's legal basis.
 `TJSP — Comarca de São Paulo — 8.26/12`). Empty means "Tribunal não informado": the court in the case's CNJ number is
 used, as before, or national rules only. Since #519 the comarca written on the case chooses the unit too, when it is
 exactly one known place; otherwise the form asks once and the case keeps the answer (`models::case_court`,
-[ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). The publication forms offer only the units of the case's court
+[ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). The comarca counts only while the case is in the
+first instance, and a superior court named on the case or the act wins over the CNJ number. The publication forms offer only the units of the case's court
 (publications.md, "Triage"; publication-reviews.md §3).
 
 ## 5. Recalculation: a fatal date never changes silently

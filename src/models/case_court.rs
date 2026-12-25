@@ -1,6 +1,6 @@
-//! Which court calendar a case uses (#519): the tribunal of its CNJ number (or of its court, when it has no number) and
-//! the comarca written on it. A place adds its city holidays, and each one moves a fatal date later, so a name only
-//! counts when it is exactly one known place. Otherwise the form asks once, and the answer stays in `calendar_ref`.
+//! Which court calendar a case uses (#519): the court where it is now and the comarca written on it. A place adds its
+//! city holidays, and each one moves a fatal date later, so a name only counts when it is exactly one known place.
+//! Otherwise the form asks once, and the answer stays in `calendar_ref`.
 
 use laravel::model::update;
 use serde_json::json;
@@ -14,6 +14,21 @@ use crate::support::plain_text::fold;
 const PLACE_PREFIXES: [&str; 3] = ["comarca de ", "municipio de ", "subsecao judiciaria de "];
 /// The TRT2 names its capital "Município de São Paulo (sede)".
 const SEAT_SUFFIX: &str = " (sede)";
+
+const FIRST_INSTANCE_ORGANS: [&str; 9] = [
+    "vara", "varas", "foro", "foros", "forum", "juizado", "juizados", "comarca", "upj",
+];
+const TRIBUNAL_ORGANS: [&str; 9] = [
+    "turma",
+    "turmas",
+    "camara",
+    "camaras",
+    "recursal",
+    "recursais",
+    "colegio",
+    "gabinete",
+    "desembargador",
+];
 
 pub struct CasePlace {
     pub court: CourtRef,
@@ -56,22 +71,42 @@ impl CourtDirectory {
         }
     }
 
-    /// The tribunal without a unit. The number tells it (Res. CNJ 65/2008); the text of the court only when it is the
-    /// acronym or the full name of one court.
+    /// The tribunal without a unit. A case at a superior court that nobody named has no known court: the holidays of the
+    /// tribunal it came from do not count there.
     fn tribunal_of(&self, legal_case: &LegalCase) -> CourtRef {
         let number = legal_case.text().case_number;
-        if let Some(court) = number.as_deref().and_then(CourtRef::parse) {
-            return court;
+        let court = self
+            .court_of_act(number.as_deref(), legal_case.court.as_deref())
+            .unwrap_or_default();
+        if is_at_a_superior_court(legal_case) && !court.is_higher_court() {
+            return CourtRef::unknown();
         }
-        let written = legal_case.court.as_deref().map(fold).unwrap_or_default();
-        let mut named = self
-            .courts
-            .iter()
-            .filter(|court| fold(&court.acronym) == written || fold(&court.name) == written);
-        match (named.next(), named.next()) {
-            (Some(court), None) => CourtRef::parse(&court.code()).unwrap_or_default(),
-            _ => CourtRef::unknown(),
-        }
+        court
+    }
+
+    /// The court where an act was done. A case keeps its CNJ number on appeal to a superior court (Res. CNJ 65/2008), so
+    /// a superior court that is named wins over the number. Any other text counts only without a number, when it is the
+    /// acronym or the full name of one court.
+    pub fn court_of_act(&self, number: Option<&str>, named: Option<&str>) -> Option<CourtRef> {
+        let named = named.map(fold).unwrap_or_default();
+        self.superior_in(&named)
+            .or_else(|| number.and_then(CourtRef::parse))
+            .or_else(|| only_one(self.courts.iter().filter(|court| is_name_of(court, &named))))
+    }
+
+    /// The superior court a text names, also with one of its organs: "STJ - 5ª Turma".
+    fn superior_in(&self, text: &str) -> Option<CourtRef> {
+        only_one(self.courts.iter().filter(|court| {
+            reference(court).is_higher_court()
+                && (words(text).any(|word| word == fold(&court.acronym)) || text.contains(&fold(&court.name)))
+        }))
+    }
+
+    /// The name of the comarca or unit, when the reference has one.
+    pub fn unit_name(&self, court: &CourtRef) -> Option<&str> {
+        let id = court.unit.as_deref()?;
+        let unit = self.units.iter().find(|unit| unit.id.to_string() == id)?;
+        Some(&unit.name)
     }
 
     fn row_of(&self, court: &CourtRef) -> Option<&Court> {
@@ -115,11 +150,44 @@ impl CourtDirectory {
     }
 }
 
-fn runs_in_the_comarca(legal_case: &LegalCase) -> bool {
-    match legal_case.instance.as_deref() {
-        Some(instance) => instance == "first",
-        None => legal_case.phase.as_deref() != Some("appeal"),
+fn reference(court: &Court) -> CourtRef {
+    CourtRef::parse(&court.code()).unwrap_or_default()
+}
+
+fn only_one<'a>(mut courts: impl Iterator<Item = &'a Court>) -> Option<CourtRef> {
+    match (courts.next(), courts.next()) {
+        (Some(court), None) => Some(reference(court)),
+        _ => None,
     }
+}
+
+fn is_name_of(court: &Court, text: &str) -> bool {
+    fold(&court.acronym) == text || fold(&court.name) == text
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+pub fn is_at_a_superior_court(legal_case: &LegalCase) -> bool {
+    legal_case.instance.as_deref() == Some("superior")
+}
+
+/// Whether the case is in its comarca now. On appeal it is not, whatever the instance field still says.
+pub fn runs_in_the_comarca(legal_case: &LegalCase) -> bool {
+    let organ = legal_case.court_unit.as_deref();
+    matches!(legal_case.instance.as_deref(), None | Some("first"))
+        && legal_case.phase.as_deref() != Some("appeal")
+        && organ.is_none_or(|organ| sits_in_a_comarca(Some(organ)))
+}
+
+/// Whether an organ is one of the first instance. The others (câmara, turma, turma recursal) sit at the seat of the
+/// tribunal, where the city holidays of the comarca do not count. An organ nobody knows gives the earlier date.
+pub fn sits_in_a_comarca(organ: Option<&str>) -> bool {
+    let organ = organ.map(fold).unwrap_or_default();
+    let has = |names: &[&str]| words(&organ).any(|word| names.contains(&word));
+    has(&FIRST_INSTANCE_ORGANS) && !has(&TRIBUNAL_ORGANS)
 }
 
 fn same_state(legal_case: &LegalCase, row: &Court) -> bool {
@@ -183,6 +251,20 @@ pub async fn answered_place(legal_case: &LegalCase, code: Option<&str>) -> larav
     }
 }
 
+/// The answer a form gives for the case, to keep it there. `None` when it chose another court for this one deadline, or
+/// when the case has its place already: then nobody was asked, and a hidden field changes nothing.
+pub async fn new_answer(
+    legal_case: &LegalCase,
+    code: Option<&str>,
+    explicit_court: Option<&str>,
+) -> laravel::Result<Option<CourtRef>> {
+    let chosen = answered_place(legal_case, code).await?;
+    if explicit_court.is_some_and(|court| !court.trim().is_empty()) || !place_of(legal_case).await?.asks_place {
+        return Ok(None);
+    }
+    Ok(chosen)
+}
+
 /// The court of a form that may also answer where the case runs: the explicit court wins, then the answer, then what the
 /// case already says.
 pub async fn court_of_form(
@@ -198,7 +280,11 @@ pub async fn court_of_form(
 
 /// Keeps the answer on the case, so nobody is asked again.
 pub async fn remember_place(legal_case: &mut LegalCase, place: &CourtRef, user_id: i64) -> laravel::Result<()> {
-    let code = place.code();
+    set_answer(legal_case, place.code(), user_id).await
+}
+
+/// The answer on the case, or `None` to take it away: the comarca written on the case decides again.
+pub async fn set_answer(legal_case: &mut LegalCase, code: Option<String>, user_id: i64) -> laravel::Result<()> {
     if legal_case.calendar_ref == code {
         return Ok(());
     }

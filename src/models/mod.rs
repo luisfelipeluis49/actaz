@@ -19,6 +19,7 @@ pub mod court_credential;
 pub mod data_subject_request;
 pub mod deadline;
 pub mod deadline_change;
+pub mod deadline_kind_check;
 pub mod deadline_review;
 // Deadline work workflow and filing proofs (#29)
 pub mod deadline_workflow;

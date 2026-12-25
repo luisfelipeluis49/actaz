@@ -103,7 +103,7 @@ Every case-linked check goes through `court_events.rs`: `can_see_case` is `Legal
 
 ## 5. Derived deadlines (Art. 465 §1º and Art. 477 §1º CPC)
 
-A derived deadline is always an explicit user action ("Criar prazo" on an examination). The `DerivedDeadlineRule` in `src/models/expert_examination.rs` fixes:
+A derived deadline is always an explicit user action ("Criar prazo" on an examination). In a criminal case it is refused, also from a hearing: these are rules of the CPC, so the page leads to "Novo prazo", where the person chooses the kind of count (#519, [ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). The `DerivedDeadlineRule` in `src/models/expert_examination.rs` fixes:
 
 | Rule code | Citation | Length | Kind | Default title |
 | --- | --- | --- | --- | --- |

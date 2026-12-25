@@ -8,7 +8,7 @@ import { AssigneePicker } from '../deadlines/AssigneePicker';
 import { initialCreateData, withKind } from '../deadlines/create/options';
 import { DoublingField, KindRadios, LengthUnitFields, PreviewBody, SoftOffsetField } from '../deadlines/DeadlineFields';
 import { asksRecess, RecessField } from '../deadlines/RecessField';
-import { InlineError, SectionCard } from '../deadlines/surface';
+import { choiceClass, InlineError, SectionCard } from '../deadlines/surface';
 import { type CalculationPreview, useCalculationPreview } from '../deadlines/useCalculationPreview';
 import { Reveal } from '../motion';
 import { Button, FormField, Input } from '../ui';
@@ -17,6 +17,8 @@ import type { CaseSummary, PublicationView } from './PublicationDetails';
 /** The units of the case's court, and the one the publication's organ names exactly (#430), else the case's own. */
 export interface PublicationCourt extends CourtUnits {
     suggested: { code: string; organ: string | null } | null;
+    /** Nobody said yet where the case runs. */
+    asks_place: boolean;
 }
 
 type DeadlineData = {
@@ -27,6 +29,8 @@ type DeadlineData = {
     doubled_reason: string;
     recess_rule: string;
     court_ref: string;
+    /** The unit is also the place of the case, for its next deadlines. */
+    remember_place: boolean;
     assignee_id: string;
     add_to_team: boolean;
     soft_offset_days: string;
@@ -73,6 +77,7 @@ function usePublicationDeadlineForm(
         doubled_reason: '',
         recess_rule: '',
         court_ref: suggestedUnit,
+        remember_place: false,
         assignee_id: suggestedUserId ? String(suggestedUserId) : '',
         add_to_team: false,
         soft_offset_days: '2',
@@ -88,6 +93,7 @@ function usePublicationDeadlineForm(
             doubled_reason: values.doubled_reason === '' ? null : values.doubled_reason,
             recess_rule: values.recess_rule === '' ? null : values.recess_rule,
             court_ref: values.court_ref === '' ? null : values.court_ref,
+            remember_place: values.remember_place && values.court_ref !== '',
         }));
         form.post(action, { preserveScroll: true });
     };
@@ -97,6 +103,29 @@ function usePublicationDeadlineForm(
 const filledHint = (organ: string | null) =>
     organ === null ? courtUnitStrings.fromCase : courtUnitStrings.fromOrgan(organ);
 
+/** Never ticked in advance: one publication may run elsewhere than the case. */
+function RememberPlace({ checked, onChange }: { checked: boolean; onChange: (checked: boolean) => void }) {
+    return (
+        <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+            <input
+                id="remember_place"
+                type="checkbox"
+                checked={checked}
+                onChange={(event) => onChange(event.target.checked)}
+                aria-labelledby="remember_place-label"
+                aria-describedby="remember_place-hint"
+                className={`${choiceClass} mt-0.5`}
+            />
+            <span>
+                <span id="remember_place-label">{courtUnitStrings.remember}</span>
+                <span id="remember_place-hint" className="mt-0.5 block text-[0.8125rem] text-foreground-muted">
+                    {courtUnitStrings.rememberHint}
+                </span>
+            </span>
+        </label>
+    );
+}
+
 function UnitField({ d, court }: { d: ReturnType<typeof usePublicationDeadlineForm>; court: PublicationCourt }) {
     const { data, setData, errors } = d.form;
     if (court.units.length === 0) {
@@ -104,13 +133,23 @@ function UnitField({ d, court }: { d: ReturnType<typeof usePublicationDeadlineFo
     }
     const filledFrom = court.suggested?.code === data.court_ref ? court.suggested : null;
     return (
-        <CourtUnitField
-            value={data.court_ref}
-            units={court.units}
-            hint={filledFrom ? filledHint(filledFrom.organ) : undefined}
-            error={errors.court_ref}
-            onChange={(value) => setData('court_ref', value)}
-        />
+        <>
+            <CourtUnitField
+                value={data.court_ref}
+                units={court.units}
+                hint={filledFrom ? filledHint(filledFrom.organ) : undefined}
+                error={errors.court_ref}
+                onChange={(value) => setData('court_ref', value)}
+            />
+            {court.asks_place && data.court_ref !== '' && (
+                <Reveal>
+                    <RememberPlace
+                        checked={data.remember_place}
+                        onChange={(checked) => setData('remember_place', checked)}
+                    />
+                </Reveal>
+            )}
+        </>
     );
 }
 

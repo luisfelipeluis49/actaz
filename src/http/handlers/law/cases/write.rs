@@ -1,5 +1,6 @@
 use super::same_number::UnconfirmedNumber;
 use super::*;
+use crate::models::case_court::runs_in_the_comarca;
 
 pub async fn create(
     Authenticated(user): Authenticated<User>,
@@ -303,7 +304,8 @@ async fn apply_attributes(legal_case: &mut LegalCase, attrs: CaseAttributes, sea
 }
 
 /// The answer to "where does this case run?" was given for the place the case had then (#519). In another one the
-/// comarca written on the case decides again, or the next deadline asks.
+/// comarca written on the case decides again, or the next deadline asks. An appeal takes the case out of its comarca also
+/// when only the phase or the organ says so.
 async fn forget_place_if_moved(before: &LegalCase, legal_case: &mut LegalCase) -> laravel::Result<()> {
     let place = |c: &LegalCase| {
         let (district, state) = (c.district.clone(), c.state.clone());
@@ -313,6 +315,7 @@ async fn forget_place_if_moved(before: &LegalCase, legal_case: &mut LegalCase) -
             district,
             state,
             c.instance.clone(),
+            runs_in_the_comarca(c),
         )
     };
     if legal_case.calendar_ref.is_some() && place(before) != place(legal_case) {

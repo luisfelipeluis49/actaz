@@ -12,6 +12,7 @@ import {
     missingForPreview,
     PORTAL,
     triggerOptions,
+    withCase,
     withFormKind,
 } from './options';
 import { PRESETS, presetsFor } from './presets';
@@ -32,6 +33,12 @@ function useStfTriggerGuard(stf: boolean, data: CreateData, setData: SetData) {
     }, [stf, data.personal_intimation]);
 }
 
+/** A date typed for another start is not the date of this one. */
+function withTrigger(current: CreateData, trigger?: string): CreateData {
+    if (!trigger || trigger === current.trigger_kind) return current;
+    return { ...current, trigger_kind: trigger, trigger_date: '' };
+}
+
 function presetChooser(setPreset: (value: string) => void, setData: SetData) {
     return (value: string) => {
         setPreset(value);
@@ -40,7 +47,7 @@ function presetChooser(setPreset: (value: string) => void, setData: SetData) {
             return;
         }
         setData((current) => ({
-            ...withFormKind(current, chosen.kind),
+            ...withTrigger(withFormKind(current, chosen.kind), chosen.trigger),
             substantive_nature: 'judicial',
             unit: chosen.unit,
             length: chosen.length,
@@ -66,11 +73,7 @@ function caseChooser(cases: CaseOption[], follows: boolean, setPreset: (value: s
         const chosen = cases.find((c) => String(c.id) === id);
         const kind = chosen?.criminal ? 'criminal' : 'procedural';
         if (follows) setPreset('');
-        setData((current) => ({
-            ...(follows ? withFormKind(current, kind) : current),
-            legal_case_id: id,
-            case_place: '',
-        }));
+        setData((current) => withCase(follows ? withFormKind(current, kind) : current, id));
     };
 }
 
@@ -107,8 +110,11 @@ export function useDeadlineFacts(cases: CaseOption[], initial: CreateData) {
     const offersPortal =
         data.kind !== 'substantive' && GAZETTE.includes(data.trigger_kind) && (!stf || data.personal_intimation);
     useStfTriggerGuard(stf, data, setData);
+    const asksPlace = Boolean(selectedCase?.asks_place) && data.court_ref === '';
+    /** An answer to a question that is no longer on screen counts for nothing. */
+    const shown = (values: CreateData) => (asksPlace ? values : { ...values, case_place: '' });
     const missing = missingForPreview(data);
-    const live = useLivePreview(missing === null ? createPreviewUrl(data, offersPortal) : null);
+    const live = useLivePreview(missing === null ? createPreviewUrl(shown(data), offersPortal) : null);
 
     return {
         form,
@@ -116,13 +122,13 @@ export function useDeadlineFacts(cases: CaseOption[], initial: CreateData) {
         presets: presetsFor(data.kind, effectiveCourt),
         selectedCase,
         court: effectiveCourt,
-        asksPlace: Boolean(selectedCase?.asks_place) && data.court_ref === '',
+        asksPlace,
         stf,
         triggers: triggerOptions(stf, data.personal_intimation, data.kind),
         offersPortal,
         missing,
         live,
-        payload: (values: CreateData) => createPayload(values, offersPortal, stf),
+        payload: (values: CreateData) => createPayload(shown(values), offersPortal, stf),
     };
 }
 

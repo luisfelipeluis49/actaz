@@ -53,7 +53,7 @@ type CountData = Pick<CreateData, 'kind' | 'unit' | 'length' | 'doubled_reason' 
 
 /** What stays and what goes when the kind of count changes. */
 export function withKind<T extends CountData>(current: T, kind: string): T {
-    if (kind === current.kind) return current;
+    if (kind === current.kind) return { ...current };
     const doubling = DOUBLING[kind] ?? [];
     return {
         ...current,
@@ -141,20 +141,40 @@ export const NATURES = [
     },
 ];
 
-const CRIMINAL_MANUAL = 'Intimação, audiência ou ciência em outra forma (data informada)';
+const CRIMINAL_MANUAL = 'Citação, intimação, audiência ou ciência em outra forma (data informada)';
+const ELECTRONIC_CITATION = 'electronic_citation_confirmed';
 
 /** What criminal procedure doesn't have goes: nobody is cited electronically there (Lei 11.419/2006, art. 6º). */
 function triggersOf(kind: string) {
     if (kind !== 'criminal') return TRIGGERS;
-    return TRIGGERS.filter((t) => t.value !== 'electronic_citation_confirmed').map((t) =>
+    return TRIGGERS.filter((t) => t.value !== ELECTRONIC_CITATION).map((t) =>
         t.value === 'manual' ? { ...t, label: CRIMINAL_MANUAL } : t,
     );
 }
 
-/** The form of `withKind`; a trigger the new kind doesn't have goes back to the gazette. */
+/** The portal intimations a kind of deadline can have next to the gazette. */
+export const portalTriggers = (kind: string) =>
+    kind === 'criminal' ? PORTAL_TRIGGERS.filter(({ value }) => value !== ELECTRONIC_CITATION) : PORTAL_TRIGGERS;
+
+/**
+ * The form of `withKind`. A stored date means what its trigger says, so it never moves to another trigger by itself: the
+ * gazette would add a day to it. Only the day of a confirmed citation is, in a criminal case, the day of the notice.
+ */
 export function withFormKind(current: CreateData, kind: string): CreateData {
-    const known = [BACKWARD_TRIGGER, ...triggersOf(kind)].some(({ value }) => value === current.trigger_kind);
-    return { ...withKind(current, kind), trigger_kind: known ? current.trigger_kind : 'availability' };
+    const next = withKind(current, kind);
+    if (kind === 'criminal' && next.alternate_trigger_kind === ELECTRONIC_CITATION) {
+        next.alternate_trigger_kind = 'intimation';
+    }
+    if (kind === 'criminal' && next.trigger_kind === ELECTRONIC_CITATION) return { ...next, trigger_kind: 'manual' };
+    const known = ['', BACKWARD_TRIGGER.value, ...triggersOf(kind).map(({ value }) => value)];
+    return known.includes(next.trigger_kind) ? next : { ...next, trigger_kind: '', trigger_date: '' };
+}
+
+/** What was said about one case says nothing about the next one: "no exception" may be wrong there (#519). */
+export function withCase(current: CreateData, id: string): CreateData {
+    const next = { ...current, legal_case_id: id, case_place: '', recess_rule: '' };
+    if (current.legal_case_id === '' || current.legal_case_id === id) return next;
+    return { ...next, court_ref: '', doubled_reason: '', personal_intimation: false };
 }
 
 /** H2 (#104): at the STF a private lawyer's deadline runs from the DJe; portal triggers only with the prerogative. */

@@ -58,6 +58,7 @@ export const taskStatusLabels: Record<string, string> = {
 export const activityLabels: Record<string, string> = {
     'legal_case.created': 'Caso cadastrado',
     'legal_case.updated': 'Caso atualizado',
+    'legal_case.calendar_chosen': 'Comarca do calendário de prazos alterada',
     'legal_case.status_changed': 'Situação alterada',
     'legal_case.sealed': 'Processo colocado em segredo de justiça',
     'legal_case.unsealed': 'Segredo de justiça retirado',

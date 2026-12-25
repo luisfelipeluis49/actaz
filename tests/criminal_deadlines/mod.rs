@@ -1,7 +1,11 @@
 //! Criminal deadlines through the pages (#519): the form, the correction, the publication and the list of civil counts to
 //! review. The count itself, date by date: `tests/deadline_engine/criminal.rs`.
 
-use app::models::{Deadline, DeadlineChange, Firm, LegalCase, Publication, User};
+mod courts;
+mod examples;
+mod without_area;
+
+use app::models::{CourtUnit, Deadline, DeadlineChange, Firm, LegalCase, Publication, User};
 use app::support::deadlines::RecessRule;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -38,6 +42,15 @@ async fn case_of(firm: &Firm, area: &str) -> laravel::Result<LegalCase> {
         practice_area: Some(area.to_string()),
     })
     .await
+}
+
+async fn unit_code(external_code: &str) -> laravel::Result<String> {
+    let unit = CourtUnit::query()
+        .filter(CourtUnit::external_code.eq(external_code))
+        .first()
+        .await?
+        .expect("seeded unit");
+    Ok(format!("8.26/{}", unit.id))
 }
 
 /// Published on a Monday, 14/12/2026 or 01/02/2027.
@@ -199,7 +212,7 @@ async fn civil_counts_in_criminal_cases_wait_for_a_person(app: Application) -> l
         .equals("criminal_count", true)
         .equals("facts.kind", "procedural");
     let mut form = facts(&w.criminal, "2027-02-01", CRIMINAL);
-    form.push(("current_fatal_deadline", "2027-02-17".to_string()));
+    form.push(("seen_revision", civil.revision()));
     form.push(("confirmed_fatal_deadline", "2027-02-11".to_string()));
     form.push(("reason", "O processo é penal.".to_string()));
     app.put(edit).acting_as(&w.admin).form(form).await.assert_redirect();

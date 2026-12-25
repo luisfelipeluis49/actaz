@@ -16,6 +16,7 @@ mod access;
 mod audit;
 mod catalog;
 mod citations;
+mod civil_counts;
 mod closing_answer;
 mod concurrency;
 mod contact_context;

@@ -1,4 +1,3 @@
-import { UNITS } from '../DeadlineFields';
 import { BACKWARD_TRIGGER, type CreateData, initialCreateData, withFormKind } from './options';
 
 /** The dates in force of the deadline being corrected. */

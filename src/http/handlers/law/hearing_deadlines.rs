@@ -57,6 +57,7 @@ pub async fn store(
     Valid(form): Valid<HearingDeadlineForm>,
 ) -> laravel::Result<Redirect> {
     let (firm_id, hearing, legal_case) = authorized_hearing(&user, hearing_id).await?;
+    refuse_criminal_case(&legal_case)?;
     let rule = validated_rule(&form, &hearing)?;
     let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;
 
@@ -139,6 +140,19 @@ fn validated_rule(form: &HearingDeadlineForm, hearing: &Hearing) -> laravel::Res
         ));
     }
     Ok(rule)
+}
+
+/// These deadlines are counted by the CPC. In a criminal case ActaZ does not create one: the person chooses the kind of
+/// count in "Novo prazo" (#519).
+pub(super) fn refuse_criminal_case(legal_case: &LegalCase) -> laravel::Result<()> {
+    if !legal_case.is_criminal() {
+        return Ok(());
+    }
+    Err(field_error(
+        "rule",
+        "Este processo é da área penal, e este prazo segue a contagem do CPC. Cadastre-o em “Novo prazo” e escolha o \
+         tipo de prazo.",
+    ))
 }
 
 /// The deadline title always carries the statute it comes from.

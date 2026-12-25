@@ -149,7 +149,8 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
 | Private company's citation confirmed in the portal **after** the J4 alert (or opened in ActaZ, or HTTP 422) | Deadline from the ciência date (`ElectronicCitationConfirmed`); the J4 alert and its task stay |
 | Cancelled by the court | Nothing |
 | Ciência happened but no case is linked | Critical alert; the deadline is created when a lawyer links the case |
-| The case is criminal (#519) | The criminal count (CPP art. 798), with the earlier date until someone answers about art. 798-A |
+| The case is criminal (#519) | The criminal count (CPP art. 798), with the earlier date until someone answers about art. 798-A. Without a term in days: 2 days, provisional (CPP arts. 382 and 619), in place of the 5 business days |
+| Which holidays count (#519) | The ones of the superior court that `tribunalOrigem` names, else of the tribunal of the CNJ number. The comarca of the case only when `varaJudicial` is an organ of the first instance: a câmara, a turma recursal or an unknown organ gets no city holidays |
 | The engine refuses the calculation | Critical alert: create the deadline by hand |
 
 - The 3-business-day window counts from the day after sending, skipping the court calendar's non-business days; a

@@ -80,6 +80,7 @@ pub mod notifications;
 pub mod patient_query;
 pub mod payments;
 pub mod pdf;
+pub mod place_recount;
 pub mod portal;
 pub mod production_settings_check;
 pub mod public_api;

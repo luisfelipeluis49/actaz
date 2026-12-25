@@ -5,14 +5,13 @@ use std::collections::{HashMap, HashSet};
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
-use crate::models::deadline::kind_name;
-use crate::models::{Deadline, DeadlinePolicy, LegalCase, PublicationReview};
-use crate::services::agent_runtime::case_context::{open_case_ids, visible_case_titles};
+use crate::models::{Deadline, DeadlinePolicy, PublicationReview};
+use crate::services::agent_runtime::case_context::{
+    civil_counts_in_criminal_cases, open_case_ids, visible_case_titles,
+};
 use crate::services::deadline_listing::open_first;
-use crate::support::deadlines::DeadlineKind;
 use crate::support::legal_notes::shown_citation;
 use crate::support::local_time::local_today;
-use crate::support::practice_areas::CRIMINAL_AREA;
 
 use super::*;
 
@@ -72,7 +71,7 @@ async fn case_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let scope = Deadline::firm_id.eq(ctx.firm_id) & Deadline::legal_case_id.eq(case_id);
     let listed = open_first(scope, MAX_LISTED).await?;
     let (total, truncated) = (listed.total, listed.truncated());
-    let criminal = !criminal_case_ids(ctx.firm_id, vec![case_id]).await?.is_empty();
+    let civil_counts = civil_counts_in_criminal_cases(ctx.user, ctx.firm_id, &listed.deadlines).await?;
     let mut citations = Vec::new();
     let mut items = Vec::new();
     for deadline in listed.deadlines {
@@ -80,7 +79,7 @@ async fn case_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
             continue;
         }
         citations.push(deadline_citation(&deadline));
-        items.push(deadline_entry(&deadline, criminal));
+        items.push(deadline_entry(&deadline, civil_counts.contains(&deadline.id)));
     }
     citations.push(cases::citation_of(open_case.id, &open_case.title));
     Ok(ToolExecutionOutput::for_case(
@@ -170,7 +169,8 @@ struct Listing {
     case_titles: HashMap<i64, Option<String>>,
     /// Deadlines whose publication changed and waits for a lawyer's decision (#91).
     under_review: HashSet<i64>,
-    criminal_cases: HashSet<i64>,
+    /// Criminal procedure counts calendar days (CPP Art. 798), so the dates of these can be too late (#519).
+    civil_counts: HashSet<i64>,
 }
 
 impl Listing {
@@ -182,7 +182,7 @@ impl Listing {
             user_id: ctx.user.id,
             case_titles: visible_case_titles(ctx.user, ctx.firm_id, Some(&case_ids)).await?,
             under_review: reviews.into_keys().collect(),
-            criminal_cases: criminal_case_ids(ctx.firm_id, case_ids).await?,
+            civil_counts: civil_counts_in_criminal_cases(ctx.user, ctx.firm_id, deadlines).await?,
         })
     }
 
@@ -192,8 +192,7 @@ impl Listing {
             "id": deadline.id,
             "title": deadline.title,
             "kind": deadline.kind,
-            "civil_count_in_criminal_case": self.criminal_cases.contains(&deadline.legal_case_id)
-                && counted_as_civil(deadline),
+            "civil_count_in_criminal_case": self.civil_counts.contains(&deadline.id),
             "soft_deadline": deadline.soft_deadline.to_string(),
             "fatal_deadline": deadline.fatal_deadline.to_string(),
             "date_set_by_hand": deadline.hand_basis.is_some(),
@@ -207,20 +206,6 @@ impl Listing {
     }
 }
 
-/// Criminal procedure counts calendar days (CPP Art. 798), so this date can be too late (#519).
-fn counted_as_civil(deadline: &Deadline) -> bool {
-    deadline.kind == kind_name(DeadlineKind::Procedural) && deadline.hand_basis.is_none()
-}
-
-async fn criminal_case_ids(firm_id: i64, case_ids: Vec<i64>) -> laravel::Result<HashSet<i64>> {
-    let ids = LegalCase::query()
-        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.is_in(case_ids))
-        .filter(LegalCase::practice_area.eq(CRIMINAL_AREA))
-        .pluck(LegalCase::id)
-        .await?;
-    Ok(ids.into_iter().collect())
-}
-
 fn deadline_citation(deadline: &Deadline) -> ToolCitation {
     ToolCitation::internal(
         format!("prazo:{}", deadline.id),
@@ -231,7 +216,7 @@ fn deadline_citation(deadline: &Deadline) -> ToolCitation {
     )
 }
 
-fn deadline_entry(deadline: &Deadline, criminal_case: bool) -> Value {
+fn deadline_entry(deadline: &Deadline, civil_in_criminal: bool) -> Value {
     let rule_version = deadline
         .calculation
         .as_ref()
@@ -242,7 +227,7 @@ fn deadline_entry(deadline: &Deadline, criminal_case: bool) -> Value {
         "id": deadline.id,
         "title": deadline.title,
         "kind": deadline.kind,
-        "civil_count_in_criminal_case": criminal_case && counted_as_civil(deadline),
+        "civil_count_in_criminal_case": civil_in_criminal,
         "availability_date": deadline.availability_date.map(|v| v.to_string()),
         "publication_date": deadline.publication_date.map(|v| v.to_string()),
         "soft_deadline": deadline.soft_deadline.to_string(),

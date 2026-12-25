@@ -30,10 +30,19 @@ the answer would change the date. A deadline made by the system (Domicílio) kee
 ### 3. The area of the case suggests the kind; it never changes a deadline
 
 A case of the area `direito-penal` starts the forms with the criminal count. The person may choose another kind, and then a
-warning goes with the date and into the stored trail (`kind_against_area`).
+warning goes with the date and into the stored trail (`kind_against_area`). A case without an area gets the warning too, with
+a civil count, except in a labour court, which has no criminal cases.
 
 Deadlines stored before are not changed. "Prazos" lists the open civil counts of criminal cases with both dates. Each one
-opens the correction form (ADR 0097) with the criminal count chosen, and a person saves it.
+opens the correction form (ADR 0097) with the criminal count chosen, and a person saves it. The civil counts of cases without
+an area have a list of their own, which leads to the case: nobody knows whether they are wrong. The assistant marks a
+deadline by the same rule as the list (`services::criminal_recount`).
+
+When the kind changes in a form, a date never moves to another trigger by itself, because the gazette adds a day to it. The day
+of a confirmed electronic citation, which criminal procedure does not have, becomes a day typed by hand (`manual`).
+
+The deadlines that ActaZ derives from a hearing or an expert examination are rules of the CPC. In a criminal case they are
+refused, and the page leads to "Novo prazo", where the person chooses the kind.
 
 ### 4. A case has one calendar
 
@@ -41,23 +50,36 @@ opens the correction form (ADR 0097) with the criminal count chosen, and a perso
 
 1. the court chosen for this deadline;
 2. the answer kept on the case (`legal_cases.calendar_ref`), while it is about the same tribunal;
-3. the tribunal of the CNJ number, or of the text of the court when there is no number, with the comarca written on the
-   case when it is exactly one known place of that tribunal.
+3. the tribunal, with the comarca written on the case when it is exactly one known place of that tribunal.
+
+The tribunal is a superior court when the case or the act names one, else the one of the CNJ number, else the one of the text.
+The superior court wins because a case keeps its number there (Res. CNJ 65/2008), and a state holiday does not count in
+Brasília. A case in the superior instance whose court nobody named has no known tribunal: only the national rules count.
 
 A city holiday makes a fatal date later. So a name counts only when it is the same name, apart from accents, case,
-"Comarca de" and the state. On appeal the comarca is not used: the deadline runs at the seat of the tribunal.
+"Comarca de" and the state. The comarca is used only while the case is in it. It is not when the instance is another one, the
+phase is an appeal, or the organ is a câmara, a turma or a turma recursal: these sit at the seat of the tribunal. The same
+holds for one act: a publication or a communication of an organ that is not known to be of the first instance gets no city
+holidays.
 
 When no place is known and the tribunal has some, "Novo prazo" and the correction ask once. "Outro lugar, fora desta lista"
 is also an answer. The answer is forgotten when the number, the court, the comarca, the state or the instance of the case
-changes. Without an answer the warning of #430 stays.
+changes, or when the phase or the organ takes the case out of its comarca. Without an answer the warning of #430 stays.
+
+The case page shows the place that counts and who said it. People who may edit the case change it there or take it away. Under
+it are the open deadlines whose date is another one with that place (`services::place_recount`). None of them changes alone:
+each opens its correction with the calendar of the case.
 
 This replaces "a unit is never added by the server on its own" (#430) for the calendar of a case. On a publication the rule
-stays: the form shows the place already chosen, only for an organ of the first instance, and an empty field means none.
+stays: the form shows the place already chosen, only for an organ of the first instance, and an empty field means none. A place
+chosen on a publication becomes the answer of the case only when the person ticks the box for it.
 
 ## Consequences
 
 - New columns: `deadlines.recess_rule`, `legal_cases.calendar_ref`. Neither holds personal data.
 - Rule version `2026-12-25.3`. Civil and substantive dates do not change with it.
 - A case with a known comarca now gets that calendar in new deadlines. Stored deadlines keep the court they were counted with.
+- A communication of the Domicílio without a term in days gets 2 days in a criminal case, the shortest term of the CPP (arts.
+  382 and 619), and its title says that it is provisional.
 - Substantive criminal deadlines (CP art. 10, start day included) are not counted by ActaZ. The warning says so.
 - The legal questions still open are listed in deadlines.md §2d.

@@ -8,9 +8,8 @@ use laravel::time::{ToSpan, civil::Date};
 use serde_json::json;
 
 use crate::models::case_court::court_for;
-use crate::models::deadline::{
-    calculate_or_invalid, court_calendar, kind_name, kind_of, request_for, warn_kind_against_area,
-};
+use crate::models::deadline::{calculate_or_invalid, court_calendar, kind_name, kind_of, request_for};
+use crate::models::deadline_kind_check::warn_kind_against_area;
 use crate::models::deadline_review::supersede_pending;
 use crate::models::deadline_workflow::{FIRM_TIMEZONE, invalid};
 use crate::models::{
@@ -47,7 +46,7 @@ pub async fn correct(
     reason: &str,
 ) -> laravel::Result<Deadline> {
     let mut calculation = calculate_or_invalid(legal_case.firm_id, &correction.request).await?;
-    warn_kind_against_area(&mut calculation, correction.request.kind, legal_case);
+    warn_kind_against_area(&mut calculation, &correction.request, legal_case);
     if calculation.fatal_date != correction.confirmed_fatal_deadline {
         return Err(invalid(
             "confirmed_fatal_deadline",

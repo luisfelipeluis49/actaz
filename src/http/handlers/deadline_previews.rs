@@ -6,7 +6,8 @@ use serde_json::{Value, json};
 use crate::http::handlers::deadlines::{alternate_trigger, find_firm_case, stf_channel_error};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::case_court::court_of_form;
-use crate::models::deadline::{calendar_for, warn_kind_against_area};
+use crate::models::deadline::calendar_for;
+use crate::models::deadline_kind_check::warn_kind_against_area;
 use crate::models::{DeadlinePolicy, LegalCase, User};
 use crate::support::deadlines::{
     AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, RecessRule,
@@ -88,7 +89,7 @@ fn checked_alternate(
 async fn calculation_response(legal_case: &LegalCase, request: &DeadlineRequest) -> laravel::Result<Json<Value>> {
     let calendar = calendar_for(legal_case.firm_id, request).await?;
     let counted = calendar.calculate(request).map(|mut calculation| {
-        warn_kind_against_area(&mut calculation, request.kind, legal_case);
+        warn_kind_against_area(&mut calculation, request, legal_case);
         calculation
     });
     let response = match counted {

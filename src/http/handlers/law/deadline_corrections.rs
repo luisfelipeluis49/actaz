@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::http::handlers::deadlines::{CaseOption, StoreDeadlineInput, deadline_request};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::case_court::{answered_place, place_of, remember_place};
+use crate::models::case_court::{new_answer, place_of, remember_place};
 use crate::models::court::{CourtOption, court_options};
 use crate::models::deadline_workflow::{find_visible, invalid};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
@@ -73,10 +73,12 @@ struct Current {
     revision: String,
 }
 
-/// `contagem=penal` opens the form with the criminal count already chosen, from the list of deadlines to review (#519).
+/// How a list opens the form (#519). `contagem=penal`: with the criminal count already chosen. `calendario=processo`:
+/// with the court calendar the case has now, in place of the stored one.
 #[laravel::query]
 pub struct CorrectionQuery {
     pub contagem: Option<String>,
+    pub calendario: Option<String>,
 }
 
 pub async fn edit(
@@ -89,9 +91,11 @@ pub async fn edit(
     user.authorize(DeadlinePolicy::change, &deadline).await?;
     SealedCaseView::record(user.id, &legal_case, SURFACE_DEADLINE).await?;
 
-    let text = legal_case.text();
-    let place = place_of(&legal_case).await?;
-    let own_court = place.court.code();
+    let case = case_option(&legal_case).await?;
+    let mut facts = facts(&deadline, case.court_ref.as_deref());
+    if query.calendario.as_deref() == Some("processo") {
+        facts.court_ref = None;
+    }
     Ok(inertia::render(
         "Erp/Law/Deadlines/Correct",
         props! {
@@ -105,20 +109,26 @@ pub async fn edit(
             },
             refusal => deadline.change_refusal(),
             criminal_count => query.contagem.as_deref() == Some("penal"),
-            facts => facts(&deadline, own_court.as_deref()),
+            facts => facts,
             courts => with_stored_court(court_options().await?, &deadline),
-            legal_case => CaseOption {
-                id: legal_case.id,
-                title: text.title,
-                case_number: text.case_number,
-                court_ref: own_court,
-                criminal: legal_case.is_criminal(),
-                asks_place: place.asks_place,
-                status: legal_case.status.clone(),
-            },
+            legal_case => case,
         },
     )
     .without_ssr())
+}
+
+async fn case_option(legal_case: &LegalCase) -> laravel::Result<CaseOption> {
+    let text = legal_case.text();
+    let place = place_of(legal_case).await?;
+    Ok(CaseOption {
+        id: legal_case.id,
+        title: text.title,
+        case_number: text.case_number,
+        court_ref: place.court.code(),
+        criminal: legal_case.is_criminal(),
+        asks_place: place.asks_place,
+        status: legal_case.status.clone(),
+    })
 }
 
 fn facts(deadline: &Deadline, own_court: Option<&str>) -> Facts {
@@ -175,7 +185,7 @@ pub async fn update(
     let change = request.validate::<ChangeReasonInput>().await?;
     same_case(&input, &legal_case)?;
 
-    let place = answered_place(&legal_case, input.case_place.as_deref()).await?;
+    let place = new_answer(&legal_case, input.case_place.as_deref(), input.court_ref.as_deref()).await?;
     let request = deadline_request(&input, &legal_case).await?;
     recess_answered(ctx.firm.id, &request).await?;
     let correction = Correction {

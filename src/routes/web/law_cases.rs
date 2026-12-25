@@ -33,6 +33,7 @@ fn case_registry(route: &mut Router) {
     law::case_fees::routes(route);
     route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
     route.put("/erp/juridico/cases/{id}", law::cases::update);
+    route.put("/erp/juridico/cases/{id}/calendario", law::cases::update_calendar_place);
     route.patch(
         "/erp/juridico/cases/{id}/confidencialidade",
         law::cases::update_confidentiality,

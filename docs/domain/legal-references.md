@@ -53,3 +53,10 @@ Read on 2026-12-25. CPP: https://www.planalto.gov.br/ccivil_03/decreto-lei/del36
 - **CPC arts. 335, 350, 351, 1.003 §5º, 1.010 §1º and 1.023** (templates), read at planalto.gov.br and, from art. 1.003 on, at
   https://normas.leg.br (Senado). **Lei 9.099/1995 arts. 82 §1º and 83 §1º:** appeal in 10 days and embargos in 5 in the Juizado
   Especial Criminal.
+- **Lei 9.099/1995 art. 42:** "O recurso será interposto no prazo de dez dias, contados da ciência da sentença". §2º: the other
+  side answers "no prazo de dez dias". Art. 12-A (Lei 13.728/2018): only business days count.
+- **CPP art. 600:** "o prazo de oito dias cada um para oferecer razões, salvo nos processos de contravenção, em que o prazo será
+  de três dias". **Arts. 382 and 619:** embargos de declaração in two days, the shortest term of the CPP that ActaZ uses.
+- **ECA (Lei 8.069/1990) art. 152 §2º** (Lei 13.509/2017): "Os prazos estabelecidos nesta Lei e aplicáveis aos seus
+  procedimentos são contados em dias corridos, excluído o dia do começo e incluído o dia do vencimento, vedado o prazo em dobro
+  para a Fazenda Pública e o Ministério Público."

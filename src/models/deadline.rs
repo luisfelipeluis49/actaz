@@ -6,11 +6,12 @@ use laravel::validation::InvalidInput;
 use serde_json::json;
 
 use crate::models::deadline_change::{DeadlineChange, DeadlineChangeKind};
+use crate::models::deadline_kind_check::warn_kind_against_area;
 use crate::models::deadline_workflow::{DOUBLE_CHECK_PERMISSION, WorkflowStatus};
 use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{
     AlternateTrigger, Calculation, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest,
-    DoubledReason, HandBasis, LengthUnit, RecessRule, SubstantiveNature, TriggerKind, Warning,
+    DoubledReason, HandBasis, LengthUnit, RecessRule, SubstantiveNature, TriggerKind,
 };
 
 #[model]
@@ -188,7 +189,7 @@ pub async fn create_deadline_for_case_by(
     new: NewDeadline,
 ) -> laravel::Result<Deadline> {
     let mut calculation = Box::pin(calculate_or_invalid(legal_case.firm_id, &new.request)).await?;
-    warn_kind_against_area(&mut calculation, new.request.kind, legal_case);
+    warn_kind_against_area(&mut calculation, &new.request, legal_case);
     let deadline = insert_calculated_deadline(legal_case, new, &calculation).await?;
 
     Box::pin(record_activity(
@@ -456,30 +457,6 @@ pub fn kind_of(deadline: &Deadline) -> Option<DeadlineKind> {
     ]
     .into_iter()
     .find(|kind| kind_name(*kind) == deadline.kind)
-}
-
-/// Says when the kind of count does not fit the area of the case (#519). A civil count in a criminal case gives a date
-/// that is too late, so this warning is in the preview and in the stored calculation.
-pub fn warn_kind_against_area(calculation: &mut Calculation, kind: DeadlineKind, legal_case: &LegalCase) {
-    let message = match (legal_case.is_criminal(), kind) {
-        (true, DeadlineKind::Procedural) => {
-            "Este processo é da área penal, e o prazo está contado em dias úteis, pela regra do CPC. O prazo processual \
-             penal corre em dias corridos (Art. 798 CPP) e vence antes. Confira o tipo de prazo."
-        }
-        (true, DeadlineKind::Substantive) => {
-            "Este processo é da área penal. Prazos de direito penal, como a decadência do direito de queixa, incluem o \
-             dia do começo (Art. 10 CP), e esta contagem o exclui: a data certa pode ser anterior."
-        }
-        (false, DeadlineKind::Criminal) if legal_case.practice_area.is_some() => {
-            "Este processo não é da área penal, e o prazo está contado em dias corridos, pela regra do CPP. No processo \
-             civil os prazos correm em dias úteis (Art. 219 CPC). Confira o tipo de prazo."
-        }
-        _ => return,
-    };
-    calculation.warnings.push(Warning {
-        code: "kind_against_area".to_string(),
-        message: message.to_string(),
-    });
 }
 
 #[factory(Deadline)]

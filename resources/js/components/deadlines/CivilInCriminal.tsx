@@ -19,8 +19,11 @@ function dates({ fatal_deadline, criminal_fatal_date }: RecountRow): string {
     return `${now}; em dias corridos, ${formatPlainDateBR(criminal_fatal_date)}`;
 }
 
+const rowPath = (id: number, canCorrect: boolean) =>
+    canCorrect ? `/erp/juridico/prazos/${id}/correcao?contagem=penal` : `/erp/juridico/prazos/${id}`;
+
 /** Open deadlines of criminal cases counted by the CPC (#519). Nothing changes until a person corrects each one. */
-export function CivilInCriminal({ deadlines }: { deadlines: RecountRow[] }) {
+export function CivilInCriminal({ deadlines, canCorrect }: { deadlines: RecountRow[]; canCorrect: boolean }) {
     if (deadlines.length === 0) return null;
     const one = deadlines.length === 1;
     return (
@@ -34,13 +37,13 @@ export function CivilInCriminal({ deadlines }: { deadlines: RecountRow[] }) {
             }
         >
             <p className="mt-0.5">
-                No processo penal os prazos correm em dias corridos (art. 798 CPP) e podem vencer antes. Confira e
-                corrija cada um: nenhuma data muda sozinha.
+                No processo penal os prazos correm em dias corridos (art. 798 CPP) e podem vencer antes. Nenhuma data
+                muda sozinha: {canCorrect ? 'confira e corrija cada um.' : 'avise quem cuida de cada um.'}
             </p>
             <ul className="mt-2 space-y-1.5">
                 {deadlines.map((row) => (
                     <li key={row.id} className="wrap-anywhere">
-                        <Link href={`/erp/juridico/prazos/${row.id}/correcao?contagem=penal`} className={linkClass}>
+                        <Link href={rowPath(row.id, canCorrect)} className={linkClass}>
                             {row.title}
                         </Link>{' '}
                         <span className="tabular-nums">
