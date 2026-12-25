@@ -106,6 +106,17 @@ fn a_wrong_proxy_stops_the_start_and_is_named() {
     );
 }
 
+#[test]
+fn a_wrong_tls_switch_stops_the_start_and_the_right_one_is_logged() {
+    let error = production(&[("TLS_CLASSICAL_KEY_EXCHANGE", "clasical")]).try_create();
+    let error = error.expect_err("refused").to_string();
+    assert!(error.contains("TLS_CLASSICAL_KEY_EXCHANGE"), "{error}");
+    for (value, logged) in [("true", true), ("false", false)] {
+        let log = warnings_of("queue:work", &[("TLS_CLASSICAL_KEY_EXCHANGE", value)]);
+        assert_eq!(log.contains("TLS_CLASSICAL_KEY_EXCHANGE"), logged, "{log}");
+    }
+}
+
 /// Collects the warnings of the thread where it is the subscriber.
 #[derive(Clone, Default)]
 struct Warnings(Arc<Mutex<Vec<String>>>);
