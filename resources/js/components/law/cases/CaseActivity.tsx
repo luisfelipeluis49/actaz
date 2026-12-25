@@ -1,5 +1,6 @@
 import { Section } from '@/components/ui';
 
+import { historyLevelLabels } from '../../../i18n/case-access';
 import { activityLabel, caseFieldLabels, caseStatusLabels, labelFor } from '../../../i18n/cases';
 import HistoryLine from './HistoryLine';
 import LongList from './LongList';
@@ -8,16 +9,29 @@ export interface ActivityRow {
     id: number;
     action: string;
     user_name: string | null;
-    metadata: { fields?: string[]; from?: string; to?: string } & Record<string, unknown>;
+    /** Who was added, removed or made responsible, and who was responsible before. */
+    person_name: string | null;
+    previous_name: string | null;
+    /** The rest of the metadata depends on the action; `from` and `to` are ids when the responsible lawyer changed. */
+    metadata: { fields?: string[]; from?: string | number | null; to?: string | number | null; reason?: string | null };
     created_at: string;
 }
 
-function describe({ action, metadata: { from, to, fields } }: ActivityRow): string {
-    if (action === 'legal_case.status_changed' && from && to) {
-        return `De ${labelFor(caseStatusLabels, from)} para ${labelFor(caseStatusLabels, to)}`;
-    }
-    if (action === 'legal_case.updated' && Array.isArray(fields)) {
-        return `Campos alterados: ${fields.map((field) => caseFieldLabels[field] ?? field).join(', ')}`;
+const NOBODY = 'ninguém';
+
+function change(labels: Record<string, string>, { from, to, reason }: ActivityRow['metadata']): string {
+    if (!from || !to) return '';
+    const levels = `De ${labelFor(labels, String(from))} para ${labelFor(labels, String(to))}`;
+    return reason ? `${levels}. Motivo: ${reason}` : levels;
+}
+
+function describe({ action, metadata, person_name: person, previous_name: previous }: ActivityRow): string {
+    if (action === 'legal_case.status_changed') return change(caseStatusLabels, metadata);
+    if (action === 'legal_case.confidentiality_changed') return change(historyLevelLabels, metadata);
+    if (action === 'legal_case.responsible_changed') return `De ${previous ?? NOBODY} para ${person ?? NOBODY}`;
+    if (action === 'legal_case.member_added' || action === 'legal_case.member_removed') return person ?? '';
+    if (action === 'legal_case.updated' && Array.isArray(metadata.fields)) {
+        return `Campos alterados: ${metadata.fields.map((field) => caseFieldLabels[field] ?? field).join(', ')}`;
     }
     return '';
 }

@@ -33,7 +33,7 @@ use super::secret::SecretBytes;
 pub const MAX_PFX_BYTES: usize = 64 * 1024;
 /// Maximum concurrent callers allowed to wait for the single PFX decode slot before returning `Busy`.
 /// A waiter holds its 64 KiB file and, in a filing, up to 1 MiB of petition documents (larger sends have
-/// their own limit in `mni_vault.rs`). A filing that is turned away has to be repeated by the
+/// their own limit in `mni_large_sends.rs`). A filing that is turned away has to be repeated by the
 /// lawyer, so the queue is long enough for several firms filing at the same moment.
 pub const MAX_PFX_WAITERS: usize = 64;
 

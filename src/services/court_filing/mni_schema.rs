@@ -1,6 +1,7 @@
 //! Official CNJ MNI 2.2.2 SOAP 1.1 request builder (#436, #457, ADR 0079).
 //!
-//! Schema sources (accessed 2026-12-22):
+//! Schema sources (accessed 2026-12-25, all linked from `https://www.cnj.jus.br/versao-2-2-2-07-07-2014/`;
+//! `scripts/mni-xsd-check.py` validates our request fixture against the official files):
 //! - Official CNJ MNI 2.2.2 specification PDF:
 //!   `https://www.cnj.jus.br/wp-content/uploads/2015/05/interoperabilidade_2.2.2.pdf`
 //! - CNJ MNI 2.2.2 WSDL & XSDs (`servico-intercomunicacao-2.2.2.wsdl`,
@@ -13,11 +14,13 @@
 //!   - SOAPAction: `http://www.cnj.jus.br/servico-intercomunicacao-2.2.2/entregarManifestacaoProcessual`
 //!   - `tipoEntregarManifestacaoProcessual` sequence:
 //!     `idManifestante?`, `senhaManifestante?`, (`numeroProcesso` | `dadosBasicos`),
-//!     `documento*`, `dataEnvio`, `parametros*`
+//!     `documento+`, `dataEnvio`, `parametros*`
 //!   - `tipoDocumento`: attributes `idDocumento?`, `idDocumentoVinculado?`,
 //!     `tipoDocumento` (required TPU code), `mimetype?`, `nivelSigilo?` (0=público, 1=segredo de justiça),
 //!     `hash?`, `descricao?`, `tipoDocumentoLocal?`;
-//!     child sequence: `conteudo?` (`base64Binary`), `assinatura*` (`tipoAssinatura`)
+//!     child sequence: `conteudo?` (`base64Binary`), `assinatura*` (`tipoAssinatura`), `outroParametro*`,
+//!     one element of another namespace, `documentoVinculado*`
+//!   - `tipoAssinatura/@algoritmoHash`: the digest algorithm ("Recomenda-se o tipo SHA-256")
 //!   - `tipoEntregarManifestacaoProcessualResposta` sequence:
 //!     `sucesso`, `mensagem`, `protocoloRecebimento`, `dataOperacao` (`AAAAMMDDHHMMSS`), `recibo?` (`base64Binary`)
 
@@ -87,17 +90,21 @@ pub async fn build_entregar_manifestacao_soap_async(
     .map_err(|_| "mni_soap_build_failed")
 }
 
-/// Maps ActaZ attachment roles to CNJ TPU document type codes (Res. CNJ 46).
+/// `tipoAssinatura/@algoritmoHash` names the digest, not the signature algorithm, and the schema recommends
+/// this value.
+pub const MNI_HASH_ALGORITHM: &str = "SHA-256";
+
+/// Maps ActaZ attachment roles to the codes of the national table "Documentos processuais" (TPU, Res. CNJ 46),
+/// version of 05/11/2026 on `https://www.cnj.jus.br/sgt/versoes.php?tipo_tabela=D`, read on 2026-12-25.
 ///
-/// TODO(homologation): verify the exact national TPU `tipoDocumento` and tribunal-local
-/// `tipoDocumentoLocal` codes accepted by each target PJe tribunal before enabling it.
+/// TODO(homologation): a court may accept only part of the national table, or ask for a `tipoDocumentoLocal`.
 pub fn tpu_document_code(role: &str) -> &'static str {
     match role {
-        "petition" => "13",   // Petição (TPU)
-        "procuracao" => "31", // Procuração (TPU)
-        "guia" => "70",       // Guia de recolhimento / custas (TPU)
-        "evidence" => "63",   // Documento de comprovação / prova (TPU)
-        _ => "63",
+        "petition" => "37",    // Petição
+        "procuracao" => "99",  // Instrumento de Procuração
+        "guia" => "94",        // Guia
+        "evidence" => "14519", // Documento de Comprovação
+        _ => "106",            // Outros Documentos
     }
 }
 
@@ -202,7 +209,7 @@ fn append_signature_xml(xml: &mut String, sig: &DetachedDocumentSignature) {
         xml_escape_attr(&sig.signature_b64),
         xml_escape_attr(&sig.signed_at_mni),
         xml_escape_attr(&sig.cert_chain_pem),
-        xml_escape_attr(&sig.algorithm),
+        MNI_HASH_ALGORITHM,
     ));
 }
 
@@ -258,7 +265,7 @@ pub fn xml_escape_attr(input: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::court_filing::pje_mni::MniTransportError;
+    use crate::services::court_filing::mni_send::MniTransportError;
 
     #[test]
     fn datetime_roundtrips_in_sao_paulo_format() {
@@ -280,7 +287,6 @@ mod tests {
             bytes: SecretBytes::new(b"%PDF-1.4\n%%EOF\n".to_vec()),
             signature: Some(DetachedDocumentSignature {
                 signature_b64: "U0lH".to_string(),
-                algorithm: "SHA256withRSA".to_string(),
                 signed_at_mni: "20261222143948".to_string(),
                 cert_chain_pem: pem.to_string(),
             }),

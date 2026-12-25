@@ -6,6 +6,7 @@ use crate::models::Firm;
 use crate::services::channel_capture;
 use crate::services::whatsapp::retention::{self as whatsapp_retention};
 
+use super::filings::load_court_filings;
 use super::personal::load_personal_records;
 use super::restricted::RESTRICTED_RECORDS_NOTICE;
 use super::types::{
@@ -45,7 +46,8 @@ struct DocumentRequirementRow {
 
 /// Builds a firm-scoped LGPD portability/access package for a single contact.
 /// Never includes sealed-case content, court credentials, other clients' data,
-/// privileged notes, or lawyer work product, and never sends data to an LLM.
+/// privileged notes, or lawyer work product, and never sends data to an LLM. The one text of the firm in it is the
+/// reason written when a doubtful court filing was discarded (see `filings.rs`).
 pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> laravel::Result<ExportPackage> {
     let firm = load_firm(firm_id).await?;
     let (contact, consents, interactions, opportunities, proposals) = load_crm_exports(firm_id, contact_id).await?;
@@ -55,6 +57,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         load_case_and_vault_exports(firm_id, contact_id).await?;
     let (signatures, process_movements, watchlist_hits, case_act_explanations, nfse_documents) =
         load_external_law_exports(firm_id, contact_id).await?;
+    let court_filings = load_court_filings(firm_id, contact_id).await?;
     let nfse_client_details = crate::services::nfse::export_client_details(firm_id, contact_id).await?;
     let personal = load_personal_records(firm_id, contact_id).await?;
 
@@ -71,6 +74,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         watchlist_hits,
         case_act_explanations,
         nfse_documents,
+        court_filings,
         nfse_client_details,
         opportunities,
         proposals,

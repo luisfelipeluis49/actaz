@@ -6,8 +6,8 @@ use app::services::court_filing::{
     BoxFuture, CourtFiler, CourtFilerError, CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock,
     FakeMniCertificateProvider, FakeMniTransport, FilingRequest, FilingSubmissionResult, LiveMniTransport,
     ManualCourtFiler, ManualReceiptInput, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL,
-    PjeMniCourtFiler, SubmitOutcome, confirm_package, credentials, mni_endpoint_for_court, pje_mni, submit_filing,
-    verified_mni_endpoint_for_court,
+    PjeMniCourtFiler, SubmitOutcome, confirm_package, credentials, map_transport_error, mni_endpoint_for_court,
+    submit_filing, verified_mni_endpoint_for_court,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -326,7 +326,7 @@ async fn pre_send_errors_do_not_handoff_and_single_endpoint_source_is_used(_app:
         .send_manifestacao(MOCK_MNI_URL, &soap, auth)
         .await
         .unwrap_err();
-    assert!(!pje_mni::map_transport_error(live_err).handoff_required);
+    assert!(!map_transport_error(live_err).handoff_required);
     Ok(())
 }
 

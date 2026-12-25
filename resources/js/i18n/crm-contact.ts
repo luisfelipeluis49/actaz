@@ -48,6 +48,14 @@ export const contactText = {
     cancel: 'Cancelar',
 };
 
+export const clientCasesText = {
+    title: 'Processos',
+    none: 'Nenhum processo deste cliente que você possa ver.',
+    create: 'Novo processo',
+    generate: 'Gerar documento',
+    noNumber: 'Sem número CNJ',
+};
+
 export const interactionKinds = {
     ligacao: 'Ligação',
     email: 'E-mail',

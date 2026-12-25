@@ -1,8 +1,9 @@
 import { Link, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
-import { Button, buttonClasses, Menu } from '@/components/ui';
+import { Badge, Button, buttonClasses, Menu } from '@/components/ui';
 
+import { levelLabels, type OpenLevel } from '../../../i18n/case-access';
 import { caseTypeLabels, labelFor } from '../../../i18n/cases';
 import CaseStatusBadge from '../../erp/CaseStatusBadge';
 import type { Confidentiality } from '../CaseConfidentialityPanel';
@@ -36,16 +37,20 @@ function CaseNumber({ number }: { number: string | null }) {
 export function CaseIdentity({
     legalCase: { status, case_type, case_number },
     sealed,
+    level,
     client,
 }: {
     legalCase: CaseView;
     sealed: boolean;
+    /** Of a case that is not sealed. */
+    level?: OpenLevel;
     client: ReactNode;
 }) {
     return (
         <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1">
             <CaseStatusBadge status={status} />
             {sealed && <SealedBadge />}
+            {level === 'confidencial' && <Badge tone="info">{levelLabels.confidencial}</Badge>}
             {case_type === 'judicial' ? (
                 <CaseNumber number={case_number} />
             ) : (
@@ -85,10 +90,12 @@ function MoreActions({ caseId, retentionUntil }: { caseId: number; retentionUnti
 export function CaseActions({
     legalCase: { id, status },
     canManage,
+    canGenerate = false,
     confidentiality,
 }: {
     legalCase: CaseView;
     canManage: boolean;
+    canGenerate?: boolean;
     confidentiality: Confidentiality;
 }) {
     const canAddDeadline = useCanAddDeadline(status);
@@ -96,6 +103,11 @@ export function CaseActions({
         <>
             {confidentiality.can_handle_erasure && (
                 <MoreActions caseId={id} retentionUntil={confidentiality.retention_until} />
+            )}
+            {canGenerate && (
+                <Link href={`/erp/juridico/modelos?legal_case_id=${id}`} className={buttonClasses('secondary')}>
+                    Gerar documento
+                </Link>
             )}
             {canManage && (
                 <Link href={`/erp/juridico/cases/${id}/editar`} className={buttonClasses('secondary')}>
