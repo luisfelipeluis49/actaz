@@ -6,8 +6,9 @@ import EnrollSection from '../../../../components/law/credentials/EnrollSection'
 import HomologationPanel, {
     type HomologationCourtView,
 } from '../../../../components/law/credentials/HomologationPanel';
+import MemberCpfPanel from '../../../../components/law/credentials/MemberCpfPanel';
 import SecurityNotice from '../../../../components/law/credentials/SecurityNotice';
-import type { CredentialView, UsageLogView } from '../../../../components/law/credentials/types';
+import type { CredentialView, MemberCpfView, UsageLogView } from '../../../../components/law/credentials/types';
 import UsageLogTable from '../../../../components/law/credentials/UsageLogTable';
 import FilingNotices from '../../../../components/law/filing/FilingNotices';
 import { credentialsText as t } from '../../../../i18n/filingCredentials';
@@ -24,6 +25,8 @@ interface Props {
     cloud_a3_available?: boolean;
     pje_mni_enabled: boolean;
     pje_rpa_enabled: boolean;
+    own_cpf_on_file: boolean;
+    member_cpfs: MemberCpfView[];
     homologation_enabled?: boolean;
     homologation_courts?: HomologationCourtView[];
 }
@@ -42,15 +45,21 @@ const INLINE_KEYS: ReadonlySet<string> = new Set([
     'consent_accepted',
     'pin',
     'pfx',
+    'user_id',
+    'cpf',
 ]);
 
 /** Certificate Custody Vault (#359, ADR 0079): firm A1 opt-in, enrollment, metadata table and usage trail. */
-export default function Index(props: Props) {
+function useOwnActiveA1(credentials: Props['credentials']) {
     const { auth } = usePage<{ auth?: { user?: { id?: number } | null } }>().props;
     const currentUserId = auth?.user?.id ?? null;
-    const ownActiveA1 = props.credentials.filter(
+    return credentials.filter(
         (c) => c.kind === 'a1_pfx' && c.status === 'active' && (currentUserId === null || c.user_id === currentUserId),
     );
+}
+
+export default function Index(props: Props) {
+    const ownActiveA1 = useOwnActiveA1(props.credentials);
     const custody = {
         enabled: props.firm_a1_custody_enabled,
         optedInAt: props.firm_a1_opted_in_at,
@@ -68,10 +77,12 @@ export default function Index(props: Props) {
                         <EnrollSection
                             canEnroll={props.can_enroll}
                             a1Enabled={props.firm_a1_custody_enabled}
+                            ownCpfOnFile={props.own_cpf_on_file}
                             cloudA3Available={Boolean(props.cloud_a3_available)}
                         />
                     </div>
                 </div>
+                {props.is_admin && <MemberCpfPanel members={props.member_cpfs} />}
                 {props.is_admin && (
                     <HomologationPanel
                         enabled={Boolean(props.homologation_enabled)}

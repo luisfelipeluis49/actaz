@@ -23,7 +23,7 @@ Matching is strictly scoped to `firm_id` and excludes anonymized contacts (`anon
 1. **Email** (`normalize_email`)
 2. **Normalized Brazilian phone** (`support::br_phone::comparable_phone`: a mobile number with and without the ninth digit is the same, #519)
    A WhatsApp sender comes with a country code: only `55…` is Brazilian ([ADR 0031](0031-crm-contact-deduplication.md)).
-3. **Document (CPF/CNPJ)** (11 or 14 digits compared against `contacts.tax_document_encrypted` and `finance_contact_documents.document_encrypted`)
+3. **Document (CPF/CNPJ)** (11 digits, or 14 digits and letters, compared against `finance_contact_documents.document_encrypted` and the old numbers left in `contacts.tax_document_encrypted`, [ADR 0096](0096-client-registration-and-document.md))
 4. **Name-only matching is never performed.**
 
 **Verified vs unverified identities:**

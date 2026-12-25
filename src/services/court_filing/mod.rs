@@ -14,18 +14,24 @@ pub mod availability;
 pub mod checklist;
 pub mod cloud_a3;
 pub mod credentials;
+pub mod departure;
 pub mod fake;
 mod filer_source;
 pub mod manual;
+mod mni_address_book;
 pub mod mni_cert;
 pub mod mni_contract;
 pub mod mni_endpoints;
 mod mni_gzip;
 pub mod mni_homologation;
+mod mni_homologation_quota;
+mod mni_large_sends;
+mod mni_last_check;
 mod mni_mtom;
 pub mod mni_reply;
 mod mni_salvage;
 pub mod mni_schema;
+pub mod mni_send;
 pub mod mni_transport;
 pub mod mni_vault;
 pub mod pje_browser;
@@ -34,9 +40,11 @@ pub mod rate_limiter;
 pub mod reseal;
 pub mod rotation;
 pub mod workflow;
+mod workflow_attempts;
 mod workflow_claim;
 mod workflow_court_check;
 mod workflow_detached;
+mod workflow_entry;
 mod workflow_errors;
 mod workflow_guards;
 mod workflow_helpers;
@@ -46,6 +54,7 @@ mod workflow_receipt;
 pub mod workflow_recovery;
 mod workflow_storage;
 mod workflow_submit;
+mod workflow_unsaved;
 
 pub use availability::{
     CLOUD_A3_AVAILABLE, ChannelAvailability, ChannelCapabilities, ChannelCapabilitySource, FilingTarget,
@@ -54,9 +63,11 @@ pub use availability::{
     runnable_channels_for, runnable_channels_for_package, runnable_channels_with_caps,
 };
 pub use cloud_a3::{CloudA3Error, CloudA3Signer, DisabledCloudA3Signer, FakeCloudA3Signer, SignedHash};
+pub use departure::{Departure, PREPARATION_TIMEOUT_SECS};
 pub use fake::FakeCourtFiler;
 pub use filer_source::{AutomatedFilerSource, LiveFilerSource};
 pub use manual::ManualCourtFiler;
+pub use mni_address_book::MniAddressBook;
 pub use mni_cert::{
     DetachedDocumentSignature, FakeMniCertificateProvider, IcpBrasilA1CertificateProvider, MniCertificateProvider,
     SignedA1Batch,
@@ -69,32 +80,34 @@ pub use mni_endpoints::{
     verified_mni_endpoint_for_court, verified_mni_endpoint_for_court_instance,
 };
 pub use mni_homologation::{
-    HomologationProbeInput, HomologationProbeOutcome, run_homologation_probe, run_homologation_probe_with_transport,
-    synthetic_homologation_cnj,
+    HomologationProbeInput, HomologationProbeOutcome, run_homologation_probe, run_homologation_probe_on,
+    run_homologation_probe_with_transport, synthetic_homologation_cnj,
 };
+pub use mni_homologation_quota::{MAX_PROBES_PER_COURT_DAY, MAX_PROBES_PER_FIRM_COURT_DAY};
 pub use mni_schema::{
     MNI_SOAP_ACTION, MniDocumentPayload, MniManifestacaoRequest, NS_XOP, build_entregar_manifestacao_soap,
     format_mni_datetime, parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply, parse_mni_datetime,
     tpu_document_code,
+};
+pub use mni_send::{
+    FakeMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PreparedMniSend, RecordedMniCall,
+    map_transport_error,
 };
 pub use mni_transport::{LiveMniTransport, LoopbackTlsTestConfig, MAX_MNI_RESPONSE_BYTES};
 pub use pje_browser::{
     BrowserAuthMaterial, BrowserFilingError, BrowserFilingInput, BrowserFilingOutcome, BrowserFilingRunner,
     FakeBrowserFilingRunner, LiveBrowserFilingRunner, PJE_BROWSER_CHANNEL, PjeBrowserCourtFiler, pje_rpa_enabled,
 };
-pub use pje_mni::{
-    FakeMniTransport, MniClientAuth, MniResponse, MniTransport, MniTransportError, PJE_MNI_CHANNEL, PjeMniCourtFiler,
-    RecordedMniCall, map_transport_error, pje_mni_enabled,
-};
+pub use pje_mni::{PJE_MNI_CHANNEL, PjeMniCourtFiler, pje_mni_enabled};
 pub use rate_limiter::{Clock, CourtFilingRateLimiter, FakeClock, SystemClock, shared_rate_limiter};
 pub use reseal::reseal_for_case;
 pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
     AttachDocumentInput, CreatePackageInput, RECEIPT_STORAGE_TIMEOUT_SECS, ReceiptStorage, SUBMIT_TIMEOUT_SECS,
-    SubmitOutcome, VaultReceiptStorage, attach_document, cancel_package, confirm_package, create_package,
-    double_check_package, remove_attachment, run_preflight, submit_filing, submit_filing_detached,
-    submit_filing_detached_with_storage, submit_filing_with_storage, submit_filing_with_timeout,
-    submit_filing_with_timeouts,
+    SubmitLimits, SubmitOutcome, UnsavedAnswer, VaultReceiptStorage, attach_document, cancel_package, confirm_package,
+    court_time_for, court_time_of, create_package, double_check_package, other_court_numbers, recover_unsaved_answers,
+    remove_attachment, run_preflight, submit_filing, submit_filing_detached, submit_filing_detached_with_storage,
+    submit_filing_with_limits, submit_filing_with_storage, submit_filing_with_timeout,
 };
 pub use workflow_detached::{await_detached_outcome, spawn_disconnect_safe_with_mode};
 pub use workflow_recovery::{
@@ -128,6 +141,7 @@ pub struct ManualReceiptInput {
 pub struct FilingRequest {
     pub firm_id: i64,
     pub package_id: i64,
+    pub legal_case_id: i64,
     pub case_is_sealed: bool,
     pub case_confidentiality_level: String,
     pub case_instance: Option<String>,
@@ -163,6 +177,8 @@ pub struct CourtFilerError {
     pub protocol_unconfirmed: bool,
     pub secondary_protocol: Option<String>,
     pub court_message: Option<String>,
+    /// The court's date and time for `protocol_number`.
+    pub filed_at: Option<Timestamp>,
 }
 
 impl CourtFilerError {
@@ -175,6 +191,7 @@ impl CourtFilerError {
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     }
 
@@ -187,6 +204,7 @@ impl CourtFilerError {
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     }
 
@@ -204,6 +222,7 @@ impl CourtFilerError {
             protocol_unconfirmed,
             secondary_protocol,
             court_message: None,
+            filed_at: None,
         }
     }
 
@@ -216,11 +235,17 @@ impl CourtFilerError {
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     }
 
     pub fn with_court_message(mut self, court_message: Option<String>) -> Self {
         self.court_message = court_message;
+        self
+    }
+
+    pub fn with_filed_at(mut self, filed_at: Option<Timestamp>) -> Self {
+        self.filed_at = filed_at;
         self
     }
 }
@@ -236,6 +261,19 @@ pub trait CourtFiler: Send + Sync {
         &'a self,
         request: &'a FilingRequest,
     ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>>;
+
+    /// `submit` for a filer that marks on `departure` when the request leaves. Without its own version the request
+    /// counts as gone from the start, so a silent filer never reads as "nothing was sent".
+    fn submit_tracked<'a>(
+        &'a self,
+        request: &'a FilingRequest,
+        departure: &'a Departure,
+    ) -> BoxFuture<'a, Result<FilingSubmissionResult, CourtFilerError>> {
+        match departure.mark_left() {
+            Ok(()) => self.submit(request),
+            Err(err) => Box::pin(async move { Err(err) }),
+        }
+    }
 }
 
 /// Clears user foreign keys on filing packages/attempts, purges personal credentials,

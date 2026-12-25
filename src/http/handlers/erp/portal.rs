@@ -90,16 +90,7 @@ async fn invite_contact(
     let contact = find_firm_contact(ctx.firm.id, contact_id).await?;
     user.authorize(ContactPolicy::view, &contact).await?;
 
-    if contact.anonymized_at.is_some() {
-        return Err(field_error("portal", "Contato anonimizado não pode acessar o portal."));
-    }
-    let Some(email) = contact.email.as_deref().map(str::trim).filter(|e| !e.is_empty()) else {
-        return Err(field_error(
-            "portal",
-            "Cadastre um e-mail no contato antes de convidar para o portal.",
-        ));
-    };
-    let _ = email;
+    ensure_may_enter(&contact).await?;
 
     let ip = req_ip(&request);
     let ua = req_ua(&request);
@@ -116,6 +107,26 @@ async fn invite_contact(
 
     Ok(Redirect::to(format!("/erp/crm/contacts/{}", contact.id))
         .with("status", "Acesso ao Portal do Cliente habilitado."))
+}
+
+/// The portal sends its login to the e-mail of the contact, so it needs one that opens no other access.
+async fn ensure_may_enter(contact: &Contact) -> laravel::Result<()> {
+    if contact.anonymized_at.is_some() {
+        return Err(field_error("portal", "Contato anonimizado não pode acessar o portal."));
+    }
+    let Some(email) = contact.email.as_deref().map(str::trim).filter(|e| !e.is_empty()) else {
+        return Err(field_error(
+            "portal",
+            "Cadastre um e-mail no contato antes de convidar para o portal.",
+        ));
+    };
+    if portal::email_opens_another_access(contact.firm_id, contact.id, email).await? {
+        return Err(field_error(
+            "portal",
+            "Outro contato já entra no portal com este e-mail. Use outro e-mail, ou revogue o acesso do outro contato.",
+        ));
+    }
+    Ok(())
 }
 
 async fn suspend_contact(

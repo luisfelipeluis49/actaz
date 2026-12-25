@@ -2,6 +2,7 @@ use laravel::db::FromRow;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use super::filings::ExportedCourtFiling;
 use super::personal::PersonalRecords;
 use crate::services::channel_capture::ExportedCaptureEntry;
 use crate::services::whatsapp::retention::ExportedWhatsappThread;
@@ -30,6 +31,7 @@ pub struct ExportPackage {
     pub watchlist_hits: Vec<crate::services::publications::watchlist::lifecycle::ExportedWatchlistHit>,
     pub case_act_explanations: Vec<crate::services::case_act_explanations::ExportedCaseActExplanation>,
     pub nfse_documents: Vec<ExportedNfseDocument>,
+    pub court_filings: Vec<ExportedCourtFiling>,
     /// Billing address and personal-use answer kept for the client's tax notes.
     pub nfse_client_details: Option<crate::services::nfse::ClientDetails>,
     #[serde(flatten)]
@@ -77,7 +79,9 @@ pub struct ExportedContact {
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
+    pub contact_person: Option<String>,
     pub contact_type: String,
+    pub is_company: bool,
     pub is_simples_nacional: Option<bool>,
     pub source: String,
     pub subject: Option<String>,

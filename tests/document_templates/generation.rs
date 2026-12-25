@@ -1,10 +1,13 @@
+use crate::common::members::member_with_permissions;
 use crate::common::pdf::{change_while_drawing, fake_renderer};
 
 use super::{Fixture, all_drafts_for_case, clause_input, draft_count, fixture, publish_template};
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LEVEL_CONFIDENCIAL, LEVEL_SIGILOSO, LegalCase, VaultDocument};
+use app::services::client_documents::{self, ClientDocument, Writer};
 use app::services::document_templates::generation;
 use app::services::document_templates::versioning::{self, TemplateInput};
+use app::services::nfse;
 use app::services::pdf::FakePdfRenderer;
 use app::services::rag::extract::extract_text;
 use app::services::vault;
@@ -69,7 +72,7 @@ fn assert_drawn_with_case_data(renderer: &FakePdfRenderer) {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        drawn.contains("Cliente: Maria Teste, CPF 12345678901. Honorários de R$ 1.500,00."),
+        drawn.contains("Cliente: Maria Teste, CPF 529.982.247-25. Honorários de R$ 1.500,00."),
         "{drawn}"
     );
 }
@@ -81,13 +84,8 @@ async fn seed_contact_with_tax_id(firm_id: i64) -> laravel::Result<Contact> {
         name: "Maria Teste",
     })
     .await?;
-    let contact_id = contact.id;
-    let document = laravel::crypt::encrypt_string("12345678901")?;
-    db::query!(
-        "UPDATE contacts SET tax_document_encrypted = {document} WHERE firm_id = {firm_id} AND id = {contact_id}"
-    )
-    .update()
-    .await?;
+    let document = ClientDocument::parse("52998224725").unwrap();
+    client_documents::save(firm_id, contact.id, &document, Writer::default()).await?;
     Ok(contact)
 }
 
@@ -413,5 +411,51 @@ async fn data_changed_while_drawing_is_read_again(app: Application) -> laravel::
         1,
         "stored with the level of now"
     );
+    Ok(())
+}
+
+async fn seed_address(f: &Fixture, contact_id: i64) -> laravel::Result<()> {
+    let address = nfse::ClientAddress {
+        street: "Rua das Acácias".into(),
+        number: "10".into(),
+        district: "Centro".into(),
+        city_ibge: "3550308".into(),
+        state: "SP".into(),
+        postal_code: "01000000".into(),
+        ..nfse::ClientAddress::default()
+    };
+    let details = nfse::ClientDetails {
+        address: Some(address),
+        ..nfse::ClientDetails::default()
+    };
+    nfse::save_client_details(f.firm.id, contact_id, f.admin.id, details).await
+}
+
+/// The address and the whole number are for those who may edit contacts. The others type the address (ADR 0096).
+#[laravel::test]
+async fn the_address_and_the_whole_number_need_the_permission(_: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let contact = seed_contact_with_tax_id(f.firm.id).await?;
+    seed_address(&f, contact.id).await?;
+    let input = TemplateInput {
+        name: "Declaração de teste",
+        document_type: "petition",
+        restricted: false,
+        source: "{{cliente.documento}}, {{cliente.endereco}}",
+        change_note: None,
+    };
+    let template = publish_template(&f, input).await?;
+
+    let whole = "Rua das Acácias, 10, Centro, São Paulo/SP, CEP 01000-000";
+    let clerk = member_with_permissions(&f.firm, &["crm.contacts.view", "modelos.usar"]).await?;
+    for (user, number, line) in [(&f.admin, "529.982.247-25", Some(whole)), (&clerk, "••••4725", None)] {
+        let preview = generation::preview(user, f.firm.id, template, None, Some(contact.id)).await?;
+        let value = |name: &str| {
+            let field = preview.fields.iter().find(|field| field.name == name);
+            field.and_then(|field| field.value.clone())
+        };
+        assert_eq!(value("cliente.documento").as_deref(), Some(number));
+        assert_eq!(value("cliente.endereco").as_deref(), line);
+    }
     Ok(())
 }

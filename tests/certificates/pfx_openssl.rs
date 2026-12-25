@@ -90,7 +90,7 @@ impl Drop for TempDir {
     }
 }
 
-fn export(password: &str, options: &[&str]) -> Vec<u8> {
+pub(crate) fn export(password: &str, options: &[&str]) -> Vec<u8> {
     let dir = TempDir::new();
     let out = Command::new("openssl")
         .args(["pkcs12", "-export", "-passout", "env:ACTAZ_TEST_PFX_PASSWORD"])

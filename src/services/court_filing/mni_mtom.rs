@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use base64::Engine;
 
-use crate::services::court_filing::pje_mni::MniTransportError;
+use crate::services::court_filing::mni_send::MniTransportError;
 
 struct MimePart {
     content_type: Option<String>,

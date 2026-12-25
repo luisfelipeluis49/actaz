@@ -72,7 +72,9 @@ function RequestList({ rows, selected }: { rows: RequestRow[]; selected: number 
                 {t.listTitle}
             </h2>
             {rows.length === 0 ? (
-                <EmptyState title={t.empty} className="rounded-none border-0 shadow-none" />
+                <EmptyState title={t.empty} className="rounded-none border-0 shadow-none">
+                    {t.emptyHint}
+                </EmptyState>
             ) : (
                 <Lively as="ul" className="divide-y divide-border">
                     {rows.map((row) => (

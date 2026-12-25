@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use super::filings::write_court_filings;
 use super::personal::write_personal_records;
 use super::types::ExportPackage;
 use crate::services::lgpd_requests::zip;
@@ -41,6 +42,7 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     write_watchlist_hits(&mut out, pkg);
     write_tax_notes(&mut out, pkg);
     write_personal_records(&mut out, &pkg.personal);
+    write_court_filings(&mut out, &pkg.court_filings);
     let _ = writeln!(out);
     let _ = writeln!(
         out,
@@ -70,9 +72,18 @@ fn write_contact(out: &mut String, pkg: &ExportPackage) {
     if let Some(phone) = &c.phone {
         let _ = writeln!(out, "Telefone: {phone}");
     }
+    if c.is_company {
+        let _ = writeln!(out, "Pessoa jurídica: sim");
+    }
+    if let Some(person) = &c.contact_person {
+        let _ = writeln!(out, "Pessoa de contato: {person}");
+    }
     if let Some(document) = &pkg.personal.payer_document {
         let kind = document.kind.to_uppercase();
         let _ = writeln!(out, "{kind}: {}", document.number);
+    }
+    if let Some(number) = &pkg.personal.document_to_review {
+        let _ = writeln!(out, "CPF ou CNPJ antigo, a conferir: {number}");
     }
     let _ = writeln!(out, "Categoria: {} | Origem: {}", c.contact_type, c.source);
     if let Some(subject) = &c.subject {

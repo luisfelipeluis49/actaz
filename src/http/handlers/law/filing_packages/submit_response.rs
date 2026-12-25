@@ -1,23 +1,34 @@
 //! What the lawyer sees after a filing attempt (#457, ADR 0079).
 
-use laravel::inertia::{self, props};
 use laravel::prelude::*;
+use serde_json::json;
 
-use crate::services::court_filing::SubmitOutcome;
+use crate::http::middleware::LastWord;
 use crate::services::court_filing::mni_cert::a1_certificate_failure_message;
+use crate::services::court_filing::{SubmitOutcome, UnsavedAnswer};
 
-/// Returns to the package with a message. A number that could not be saved gets a page of its own: it
-/// needs neither the database nor the session, and either may be what just failed.
+/// An answer that could not be saved gets a page of its own, because nothing else has it any more. The page needs
+/// neither the database nor the session: either may be what just failed.
+pub(super) fn answer_not_saved(last_word: &LastWord, package_id: i64, answer: &UnsavedAnswer) -> Response {
+    last_word.say(
+        "Erp/Law/FilingPackages/AnswerNotSaved",
+        &format!("/erp/juridico/peticionamento/{package_id}"),
+        json!({
+            "package_id": package_id,
+            "may_have_been_sent": answer.may_have_been_sent,
+            "accepted": answer.accepted,
+            "protocol_number": answer.protocol_number,
+            "secondary_protocol_number": answer.secondary_protocol,
+            "court_filed_at": answer.filed_at,
+            "court_message": answer.court_message,
+            "kept_on_disk": answer.kept_on_disk,
+        }),
+    )
+}
+
+/// Returns to the package with a message.
 pub(super) fn submit_response(package_id: i64, outcome: &SubmitOutcome) -> Response {
-    match outcome {
-        SubmitOutcome::ProtocolNotSaved { protocol_number } => inertia::render(
-            "Erp/Law/FilingPackages/ProtocolNotSaved",
-            props! { package_id => package_id, protocol_number => protocol_number.as_str() },
-        )
-        .with_header("cache-control", "private, no-store")
-        .into_response(),
-        saved => submit_redirect(package_id, saved).into_response(),
-    }
+    submit_redirect(package_id, outcome).into_response()
 }
 
 fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
@@ -36,8 +47,8 @@ fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
                 court_message.as_deref(),
             ),
         ),
-        SubmitOutcome::AlreadyFiledLateReply { matches_existing, .. } => late_reply_message(*matches_existing),
-        SubmitOutcome::ProtocolNotSaved { .. } | SubmitOutcome::Interrupted => (
+        SubmitOutcome::AlreadyFiledLateReply { other_protocol, .. } => late_reply_message(other_protocol.as_deref()),
+        SubmitOutcome::AnswerNotSaved(_) | SubmitOutcome::Interrupted => (
             "warning",
             "O envio foi interrompido. A petição pode ter sido protocolada no tribunal; confira nos autos antes de tentar enviar novamente.".to_owned(),
         ),
@@ -53,16 +64,18 @@ fn filed_message(manifest_drifted: bool) -> &'static str {
     "Protocolo registrado e comprovante arquivado no Cofre."
 }
 
-fn late_reply_message(matches_existing: bool) -> (&'static str, String) {
-    if matches_existing {
+fn late_reply_message(other_protocol: Option<&str>) -> (&'static str, String) {
+    let Some(other) = other_protocol else {
         return (
             "status",
             "O tribunal confirmou o protocolo já registrado para este pacote.".to_owned(),
         );
-    }
+    };
     (
         "warning",
-        "Atenção: o tribunal respondeu tardiamente com outro protocolo para um pacote que já constava como protocolado. Confira nos autos se houve protocolo em duplicidade.".to_owned(),
+        format!(
+            "Atenção: o tribunal respondeu tardiamente com outro protocolo ({other}) para um pacote que já constava como protocolado. Confira nos autos se houve protocolo em duplicidade."
+        ),
     )
 }
 
@@ -82,13 +95,35 @@ fn format_handoff_warning(
     base
 }
 
+/// The case or its documents changed after the lawyer confirmed them. Nothing was sent.
+fn changed_content_message(error_code: &str) -> Option<&'static str> {
+    match error_code {
+        "case_secrecy_changed" | "attachment_secrecy_changed" => Some(
+            "O sigilo do processo ou de um documento mudou durante a preparação do envio. Nada foi enviado ao tribunal; revise o pacote e confirme novamente.",
+        ),
+        "attachment_missing_from_vault" => Some(
+            "Um documento do pacote não está mais no Cofre. Nada foi enviado ao tribunal; revise os anexos e confirme novamente.",
+        ),
+        _ => None,
+    }
+}
+
 fn format_submit_failure_message(error_code: &str) -> &'static str {
-    if let Some(message) = a1_certificate_failure_message(error_code) {
+    if let Some(message) = a1_certificate_failure_message(error_code).or_else(|| changed_content_message(error_code)) {
         return message;
     }
     match error_code {
         "missing_active_credential" | "firm_a1_custody_disabled" => {
             "O certificado foi revogado ou a custódia de certificados A1 foi desativada antes do envio; nada foi enviado ao tribunal."
+        }
+        "preparation_timeout" => {
+            "A preparação do envio demorou demais, porque o leitor de certificados ou os documentos ocuparam o servidor. Nada foi enviado e você pode tentar novamente."
+        }
+        "claim_lost_before_send" => {
+            "O pacote mudou enquanto o envio era preparado. Nada foi enviado nesta tentativa; confira o estado do pacote antes de continuar."
+        }
+        "claim_check_failed" => {
+            "Não foi possível confirmar o estado do pacote antes do envio. Nada foi enviado e você pode tentar novamente."
         }
         "court_connection_failed" => {
             "Não foi possível conectar ao servidor do tribunal. Nada foi enviado e você pode tentar novamente."
@@ -141,6 +176,16 @@ mod tests {
                 refused.contains("cadastre-o") && refused.contains("nada foi enviado"),
                 "{code}"
             );
+        }
+        for code in [
+            "certificate_cpf_mismatch",
+            "certificate_cpf_not_recorded",
+            "case_secrecy_changed",
+            "attachment_secrecy_changed",
+            "attachment_missing_from_vault",
+        ] {
+            let refused = format_submit_failure_message(code).to_lowercase();
+            assert!(refused.contains("nada foi enviado"), "{code}");
         }
         let conn = format_submit_failure_message("court_connection_failed");
         assert!(conn.contains("Nada foi enviado") && conn.contains("tentar novamente"));

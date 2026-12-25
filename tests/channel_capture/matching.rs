@@ -169,7 +169,7 @@ async fn seed_maria_contact(firm_id: i64) -> laravel::Result<i64> {
             email: Some("maria@example.test".to_owned()),
             email_verified: true,
             phone: Some("11977776666".to_owned()),
-            document: Some("123.456.789-01".to_owned()),
+            document: Some("529.982.247-25".to_owned()),
             ..Default::default()
         },
         CapturePayload {
@@ -215,7 +215,7 @@ async fn assert_matches_by_document(firm_id: i64, contact_id: i64) -> laravel::R
         CaptureChannel::Whatsapp,
         CaptureSender {
             name: Some("Outra Pessoa".to_owned()),
-            document: Some("12345678901".to_owned()),
+            document: Some("52998224725".to_owned()),
             phone_verified: true,
             ..Default::default()
         },
