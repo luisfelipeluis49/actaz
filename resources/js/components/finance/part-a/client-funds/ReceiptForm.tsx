@@ -108,6 +108,15 @@ function AmountDateFields({ form }: { form: ReceiptFormState }) {
     );
 }
 
+function postReceipt(form: ReceiptFormState, grossCents: string, onFinish: () => void) {
+    form.transform((data) => ({
+        ...data,
+        legal_case_id: data.legal_case_id ? Number(data.legal_case_id) : null,
+        gross_cents: grossCents,
+    }));
+    form.post(`${path}/recebimentos`, { onFinish });
+}
+
 function useReceiptForm(props: ClientFundsProps) {
     const receiptForm = useForm<ReceiptData>({
         contact_id: '',
@@ -136,17 +145,7 @@ function useReceiptForm(props: ClientFundsProps) {
         receiptForm.clearErrors('gross_brl');
         const account = props.accounts.find((item) => item.id === Number(receiptForm.data.account_id));
         const needsConfirmation = account && requiresClientFundAccountConfirmation(account.kind);
-        void run(
-            (done) => {
-                receiptForm.transform((data) => ({
-                    ...data,
-                    legal_case_id: data.legal_case_id ? Number(data.legal_case_id) : null,
-                    gross_cents: gross,
-                }));
-                receiptForm.post(`${path}/recebimentos`, { onFinish: done });
-            },
-            needsConfirmation ? askAccount : undefined,
-        );
+        void run((done) => postReceipt(receiptForm, gross, done), needsConfirmation ? askAccount : undefined);
     }
     return { receiptForm, submitReceipt, sending };
 }
