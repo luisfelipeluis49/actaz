@@ -8,11 +8,13 @@ use crate::models::profile::{MANAGE_TEAM_PERMISSION, MEMBER_STATUS_ACTIVE, MEMBE
 use crate::models::{FirmUser, User};
 use crate::services::security_hardening::end_all_sessions;
 
+mod access;
 mod access_review;
 mod invites;
 mod membership;
 mod pending_invites;
 
+pub use access::{membership_to_enter, why_no_access};
 pub use access_review::{
     AccessReviewMemberRow, AccessReviewReport, access_review_csv, build_access_review, confirm_access_review,
 };

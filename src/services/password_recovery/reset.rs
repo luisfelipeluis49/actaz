@@ -13,6 +13,7 @@ use crate::services::mail_outbox::{self, CATEGORY_PASSWORD_CHANGED, DeliverMailO
 use crate::services::security_hardening::{
     clear_login_attempts_of_account, end_all_sessions, validate_password_for_user_firms,
 };
+use crate::services::user_lifecycle::membership_to_enter;
 use crate::support::timing::answer_not_before;
 use crate::support::validation::field_error;
 
@@ -58,10 +59,7 @@ async fn owner_of_link(
     let Some(user) = passwords.validate(new.email, new.token).await? else {
         return Ok(None);
     };
-    if user.deleted_at.is_some() {
-        return Ok(None);
-    }
-    let membership = FirmUser::active_for_user(user.id).await?;
+    let membership = membership_to_enter(&user, None).await?;
     Ok(membership.map(|membership| (user, membership)))
 }
 

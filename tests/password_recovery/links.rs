@@ -99,3 +99,14 @@ async fn the_pages_keep_out_of_caches_and_tell_other_sites_nothing(app: Applicat
             .component(component);
     }
 }
+
+/// Guessing a token over the network: ten tries a minute from one client.
+#[laravel::test(app = recovery_app)]
+async fn one_client_tries_few_links(app: Application) {
+    for _ in 0..10 {
+        assert_refused(&app, EMAIL, "inventado").await;
+    }
+    set_password(&app, "outra@example.test", "inventado", NEW_PASSWORD)
+        .await
+        .assert_status(429);
+}

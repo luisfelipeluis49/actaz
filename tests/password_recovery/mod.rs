@@ -13,7 +13,9 @@ use laravel::testing::prelude::*;
 
 mod after_reset;
 mod asking;
+mod browser_in_use;
 mod links;
+mod open_links;
 
 const EMAIL: &str = "autonomo@gammarogoncalves.com.br";
 const NEW_PASSWORD: &str = "Outra-Senha-2026";

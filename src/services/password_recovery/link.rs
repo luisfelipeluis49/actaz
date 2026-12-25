@@ -9,9 +9,10 @@ use serde_json::json;
 
 use super::LINK_MINUTES;
 use crate::mail::PasswordResetLinkMail;
-use crate::models::{Firm, FirmUser, User, record_activity};
+use crate::models::{Firm, User, record_activity};
 use crate::services::mail_outbox::{CATEGORY_PASSWORD_RESET, NewOutboxMail, enqueue_and_dispatch};
 use crate::services::security_hardening::email_hash;
+use crate::services::user_lifecycle::membership_to_enter;
 
 /// The broker sends nothing for 60 seconds after a link. This pause is longer, so every request that gets through here
 /// also ends the older link.
@@ -62,18 +63,7 @@ pub async fn send_link(
 /// The firm in whose name the link goes out: the one whose address was open, if the person works there, else their
 /// first active one.
 async fn firm_of(user: &User, host_firm_id: Option<i64>) -> laravel::Result<Option<Firm>> {
-    if user.deleted_at.is_some() {
-        return Ok(None);
-    }
-    let here = match host_firm_id {
-        Some(firm_id) => FirmUser::active_in_firm(user.id, firm_id).await?,
-        None => None,
-    };
-    let membership = match here {
-        Some(membership) => Some(membership),
-        None => FirmUser::active_for_user(user.id).await?,
-    };
-    match membership {
+    match membership_to_enter(user, host_firm_id).await? {
         Some(membership) => Ok(Some(Firm::find_or_fail(membership.firm_id).await?)),
         None => Ok(None),
     }

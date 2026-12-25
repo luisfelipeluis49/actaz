@@ -1,6 +1,6 @@
 //! The pages of "Esqueci minha senha" (#519, ADR 0062). The rules are in `services::password_recovery`.
 
-use laravel::auth::Passwords;
+use laravel::auth::{Auth, Passwords};
 use laravel::hash::Password;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
@@ -82,7 +82,11 @@ pub async fn send_link(
     Ok(Redirect::to("/esqueci-senha").with("status", ASKED))
 }
 
-pub async fn reset(passwords: Passwords<User>, input: ValidRequest<ResetPasswordInput>) -> laravel::Result<Redirect> {
+pub async fn reset(
+    passwords: Passwords<User>,
+    auth: Auth<User>,
+    input: ValidRequest<ResetPasswordInput>,
+) -> laravel::Result<Redirect> {
     let email = normalize_email(&input.email);
     let new = NewPassword {
         email: &email,
@@ -90,8 +94,9 @@ pub async fn reset(passwords: Passwords<User>, input: ValidRequest<ResetPassword
         password: &input.password,
     };
     password_recovery::reset(&passwords, new).await?;
-    // Whoever was signed in here before, this browser starts again with the new password.
-    input.request().session()?.invalidate()?;
+    // Whoever was signed in here before, this browser starts again with the new password. Their remember cookie goes
+    // too, or it would sign them in again; their other devices stay as they are.
+    auth.logout_current_device().await?;
     inertia::clear_history()?;
     Ok(Redirect::to("/login").with("status", "Senha alterada. Entre com a nova senha."))
 }

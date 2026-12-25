@@ -7,6 +7,10 @@ use crate::models::profile::MEMBER_STATUS_SUSPENDED;
 use crate::models::{FirmSecurityPolicy, User};
 use crate::services::security_hardening::{outlived_its_remember_token, requires_two_factor_enrolment};
 
+/// The page of a password link: it needs no session, and the person may have come here because theirs ended. A redirect
+/// would lose the link and the password they typed.
+const RESET_PAGE: &str = "/redefinir-senha";
+
 /// Per-request defence-in-depth check across all authenticated staff surfaces (including `/erp/*`,
 /// `/adm/*`, `/seguranca/*`, uploads, and JSON routes): rejects suspended, removed, or invited-only
 /// users even if a session row or cookie survives, ends sessions whose remember token was replaced, enforces per-firm
@@ -25,8 +29,14 @@ pub async fn ensure_active_membership(request: Request, next: Next) -> laravel::
         end_outlived_staff_session(&request).await;
     }
     let skip_check = path == "/logout" || portal;
-    if !skip_check && let Some(redirect) = Box::pin(check_active_membership(&request, path)).await? {
-        return Ok(redirect);
+    if !skip_check {
+        let answer = Box::pin(check_active_membership(&request, path)).await;
+        // The check may end the session, but its answer must not take the place of a page for everybody.
+        if path != RESET_PAGE
+            && let Some(redirect) = answer?
+        {
+            return Ok(redirect);
+        }
     }
     Ok(Box::pin(next.run(request)).await)
 }
