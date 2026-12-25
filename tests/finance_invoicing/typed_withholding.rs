@@ -278,6 +278,20 @@ async fn an_amount_is_only_for_a_fee_that_has_a_federal_withholding(app: Applica
         assert!(message(&refused).contains("não se aplica a esta fatura"));
     }
 
+    // An amount typed before the client changed blocks the issue, and its field stays so that it can be erased.
+    set_parties(&s, true, "sociedade", "lucro_presumido").await?;
+    let stale = s.draft(&[1_000_000], "2027-01-01").await?;
+    s.type_amount(stale, "465,00").await?;
+    set_parties(&s, false, "sociedade", "lucro_presumido").await?;
+    let preview = s.preview(stale).await?;
+    assert_eq!(preview.typed_field, Some("nao_se_aplica"));
+    assert!(preview.missing_answer.expect("refusal").contains("Apague o valor"));
+    let refused = s.emit(stale, "2027-01-20").await.expect_err("does not apply");
+    assert!(message(&refused).contains("não se aplica a esta fatura"));
+    s.type_amount(stale, "").await?;
+    s.emit(stale, "2027-01-20").await?;
+    assert_eq!(stored(stale).await?, (0, 0, 0, None, 1_000_000));
+
     // The client of an autonomous lawyer withholds IRPF and INSS, which ActaZ does not calculate either.
     set_parties(&s, true, "autonomo_pf", "carne_leao").await?;
     assert_eq!(s.preview(draft).await?.typed_field, Some("recibo"));

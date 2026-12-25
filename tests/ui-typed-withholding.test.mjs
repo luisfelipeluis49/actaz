@@ -80,6 +80,12 @@ await test('a refusal stays beside the field, and nothing to type hides it', asy
     const none = await draft({ ...BEFORE, typed_field: null });
     assert.equal(formOf(none), null);
     await none.unmount();
+
+    // A stored amount that no longer applies keeps its field, or nobody could erase it.
+    const stale = await draft({ ...TYPED, typed_field: 'nao_se_aplica', net_cents: null, missing_answer: 'Apague' });
+    assert.equal(formOf(stale).querySelector('input').value, '465,00');
+    assert.match(formOf(stale).textContent, /Apague/);
+    await stale.unmount();
 });
 
 await test('the draft says that a person typed the amount, and what it replaces', async () => {
