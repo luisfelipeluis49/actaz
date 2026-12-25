@@ -28,6 +28,8 @@ export const ptBR = {
         email: 'E-mail',
         password: 'Senha',
         remember: 'Manter conectado',
+        rememberHint:
+            'Se o seu escritório definiu um limite de inatividade ou de duração da sessão, a senha será pedida de novo mesmo com esta opção marcada.',
         submit: 'Entrar',
         logout: 'Sair',
     },
