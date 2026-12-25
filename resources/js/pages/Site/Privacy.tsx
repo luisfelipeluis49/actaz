@@ -131,7 +131,7 @@ export default function Privacy({
                             Você pode autorizar separadamente o tratamento de dados sensíveis indispensáveis à sua
                             solicitação (LGPD, art. 11, I) e o recebimento de informações e novidades por e-mail (LGPD,
                             art. 7º, I). Para comprovar cada autorização, o escritório guarda sua finalidade, a versão
-                            do texto, a data, o canal, o endereço IP e a identificação informada pelo navegador.
+                            do texto, a data e o canal.
                         </p>
                         <p className="mt-4">
                             Para revogar uma autorização a qualquer momento, sem custo, indique ao escritório qual
@@ -160,6 +160,26 @@ export default function Privacy({
                                 </>
                             )}
                             {!email && !phone && <> {siteIdentityText.fallbackRevocation}</>}
+                        </p>
+                    </section>
+                    <section className="mb-10">
+                        <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Endereço IP e navegador</h2>
+                        <p>
+                            Quando você marca uma autorização opcional em um formulário deste site, o escritório guarda
+                            também, de forma cifrada, o endereço IP da sua conexão e a identificação informada pelo
+                            navegador. Eles servem para a segurança do site, a proteção contra robôs e fraudes e a
+                            auditoria técnica.
+                        </p>
+                        <p className="mt-4">
+                            A base legal é o legítimo interesse do escritório (LGPD, art. 7º, IX, e art. 10), e não o
+                            seu consentimento. Esses dois dados são apagados seis meses depois do envio; o registro da
+                            autorização permanece. Eles podem ser guardados por mais tempo, com outra base legal, quando
+                            fizerem parte de um incidente de segurança ou ato ilícito em apuração, ou forem prova de um
+                            contrato.
+                        </p>
+                        <p className="mt-4">
+                            Você pode se opor a esse uso se entender que ele descumpre a LGPD (art. 18, § 2º), pelos
+                            canais indicados em «Seus direitos».
                         </p>
                     </section>
                     <section className="mb-10">
@@ -219,6 +239,11 @@ export default function Privacy({
                             respostas dos formulários. O identificador fica no navegador; os dados da sessão, como
                             mensagens de validação e confirmação, ficam no servidor. A sessão também dá suporte à
                             proteção contra envio forjado de formulários. Esse cookie não é usado para publicidade.
+                        </p>
+                        <p className="mt-4">
+                            Junto da sessão, o servidor registra o endereço IP e a identificação do navegador, para a
+                            segurança do site, com base no legítimo interesse do escritório (LGPD, art. 7º, IX). Esse
+                            registro é apagado no máximo cerca de um dia depois que a sessão expira.
                         </p>
                     </section>
                     <section className="mb-10">

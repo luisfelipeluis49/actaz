@@ -13,6 +13,7 @@ use laravel::model::create;
 use laravel::time::civil;
 use serde_json::json;
 
+mod consent_origins;
 mod erasure;
 mod publications;
 mod view_log;
