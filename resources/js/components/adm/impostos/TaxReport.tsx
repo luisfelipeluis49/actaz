@@ -46,6 +46,8 @@ export interface Computation {
     basis: string;
     profile_revision: number;
     gross_revenue_cents: string;
+    /** Services of the month, which CBS, IBS and ISS follow. Only in a month on the cash basis. */
+    services_cents?: string;
     rbt12: { cents: string; source: string } | null;
     simples: {
         annex: string;
@@ -178,18 +180,40 @@ export function UnreceivedNotice({ unreceived }: { unreceived?: Unreceived2026 |
     );
 }
 
-export function TaxSummary({ shown }: { shown: Computation }) {
+type SummaryProps = {
+    shown: Computation;
+    /** The month has not ended, so money dated later is still forecast. */
+    untilToday: boolean;
+};
+
+function Revenues({ shown, untilToday }: SummaryProps) {
+    const received = money(shown.gross_revenue_cents);
+    const partial = untilToday && shown.basis === 'caixa';
+    if (!shown.services_cents) {
+        return <SummaryItem label={partial ? t.summary.revenueUntilToday : t.summary.revenue} value={received} />;
+    }
+    return (
+        <>
+            <SummaryItem label={partial ? t.summary.receivedUntilToday : t.summary.received} value={received} />
+            <SummaryItem label={t.summary.services} value={money(shown.services_cents)} />
+        </>
+    );
+}
+
+export function TaxSummary({ shown, untilToday }: SummaryProps) {
+    const twoBases = shown.lines.some(isFixedIss) ? t.summary.twoBasesFixedIss : t.summary.twoBases;
     const notCalculated = Boolean(shown.not_calculated);
     const total = (cents: string) =>
         notCalculated || shown.lines.length === 0 ? t.summary.notCalculated : money(cents);
     return (
         <Section title="Resumo da estimativa">
             <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-                <SummaryItem label={t.summary.revenue} value={money(shown.gross_revenue_cents)} />
+                <Revenues shown={shown} untilToday={untilToday} />
                 <SummaryItem label={t.summary.estimated} value={total(shown.estimated_cents)} />
                 <SummaryItem label={t.summary.credits} value={total(shown.credits_applied_cents)} />
                 <SummaryItem label={t.summary.net} value={total(shown.net_due_cents)} strong />
             </dl>
+            {shown.services_cents && <p className="mt-3 text-sm text-foreground">{twoBases}</p>}
             <CreditsBreakdown
                 credits={shown.credits}
                 manual={shown.regime === 'lucro_real_manual'}
@@ -215,12 +239,26 @@ export function TaxSummary({ shown }: { shown: Computation }) {
     );
 }
 
-function LineRow({ line }: { line: TaxLine }) {
+/** The taxes that follow the services of the month whatever the basis of the firm is. */
+const ON_SERVICES = ['cbs', 'ibs', 'iss'];
+
+/** An ISS without a rate is an amount per professional: it follows neither the services nor the money. */
+function isFixedIss({ tribute, rate_ppm: rate }: TaxLine) {
+    return tribute === 'iss' && !rate;
+}
+
+function basisOf(line: TaxLine) {
+    if (isFixedIss(line)) return t.lineBasis.fixed;
+    return ON_SERVICES.includes(line.tribute) ? t.lineBasis.services : t.lineBasis.received;
+}
+
+function LineRow({ line, twoBases }: { line: TaxLine; twoBases: boolean }) {
     const num = 'text-right whitespace-nowrap tabular-nums';
     return (
         <TableRow>
             <th scope="row" className="px-4 py-3 text-left font-medium">
                 {t.tributes[line.tribute] ?? line.tribute}
+                {twoBases && <span className="block text-xs font-normal text-foreground-muted">{basisOf(line)}</span>}
             </th>
             <TableCell className={num}>{money(line.base_cents)}</TableCell>
             <TableCell className={num}>{line.rate_ppm ? formatPpm(line.rate_ppm) : '—'}</TableCell>
@@ -232,7 +270,9 @@ function LineRow({ line }: { line: TaxLine }) {
     );
 }
 
-export function TaxLines({ lines, notCalculated }: { lines: TaxLine[]; notCalculated: boolean }) {
+type TaxLinesProps = { lines: TaxLine[]; notCalculated: boolean; twoBases: boolean };
+
+export function TaxLines({ lines, notCalculated, twoBases }: TaxLinesProps) {
     const right = ['base', 'rate', 'estimated', 'credit', 'net'] as const;
     return (
         <section aria-labelledby="tax-lines">
@@ -256,7 +296,7 @@ export function TaxLines({ lines, notCalculated }: { lines: TaxLine[]; notCalcul
                     </TableHead>
                     <TableBody>
                         {lines.map((line) => (
-                            <LineRow key={line.tribute} line={line} />
+                            <LineRow key={line.tribute} line={line} twoBases={twoBases} />
                         ))}
                     </TableBody>
                 </Table>

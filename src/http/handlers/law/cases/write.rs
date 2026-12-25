@@ -325,7 +325,8 @@ async fn forget_place_if_moved(before: &LegalCase, legal_case: &mut LegalCase) -
     Ok(())
 }
 
-/// A new client invalidates the portal setup: it is switched off until the lawyer re-enables it.
+/// A new client invalidates the portal setup: it is switched off until the lawyer re-enables it, and nothing published
+/// for the former client stays for the new one.
 async fn reset_portal_on_client_change(
     firm_id: i64,
     before: &LegalCase,
@@ -343,7 +344,13 @@ async fn reset_portal_on_client_change(
     .await?;
     legal_case.portal_enabled = false;
     legal_case.portal_status_summary_encrypted = None;
-    crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id).await
+    // The explanations first, as in an approval: one that ends before this is undone here, a later one gets a 409.
+    crate::services::case_act_explanations::hide_after_client_change(firm_id, legal_case.id).await?;
+    crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id).await?;
+    if let Some(former_client) = before.contact_id {
+        crate::services::portal::withdraw_notice_without_requests(firm_id, former_client).await?;
+    }
+    Ok(())
 }
 
 async fn record_seal_changes(

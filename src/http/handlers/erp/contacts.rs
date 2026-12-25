@@ -13,9 +13,10 @@ use crate::models::contact::{can_perform_legal_triage, find_contact};
 use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
-use crate::models::{Contact, ContactPolicy, LegalCasePolicy, User, record_activity};
+use crate::models::{Contact, ContactPolicy, LegalCasePolicy, PortalAccess, PortalAccessPolicy, User, record_activity};
 use crate::services::channel_capture::{self, CapturePayload, CaptureSender, TypedCapture};
 use crate::services::contact_intake::{self, ConsentChoices};
+use crate::services::portal;
 
 mod client_cases;
 mod edit;
@@ -256,6 +257,20 @@ fn check_consent_evidence(consents: &ConsentChoices, has_channel: bool, has_emai
     Ok(())
 }
 
+/// The contact's access to the client portal, and whether the last invitation left.
+async fn portal_props(user: &User, firm_id: i64, contact_id: i64) -> laravel::Result<Props> {
+    let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
+    let invitation_mail = match &access {
+        Some(access) => portal::invitation_mail_status(access).await?,
+        None => None,
+    };
+    Ok(props! {
+        portal_access => access,
+        portal_invitation_mail => invitation_mail,
+        can_manage_portal => PortalAccessPolicy::manage(user, firm_id).await,
+    })
+}
+
 pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let contact = find_contact(ctx.firm.id, contact_id).await?;
@@ -271,8 +286,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     let related = related_props(&user, &ctx, &contact, legal_triage, can_revoke).await?;
 
     let mut props = props! {
-        portal_access => crate::models::PortalAccess::find_for_contact(ctx.firm.id, contact.id).await?,
-        can_manage_portal => crate::models::PortalAccessPolicy::manage(&user, ctx.firm.id).await,
         firm => &ctx.firm,
         contact => &contact,
         subject => contact.subject.as_deref().filter(|_| legal_triage || !assisted_ids.is_empty()),
@@ -290,6 +303,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
         can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
     };
     props.extend(related);
+    props.extend(portal_props(&user, ctx.firm.id, contact.id).await?);
     Ok(inertia::render("Erp/Crm/ContactDetail", props)
         .without_ssr()
         .encrypt_history(true)

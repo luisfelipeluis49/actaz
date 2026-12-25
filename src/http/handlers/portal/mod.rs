@@ -1,6 +1,7 @@
 mod account;
 mod cases;
 mod login;
+mod own_files;
 mod uploads;
 
 pub use account::{
@@ -8,6 +9,7 @@ pub use account::{
 };
 pub use cases::{index, show_case};
 pub use login::{privacy, request_login, show_code, show_login, show_magic_confirm, verify_code, verify_magic};
+pub use own_files::download_own_file;
 pub use uploads::upload_document;
 
 use crate::config::deployment::counts_as_production;
@@ -140,6 +142,8 @@ struct PortalDocumentRequestView {
     status_label: &'static str,
     client_message: Option<String>,
     can_upload: bool,
+    /// What the client already sent for this request, newest first.
+    own_files: Vec<own_files::PortalOwnFileView>,
 }
 
 #[laravel::input]

@@ -9,6 +9,14 @@ use serde_json::json;
 
 use super::{account, entry, import, one_line_statement, setup};
 
+/// A category chosen without saying that the money goes back to a client.
+fn plain(id: i64) -> reconciliation::LineCategory {
+    reconciliation::LineCategory {
+        id,
+        income_refund: false,
+    }
+}
+
 /// Firm, admin and membership shared by the matching tests.
 #[derive(Clone, Copy)]
 struct Ids {
@@ -154,10 +162,15 @@ async fn direct_match_insert_rejects_a_database_mismatch(_: Application) -> lara
 async fn assert_custom_liability_category_is_rejected(ids: Ids, restricted_line: i64) -> laravel::Result<()> {
     let custom_liability = query!("INSERT INTO finance_categories(firm_id,code,name,nature) VALUES ({ids.firm_id},'custom_reconciliation_client_fund_liability','Passivo personalizado de terceiros','passivo_terceiros') RETURNING id")
         .scalar::<i64>().await?.unwrap();
-    let error =
-        reconciliation::create_from_line(ids.firm_id, restricted_line, custom_liability, ids.member, ids.admin_id)
-            .await
-            .unwrap_err();
+    let error = reconciliation::create_from_line(
+        ids.firm_id,
+        restricted_line,
+        plain(custom_liability),
+        ids.member,
+        ids.admin_id,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(error.status(), 422, "custom third-party liability category");
     assert_line_status(restricted_line, "pendente").await?;
     Ok(())
@@ -173,7 +186,7 @@ async fn assert_reserved_categories_are_rejected(ids: Ids, restricted_line: i64)
         let error = reconciliation::create_from_line(
             ids.firm_id,
             restricted_line,
-            category(ids.firm_id, code).await?,
+            plain(category(ids.firm_id, code).await?),
             ids.member,
             ids.admin_id,
         )
@@ -198,7 +211,7 @@ async fn assert_restricted_categories_are_rejected(ids: Ids, account_id: i64) ->
         reconciliation::create_from_line(
             ids.firm_id,
             restricted_line,
-            category(ids.firm_id, "despesa_pessoal").await?,
+            plain(category(ids.firm_id, "despesa_pessoal").await?),
             ids.member,
             ids.admin_id
         )
@@ -218,9 +231,14 @@ async fn entry_creation_reuses_finance_rules_and_matches_atomically(_: Applicati
     let member = ids.member;
     let imported = import(firm.id, account_id, member, admin.id).await?;
     let line_id = ids.first_outflow_line(imported.import_id).await?;
-    let entry_id =
-        reconciliation::create_from_line(firm.id, line_id, category(firm.id, "aluguel").await?, member, admin.id)
-            .await?;
+    let entry_id = reconciliation::create_from_line(
+        firm.id,
+        line_id,
+        plain(category(firm.id, "aluguel").await?),
+        member,
+        admin.id,
+    )
+    .await?;
     assert_eq!(query!("SELECT metadata FROM activity_log WHERE firm_id = {firm.id} AND action = 'bank_reconciliation.created_entry' ORDER BY id DESC LIMIT 1").scalar::<serde_json::Value>().await?.unwrap(), json!({"kind":"entry_created", "entry_id":entry_id}));
     let created = reconciliation::reconciliation_entry(firm.id, entry_id).await?.unwrap();
     assert_eq!(created.account_id, account_id);
@@ -325,4 +343,32 @@ async fn ignore_unignore_unmatch_history_and_reversal_guard_work(_: Application)
             .is_ok()
     );
     Ok(())
+}
+
+/// Money out on an income category lowers the revenue and the taxes (#519): only with the answer that it is a refund.
+#[laravel::test]
+async fn an_outflow_on_an_income_category_needs_the_answer_that_it_is_a_refund(
+    app: Application,
+) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let account_id = account(firm.id, "Conta de devolução", 0).await?;
+    let ids = Ids::new(firm.id, admin.id).await?;
+    let imported = import(firm.id, account_id, ids.member, admin.id).await?;
+    let line_id = ids.first_outflow_line(imported.import_id).await?;
+    let path = format!("/erp/financeiro/conciliacao/linhas/{line_id}/lancamento");
+    let fees = category(firm.id, "honorarios_contratuais").await?;
+    let refused = app
+        .post(&path)
+        .acting_as(&admin)
+        .json(json!({ "category_id": fees }))
+        .await;
+    refused.assert_status(422);
+    assert!(refused.text().contains("income_refund"));
+    assert_line_status(line_id, "pendente").await?;
+    app.post(&path)
+        .acting_as(&admin)
+        .json(json!({ "category_id": fees, "income_refund": true }))
+        .await
+        .assert_redirect();
+    assert_line_status(line_id, "conciliado").await
 }

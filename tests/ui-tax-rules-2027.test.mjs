@@ -7,14 +7,16 @@ import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
 import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
 import { PREVIEW } from './support/nfse-preview.mjs';
+import { taxSettingsProps } from './support/tax-settings-props.mjs';
 
 installDom();
 const React = await import('react');
 const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
 const load = async (path) =>
-    (await bundle(`resources/js/pages/Erp/Finance/${path}.tsx`, `ui-473-${path}`, alias)).default;
-const Invoicing = await load('Invoicing');
-const InvoiceClient = await load('InvoiceClient');
+    (await bundle(`resources/js/pages/Erp/${path}.tsx`, `ui-473-${path.replaceAll('/', '-')}`, alias)).default;
+const Invoicing = await load('Finance/Invoicing');
+const InvoiceClient = await load('Finance/InvoiceClient');
+const Settings = await load('Adm/Impostos/Config');
 
 const calls = () => globalThis.__INERTIA_CALLS__;
 
@@ -48,6 +50,21 @@ const draft = (preview, errors) =>
 
 const box = (view) => view.container.querySelector('[aria-label^="Prévia das retenções"]').textContent;
 
+await test('a refusal about the certificate shows at the top of the invoicing page', async () => {
+    const errors = {
+        certificate: 'O certificado e-CNPJ A1 do escritório expirou.',
+        cert_custody: 'Custódia desligada.',
+    };
+    installDom();
+    const user = { id: 1, name: 'Ana' };
+    setPage({ url: '/erp', props: { errors, auth: { user, permissions: ['finance.manage'] } } });
+    const props = { firm: { name: 'Escritório' }, ...invoicingProps() };
+    const view = await mount(React.createElement(Invoicing, props));
+    const said = view.container.querySelector('[role="alert"]').textContent;
+    for (const message of Object.values(errors)) assert.ok(said.includes(message), said);
+    await view.unmount();
+});
+
 await test('a draft shows the CSLL alone, and says when it is not calculated yet', async () => {
     const now = await draft({});
     assert.match(box(now), /CSLLR\$\s100,00/);
@@ -72,21 +89,25 @@ await test('a missing answer replaces the amounts and is repeated when the serve
 });
 
 const issForm = (view) => view.container.querySelector('[aria-labelledby="iss-settings-title"]');
-const settings = (extra) => ({ iss_rate_bps: null, iss_withheld: true, iss_fixo: false, ...extra });
+/** The ISS part of the page with the tax settings. */
+const issSettings = (answers, { rate_options = [], is_admin = true } = {}) => {
+    const settings = { iss_rate_bps: null, iss_withheld: true, iss_fixo: false, ...answers };
+    return show(Settings, taxSettingsProps({ iss: { settings, rate_options }, is_admin }));
+};
 
 await test('two old rates stay in sight and none is chosen for the firm', async () => {
-    const view = await invoicing({ iss_settings: settings(), iss_rate_options: [500, 200] });
+    const view = await issSettings({}, { rate_options: [500, 200] });
     assert.match(issForm(view).textContent, /mais de um lugar e guardou: 5,00%, 2,00%\./);
     assert.equal(issForm(view).querySelector('input[type="number"]').value, '');
     await view.unmount();
 
-    const high = await invoicing({ iss_settings: settings(), iss_rate_options: [600] });
+    const high = await issSettings({}, { rate_options: [600] });
     assert.match(issForm(high).textContent, /era 6,00%, e o máximo de ISS é 5%/);
     await high.unmount();
 });
 
 await test('the rate is sent with both answers, and only an administrator may type it', async () => {
-    const view = await invoicing({ iss_settings: settings({ iss_rate_bps: 279 }) });
+    const view = await issSettings({ iss_rate_bps: 279 });
     await act(() => {
         const event = new window.Event('submit', { bubbles: true, cancelable: true });
         issForm(view).querySelector('form').dispatchEvent(event);
@@ -96,7 +117,7 @@ await test('the rate is sent with both answers, and only an administrator may ty
     assert.deepEqual(data, { iss_rate_percent: '2.79', iss_withheld: true, iss_fixo: false });
     await view.unmount();
 
-    const member = await invoicing({ is_admin: false, iss_settings: settings({ iss_rate_bps: 279 }) });
+    const member = await issSettings({ iss_rate_bps: 279 }, { is_admin: false });
     assert.equal(issForm(member).querySelector('input[type="number"]').disabled, true);
     const checkboxes = issForm(member).querySelectorAll('input[type="checkbox"]');
     assert.equal(checkboxes[0].disabled, true);
@@ -197,4 +218,18 @@ await test('the note preview does not show zero for a CSLL that was never calcul
     assert.match(splitView.container.textContent, /0,01/);
     assert.match(splitView.container.textContent, /114\.757,41/);
     await splitView.unmount();
+});
+
+await test('the page says from which day a client in Simples withholds nothing', async () => {
+    const invoices = [{ ...DRAFT, client_is_company: true }];
+    const view = await invoicing({
+        invoices,
+        drafts: { 42: [] },
+        withholding_previews: { 42: CALCULATED },
+        nfse_rules_start: '2027-05-01',
+    });
+    const said = view.container.textContent;
+    assert.match(said, /emitidas a partir de 01\/05\/2027, empresas do Simples Nacional não retêm IRRF nem CSLL/);
+    assert.match(said, /Em notas anteriores, o ActaZ ainda calcula o IRRF/);
+    await view.unmount();
 });

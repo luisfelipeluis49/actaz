@@ -9,6 +9,7 @@ mod dedupe;
 mod known_choice;
 mod known_contacts;
 mod merge;
+mod references;
 
 fn submission(app: &Application, email: &str, phone: &str, consent: &str) -> TestRequest {
     app.post("/contato")

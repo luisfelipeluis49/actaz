@@ -226,3 +226,24 @@ await test('Opportunities: only a won one leads to a new case, and only for who 
     assert.deepEqual(await caseLinks(true), [null, '/erp/juridico/processos/novo?oportunidade=2', null]);
     assert.deepEqual(await caseLinks(false), [null, null, null]);
 });
+
+const INVITED = { status: 'convidado', invited_at: '2027-03-02T12:00:00Z', last_login_at: null };
+const portalProps = (extra = {}) => ({ can_manage_portal: true, portal_access: INVITED, ...extra });
+
+await test('Contact: the portal card says what became of the invitation e-mail', async () => {
+    await renderContact(portalProps({ portal_invitation_mail: 'sent' }));
+    assert.match(document.body.textContent, /E-mail do convite\s*Enviado/);
+    assert.doesNotMatch(document.body.textContent, /não chegou ao cliente/);
+
+    await renderContact(portalProps({ portal_invitation_mail: 'failed' }));
+    assert.match(document.body.textContent, /Não entregue/);
+    assert.match(document.body.textContent, /O e-mail do convite não chegou ao cliente/);
+});
+
+await test('Contact: a refused invitation says why, next to the button', async () => {
+    await renderContact(portalProps({ portal_access: null }));
+    await press('Convidar para o portal');
+    assert.equal(visits().at(-1).url, '/erp/crm/contacts/3/portal/convite');
+    await act(() => answerVisit('onError', { portal: 'O convite não foi enviado.' }));
+    assert.equal(document.querySelector('[role="alert"]').textContent.trim(), 'O convite não foi enviado.');
+});

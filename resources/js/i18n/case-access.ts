@@ -23,7 +23,7 @@ export const accessText = {
     reason: 'Motivo da redução',
     reasonHint: 'Fica no histórico do processo, para quem pode vê-lo. Não escreva nomes nem dados do cliente.',
     raising:
-        'Quem não está na equipe deixa de ver o processo, a não ser que o perfil veja todos ou que tenha um acesso emergencial ativo. O processo sai do portal do cliente. Você e o responsável entram na equipe.',
+        'Quem não está na equipe deixa de ver o processo, a não ser que o perfil veja todos ou que tenha um acesso emergencial ativo. Um processo liberado no portal continua visível para o cliente dele. Você e o responsável entram na equipe.',
     people: 'Pessoas com acesso',
     add: 'Adicionar à equipe',
     person: 'Pessoa',

@@ -48,6 +48,8 @@ async fn receivables_and_payables_equal_the_titles_screen(app: Application) -> l
 
 #[laravel::test]
 async fn cash_and_statement_lines_equal_their_screens(app: Application) -> laravel::Result<()> {
+    // After every receipt of these books: an entry of a later day is not money of today.
+    app.travel_to("2027-03-10T15:00:00Z".parse::<laravel::time::Timestamp>()?);
     let books = books().await?;
     busy_day(&books).await?;
     let overview = page(&app, &books.admin, OVERVIEW).await?;

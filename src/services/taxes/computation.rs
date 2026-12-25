@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::calc::{PresumptionIncrease, RULE_VERSION};
 use super::profile::{FirmFiscal, TaxProfile};
 use super::revenue::{revenue, withholding_warnings};
-use super::{REGIME_PRESUMIDO, REGIME_SIMPLES, cents_str, presumido, simples};
+use super::{REGIME_PRESUMIDO, REGIME_SIMPLES, cents_str, opt_cents_str, presumido, simples};
 use super::{firm_fiscal, profile};
 use crate::services::nfse::{self, FirmNfseSettings, TaxStart};
 use crate::services::signing::sha256_hex;
@@ -74,6 +74,11 @@ pub struct TaxComputation {
     pub profile_revision: i64,
     #[serde(with = "cents_str")]
     pub gross_revenue_cents: i64,
+    /// Services done in the month, the base of CBS, IBS and ISS, when `gross_revenue_cents` is the money received
+    /// (Lucro Presumido by cash). Left out otherwise and in a snapshot from before 2026-12-25, when the ISS still
+    /// followed the money.
+    #[serde(with = "opt_cents_str", default, skip_serializing_if = "Option::is_none")]
+    pub services_cents: Option<i64>,
     pub rbt12: Option<Rbt12>,
     pub simples: Option<SimplesInfo>,
     /// Revenue of the month above the limit of LC 224/2025. Left out when there is none, so that the digest of an older
@@ -98,6 +103,16 @@ pub struct TaxComputation {
 }
 
 impl TaxComputation {
+    /// What a line follows: CBS, IBS and an ISS with a rate follow the services, whatever the basis of the income taxes
+    /// is. An ISS without a rate is a fixed amount per professional and follows neither.
+    pub fn basis_of(&self, line: &TaxLine) -> &str {
+        match line.tribute.as_str() {
+            "iss" if line.rate_ppm == 0 => "valor_fixo",
+            "cbs" | "ibs" | "iss" if self.services_cents.is_some() => "competencia",
+            _ => &self.basis,
+        }
+    }
+
     /// Digest of the exact computed values: what a member saw on the page is what "conferido" stores.
     pub fn digest(&self) -> String {
         sha256_hex(serde_json::to_string(self).unwrap_or_default().as_bytes())
@@ -204,6 +219,7 @@ pub async fn compute(firm_id: i64, month: Date) -> laravel::Result<TaxComputatio
         period: month_label(month),
         regime: regime.to_owned(),
         gross_revenue_cents: input.gross_cents,
+        services_cents: draft.services_cents,
         basis,
         profile_revision: profile.revision,
         rbt12: draft.rbt12,
@@ -260,6 +276,7 @@ pub(super) struct Draft {
     pub(super) rbt12: Option<Rbt12>,
     pub(super) simples: Option<SimplesInfo>,
     pub(super) presumption_increase: Option<PresumptionIncrease>,
+    pub(super) services_cents: Option<i64>,
     pub(super) credits: Credits,
     pub(super) warnings: Vec<&'static str>,
     pub(super) not_calculated: Option<&'static str>,

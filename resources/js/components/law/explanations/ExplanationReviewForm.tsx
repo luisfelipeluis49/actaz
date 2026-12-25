@@ -58,9 +58,11 @@ type Channel = 'publish_to_portal' | 'send_whatsapp';
 /** Delivery channels: the Client Portal (default on for drafts) and WhatsApp (opt-in only, default off). */
 function ChannelFields({
     data,
+    canSendWhatsapp,
     setChannel,
 }: {
     data: ApproveData;
+    canSendWhatsapp: boolean;
     setChannel: (field: Channel, value: boolean) => void;
 }) {
     return (
@@ -73,14 +75,18 @@ function ChannelFields({
             >
                 {t.publish}
             </CheckLine>
-            <CheckLine
-                name="send_whatsapp"
-                checked={data.send_whatsapp}
-                onChange={(value) => setChannel('send_whatsapp', value)}
-                hint={t.whatsappHint}
-            >
-                {t.whatsapp}
-            </CheckLine>
+            {canSendWhatsapp ? (
+                <CheckLine
+                    name="send_whatsapp"
+                    checked={data.send_whatsapp}
+                    onChange={(value) => setChannel('send_whatsapp', value)}
+                    hint={t.whatsappHint}
+                >
+                    {t.whatsapp}
+                </CheckLine>
+            ) : (
+                <p className="text-sm text-foreground-muted">{t.portalOnly}</p>
+            )}
         </fieldset>
     );
 }
@@ -126,7 +132,7 @@ export default function ExplanationReviewForm(props: Props) {
                     onChange={(event) => setData('approved_text', event.target.value)}
                 />
             </FormField>
-            <ChannelFields data={data} setChannel={(field, value) => setData(field, value)} />
+            <ChannelFields data={data} canSendWhatsapp={props.explanation.can_send_whatsapp} setChannel={setData} />
             <Alert messages={fallbackErrorMessages(errors, ['approved_text'])} />
             <Alert messages={fallbackErrorMessages(rejectErrors)} />
             <FormEnd

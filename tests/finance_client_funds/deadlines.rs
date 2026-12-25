@@ -209,7 +209,8 @@ async fn direct_sql_cannot_overallocate_a_client_fund_receipt(_: Application) ->
 }
 
 #[laravel::test]
-async fn cash_forecast_excludes_client_liability_and_transit_account_balance(_: Application) -> laravel::Result<()> {
+async fn cash_forecast_excludes_client_liability_and_transit_account_balance(app: Application) -> laravel::Result<()> {
+    app.travel_to("2027-05-20T15:00:00Z".parse::<laravel::time::Timestamp>()?);
     let (firm, admin, member_id) = setup().await?;
     let contact = client(firm.id, "Cliente fora do caixa disponível").await?;
     let bank = account(firm.id, &admin, "banco", "Conta bancária").await?;

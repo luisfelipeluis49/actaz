@@ -7,6 +7,7 @@ use laravel::time::civil::Date;
 use std::str::FromStr;
 
 mod aging;
+mod booked_ahead;
 mod cash_flow;
 mod delivery;
 mod delivery_dedupe_and_races;

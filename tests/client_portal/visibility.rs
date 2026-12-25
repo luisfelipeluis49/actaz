@@ -3,7 +3,6 @@ use app::models::portal::PortalAuditLog;
 use app::models::{Contact, Deadline, DocumentRequirement, LegalCase, Publication, User, VaultDocument};
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::support::deadlines::{Calculation, CourtCalendar, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
-use laravel::crypt;
 use laravel::mail;
 use laravel::model::create;
 use laravel::queue;
@@ -136,7 +135,7 @@ async fn create_requirement(
         firm_id: firm_id,
         legal_case_id: case_id,
         contact_id: contact_id,
-        label_encrypted: crypt::encrypt_string(label)?,
+        label_encrypted: label.to_string(),
         expected_kind: expected_kind.to_string(),
         status: "pendente".to_string(),
         manual_validation: false,
@@ -255,9 +254,13 @@ async fn assert_portal_page_hides_ai_summary(app: &Application, login_res: &Test
 async fn assert_neutral_document_request_mail(mail: &mail::MailFake, forbidden_label: &str) -> laravel::Result<()> {
     deliver_outbox().await?;
     mail.assert_sent::<OutboxPlainMail>();
-    let doc_mail = mail.sent::<OutboxPlainMail>();
+    let sent = mail.sent::<OutboxPlainMail>();
     assert!(
-        !doc_mail[0].mailable().body.contains(forbidden_label),
+        sent.iter()
+            .any(|mail| mail.mailable().subject.starts_with("Solicitação de documento"))
+    );
+    assert!(
+        sent.iter().all(|mail| !mail.mailable().body.contains(forbidden_label)),
         "document label must never appear in plaintext e-mail"
     );
     Ok(())

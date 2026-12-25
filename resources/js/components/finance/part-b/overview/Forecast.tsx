@@ -56,7 +56,7 @@ export function Forecast({ flow: { rows, filters }, today, receivable, payable }
         <>
             <LowBalance flow={flow} grouping={filters.grouping} />
             <Section title={text.forecast} actions={link}>
-                {flow.balanceToday === null ? (
+                {flow.startingBalance === null ? (
                     <QuietEmpty action={action}>{text.forecastEmpty}</QuietEmpty>
                 ) : (
                     <>

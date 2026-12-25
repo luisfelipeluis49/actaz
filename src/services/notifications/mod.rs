@@ -3,6 +3,7 @@
 //! Enforces active firm membership, `LegalCase::can_view_id` visibility, sealed-case redaction,
 //! per-user preferences, idempotent deduplication, and encrypted `mail_outbox` enqueueing.
 
+pub mod client_activity;
 pub mod digest;
 pub mod events;
 pub mod sweeps;
@@ -10,7 +11,7 @@ pub mod sweeps;
 use std::collections::HashSet;
 
 use laravel::db;
-use laravel::time::Timestamp;
+use laravel::time::{Timestamp, ToSpan};
 use serde::Serialize;
 
 use crate::models::notification::{
@@ -27,6 +28,7 @@ pub enum NotificationCategory {
     DeadlineReminder,
     CalendarProposal,
     Hearing,
+    ClientActivity,
     /// Someone outside the firm waits for an answer. It has no preference switch: nobody else would see it.
     InboxMessage,
 }
@@ -43,6 +45,7 @@ pub struct EffectivePreferences {
     pub notify_deadline_reminders: bool,
     pub notify_calendar_proposals: bool,
     pub notify_hearings: bool,
+    pub notify_client_activity: bool,
 }
 
 impl Default for EffectivePreferences {
@@ -58,6 +61,7 @@ impl Default for EffectivePreferences {
             notify_deadline_reminders: true,
             notify_calendar_proposals: true,
             notify_hearings: true,
+            notify_client_activity: true,
         }
     }
 }
@@ -75,6 +79,7 @@ impl EffectivePreferences {
             notify_deadline_reminders: pref.notify_deadline_reminders,
             notify_calendar_proposals: pref.notify_calendar_proposals,
             notify_hearings: pref.notify_hearings,
+            notify_client_activity: pref.notify_client_activity,
         }
     }
 
@@ -86,6 +91,7 @@ impl EffectivePreferences {
             NotificationCategory::DeadlineReminder => self.notify_deadline_reminders,
             NotificationCategory::CalendarProposal => self.notify_calendar_proposals,
             NotificationCategory::Hearing => self.notify_hearings,
+            NotificationCategory::ClientActivity => self.notify_client_activity,
             NotificationCategory::InboxMessage => true,
         }
     }
@@ -121,14 +127,14 @@ pub async fn upsert_preferences(
             firm_id, user_id, delivery_mode, deadline_soft_lead_days, deadline_fatal_lead_days,
             hearing_lead_hours, notify_publication_reviews, notify_stagnation_alerts,
             notify_deadline_workflow, notify_deadline_reminders, notify_calendar_proposals,
-            notify_hearings, updated_at
+            notify_hearings, notify_client_activity, updated_at
         )
         VALUES (
             {firm_id}, {user_id}, {prefs.delivery_mode}, {prefs.deadline_soft_lead_days},
             {prefs.deadline_fatal_lead_days}, {prefs.hearing_lead_hours},
             {prefs.notify_publication_reviews}, {prefs.notify_stagnation_alerts},
             {prefs.notify_deadline_workflow}, {prefs.notify_deadline_reminders},
-            {prefs.notify_calendar_proposals}, {prefs.notify_hearings}, {now}
+            {prefs.notify_calendar_proposals}, {prefs.notify_hearings}, {prefs.notify_client_activity}, {now}
         )
         ON CONFLICT (firm_id, user_id) DO UPDATE SET
             delivery_mode = EXCLUDED.delivery_mode,
@@ -141,6 +147,7 @@ pub async fn upsert_preferences(
             notify_deadline_reminders = EXCLUDED.notify_deadline_reminders,
             notify_calendar_proposals = EXCLUDED.notify_calendar_proposals,
             notify_hearings = EXCLUDED.notify_hearings,
+            notify_client_activity = EXCLUDED.notify_client_activity,
             updated_at = EXCLUDED.updated_at"
     )
     .statement()
@@ -189,7 +196,7 @@ async fn persist_notification(
     immediate_email: bool,
 ) -> laravel::Result<bool> {
     db::transaction(async |tx| {
-        let recipient_email = if immediate_email {
+        let recipient_email = if immediate_email && !emailed_recently(user_id, payload, now).await? {
             active_user_email_tx(tx, user_id).await?
         } else {
             None
@@ -204,6 +211,30 @@ async fn persist_notification(
         Ok(true)
     })
     .await
+}
+
+const WEBSITE_CONTACT_EMAIL_INTERVAL_MINUTES: i64 = 10;
+
+/// Whether this member got an e-mail about a website contact minutes ago. The notice in the app is stored all the same.
+/// Holds the membership until the transaction ends, so that two contacts at once cause one e-mail.
+async fn emailed_recently(user_id: i64, payload: &NotifyPayload, now: Timestamp) -> laravel::Result<bool> {
+    if payload.kind != client_activity::KIND_WEBSITE_CONTACT {
+        return Ok(false);
+    }
+    let firm_id = payload.firm_id;
+    db::query!("SELECT id FROM firm_user WHERE firm_id = {firm_id} AND user_id = {user_id} FOR NO KEY UPDATE")
+        .select_as::<(i64,)>()
+        .await?;
+    let since = now - WEBSITE_CONTACT_EMAIL_INTERVAL_MINUTES.minutes();
+    let emailed = db::query!(
+        "SELECT EXISTS(
+            SELECT 1 FROM in_app_notifications
+            WHERE firm_id = {firm_id} AND user_id = {user_id} AND kind = {payload.kind} AND digest_sent_at > {since}
+        )"
+    )
+    .scalar::<bool>()
+    .await?;
+    Ok(emailed.unwrap_or(false))
 }
 
 async fn is_active_member(user_id: i64, firm_id: i64) -> laravel::Result<bool> {
