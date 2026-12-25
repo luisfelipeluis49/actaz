@@ -1,7 +1,7 @@
 import { useForm } from '@inertiajs/react';
 
 import { useUploadCheck } from '../../../../lib/useUploadCheck';
-import { FormField, Input, Select, useToast } from '../../../ui';
+import { FormField, Input, Notice, Select, useToast } from '../../../ui';
 import { shortDate } from '../dates';
 import { bind } from '../forms/bind';
 import { FileDrop } from '../forms/FileDrop';
@@ -10,7 +10,7 @@ import { staying } from '../forms/staying';
 import { IncomeRefund } from '../IncomeRefund';
 import { optionsOf, takesManualEntries, usualAccounts } from '../ledger-types';
 import { money } from '../money';
-import { nameOf, RECONCILIATION_URL, type ReconciliationPage, type StatementLine } from './lines';
+import { distanceText, nameOf, RECONCILIATION_URL, type ReconciliationPage, type StatementLine } from './lines';
 import type { LineTask } from './PendingTable';
 
 export type OpenTask = { task: 'import' } | { task: LineTask; line: StatementLine } | null;
@@ -105,6 +105,29 @@ function categoriesFor(line: StatementLine, categories: ReconciliationPage['cate
     return [...usable.filter(isUsual), ...usable.filter((category) => !isUsual(category))];
 }
 
+/** The same money must not be booked twice. */
+function SameMoney({ line }: { line: StatementLine }) {
+    if (line.suggestions.length === 0) return null;
+    return (
+        <Notice tone="warning" role="note" className={WIDE}>
+            <p>
+                {line.suggestions.length === 1
+                    ? 'Já existe um lançamento com este valor.'
+                    : 'Já existem lançamentos com este valor.'}{' '}
+                Se for o mesmo dinheiro, cancele e concilie a linha com ele. Um novo lançamento contaria o valor duas
+                vezes.
+            </p>
+            <ul className="mt-2 space-y-1">
+                {line.suggestions.map((suggestion) => (
+                    <li key={suggestion.entry_id}>
+                        {suggestion.description} · {distanceText(suggestion, line)}
+                    </li>
+                ))}
+            </ul>
+        </Notice>
+    );
+}
+
 function NewEntryDialog({ line, page, onClose }: LineProps) {
     const { notify } = useToast();
     const form = useForm({ category_id: '', income_refund: false });
@@ -125,6 +148,7 @@ function NewEntryDialog({ line, page, onClose }: LineProps) {
             onClose={onClose}
             submitLabel="Criar e conciliar"
         >
+            <SameMoney line={line} />
             <FormField label="Categoria" error={form.errors.category_id} className={WIDE}>
                 <Select
                     {...bind(form, 'category_id')}

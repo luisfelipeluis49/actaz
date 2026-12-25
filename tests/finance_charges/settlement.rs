@@ -80,6 +80,8 @@ async fn received_payment_settles_once_with_a_separate_bank_fee_and_confirmed_is
     deliver(&fx, &fake, received.clone()).await?;
     deliver(&fx, &fake, received).await?;
     assert_received_settled(&fx).await?;
+    let told = query!("SELECT count(provider_paid_on) FROM finance_charge_settlements WHERE firm_id={fx.firm_id}");
+    assert_eq!(told.scalar::<i64>().await?, Some(0), "booked on its own day");
     assert_undo_blocked(firm.id, &admin, membership_id, fx.title_id).await
 }
 
@@ -319,5 +321,97 @@ async fn assert_retry_exhausted(firm_id: i64) -> laravel::Result<()> {
             .as_deref(),
         Some("erro")
     );
+    Ok(())
+}
+
+/// A payment of a month that was closed meanwhile is booked today: the queue of the firm must not stop (#519).
+#[laravel::test]
+async fn a_payment_of_a_closed_month_is_booked_in_the_open_one(app: Application) -> laravel::Result<()> {
+    let (firm, admin, membership_id) = setup().await?;
+    let fake = payments::FakeProvider::default();
+    let contact = payer(firm.id).await?;
+    let fx = pix_fixture(firm.id, &admin, membership_id, contact.id, &fake, true).await?;
+    app.travel_to("2027-02-10T15:00:00Z".parse::<laravel::time::Timestamp>()?);
+    let january = date(2027, 1, 1);
+    let seen = month_closing::review(firm.id, january).await?.digest;
+    month_closing::close(firm.id, admin.id, january, &seen).await?;
+
+    mark_provider_paid(&fake, &fx.provider_charge_id, "pay-received-1", 9_950);
+    let received = json!({"id":"evt-received","event":"PAYMENT_RECEIVED","payment":{"id":fx.provider_charge_id,"value":100.00,"currency":"BRL"}});
+    deliver(&fx, &fake, received).await?;
+    assert_received_settled(&fx).await?;
+    let booked = query!(
+        "SELECT s.kind,e.occurred_on::text,e.corrects_month::text,s.provider_paid_on::text
+        FROM finance_charge_settlements s JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+        WHERE s.firm_id={firm.id} ORDER BY s.kind"
+    )
+    .select_as::<(String, String, Option<String>, Option<String>)>()
+    .await?;
+    let day = || ("2027-02-10".to_owned(), Some("2027-01-20".to_owned()));
+    let fee = ("fee".to_owned(), day().0, Some("2027-01-01".to_owned()), day().1);
+    assert_eq!(booked[0], fee);
+    assert_eq!((&booked[1].1, &booked[1].3), (&day().0, &day().1));
+    assert_eq!(
+        month_closing::review(firm.id, january).await?.digest,
+        seen,
+        "January stays"
+    );
+    assert_real_day_is_shown(&fx, admin.id).await?;
+    assert_line_finds_the_payment(&fx, (membership_id, admin.id), "2027-01-20").await
+}
+
+/// The history of the title and the export for the accountant have the day that the client paid.
+async fn assert_real_day_is_shown(fx: &PixFixture, user: i64) -> laravel::Result<()> {
+    let settlements = finance::title_settlements(fx.firm_id, "receber").await?;
+    let paid = settlements
+        .iter()
+        .find(|row| row.title_id == fx.title_id)
+        .expect("the payment");
+    assert_eq!(
+        (paid.paid_on.as_str(), paid.provider_paid_on.as_deref()),
+        ("2027-02-10", Some("2027-01-20"))
+    );
+    let csv = finance_books::accountant_csv(fx.firm_id, user, "settlements", "2027-02", "2027-02").await?;
+    assert!(
+        csv.lines().next().unwrap().ends_with(",data_pagamento_provedor"),
+        "{csv}"
+    );
+    assert!(
+        csv.contains(",2027-02-10,") && csv.contains(",false,2027-01-20\r\n"),
+        "{csv}"
+    );
+    Ok(())
+}
+
+/// The statement has the money on the day that the client paid, not on the day it was booked.
+async fn assert_line_finds_the_payment(fx: &PixFixture, (member, user): (i64, i64), day: &str) -> laravel::Result<()> {
+    let statement = bank_reconciliation::ParsedStatement {
+        file_kind: "csv",
+        period_from: day.to_owned(),
+        period_to: day.to_owned(),
+        closing_balance_cents: None,
+        closing_balance_date: None,
+        currency: "BRL".to_owned(),
+        bank_account_id: None,
+        lines: vec![bank_reconciliation::StatementLine {
+            posted_on: day.to_owned(),
+            amount_cents: 10_000,
+            bank_txn_id: "pix-1".to_owned(),
+            memo: "PIX recebido".to_owned(),
+        }],
+    };
+    let (account, receipt) = query!(
+        "SELECT e.account_id,e.id FROM finance_charge_settlements s
+         JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
+         WHERE s.firm_id={fx.firm_id} AND s.kind='receipt'"
+    )
+    .select_one_as::<(i64, i64)>()
+    .await?
+    .expect("the receipt");
+    let imported = bank_reconciliation::import_statement(fx.firm_id, account, statement, member, user).await?;
+    assert_eq!(imported.imported, 1);
+    let lines = bank_reconciliation::statement_lines(fx.firm_id, account, "pendente").await?;
+    let found = lines[0].suggestions.iter().map(|suggestion| suggestion.entry_id);
+    assert_eq!(found.collect::<Vec<_>>(), [receipt]);
     Ok(())
 }

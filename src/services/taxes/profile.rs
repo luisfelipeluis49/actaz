@@ -236,6 +236,11 @@ async fn save_profile_tx(
     expected_revision: i64,
     update: &ProfileUpdate,
 ) -> laravel::Result<i64> {
+    // The firm first and then the profile, as closing a month does.
+    tx.query("SELECT id FROM firms WHERE id = $1 FOR KEY SHARE")
+        .bind(firm_id)
+        .select_as::<(i64,)>()
+        .await?;
     let next = next_revision_tx(tx, firm_id, expected_revision).await?;
     write_profile_tx(tx, firm_id, user_id, update, next).await?;
     record_activity(

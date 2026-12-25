@@ -85,6 +85,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
             fiscal => fiscal,
             personal_expense_warning => personal_expense_warning,
             client_fund_overdue_count => client_fund_overdue_count,
+            closed_months => finance::closed_months(firm_id).await?,
         },
     )
     .without_ssr()
