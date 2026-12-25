@@ -116,6 +116,8 @@ pub(super) struct PayerFiscal {
     pub(super) csll_agreement: Option<bool>,
     /// The three answers above are about a CNPJ, so without one there are none.
     pub(super) has_cnpj: bool,
+    /// See `PayerView::revision`.
+    pub(super) revision: Option<String>,
 }
 
 impl PayerFiscal {
@@ -253,7 +255,8 @@ pub(super) async fn load_parties(
     let payer = tx
         .query(
             "SELECT c.is_company,c.is_simples_nacional,d.public_body_level,d.federal_state_company,d.csll_agreement,
-                d.contact_id IS NOT NULL AS has_cnpj
+                d.contact_id IS NOT NULL AS has_cnpj,
+                (SELECT updated_at::text FROM finance_contact_documents WHERE firm_id=c.firm_id AND contact_id=c.id) AS revision
              FROM contacts c
              LEFT JOIN finance_contact_documents d
                 ON d.firm_id=c.firm_id AND d.contact_id=c.id AND d.document_kind='cnpj'

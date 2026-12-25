@@ -1,6 +1,7 @@
 //! The note of an invoice paid by a public body or by a company of the Union (#479, ADR 0039, ADR 0086).
 
 use app::services::nfse::{self, GovernmentPurchase};
+use app::services::payments;
 use laravel::db;
 use laravel::testing::prelude::*;
 
@@ -9,6 +10,7 @@ use super::invoice_to_note::{Calculated, assert_printed, company_draft, emit, is
 use super::lifecycle_and_http::NfseFixture;
 use super::sao_paulo_city::city_client;
 use super::sao_paulo_flow::client_of;
+use crate::common::finance::member_id;
 
 /// Fee of R$ 10,000.00 at 5% of ISS, which the client does not withhold, and the full rates of 2027.
 async fn invoice_paid_by(fx: &mut NfseFixture, payer: &str, agreement: Option<bool>) -> laravel::Result<()> {
@@ -101,6 +103,11 @@ async fn a_note_with_other_amounts_than_todays_answers_is_refused(app: Applicati
     assert_eq!(issues(&fx).await?, "", "4.8% and 1% as well");
     say_who_pays(&fx, "0", None).await?;
     assert!(issues(&fx).await?.contains("retém R$ 150,00 e R$ 100,00"));
+
+    let (client, member) = (client_of(&fx).await?, member_id(fx.firm.id, fx.admin.id).await?);
+    payments::save_payer_document(fx.firm.id, client, "cpf", "52998224725", member, fx.admin.id).await?;
+    let text = issues(&fx).await?;
+    assert!(text.contains("o cliente agora tem um CPF"), "{text}");
     Ok(())
 }
 

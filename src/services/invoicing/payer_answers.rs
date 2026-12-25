@@ -1,11 +1,13 @@
 //! Who pays a draft invoice, answered on the draft itself (#479, ADR 0039). The note asks the same questions later.
 
-use laravel::db;
+use laravel::db::{self, Transaction};
 
 use super::drafts::load_client_state_tx;
 use super::{field_error, lock_firm, member_id};
 use crate::services::nfse::{self, ClientDetails};
-use crate::services::payments;
+use crate::services::payments::{self, PayerDocument};
+
+const STALE: &str = "Os dados deste cliente mudaram depois que você abriu esta página. Recarregue a página, confira o CNPJ e quem paga, e salve de novo.";
 
 pub struct PayerAnswersInput<'a> {
     /// Empty keeps the stored one.
@@ -13,9 +15,12 @@ pub struct PayerAnswersInput<'a> {
     /// See `ClientDetails::set_payer`.
     pub payer: &'a str,
     pub csll_agreement: Option<bool>,
+    /// The revision of the client's data that the page showed; `None` when there was none.
+    pub revision: Option<&'a str>,
 }
 
-/// Saves who pays, for the client's CNPJ. Another CNPJ starts without the old answers.
+/// Saves who pays, for the CNPJ that the page showed or that comes with the answer. Another CNPJ starts without the old
+/// answers.
 pub async fn set_payer_answers(
     firm_id: i64,
     client_id: i64,
@@ -28,31 +33,53 @@ pub async fn set_payer_answers(
         return Err(field_error("payer", "Escolha quem paga esta fatura."));
     }
     let cnpj = input.cnpj.map(str::trim).filter(|cnpj| !cnpj.is_empty());
-    let (member, has_cnpj) = db::transaction(async |tx| {
+    let cnpj = cnpj.map(|cnpj| PayerDocument::parse("cnpj", cnpj)).transpose()?;
+    db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
         let (_, anonymized) = load_client_state_tx(tx, firm_id, client_id).await?;
         if anonymized {
             return Err(laravel::abort(404));
         }
-        let kind = tx
-            .query("SELECT document_kind FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
-            .bind(firm_id)
-            .bind(client_id)
-            .scalar::<String>()
-            .await?;
-        let member = member_id(tx, firm_id, actor_id).await?;
-        Ok((member, kind.as_deref() == Some("cnpj")))
+        let has_cnpj = shown_document_tx(tx, firm_id, client_id, input.revision).await?;
+        match &cnpj {
+            Some(cnpj) => {
+                let member = member_id(tx, firm_id, actor_id).await?;
+                payments::save_payer_document_tx(tx, (firm_id, client_id), cnpj, member, actor_id).await?;
+            }
+            None if has_cnpj => {}
+            None => {
+                return Err(field_error(
+                    "document",
+                    "Informe o CNPJ do cliente. A resposta vale para esse CNPJ.",
+                ));
+            }
+        }
+        nfse::update_client_details_tx(tx, firm_id, client_id, &details).await
     })
     .await?;
-    match cnpj {
-        Some(cnpj) => payments::save_payer_document(firm_id, client_id, "cnpj", cnpj, member, actor_id).await?,
-        None if has_cnpj => {}
-        None => {
-            return Err(field_error(
-                "document",
-                "Informe o CNPJ do cliente. A resposta vale para esse CNPJ.",
-            ));
-        }
+    nfse::record_client_update(firm_id, client_id, actor_id, &details).await
+}
+
+/// Whether the client has a CNPJ. An answer is about the number on the page, so it is refused when somebody has saved
+/// other data of this client since then.
+async fn shown_document_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_id: i64,
+    shown: Option<&str>,
+) -> laravel::Result<bool> {
+    let stored = tx
+        .query(
+            "SELECT document_kind='cnpj',updated_at::text FROM finance_contact_documents
+             WHERE firm_id=$1 AND contact_id=$2 FOR UPDATE",
+        )
+        .bind(firm_id)
+        .bind(client_id)
+        .select_one_as::<(bool, String)>()
+        .await?;
+    let revision = stored.as_ref().map(|(_, revision)| revision.as_str());
+    if revision != shown.filter(|shown| !shown.is_empty()) {
+        return Err(field_error("payer", STALE));
     }
-    nfse::save_client_details(firm_id, client_id, actor_id, details).await
+    Ok(stored.is_some_and(|(has_cnpj, _)| has_cnpj))
 }

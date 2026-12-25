@@ -2,7 +2,7 @@
 export const payerText = {
     title: 'Quem paga',
     label: 'Quem paga',
-    hint: 'A retenção de IRRF e CSLL depende de quem paga (IN RFB 2.356/2026). Conselho profissional conta como autarquia da União; a OAB, não (STF, Tema 1.054). Na dúvida, pergunte a quem paga.',
+    hint: 'A retenção de IRRF e CSLL depende de quem paga (IN RFB 2.356/2026). Estatal federal é a empresa pública ou de economia mista da União; outra empresa que ela controla, só se usar recursos do Tesouro e o Siafi. Conselho profissional conta como autarquia da União; a OAB, não (STF, Tema 1.054). Na dúvida, pergunte a quem paga.',
     unset: 'Não informado',
     choices: [
         { value: '0', label: 'Empresa privada, ou estatal de estado ou município' },

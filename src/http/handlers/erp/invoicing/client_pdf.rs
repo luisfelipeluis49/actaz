@@ -99,17 +99,8 @@ fn heading(body: &mut Html, document: &ClientDocument, title: &str) {
         .markup("</p><p>")
         .text(&dates)
         .markup("</p>");
-    let basis = invoice.withholding_basis();
-    if let Some(basis) = basis {
-        body.markup("<p class=\"note\">").text(basis).markup("</p>");
-    }
-    if invoice.public_body_payer && basis.is_none() {
-        let notice = if invoice.legacy_tax_rules {
-            "Conferir retenções aplicáveis a órgão público pagador (IN RFB nº 1.234/2012)."
-        } else {
-            "Conferir retenções aplicáveis a órgão público pagador (IN RFB 2.356/2026)."
-        };
-        body.markup("<p class=\"note\">").text(notice).markup("</p>");
+    if let Some(about_payer) = invoice.withholding_basis().or_else(|| invoice.payer_notice()) {
+        body.markup("<p class=\"note\">").text(about_payer).markup("</p>");
     }
     if let Some(notice) = contributions_notice(invoice) {
         body.markup("<p class=\"note\">").text(notice).markup("</p>");
@@ -158,14 +149,15 @@ fn amount_rows(invoice: &ClientInvoice) -> [(&'static str, Option<String>); 7] {
     let csll = invoice
         .csll_cents
         .as_deref()
-        .filter(|_| old_contributions.is_none() && !invoice.legacy_tax_rules);
+        .filter(|_| old_contributions.is_none() && !invoice.legacy_tax_rules && !invoice.is_exempt());
+    let irrf = invoice.irrf_cents.as_deref().filter(|_| !invoice.is_exempt());
     let irrf_label = match invoice.rule {
         Some(_) => "IRRF retido (4,8%)",
         None => "IRRF retido (1,5%)",
     };
     [
         ("Honorários brutos", Some(money(&invoice.gross_cents))),
-        (irrf_label, invoice.irrf_cents.as_deref().map(less)),
+        (irrf_label, irrf.map(less)),
         ("CSLL retida (1%)", csll.map(less)),
         ("PIS, COFINS e CSLL retidos (4,65%)", old_contributions),
         (
@@ -354,15 +346,18 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_invoice_omits_csll_and_keeps_in_1234() {
+    fn a_legacy_invoice_omits_csll_and_cites_the_rule_of_its_day() {
         let mut document = issued();
         document.invoice.legacy_tax_rules = true;
         document.invoice.public_body_payer = true;
         document.invoice.csrf_cents = "0".to_string();
         document.invoice.csll_cents = Some("0".to_string());
-        let text = printed(&document);
-        assert!(text.contains("IN RFB nº 1.234/2012"), "{text}");
-        assert!(!text.contains("IN RFB 2.356/2026"), "{text}");
-        assert!(!text.contains("CSLL retida"), "{text}");
+        let (old, new) = ("IN RFB nº 1.234/2012", "IN RFB 2.356/2026");
+        for (issued_on, cited, other) in [("2026-12-31", old, new), ("2027-01-01", new, old)] {
+            document.invoice.issued_on = Some(issued_on.to_string());
+            let text = printed(&document);
+            assert!(text.contains(cited) && !text.contains(other), "{issued_on}: {text}");
+            assert!(!text.contains("CSLL retida"), "{text}");
+        }
     }
 }

@@ -17,8 +17,14 @@ const InvoiceClient = (await load('pages/Erp/Finance/InvoiceClient')).default;
 const NOTE = 'Órgão público federal: retém 4,8% de IRRF e 1% de CSLL sobre os honorários.';
 const WARNING = /Conferir retenções aplicáveis a órgão público pagador/;
 const DRAFT = { ...EMITTED_INVOICE, status: 'rascunho', invoice_number: null, issued_on: null, due_on: null };
-const UNKNOWN = { has_cnpj: false, public_body_level: null, federal_state_company: null, csll_agreement: null };
-const UNION = { ...UNKNOWN, has_cnpj: true, public_body_level: '1' };
+const UNKNOWN = {
+    has_cnpj: false,
+    revision: null,
+    public_body_level: null,
+    federal_state_company: null,
+    csll_agreement: null,
+};
+const UNION = { ...UNKNOWN, has_cnpj: true, revision: '2027-06-05 12:00:00-03', public_body_level: '1' };
 const CALCULATED = {
     gross_cents: '1000000',
     irrf_cents: '48000',
@@ -43,19 +49,15 @@ async function show(Component, props, errors) {
     return mount(React.createElement(Component, props));
 }
 
-const draft = (preview, errors) =>
-    show(
-        Invoicing,
-        {
-            firm: { name: 'Escritório' },
-            ...invoicingProps({
-                invoices: [DRAFT],
-                drafts: { 42: [] },
-                withholding_previews: { 42: { ...CALCULATED, ...preview } },
-            }),
-        },
-        errors,
-    );
+const draftProps = (preview) => ({
+    firm: { name: 'Escritório' },
+    ...invoicingProps({
+        invoices: [DRAFT],
+        drafts: { 42: [] },
+        withholding_previews: { 42: { ...CALCULATED, ...preview } },
+    }),
+});
+const draft = (preview, errors) => show(Invoicing, draftProps(preview), errors);
 const formOf = (view) => view.container.querySelector('form[aria-label="Quem paga"]');
 const box = (view) => view.container.querySelector('[aria-label^="Prévia das retenções"]').textContent;
 
@@ -92,7 +94,13 @@ await test('the rule takes the place of the warning, on the draft and for the cl
     assert.doesNotMatch(page.container.textContent, WARNING);
     await page.unmount();
 
-    const older = await show(InvoiceClient, { invoice: { ...client, withholding_basis: null }, items: [] });
+    const exempt = { ...ruled, irrf_cents: '0', csll_cents: '0', is_exempt: true };
+    const simples = await show(InvoiceClient, { invoice: exempt, items: [] });
+    assert.doesNotMatch(simples.container.textContent, /IRRF retido|CSLL retida/, 'nothing is withheld, so no lines');
+    await simples.unmount();
+
+    const notice = { withholding_basis: null, payer_notice: 'Conferir retenções aplicáveis a órgão público pagador' };
+    const older = await show(InvoiceClient, { invoice: { ...client, ...notice }, items: [] });
     assert.match(older.container.textContent, /IRRF retido \(1,5%\)/);
     assert.match(older.container.textContent, WARNING);
     await older.unmount();
@@ -119,7 +127,7 @@ await test('the draft asks who pays, the CNPJ, and the agreement of a state or c
     await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
     const call = JSON.stringify(globalThis.__INERTIA_CALLS__.at(-1));
     assert.match(call, /faturamento\/clientes\/\d+\/pagador/);
-    assert.match(call, /"payer":"2","csll_agreement":"nao","document":"99999999000191"/);
+    assert.match(call, /"payer":"2","csll_agreement":"nao","document":"99999999000191","revision":""/);
     await choose(payer, 'estatal_federal');
     assert.equal(form.querySelectorAll('select').length, 1);
     await view.unmount();
@@ -130,11 +138,29 @@ await test('an answered payer is closed behind its answer, and a refusal is show
     const summary = formOf(known).closest('details').querySelector('summary');
     assert.match(summary.textContent, /Quem paga: Empresa estatal federal/);
     assert.equal(formOf(known).querySelector('input'), null, 'the CNPJ is stored');
+    await act(() => formOf(known).dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const call = JSON.stringify(globalThis.__INERTIA_CALLS__.at(-1));
+    assert.match(call, /"revision":"2027-06-05 12:00:00-03"/, 'the answer is for the data on the page');
     await known.unmount();
+
+    const old = await draft({ payer: { ...UNION, public_body_level: '0' } });
+    assert.equal(formOf(old).closest('details'), null, 'an old "no" never said whether the Union owns the company');
+    assert.equal(formOf(old).querySelector('select').value, '');
+    await old.unmount();
 
     const refused = await draft({ payer: UNKNOWN }, { document: 'Informe um CPF ou CNPJ válido.' });
     assert.equal(formOf(refused).querySelector('input').getAttribute('aria-invalid'), 'true');
     await refused.unmount();
+
+    const stale = await draft({});
+    const message = 'Os dados deste cliente mudaram depois que você abriu esta página.';
+    globalThis.__INERTIA_ERRORS__ = { payer: message };
+    await act(() => formOf(stale).dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const newer = { ...UNION, revision: '2027-06-05 12:01:00-03', public_body_level: null };
+    await stale.rerender(React.createElement(Invoicing, draftProps({ payer: newer })));
+    assert.equal(formOf(stale).closest('details'), null, 'the newer data has no answer');
+    assert.match(formOf(stale).textContent, new RegExp(message), 'the reason stays when the fields move');
+    await stale.unmount();
 
     const simples = await draft({ asks_payer: false });
     assert.equal(formOf(simples), null);

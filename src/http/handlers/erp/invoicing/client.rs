@@ -328,7 +328,7 @@ fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64, 
     json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
         "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csll_cents":invoice.csll_cents,
         "typed_withheld_cents":invoice.typed_withheld_cents,"typed_withheld_kind":invoice.typed_withheld_kind,"csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
-        "public_body_payer":invoice.public_body_payer,"withholding_basis":invoice.withholding_basis(),"irrf_rate_bps":invoicing::irrf_rate_bps(invoice.rule),
+        "public_body_payer":invoice.public_body_payer,"withholding_basis":invoice.withholding_basis(),"payer_notice":invoice.payer_notice(),"is_exempt":invoice.is_exempt(),"irrf_rate_bps":invoicing::irrf_rate_bps(invoice.rule),
         "legacy_tax_rules":invoice.legacy_tax_rules,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
         "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")})
 }
@@ -359,6 +359,9 @@ struct StoredClientInvoice {
     autonomous: bool,
     simples_nacional: bool,
 }
+
+/// IN RFB 2.356/2026 replaces IN RFB 1.234/2012 from this day on (arts. 146 and 147).
+const IN_2356_START: &str = "2027-01-01";
 
 pub(super) struct ClientInvoice {
     pub(super) id: i64,
@@ -427,7 +430,26 @@ impl ClientInvoice {
 
     /// The rule behind the amounts, when it is not the one of an ordinary company.
     pub(super) fn withholding_basis(&self) -> Option<&'static str> {
-        invoicing::rule_basis(self.rule)
+        let is_zero = |cents: &Option<String>| cents.as_deref() == Some("0");
+        invoicing::rule_basis(self.rule, is_zero(&self.irrf_cents) && is_zero(&self.csll_cents))
+    }
+
+    /// Asks a public payer to check the withholding that ActaZ did not calculate by its rule.
+    pub(super) fn payer_notice(&self) -> Option<&'static str> {
+        if !self.public_body_payer || self.rule.is_some() {
+            return None;
+        }
+        let under_old_rule = self.issued_on.as_deref().is_some_and(|date| date < IN_2356_START);
+        Some(if under_old_rule {
+            "Conferir retenções aplicáveis a órgão público pagador (IN RFB nº 1.234/2012)."
+        } else {
+            "Conferir retenções aplicáveis a órgão público pagador (IN RFB 2.356/2026)."
+        })
+    }
+
+    /// Nobody withholds IRRF or CSLL from this firm, so the document has no line for them.
+    pub(super) fn is_exempt(&self) -> bool {
+        self.rule == Some(PublicRule::FirmInSimples)
     }
 
     pub(super) fn is_cancelled(&self) -> bool {

@@ -25,7 +25,8 @@ pub struct PayerAnswers<'a> {
 pub enum PublicRule {
     /// Union: its bodies, autarchies and foundations (art. 13, I to III).
     FederalBody,
-    /// A company that the Union controls (art. 13, IV to VI). It is not a public-law body for the note.
+    /// A public company or mixed-capital company of the Union, or another company that it controls and that must use Siafi
+    /// (art. 13, IV to VI). It is not a public-law body for the note.
     FederalStateCompany,
     /// A state, the Federal District or a city: IRRF only (art. 15).
     StateOrCity,
@@ -157,9 +158,17 @@ pub fn withheld_now(gross_cents: i64, used: Option<PublicRule>, payer: PayerAnsw
     }
 }
 
-/// Rates and articles behind an amount, for the client's own document.
-pub fn rule_basis(rule: Option<PublicRule>) -> Option<&'static str> {
-    rule.map(PublicRule::basis)
+/// Rates and articles behind the amounts, for the client's own document.
+pub fn rule_basis(rule: Option<PublicRule>, nothing_withheld: bool) -> Option<&'static str> {
+    match rule? {
+        PublicRule::FederalBody if nothing_withheld => Some(
+            "Órgão público federal: a retenção de IRRF e CSLL não passa de R$ 10,00 e é dispensada (IN RFB 2.356/2026, art. 135).",
+        ),
+        PublicRule::FederalStateCompany if nothing_withheld => Some(
+            "Empresa estatal federal: a retenção de IRRF e CSLL não passa de R$ 10,00 e é dispensada (IN RFB 2.356/2026, art. 135).",
+        ),
+        rule => Some(rule.basis()),
+    }
 }
 
 /// The same for the person who bills, with what ActaZ leaves open. The client's document never has these requests.

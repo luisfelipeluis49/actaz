@@ -7,9 +7,15 @@ import type { PayerAnswers } from './invoicing-types';
 
 const STATE_OR_CITY = ['2', '3', '4'];
 
-/** The stored answers as the one choice of the form. */
-export const payerChoice = ({ public_body_level, federal_state_company }: PayerAnswers) =>
-    federal_state_company ? 'estatal_federal' : (public_body_level ?? '');
+/**
+ * The stored answers as the one choice of the form. An older "not a public body" did not ask about companies of the
+ * Union, so it is no answer here.
+ */
+export function payerChoice({ public_body_level, federal_state_company }: PayerAnswers) {
+    if (public_body_level !== '0') return public_body_level ?? '';
+    if (federal_state_company == null) return '';
+    return federal_state_company ? 'estatal_federal' : '0';
+}
 
 export const yesOrNo = (value: boolean | null | undefined) => (value == null ? '' : value ? 'sim' : 'nao');
 
@@ -53,6 +59,8 @@ function usePayerForm(clientId: number, answers: PayerAnswers) {
         payer: payerChoice(answers),
         csll_agreement: yesOrNo(answers.csll_agreement),
         document: '',
+        // Of the data that these fields show, so it stays when the page brings newer data.
+        revision: answers.revision ?? '',
     });
     // The server names the field of the note's form when it refuses the choice.
     const said: Partial<Record<string, string>> = form.errors;
@@ -77,8 +85,8 @@ function usePayerForm(clientId: number, answers: PayerAnswers) {
 
 type Props = { clientId: number; answers: PayerAnswers };
 
-function Fields({ clientId, answers }: Props) {
-    const { form, submit, choose, errors } = usePayerForm(clientId, answers);
+function Fields({ payerForm, answers }: { payerForm: ReturnType<typeof usePayerForm>; answers: PayerAnswers }) {
+    const { form, submit, choose, errors } = payerForm;
     return (
         <form aria-label={text.title} className="grid gap-2" onSubmit={submit}>
             <PayerFields
@@ -111,14 +119,18 @@ function Fields({ clientId, answers }: Props) {
     );
 }
 
-/** Who pays a draft invoice. Open while an answer is missing, closed behind the answer after that. */
-export function PayerForm(props: Props & { missing: boolean }) {
-    const chosen = text.choices.find(({ value }) => value === payerChoice(props.answers));
+/**
+ * Who pays a draft invoice. Open while an answer is missing, closed behind the answer after that. The form lives here,
+ * because a refusal can come with newer answers that move the fields from one box to the other.
+ */
+export function PayerForm({ clientId, answers, missing }: Props & { missing: boolean }) {
+    const payerForm = usePayerForm(clientId, answers);
+    const chosen = text.choices.find(({ value }) => value === payerChoice(answers));
     const box = 'rounded-control border border-border bg-surface-subtle p-3';
-    if (!chosen || props.missing) {
+    if (!chosen || missing) {
         return (
             <div className={box}>
-                <Fields {...props} />
+                <Fields payerForm={payerForm} answers={answers} />
             </div>
         );
     }
@@ -126,7 +138,7 @@ export function PayerForm(props: Props & { missing: boolean }) {
         <details className={box}>
             <summary className="cursor-pointer text-sm font-medium text-primary">{text.change(chosen.label)}</summary>
             <div className="mt-2">
-                <Fields {...props} />
+                <Fields payerForm={payerForm} answers={answers} />
             </div>
         </details>
     );

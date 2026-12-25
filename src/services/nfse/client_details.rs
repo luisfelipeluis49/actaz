@@ -174,8 +174,8 @@ impl ClientDetails {
 }
 
 /// Stores the details of a client whose CPF/CNPJ is already saved. Blank values keep what is stored, so
-/// a form without the address never erases it. The two answers about the payer belong to the level: another level
-/// starts without them.
+/// a form without the address never erases it. The two answers about the payer come with the level: a form that says who
+/// pays replaces them, also with no answer.
 pub async fn save_client_details(
     firm_id: i64,
     contact_id: i64,
@@ -186,35 +186,43 @@ pub async fn save_client_details(
     if details.has_no_answer() {
         return Ok(());
     }
+    db::transaction(async |tx| update_client_details_tx(tx, firm_id, contact_id, &details).await).await?;
+    record_client_update(firm_id, contact_id, actor_id, &details).await
+}
+
+pub(crate) async fn update_client_details_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    details: &ClientDetails,
+) -> laravel::Result<()> {
     let encrypted = match &details.address {
         Some(address) => Some(crypt::encrypt_string(&serde_json::to_string(address)?)?),
         None => None,
     };
-    let answered = answered(&details);
-    let ClientDetails {
-        personal_use,
-        public_body_level: level,
-        federal_state_company: state_company,
-        csll_agreement: agreement,
-        ..
-    } = details;
-    let updated = db::query!(
-        "UPDATE finance_contact_documents
-         SET address_encrypted = COALESCE({encrypted}, address_encrypted),
-             personal_use = COALESCE({personal_use}, personal_use),
-             federal_state_company = CASE WHEN {level}::text IS NULL OR {level} = public_body_level
-                 THEN COALESCE({state_company}, federal_state_company) ELSE {state_company} END,
-             csll_agreement = CASE WHEN {level}::text IS NULL OR {level} = public_body_level
-                 THEN COALESCE({agreement}, csll_agreement) ELSE {agreement} END,
-             public_body_level = COALESCE({level}, public_body_level), updated_at = NOW()
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
-    )
-    .update()
-    .await?;
+    let updated = tx
+        .query(
+            "UPDATE finance_contact_documents
+             SET address_encrypted = COALESCE($3, address_encrypted),
+                 personal_use = COALESCE($4, personal_use),
+                 federal_state_company = CASE WHEN $5::text IS NULL THEN federal_state_company ELSE $6 END,
+                 csll_agreement = CASE WHEN $5::text IS NULL THEN csll_agreement ELSE $7 END,
+                 public_body_level = COALESCE($5, public_body_level), updated_at = NOW()
+             WHERE firm_id = $1 AND contact_id = $2",
+        )
+        .bind(firm_id)
+        .bind(contact_id)
+        .bind(encrypted)
+        .bind(details.personal_use)
+        .bind(details.public_body_level.as_deref())
+        .bind(details.federal_state_company)
+        .bind(details.csll_agreement)
+        .update()
+        .await?;
     if updated == 0 {
         return Err(invalid("document", "Informe primeiro o CPF ou CNPJ do cliente."));
     }
-    record_client_update(firm_id, contact_id, actor_id, answered).await
+    Ok(())
 }
 
 /// Which answers changed, never the answers themselves.
@@ -246,11 +254,11 @@ fn checked_details(details: ClientDetails) -> laravel::Result<ClientDetails> {
     })
 }
 
-async fn record_client_update(
+pub(crate) async fn record_client_update(
     firm_id: i64,
     contact_id: i64,
     actor_id: i64,
-    answered: serde_json::Value,
+    details: &ClientDetails,
 ) -> laravel::Result<()> {
     record_activity(
         Some(firm_id),
@@ -258,7 +266,7 @@ async fn record_client_update(
         "finance.nfse.client_details_updated",
         Some("Contact"),
         Some(contact_id),
-        answered,
+        answered(details),
     )
     .await?;
     Ok(())

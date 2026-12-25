@@ -66,6 +66,8 @@ pub(super) struct PayerAnswersForm {
     csll_agreement: Option<String>,
     /// CNPJ of a client that has none yet. Blank keeps the stored one.
     document: Option<String>,
+    /// `PayerView::revision` as the page showed it.
+    revision: Option<String>,
 }
 
 pub(super) async fn update_payer_answers(
@@ -79,6 +81,7 @@ pub(super) async fn update_payer_answers(
         cnpj: input.document.as_deref(),
         payer: &input.payer,
         csll_agreement: yes_or_no("csll_agreement", input.csll_agreement.as_deref())?,
+        revision: input.revision.as_deref(),
     };
     invoicing::set_payer_answers(ctx.firm.id, client_id, answers, user.id).await?;
     Ok(Redirect::to(PATH))

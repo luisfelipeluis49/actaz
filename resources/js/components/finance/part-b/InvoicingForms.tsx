@@ -82,11 +82,7 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
                 </p>
             ))}
             {preview.public_body_payer && notes.length === 0 && (
-                <p className="mt-2 text-warning-emphasis">
-                    {preview.contributions_from !== null
-                        ? text.publicPayerLegacyClientNotice
-                        : text.publicPayerClientNotice}
-                </p>
+                <p className="mt-2 text-warning-emphasis">{text.publicPayerClientNotice}</p>
             )}
             <FederalNote preview={preview} />
             <p className="mt-2 text-xs text-foreground-muted">{labels.note}</p>

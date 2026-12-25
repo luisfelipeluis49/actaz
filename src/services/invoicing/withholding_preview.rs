@@ -114,6 +114,8 @@ pub struct WithholdingPreview {
 #[derive(Debug, Default, Serialize)]
 pub struct PayerView {
     pub has_cnpj: bool,
+    /// Changes with every save of the client's document or answers; an answer is refused when it is not the stored one.
+    pub revision: Option<String>,
     pub public_body_level: Option<String>,
     pub federal_state_company: Option<bool>,
     pub csll_agreement: Option<bool>,
@@ -123,6 +125,7 @@ impl From<PayerFiscal> for PayerView {
     fn from(payer: PayerFiscal) -> Self {
         Self {
             has_cnpj: payer.has_cnpj,
+            revision: payer.revision,
             public_body_level: payer.public_body_level,
             federal_state_company: payer.federal_state_company,
             csll_agreement: payer.csll_agreement,

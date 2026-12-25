@@ -83,6 +83,8 @@ export type WithholdingPreview = {
 /** What is stored about who pays, for the CNPJ of the client. */
 export type PayerAnswers = {
     has_cnpj?: boolean;
+    /** Sent back with an answer, so that the server can refuse one that was given for older data. */
+    revision?: string | null;
     /** `0` not a public-law body, `1` Union, `2` state, `3` Federal District, `4` city. */
     public_body_level: string | null;
     federal_state_company?: boolean | null;

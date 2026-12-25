@@ -75,7 +75,7 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
     - Firm on Simples Nacional: no IRRF or CSLL, plus a notice to attach the Simples declaration.
     - Autonomous lawyer: IRPF table plus INSS 11% (capped at the ceiling), and an RPA. ActaZ calculates neither; a person can type what a company client withholds.
     - Public body or company of the Union as payer (IN RFB 2.356/2026, arts. 13 to 18 and 135): **[2026-12-25, #479]**
-      - federal body, autarchy or foundation, or company that the Union controls: IRRF 4,8% + CSLL 1%, waived when the sum is ≤ R$ 10,00;
+      - federal body, autarchy or foundation, public company or mixed-capital company of the Union, or another company that it controls and that must use Siafi: IRRF 4,8% + CSLL 1%, waived when the sum is ≤ R$ 10,00;
       - state, Federal District or city: IRRF 4,8% without a waiver; CSLL 1% only with an agreement with the Union, waived when ≤ R$ 10,00;
       - company of a state or city: an ordinary company;
       - firm on Simples Nacional: nothing;

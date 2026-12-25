@@ -1,6 +1,6 @@
 //! Tax consistency (H6) and competence checks (H8) shared between preview and claim (#439, ADR 0086).
 
-use crate::services::invoicing::withheld_now;
+use crate::services::invoicing::{PublicRule, withheld_now};
 use crate::support::money::Money;
 
 use super::contract::EmissionCheck;
@@ -120,6 +120,11 @@ fn check_payer_rule(inv: &InvoiceForNfse, check: &EmissionCheck<'_>, issues: &mu
     else {
         return;
     };
+    let paid_by_public_body = inv.rule().is_some_and(|rule| rule != PublicRule::FirmInSimples);
+    if paid_by_public_body && taker.document_kind != "cnpj" {
+        issues.push("A fatura foi emitida com a retenção de um órgão público ou de uma estatal federal, mas o cliente agora tem um CPF. Corrija o documento do cliente, ou cancele a fatura e emita outra.".to_owned());
+        return;
+    }
     let now = withheld_now(inv.gross_cents, inv.rule(), taker.payer_answers());
     let Some((irrf, csll)) = now.filter(|now| *now != (inv.irrf_cents, inv.csll_cents)) else {
         return;

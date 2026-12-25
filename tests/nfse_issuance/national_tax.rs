@@ -346,6 +346,8 @@ async fn a_company_is_asked_if_it_is_a_public_body_and_a_person_is_not(app: Appl
         assert!(shown.client_questions.public_body);
         assert!(shown.blocking_issues.join("\n").contains("E0903"), "{marked}");
     }
+    // The invoice of a public body is no invoice of a person, so this one has the ordinary withholding.
+    fx.invoice_id = emit_test_invoice_with_opts(fx.firm.id, fx.admin.id, COMPETENCE, false).await?;
     let client_id = client_of(&fx).await?;
     let member_id = crate::common::finance::member_id(fx.firm.id, fx.admin.id).await?;
     let cpf = "52998224725";

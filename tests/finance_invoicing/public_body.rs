@@ -22,11 +22,20 @@ fn answer_url(client_id: i64) -> String {
 
 /// Answers on the draft page who pays, with the CNPJ of the client.
 async fn answer(app: &Application, s: &Scene, payer: &str, agreement: &str) {
+    let revision = revision(s.client_id).await.expect("revision");
     app.patch(answer_url(s.client_id))
         .acting_as(&s.admin)
-        .json(json!({"payer": payer, "csll_agreement": agreement, "document": CNPJ}))
+        .json(json!({"payer": payer, "csll_agreement": agreement, "document": CNPJ, "revision": revision}))
         .await
         .assert_redirect();
+}
+
+/// What the draft page would show now; blank without a document.
+async fn revision(client_id: i64) -> laravel::Result<String> {
+    let stored = query!("SELECT updated_at::text FROM finance_contact_documents WHERE contact_id={client_id}")
+        .scalar::<String>()
+        .await?;
+    Ok(stored.unwrap_or_default())
 }
 
 async fn rule(invoice: i64) -> laravel::Result<Option<String>> {
@@ -142,6 +151,7 @@ async fn a_firm_in_simples_receives_the_whole_fee(app: Application) -> laravel::
         html.contains("optante pelo Simples Nacional") && !html.contains(OLD_WARNING),
         "{html}"
     );
+    assert!(!html.contains("IRRF retido") && !html.contains("CSLL retida"), "{html}");
     Ok(())
 }
 
@@ -207,7 +217,10 @@ async fn a_missing_answer_stops_the_invoice_and_the_draft_takes_it(app: Applicat
     let refused = s.emit(draft, "2027-06-05").await.expect_err("agreement");
     assert!(message(&refused).contains("tem convênio com a União"));
     // The CNPJ is known now, so the form does not send it again.
-    save(&[("payer", "2"), ("csll_agreement", "sim")])
+    let shown = s.preview(draft).await?.payer.revision.expect("the page shows it");
+    app.patch(answer_url(client))
+        .acting_as(&s.admin)
+        .json(json!({"payer": "2", "csll_agreement": "sim", "revision": shown}))
         .await
         .assert_redirect();
     s.emit(draft, "2027-06-05").await?;
@@ -261,7 +274,12 @@ async fn before_the_start_nothing_changes(app: Application) -> laravel::Result<(
         s.emit(draft, "2027-01-20").await?;
         assert_eq!(stored(draft).await?, (15_000, 0, 0, None, 985_000));
         assert_eq!(rule(draft).await?, None);
-        assert!(client_pdf(&app, &s, draft).await.contains(OLD_WARNING));
+        let html = client_pdf(&app, &s, draft).await;
+        assert!(
+            html.contains(OLD_WARNING) && html.contains("IN RFB 2.356/2026"),
+            "{html}"
+        );
+        assert!(!html.contains("1.234/2012"), "that rule ended on 2026-12-31: {html}");
     }
     Ok(())
 }
@@ -328,9 +346,10 @@ async fn another_government_or_cnpj_starts_without_the_old_answers(app: Applicat
     answer(&app, &s, "2", "").await;
     assert_eq!(
         answers(s.client_id).await?,
-        (level("2"), None, Some(true)),
-        "blank keeps it"
+        (level("2"), None, None),
+        "\"not known\" is an answer too"
     );
+    answer(&app, &s, "2", "sim").await;
     answer(&app, &s, "4", "").await;
     assert_eq!(answers(s.client_id).await?, (level("4"), None, None));
     answer(&app, &s, "estatal_federal", "sim").await;
@@ -342,6 +361,47 @@ async fn another_government_or_cnpj_starts_without_the_old_answers(app: Applicat
     let member = member_id(s.firm_id, s.admin.id).await?;
     payments::save_payer_document(s.firm_id, s.client_id, "cnpj", "12ABC34501DE35", member, s.admin.id).await?;
     assert_eq!(answers(s.client_id).await?, Answers::default());
+    Ok(())
+}
+
+/// A page that stayed open answers for the CNPJ it showed, never for the one that somebody saved in the meantime.
+#[laravel::test]
+async fn an_answer_for_older_data_is_refused(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    let member = member_id(s.firm_id, s.admin.id).await?;
+    let late_answer = |document: &'static str, shown: String| {
+        app.patch(answer_url(s.client_id))
+            .acting_as(&s.admin)
+            .json(json!({"payer": "1", "csll_agreement": "", "document": document, "revision": shown}))
+    };
+    let without_document = revision(s.client_id).await?;
+    payments::save_payer_document(s.firm_id, s.client_id, "cnpj", CNPJ, member, s.admin.id).await?;
+    late_answer("12ABC34501DE35", without_document)
+        .await
+        .assert_invalid(&["payer"]);
+
+    let first_number = revision(s.client_id).await?;
+    payments::save_payer_document(s.firm_id, s.client_id, "cnpj", "12ABC34501DE35", member, s.admin.id).await?;
+    let second_number = revision(s.client_id).await?;
+    late_answer("", first_number).await.assert_invalid(&["payer"]);
+    assert_eq!(answers(s.client_id).await?, Answers::default());
+    assert_eq!(revision(s.client_id).await?, second_number, "nothing was saved");
+
+    late_answer("", second_number).await.assert_redirect();
+    assert_eq!(answers(s.client_id).await?, (Some("1".to_owned()), None, None));
+    Ok(())
+}
+
+/// Under the limit nothing is withheld, and the client's document says so instead of naming the rates.
+#[laravel::test]
+async fn the_client_reads_that_a_small_amount_is_waived(app: Application) -> laravel::Result<()> {
+    let s = june(&app).await?;
+    answer(&app, &s, "1", "").await;
+    let draft = s.draft(&[17_249], "2027-06-01").await?;
+    s.emit(draft, "2027-06-05").await?;
+    let html = client_pdf(&app, &s, draft).await;
+    assert!(html.contains("não passa de R$ 10,00 e é dispensada"), "{html}");
+    assert!(!html.contains("retém 4,8%"), "{html}");
     Ok(())
 }
 
