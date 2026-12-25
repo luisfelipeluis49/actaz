@@ -1,7 +1,10 @@
-import { Form, Head, Link } from '@inertiajs/react';
-import { AgreedFeeInfo } from '../../../components/finance/AgreedFeeInfo';
+import { Head, Link, useForm } from '@inertiajs/react';
+import type { FormEvent } from 'react';
+
+import { groupedCentsInput } from '../../../components/finance/part-b/money';
 import { Notice } from '../../../components/finance/part-b/Notice';
-import { Button, Card, FormField, Input, Select } from '../../../components/ui';
+import { RateField } from '../../../components/timesheets/RateField';
+import { Button, Card, FormField, Select } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { billingModeLabels } from '../../../i18n/timesheets';
 
@@ -21,50 +24,66 @@ type Props = {
 
 const modeOptions = Object.entries(billingModeLabels).map(([value, label]) => ({ value, label }));
 
-function BandOverrides({ bands, overrides }: { bands: Band[]; overrides: Override[] }) {
+const rateText = (cents?: string | null) => (cents ? groupedCentsInput(cents) : '');
+
+/** People write reais; the server keeps cents. A band without its own rate is empty. */
+function useConfigForm({ config, bands, overrides }: Pick<Props, 'config' | 'bands' | 'overrides'>) {
+    const cents = new Map(overrides.map((item) => [item.rate_band_id, item.rate_cents]));
+    return useForm({
+        billing_mode: config?.billing_mode ?? 'por_hora',
+        blended_rate_brl: rateText(config?.blended_rate_cents),
+        mask_rates: config?.mask_rates ?? false,
+        overrides_brl: Object.fromEntries(bands.map(({ id }) => [String(id), rateText(cents.get(id))])),
+    });
+}
+
+type ConfigForm = ReturnType<typeof useConfigForm>;
+
+function BandOverrides({ bands, form }: { bands: Band[]; form: ConfigForm }) {
+    const { overrides_brl: typed } = form.data;
+    const errors: Record<string, string | undefined> = form.errors;
     return (
         <fieldset className="space-y-3">
-            <legend className="font-semibold text-foreground">Tarifas contratadas por faixa (centavos por hora)</legend>
-            {bands.map((band) => (
-                <FormField key={band.id} label={band.name} aside={<AgreedFeeInfo />}>
-                    <Input
-                        className="h-12 text-base"
-                        inputMode="numeric"
-                        name={`overrides[${band.id}]`}
-                        defaultValue={overrides.find((item) => item.rate_band_id === band.id)?.rate_cents ?? ''}
-                    />
-                </FormField>
+            <legend className="font-semibold text-foreground">Tarifas contratadas por faixa (R$ por hora)</legend>
+            {bands.map(({ id, name }) => (
+                <RateField
+                    key={id}
+                    className="h-12 text-base"
+                    label={name}
+                    value={typed[id]}
+                    onChange={(rate) => form.setData('overrides_brl', { ...typed, [id]: rate })}
+                    error={errors[`overrides_brl.${id}`]}
+                />
             ))}
         </fieldset>
     );
 }
 
-function ModeFields({ config }: { config: Config }) {
+function ModeFields({ form }: { form: ConfigForm }) {
     return (
         <>
-            <FormField label="Modalidade">
+            <FormField label="Modalidade" error={form.errors.billing_mode}>
                 <Select
                     className="h-12 text-base"
-                    name="billing_mode"
-                    defaultValue={config?.billing_mode ?? 'por_hora'}
+                    value={form.data.billing_mode}
+                    onChange={(event) => form.setData('billing_mode', event.target.value)}
                     options={modeOptions}
                 />
             </FormField>
-            <FormField label="Tarifa blended (centavos por hora)" aside={<AgreedFeeInfo />}>
-                <Input
-                    className="h-12 text-base"
-                    inputMode="numeric"
-                    name="blended_rate_cents"
-                    defaultValue={config?.blended_rate_cents ?? ''}
-                />
-            </FormField>
+            <RateField
+                className="h-12 text-base"
+                label="Tarifa única (R$ por hora)"
+                hint="A mesma tarifa para todas as pessoas. Vale só na modalidade Tarifa única."
+                value={form.data.blended_rate_brl}
+                onChange={(rate) => form.setData('blended_rate_brl', rate)}
+                error={form.errors.blended_rate_brl}
+            />
             <label className="flex min-h-12 items-center gap-2 text-sm text-foreground">
                 <input
                     type="checkbox"
                     className="ax-focus-ring size-4 accent-primary"
-                    name="mask_rates"
-                    value="true"
-                    defaultChecked={config?.mask_rates ?? false}
+                    checked={form.data.mask_rates}
+                    onChange={(event) => form.setData('mask_rates', event.target.checked)}
                 />
                 Mascarar tarifas individuais no relatório do cliente
             </label>
@@ -72,21 +91,21 @@ function ModeFields({ config }: { config: Config }) {
     );
 }
 
-function ConfigForm({ legal_case, config, bands, overrides }: Omit<Props, 'firm' | 'warning'>) {
+function ConfigCard({ legal_case, bands, ...stored }: Omit<Props, 'firm' | 'warning'>) {
+    const form = useConfigForm({ bands, ...stored });
+    const save = (event: FormEvent) => {
+        event.preventDefault();
+        form.post(`/erp/horas/processos/${legal_case.id}/configuracao`);
+    };
     return (
         <Card>
-            <Form
-                action={`/erp/horas/processos/${legal_case.id}/configuracao`}
-                method="post"
-                aria-label="Configurar cobrança do processo"
-                className="space-y-5 p-5"
-            >
-                <ModeFields config={config} />
-                <BandOverrides bands={bands} overrides={overrides} />
-                <Button type="submit" size="lg">
+            <form onSubmit={save} aria-label="Configurar cobrança do processo" className="space-y-5 p-5">
+                <ModeFields form={form} />
+                <BandOverrides bands={bands} form={form} />
+                <Button type="submit" size="lg" disabled={form.processing}>
                     Salvar configuração
                 </Button>
-            </Form>
+            </form>
         </Card>
     );
 }
@@ -110,7 +129,7 @@ export default function BillingConfig({ firm, legal_case, config, bands, overrid
                         faixa.
                     </Notice>
                 )}
-                <ConfigForm legal_case={legal_case} config={config} bands={bands} overrides={overrides} />
+                <ConfigCard legal_case={legal_case} config={config} bands={bands} overrides={overrides} />
             </div>
         </ErpLayout>
     );

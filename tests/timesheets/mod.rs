@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 mod approval;
 mod basics;
 mod mutations;
+mod rates;
 mod reports;
 
 const DAY: &str = "2026-12-04";
