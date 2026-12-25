@@ -22,6 +22,8 @@ export interface DeadlineRow {
     assignee_name: string | null;
     /** The responsible person can no longer do the work (#519). */
     needs_assignee: boolean;
+    /** Its publication went to another case and nobody checked it yet (#519). */
+    publication_moved: boolean;
     soft_deadline: string;
     fatal_deadline: string;
     urgency: Urgency;
@@ -111,6 +113,27 @@ function DeadlineFacts({ deadline }: { deadline: DeadlineRow }) {
     );
 }
 
+/** Under the name: the case, and what is wrong with the deadline. */
+function RowDetail({ deadline, review }: { deadline: DeadlineRow; review?: PublicationReviewRow }) {
+    const { needs_assignee, assignee_name, publication_moved } = deadline;
+    return (
+        <>
+            <CaseLine deadline={deadline} />
+            {needs_assignee && (
+                <p className="font-medium text-warning-emphasis">
+                    {assignee_name ? 'Precisa de novo responsável' : 'Precisa de responsável'}
+                </p>
+            )}
+            {publication_moved && (
+                <p className="font-medium text-warning-emphasis">
+                    A publicação deste prazo foi movida para outro processo
+                </p>
+            )}
+            <PublicationReviewWarning reviewId={review?.id} kind={review?.kind} />
+        </>
+    );
+}
+
 function DeadlineItem({ deadline, review }: { deadline: DeadlineRow; review?: PublicationReviewRow }) {
     const [open, setOpen] = useState(false);
     const room = useId();
@@ -126,17 +149,7 @@ function DeadlineItem({ deadline, review }: { deadline: DeadlineRow; review?: Pu
             name={title}
             href={`/erp/juridico/prazos/${deadline.id}`}
             kind={KIND_LABEL[kind] ?? kind}
-            detail={
-                <>
-                    <CaseLine deadline={deadline} />
-                    {deadline.needs_assignee && (
-                        <p className="font-medium text-warning-emphasis">
-                            {deadline.assignee_name ? 'Precisa de novo responsável' : 'Precisa de responsável'}
-                        </p>
-                    )}
-                    <PublicationReviewWarning reviewId={review?.id} kind={review?.kind} />
-                </>
-            }
+            detail={<RowDetail deadline={deadline} review={review} />}
             end={
                 calculation ? (
                     <RoomToggle open={open} onToggle={() => setOpen(!open)} room={room} label={label} />
@@ -144,7 +157,14 @@ function DeadlineItem({ deadline, review }: { deadline: DeadlineRow; review?: Pu
                     <span className="size-8" />
                 )
             }
-            room={open && calculation && { id: room, label, content: <CalculationTrail calculation={calculation} /> }}
+            room={
+                open &&
+                calculation && {
+                    id: room,
+                    label,
+                    content: <CalculationTrail calculation={calculation} />,
+                }
+            }
         >
             <DeadlineFacts deadline={deadline} />
         </DatedRow>

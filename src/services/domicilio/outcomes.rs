@@ -12,7 +12,7 @@ use serde_json::json;
 
 use super::counting::{court_of, deadline_request, length_of, linked_case, title_of};
 use super::evaluation::{Decision, Facts, decide};
-use super::pairing::{link_publication, open_deadline_of, paired_publication};
+use super::pairing::{open_deadline_of, paired_publication};
 use crate::models::court::time_zone_for;
 use crate::models::deadline::{NewDeadline, calendar_for, court_calendar, create_deadline_for_case_by};
 use crate::models::deadline_acts::Act;
@@ -26,6 +26,7 @@ use crate::models::domicilio::{
 use crate::models::{Deadline, LegalCase, Publication, record_activity};
 use crate::services::deadline_assignees::can_take;
 use crate::services::notifications::events::{notify_needs_assignee, notify_portal_date_kept};
+use crate::services::publications::moved_deadlines::{link_deadline, tell_left_behind};
 use crate::support::deadlines::{AlternateTrigger, CourtRef, TriggerKind};
 
 /// What happened to one communication.
@@ -283,12 +284,35 @@ async fn settle_deadline(
 
     let deadline = Box::pin(create_deadline_for_case_by(legal_case, actor_id, new)).await?;
     if let Some(publication) = &publication {
-        link_publication(publication, deadline.id, actor_id).await?;
+        link_act(publication, &deadline, actor_id).await?;
     }
     let metadata = json!({ "deadline_id": deadline.id, "trigger": portal.kind, "provisional_length": provisional });
     let action = "domicilio.deadline_created";
     finish_deadline(&mut communication, deadline.id, action, metadata, actor_id).await?;
     Ok(Outcome::Created(deadline))
+}
+
+/// Links the new deadline to the publication of the same act. One that went to another case meanwhile leaves it behind,
+/// and the responsible person is told once it is stored: a notice that fails must not undo the deadline (#519).
+async fn link_act(publication: &Publication, deadline: &Deadline, actor_id: Option<i64>) -> laravel::Result<()> {
+    let (_, moved) = link_deadline(publication, deadline, actor_id).await?;
+    if !moved {
+        return Ok(());
+    }
+    let (publication_id, left) = (publication.id, deadline.clone());
+    db::after_commit(move || async move {
+        tell_or_log(publication_id, left, actor_id).await;
+        Ok(())
+    })
+    .await
+}
+
+async fn tell_or_log(publication_id: i64, left: Deadline, actor_id: Option<i64>) {
+    let left = [left];
+    let told = db::transaction(async |_| tell_left_behind(publication_id, &left, actor_id).await).await;
+    if let Err(error) = told {
+        tracing::error!(publication_id, %error, "a notice about a deadline left behind failed");
+    }
 }
 
 fn acts_behind(communication: &DomicilioCommunication, publication: Option<&Publication>) -> Vec<Act> {

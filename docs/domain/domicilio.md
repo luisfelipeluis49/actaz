@@ -165,7 +165,7 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
   "prazo provisório de 5 dias, conferir o teor" in the title. TODO(legal): terms the court sends in hours, months or
   years. No doubling is inferred (Arts. 180, 183, 186, 229 CPC stay the lawyer's choice).
 - **Same act in the DJEN (#103 F3):** the DJEN publication of the same case made available on the sending date (only
-  if exactly one), or the one a lawyer picks when linking. If it already has an open deadline, the portal date is
+  if exactly one), or the one a lawyer picks when linking. If it already has an open deadline **on the same case**, the portal date is
   added as its alternate trigger and the earlier fatal date wins; otherwise the new deadline is created with the DJEN
   availability as primary and the portal date as alternate.
 - **That deadline has a date set by hand, or is filed (#519):** it stays the only deadline of the act and its date does not move.
@@ -173,6 +173,7 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
   take it) gets a notice with the date the portal would give.
 - **The count with the portal date is later than the date in force (#519):** the same: the date does not move, the portal date is stored and a person gets the notice. A portal date alone never gives more time.
 - Deadline titles never name the client or the case; the assignee is the case's responsible lawyer if they can do the work, else (they left the firm, for example) the deadline exists all the same, waits in triage, and the people who can take it get a notice at once. When nobody can, the managers of the team hear it without the case (#519).
+- **The publication moved to another case (#519, [ADR 0101](../adr/0101-deadlines-of-a-moved-publication.md)):** its deadlines stay on the former case and ask for a check. A ciência on the new case never joins them: it gets its own deadline. If the publication moves while the deadline of its act is being made, the link is marked like that of any deadline left behind. A communication that already has a deadline cannot change case itself.
 - A linked deadline that was cancelled is shown as "prazo cancelado" in the list and on the page.
 
 Hand-derived dates (TJSP 2027, with Thu 25/03 and Fri 26/03 as Holy Week holidays), in `tests/domicilio.rs`:

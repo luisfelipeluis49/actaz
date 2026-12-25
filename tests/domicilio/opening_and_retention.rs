@@ -306,3 +306,57 @@ async fn retention_deletes_communications_five_years_after_the_case_is_archived(
 
     Ok(())
 }
+
+/// A new case takes the number of the old one, and the publication of the act with it.
+async fn move_publication_to_new_case(w: &World) -> laravel::Result<LegalCase> {
+    let mut case = LegalCase::find_or_fail(w.case_a.id).await?;
+    update!(case {
+        case_number: None::<String>
+    })
+    .await?;
+    let new_case = create!(LegalCase::factory() {
+        firm_id: w.firm_a.id,
+        title: "Ação certa",
+        case_number: Some(CNJ.to_string()),
+        responsible_user_id: Some(w.autonomous.id),
+    })
+    .await?;
+    let mut publication = Publication::query()
+        .filter(Publication::firm_id.eq(w.firm_a.id))
+        .first_or_fail()
+        .await?;
+    update!(publication {
+        legal_case_id: Some(new_case.id)
+    })
+    .await?;
+    Ok(new_case)
+}
+
+/// The publication went to another case and left its deadline behind (#519): the same act opened for that case gets a
+/// deadline of its own, and the one left behind is not touched.
+#[laravel::test]
+async fn an_opening_never_moves_a_deadline_left_on_a_former_case(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    app.travel_to(instant("2027-03-08T15:00:00Z"));
+    let left = seed_djen_deadline(&w).await?;
+    let new_case = move_publication_to_new_case(&w).await?;
+
+    w.fake
+        .set_items(vec![item("C-1", "INTIMACAO", "2027-03-08T12:00:00Z", 15)]);
+    sync(&w, date(2027, 3, 8)).await;
+    let c = communication("C-1").await;
+    app.post(format!("/erp/juridico/domicilio/comunicacoes/{}/abertura", c.id))
+        .acting_as(&w.autonomous)
+        .json(json!({ "confirmed": true }))
+        .await
+        .assert_redirect();
+
+    let own = deadlines(new_case.id).await;
+    assert_eq!(own.len(), 1);
+    assert_eq!(communication("C-1").await.deadline_id, Some(own[0].id));
+    assert_eq!(
+        Deadline::find_or_fail(left.id).await?.fatal_deadline,
+        left.fatal_deadline
+    );
+    Ok(())
+}
