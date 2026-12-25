@@ -17,6 +17,8 @@ type Props = {
     certificates: FirmCertificateSummary[];
     /** First day of the rules ActaZ issues notes under, as `yyyy-MM-dd`. */
     rulesStart: string;
+    /** Why no real note can be issued yet; `null` once the server allows it. */
+    productionNotice: string | null;
 };
 
 function LocationCoreFields({ form }: { form: SettingsForm }) {
@@ -243,17 +245,25 @@ function EmitterSettingsForm({ settings, rulesStart }: Pick<Props, 'settings' | 
     );
 }
 
-function RouteBanner({ route }: { route: ProviderRoute }) {
+function RouteBanner({ route, productionNotice }: Pick<Props, 'route' | 'productionNotice'>) {
     const tone = route.kind === 'resolved' ? 'text-foreground' : 'text-warning-emphasis';
     return (
         <div role="status" className="rounded-control border border-border bg-surface-subtle p-3 text-sm">
             <p className="font-semibold text-foreground">{t.routeLabel}</p>
             <p className={`mt-1 text-xs ${tone}`}>{route.reason}</p>
+            {productionNotice && <p className="mt-1 text-xs text-foreground">{productionNotice}</p>}
         </div>
     );
 }
 
-export function NfseSettingsCard({ settings, route, certCustodyEnabled, certificates, rulesStart }: Props) {
+export function NfseSettingsCard({
+    settings,
+    route,
+    certCustodyEnabled,
+    certificates,
+    rulesStart,
+    productionNotice,
+}: Props) {
     return (
         <Card as="section" className="grid gap-4 p-4 sm:p-6" aria-labelledby="nfse-settings-title">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -271,7 +281,7 @@ export function NfseSettingsCard({ settings, route, certCustodyEnabled, certific
                         : 'Desativada'}
                 </Badge>
             </div>
-            <RouteBanner route={route} />
+            <RouteBanner route={route} productionNotice={productionNotice} />
             <details className="grid gap-4">
                 <summary className="cursor-pointer text-sm font-medium text-primary">{t.toggleSummary}</summary>
                 <div className="mt-4 grid gap-6">

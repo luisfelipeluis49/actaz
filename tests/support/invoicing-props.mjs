@@ -54,6 +54,7 @@ export function invoicingProps(overrides = {}) {
         firm_certificates: [],
         nfse_documents: {},
         nfse_rules_start: '2027-03-01',
+        nfse_production_notice: null,
         ...overrides,
     };
 }

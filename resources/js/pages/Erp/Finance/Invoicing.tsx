@@ -50,6 +50,7 @@ type Props = {
     nfse_documents: Record<number, NfseDocumentSummary>;
     nfse_test_documents?: Record<number, NfseDocumentSummary>;
     nfse_rules_start: string;
+    nfse_production_notice: string | null;
 };
 
 const toggle = (id: number, checked: boolean) => (current: number[]) =>
@@ -162,6 +163,7 @@ function TaxSettings(props: Props) {
                     certCustodyEnabled={props.nfse_cert_custody_enabled}
                     certificates={props.firm_certificates}
                     rulesStart={props.nfse_rules_start}
+                    productionNotice={props.nfse_production_notice}
                 />
             )}
         </>
