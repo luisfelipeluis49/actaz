@@ -121,6 +121,22 @@ async fn an_unreadable_party_of_the_case_itself_leaves_the_check_open(app: Appli
     Ok(())
 }
 
+/// Without a client nothing else is compared, but the case has a party that nobody could read: that is no empty check.
+#[laravel::test]
+async fn an_unreadable_case_without_a_client_is_no_empty_check(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let case = case_of(firm.id, None, "Zuleica Wanderley Xisto").await?;
+    set_sealed_text(case.id, true).await?;
+    check(&app, &admin, &case)
+        .await
+        .assert_ok()
+        .assert_json_path("status", "partial")
+        .assert_json_path("report.unreadable_record", true)
+        .assert_json_path("report.unnamed_party", false);
+    assert_eq!(status(&case).await?.as_deref(), Some("partial"));
+    Ok(())
+}
+
 /// Nobody knows whom the unread record names, so the opportunity is not won until it can be read.
 #[laravel::test]
 async fn an_unreadable_record_refuses_the_win(app: Application) -> laravel::Result<()> {
