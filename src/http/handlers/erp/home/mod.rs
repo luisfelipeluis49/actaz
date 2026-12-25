@@ -32,6 +32,8 @@ pub struct Board {
     pub publication_ops: Option<PublicationOpsWidget>,
     pub kpis: Kpis,
     pub deadlines: Option<Vec<DeadlineEntry>>,
+    /// Open deadlines without anybody who can answer for them.
+    pub deadlines_waiting: Option<usize>,
     pub publications: Option<Vec<PublicationEntry>>,
     pub agenda: Option<Vec<AgendaEntry>>,
     pub agenda_span: Span,
@@ -99,6 +101,7 @@ pub async fn board(user: &User, ctx: &FirmContext, filters: &BoardFilters) -> la
         ))
         .await,
         deadlines: block(Box::pin(deadlines::nearest(&viewer)).await),
+        deadlines_waiting: block(Box::pin(deadlines::waiting(&viewer)).await),
         publications: block(Box::pin(publications::newest(&viewer)).await),
         agenda: block(Box::pin(agenda::own_items(&viewer, agenda_span)).await),
         agenda_span,

@@ -53,6 +53,7 @@ pub async fn dashboard(
             today => board.today,
             kpis => board.kpis,
             deadlines => board.deadlines,
+            deadlines_waiting => board.deadlines_waiting,
             publications => board.publications,
             agenda => board.agenda,
             agenda_span => board.agenda_span,

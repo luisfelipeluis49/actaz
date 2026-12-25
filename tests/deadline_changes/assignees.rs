@@ -1,6 +1,7 @@
-use app::models::{CaseMember, Deadline, LegalCase, User};
-use laravel::model::update;
+use app::models::{BreakGlassRequest, CaseMember, Deadline, LegalCase, User};
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::Value;
 
 use super::support::{LAWYER, World, counted, facts, page, with, world};
@@ -147,5 +148,48 @@ async fn new_deadline_selects_only_the_case_it_was_opened_from(app: Application)
         .acting_as(&outside)
         .await
         .assert_not_found();
+    Ok(())
+}
+
+/// `user` sees the case only by an emergency access. Its end is compared with the clock of the database, which does not
+/// travel with the tests.
+async fn emergency_access(w: &World, case: &LegalCase, user: &User) -> laravel::Result<()> {
+    create!(BreakGlassRequest {
+        firm_id: w.firm.id,
+        legal_case_id: case.id,
+        requester_user_id: user.id,
+        justification_encrypted: "Audiência hoje, titular internado.".to_string(),
+        status: "approved".to_string(),
+        decided_by_user_id: Some(w.admin.id),
+        decided_at: Some(laravel::now().timestamp()),
+        expires_at: Some("2099-01-01T00:00:00Z".parse::<Timestamp>()?),
+        revision: 2,
+    })
+    .await?;
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_emergency_access_gives_access_to_nobody_else(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let deadline = counted(&app, &w, None).await?;
+    let case = confidential(&w).await?;
+    let visitor = member_with_permissions(&w.firm, &LAWYER).await?;
+    emergency_access(&w, &case, &visitor).await?;
+    app.get(page(&deadline)).acting_as(&visitor).await.assert_ok();
+
+    let offered = people(&app, &visitor, case.id).await;
+    assert_eq!(offered["addable"], json!([]));
+    app.post(format!("{}/atribuicao", page(&deadline)))
+        .acting_as(&visitor)
+        .from(&page(&deadline))
+        .form([
+            ("assignee_id", w.lawyer.id.to_string()),
+            ("add_to_team", "1".to_string()),
+        ])
+        .await
+        .assert_invalid(&["assignee_id"]);
+    assert!(!CaseMember::is_member(case.id, w.lawyer.id).await?);
+    assert_eq!(Deadline::find_or_fail(deadline.id).await?.assignee_id, None);
     Ok(())
 }

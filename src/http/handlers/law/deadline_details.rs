@@ -31,7 +31,7 @@ struct DeadlineDetail {
     case_number: Option<String>,
     assignee_id: Option<i64>,
     assignee_name: Option<String>,
-    /// The responsible person can no longer do the work (#519).
+    /// Nobody answers for it, or a person who can no longer do the work (#519).
     needs_assignee: bool,
     soft_offset_days: i32,
     soft_deadline: civil::Date,
@@ -40,6 +40,8 @@ struct DeadlineDetail {
     /// São Paulo date the deadline was cancelled (#91, #519); it is then closed.
     cancelled_on: Option<civil::Date>,
     calculation: Option<serde_json::Value>,
+    /// What the forms that change the deadline send back (#519).
+    revision: String,
 }
 
 #[derive(Serialize)]
@@ -191,6 +193,7 @@ fn deadline_detail(
             None => None,
         },
         calculation: deadline.calculation.clone().map(shown_calculation),
+        revision: deadline.revision(),
     })
 }
 

@@ -4,6 +4,7 @@ use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
+use laravel::time::civil::date;
 
 use crate::common::members::{ADMIN_EMAIL, member_with_permissions, seeded_firm, seeded_profile, seeded_user};
 
@@ -276,5 +277,47 @@ async fn same_firm_non_admin_rotate_and_revoke_of_other_token_returns_404(app: A
         .json(json!({}))
         .await
         .assert_not_found();
+    Ok(())
+}
+
+/// The nearest open deadline comes first, the closed ones last, and the answer says how many there are (#519).
+#[laravel::test]
+async fn a_long_list_of_deadlines_is_cut_from_the_closed_end(app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let case = create!(LegalCase::factory() { firm_id: firm.id }).await?;
+    let first = date(2027, 1, 4);
+    for day in 0..101 {
+        create!(Deadline::factory() {
+            firm_id: firm.id,
+            legal_case_id: case.id,
+            fatal_deadline: first + day.days(),
+            completed_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+    }
+    let mut open = Vec::new();
+    for day in [20, 10] {
+        let deadline = create!(Deadline::factory() {
+            firm_id: firm.id,
+            legal_case_id: case.id,
+            fatal_deadline: date(2027, 12, 1) + day.days(),
+        })
+        .await?;
+        open.insert(0, deadline.id);
+    }
+    let issued = public_api::create_token(firm.id, admin.id, "BI", &["deadlines:read".to_string()], None).await?;
+    let body = app
+        .get("/api/v1/deadlines")
+        .header("Authorization", format!("Bearer {}", issued.plaintext))
+        .await
+        .json();
+    assert_eq!(body["meta"], json!({ "total": 103, "limit": 100, "truncated": true }));
+    assert_eq!(body["data"].as_array().map(Vec::len), Some(100));
+    assert_eq!(
+        [body["data"][0]["id"].as_i64(), body["data"][1]["id"].as_i64()],
+        [Some(open[0]), Some(open[1])]
+    );
+    assert!(body["data"][2]["completed_at"].is_string(), "then the closed ones");
     Ok(())
 }

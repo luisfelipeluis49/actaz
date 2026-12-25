@@ -86,7 +86,7 @@ pub async fn update(
     };
     let seen = Seen {
         deadline_id: deadline.id,
-        fatal_deadline: change.current_fatal_deadline,
+        revision: change.seen_revision,
     };
     let deadline = Box::pin(set_date(&legal_case, &user, seen, hand, change.reason.trim())).await?;
 

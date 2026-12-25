@@ -26,7 +26,7 @@ fn app_with_previous_key() -> Application {
 async fn the_reasons_follow_a_new_app_key(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
     let deadline = counted(&app, &w, None).await?;
-    cancel(&app, &w.admin, &deadline, "2026-09-29").await.assert_redirect();
+    cancel(&app, &w.admin, &deadline).await.assert_redirect();
     let old = Encrypter::new(PREVIOUS_KEY, Cipher::Aes256Cbc)?.encrypt_string(REASON)?;
     query!("UPDATE deadline_changes SET reason_encrypted = {old} WHERE deadline_id = {deadline.id}")
         .update()

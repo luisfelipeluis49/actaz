@@ -19,9 +19,12 @@ use crate::support::deadlines::{CourtRef, DoubledReason, LengthUnit, STF_SEGMENT
 #[laravel::input]
 #[validate(authenticated)]
 pub struct ChangeReasonInput {
-    /// The fatal date on the person's screen; a deadline changed by someone else in the meantime is refused.
-    #[validate(required.message("Recarregue a página e tente de novo."))]
-    pub current_fatal_deadline: civil::Date,
+    /// The deadline's revision when the form was opened; one that someone else changed in the meantime is refused.
+    #[validate(
+        required.message("Recarregue a página e tente de novo."),
+        max_length(64).message("Recarregue a página e tente de novo.")
+    )]
+    pub seen_revision: String,
     #[validate(
         required.message("Informe o motivo da alteração."),
         min_length(5).message("Descreva o motivo com pelo menos :min caracteres."),
@@ -63,6 +66,7 @@ struct Current {
     fatal_deadline: civil::Date,
     soft_deadline: civil::Date,
     set_by_hand: bool,
+    revision: String,
 }
 
 pub async fn edit(Authenticated(user): Authenticated<User>, Params(deadline_id): Params<i64>) -> laravel::Result<Page> {
@@ -82,6 +86,7 @@ pub async fn edit(Authenticated(user): Authenticated<User>, Params(deadline_id):
                 fatal_deadline: deadline.fatal_deadline,
                 soft_deadline: deadline.soft_deadline,
                 set_by_hand: deadline.hand_basis.is_some(),
+                revision: deadline.revision(),
             },
             refusal => deadline.change_refusal(),
             facts => facts(&deadline, own_court.as_deref()),
@@ -158,7 +163,7 @@ pub async fn update(
     };
     let seen = Seen {
         deadline_id: deadline.id,
-        fatal_deadline: change.current_fatal_deadline,
+        revision: change.seen_revision,
     };
     let deadline = Box::pin(correct(&legal_case, &user, seen, correction, change.reason.trim())).await?;
 

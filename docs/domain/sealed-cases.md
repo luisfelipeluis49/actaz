@@ -236,7 +236,7 @@ relaxes it.
 
 - Nobody without access can become responsible for a deadline, a hearing or an examination of a sealed case, and no form adds
   anyone to the allow-list on the way. The refusal has the same words for a member and for an unknown id.
-- When the responsible person of a deadline loses access, the people who may see the case are asked for someone else. The
+- When the responsible person of a deadline loses access, the people who may see the case and can take it are asked for someone else. The
   notice does not say why, and the person who lost access gets none.
 
 ## Allow-list

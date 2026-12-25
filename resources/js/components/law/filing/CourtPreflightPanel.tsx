@@ -48,14 +48,16 @@ function DeadlineContext({ deadline, court }: { deadline: LinkedDeadline | null;
                         <Link href={`/erp/juridico/prazos/${deadline.id}`} className={linkClass}>
                             {deadline.title}
                         </Link>{' '}
-                        <Badge tone="neutral">{deadline.workflow_label}</Badge>
+                        <Badge tone={deadline.cancelled ? 'danger' : 'neutral'}>{deadline.workflow_label}</Badge>
                     </p>
                     <p className="mt-1 text-sm text-foreground">
                         {t.court.fatal}: <strong>{formatCivilDate(deadline.fatal_deadline)}</strong> · {t.court.soft}:{' '}
                         {formatCivilDate(deadline.soft_deadline)}
                     </p>
                     <p className="mt-1 text-xs text-foreground-muted">
-                        {t.court.deadlineNote(courtArticles(court)?.businessDays)}
+                        {deadline.cancelled
+                            ? t.court.deadlineCancelled
+                            : t.court.deadlineNote(courtArticles(court)?.businessDays)}
                     </p>
                 </>
             ) : (

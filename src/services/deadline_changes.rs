@@ -14,6 +14,7 @@ use crate::models::{
     Deadline, DeadlineChange, DeadlineChangeKind, LegalCase, PublicationReview, User, record_activity,
 };
 use crate::services::notifications::events::{notify_deadline_cancelled, notify_deadline_date_changed};
+use crate::services::publications::reopening::reopen_for_cancelled;
 use crate::support::deadlines::{
     Calculation, DeadlineError, DeadlineKind, DeadlineRequest, HandBasis, HandDate, TriggerKind, set_by_hand,
 };
@@ -21,11 +22,10 @@ use crate::support::deadlines::{
 /// Days loaded before a date set by hand: enough for 30 business days back, over a recess and local holidays.
 const HAND_MARGIN_DAYS: i64 = 150;
 
-/// The deadline someone has on screen: which one, and the fatal date it showed.
-#[derive(Clone, Copy)]
+/// The deadline someone has on screen: which one, and [`Deadline::revision`] when the form was opened.
 pub struct Seen {
     pub deadline_id: i64,
-    pub fatal_deadline: Date,
+    pub revision: String,
 }
 
 /// New facts for the engine, and the fatal date the person saw in the preview.
@@ -189,6 +189,7 @@ pub async fn cancel(legal_case: &LegalCase, actor: &User, seen: Seen, reason: &s
         })
         .await?;
         PublicationReview::close_for_cancelled(&deadline, actor).await?;
+        reopen_for_cancelled(&deadline, actor).await?;
         settle(DeadlineChangeKind::Cancelled, &before, &deadline, actor, reason).await?;
         Ok(deadline)
     })
@@ -197,16 +198,16 @@ pub async fn cancel(legal_case: &LegalCase, actor: &User, seen: Seen, reason: &s
     Ok(deadline)
 }
 
-/// The locked deadline, if it may still change and still shows the date the person saw.
+/// The locked deadline, if it may still change and is still the one the person saw.
 async fn changeable(legal_case: &LegalCase, seen: Seen) -> laravel::Result<Deadline> {
     let deadline = Deadline::locked(legal_case.firm_id, seen.deadline_id).await?;
     if let Some(message) = deadline.change_refusal() {
         return Err(invalid("workflow", message));
     }
-    if deadline.fatal_deadline != seen.fatal_deadline {
+    if deadline.revision() != seen.revision {
         return Err(invalid(
             "workflow",
-            "A data deste prazo mudou enquanto você preenchia. Recarregue a página e confira antes de alterar.",
+            "Este prazo mudou enquanto você preenchia. Recarregue a página e confira os dados antes de alterar.",
         ));
     }
     Ok(deadline)

@@ -45,6 +45,8 @@ pub struct CommunicationRow {
     pub task_id: Option<i64>,
     pub deadline_id: Option<i64>,
     pub fatal_deadline: Option<civil::Date>,
+    /// The deadline was cancelled: its date is not in force (#519).
+    pub deadline_cancelled: bool,
     pub opened_at: Option<Timestamp>,
 }
 
@@ -78,7 +80,8 @@ pub async fn rows(
 struct RowLookups {
     clients: HashMap<i64, String>,
     cases: HashMap<i64, LegalCase>,
-    deadlines: HashMap<i64, civil::Date>,
+    /// The fatal date, and whether the deadline was cancelled.
+    deadlines: HashMap<i64, (civil::Date, bool)>,
 }
 
 impl RowLookups {
@@ -104,7 +107,7 @@ impl RowLookups {
             .get()
             .await?
             .into_iter()
-            .map(|d| (d.id, d.fatal_deadline))
+            .map(|d| (d.id, (d.fatal_deadline, d.cancelled_at.is_some())))
             .collect();
         Ok(Self {
             clients,
@@ -116,6 +119,7 @@ impl RowLookups {
 
 fn communication_row(c: DomicilioCommunication, lookups: &RowLookups, can_manage: bool) -> CommunicationRow {
     let case = c.legal_case_id.and_then(|id| lookups.cases.get(&id));
+    let deadline = c.deadline_id.and_then(|id| lookups.deadlines.get(&id).copied());
     CommunicationRow {
         id: c.id,
         client_id: c.domicilio_client_id,
@@ -135,7 +139,8 @@ fn communication_row(c: DomicilioCommunication, lookups: &RowLookups, can_manage
         suggested_task_due_on: c.suggested_task_due_on,
         task_id: c.task_id,
         deadline_id: c.deadline_id,
-        fatal_deadline: c.deadline_id.and_then(|id| lookups.deadlines.get(&id).copied()),
+        fatal_deadline: deadline.map(|(fatal, _)| fatal),
+        deadline_cancelled: deadline.is_some_and(|(_, cancelled)| cancelled),
         opened_at: c.opened_at,
     }
 }
@@ -288,7 +293,14 @@ async fn linked_deadline(firm_id: i64, deadline_id: Option<i64>) -> laravel::Res
         .filter(Deadline::id.eq(id) & Deadline::firm_id.eq(firm_id))
         .first()
         .await?;
-    Ok(deadline.map(|d| json!({ "id": d.id, "title": d.title, "fatal_deadline": d.fatal_deadline })))
+    Ok(deadline.map(|d| {
+        json!({
+            "id": d.id,
+            "title": d.title,
+            "fatal_deadline": d.fatal_deadline,
+            "cancelled": d.cancelled_at.is_some(),
+        })
+    }))
 }
 
 /// Why this user cannot open the communication now (pt-BR), or an empty list when they can (J3).
@@ -386,6 +398,9 @@ async fn apply_pending_outcome(
         outcomes::Applied::DeadlineCreated(_) | outcomes::Applied::DeadlineUpdated(_) => {
             Ok("Comunicação vinculada; o prazo foi criado.")
         }
+        outcomes::Applied::DeadlineKept(_) => Ok(
+            "Comunicação vinculada. O prazo deste ato já existe e a data dele foi mantida: confira se ela está certa.",
+        ),
         _ => Ok("Comunicação vinculada ao processo."),
     }
 }

@@ -11,7 +11,7 @@ export interface DeadlineDetail {
     case_number: string | null;
     assignee_id: number | null;
     assignee_name: string | null;
-    /** The responsible person can no longer do the work (#519). */
+    /** Nobody answers for it, or a person who can no longer do the work (#519). */
     needs_assignee: boolean;
     soft_offset_days: number;
     soft_deadline: string;
@@ -20,6 +20,8 @@ export interface DeadlineDetail {
     /** Set when a lawyer cancelled the deadline (#91, #519); it is then closed. */
     cancelled_on: string | null;
     calculation: Calculation | null;
+    /** Changes with the dates and the facts; the forms send the one they were opened on. */
+    revision: string;
 }
 
 export interface ProofRow {

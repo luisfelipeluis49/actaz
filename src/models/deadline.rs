@@ -1,5 +1,5 @@
 use laravel::auth::policy;
-use laravel::db::Condition;
+use laravel::db::{self, Condition};
 use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::time::{Dates, Timestamp, ToSpan, civil};
 use laravel::validation::InvalidInput;
@@ -258,19 +258,52 @@ async fn insert_calculated_deadline(
     Ok(deadline)
 }
 
-/// Adds the portal intimation of the same act to an open DJEN deadline (#103 F3, filled by the Domicílio, #82) and
-/// recomputes it with the engine: the earlier of the two fatal dates is adopted, so the date can only stay or move
-/// earlier. Returns `None` (and changes nothing) when the deadline is closed, already has a portal date, has a date set
-/// by hand (#519), predates the engine, or the engine refuses the pair (the primary trigger is not a gazette one).
+/// What a portal date did to the deadline of the same act.
+pub enum PortalDate {
+    /// Counted again with both channels: the earlier fatal date is adopted, so it stays or moves earlier.
+    Applied(Deadline),
+    /// Set by hand or already filed (#519): its dates stay as they are and a person must check them. With the fatal
+    /// date the engine gives for both channels, when it can count.
+    Kept(Deadline, Option<civil::Date>),
+    /// Closed, with a portal date already, from before the engine, or the engine refuses the pair (the primary trigger
+    /// is not a gazette one). Nothing changed.
+    NotApplicable,
+}
+
+/// Adds the portal intimation of the same act to an open DJEN deadline (#103 F3, filled by the Domicílio, #82). It reads
+/// the deadline again under a lock, so a deadline filed, cancelled or dated by someone else meanwhile is not moved.
 pub async fn add_alternate_trigger(
-    mut deadline: Deadline,
+    seen: &Deadline,
     alternate: AlternateTrigger,
     actor_id: Option<i64>,
-) -> laravel::Result<Option<Deadline>> {
-    let Some(calculation) = alternate_recalculation(&deadline, alternate).await? else {
-        return Ok(None);
-    };
+) -> laravel::Result<PortalDate> {
+    db::transaction(async |_| {
+        let deadline = Deadline::locked(seen.firm_id, seen.id).await?;
+        if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() {
+            return Ok(PortalDate::NotApplicable);
+        }
+        let calculation = alternate_recalculation(&deadline, alternate).await?;
+        if deadline.hand_basis.is_some() || deadline.change_refusal().is_some() {
+            let counted = calculation.map(|counted| counted.fatal_date);
+            let deadline = keep_portal_fact(deadline, alternate, counted.is_some(), actor_id).await?;
+            return Ok(PortalDate::Kept(deadline, counted));
+        }
+        match calculation {
+            Some(calculation) => apply_alternate_trigger(deadline, alternate, &calculation, actor_id)
+                .await
+                .map(PortalDate::Applied),
+            None => Ok(PortalDate::NotApplicable),
+        }
+    })
+    .await
+}
 
+async fn apply_alternate_trigger(
+    mut deadline: Deadline,
+    alternate: AlternateTrigger,
+    calculation: &Calculation,
+    actor_id: Option<i64>,
+) -> laravel::Result<Deadline> {
     let before = deadline.clone();
     update!(deadline {
         fatal_deadline: calculation.fatal_date,
@@ -278,7 +311,7 @@ pub async fn add_alternate_trigger(
         publication_date: calculation.publication_date.or(deadline.publication_date),
         alternate_trigger_kind: Some(alternate.kind),
         alternate_trigger_date: Some(alternate.date),
-        calculation: Some(serde_json::to_value(&calculation)?),
+        calculation: Some(serde_json::to_value(calculation)?),
     })
     .await?;
     DeadlineChange::record(DeadlineChangeKind::PortalAdded, &before, &deadline, actor_id, None).await?;
@@ -298,17 +331,45 @@ pub async fn add_alternate_trigger(
     )
     .await?;
 
-    Ok(Some(deadline))
+    Ok(deadline)
 }
 
-/// The engine's calculation with the portal trigger added; `None` when the deadline is closed, already has a portal
-/// date, or the engine refuses the pair.
+/// Stores the portal date as a fact, without a change of the dates in force: whoever counts this deadline again later
+/// counts both channels. A pair the engine refuses is not stored, or no later count would work.
+async fn keep_portal_fact(
+    mut deadline: Deadline,
+    alternate: AlternateTrigger,
+    countable: bool,
+    actor_id: Option<i64>,
+) -> laravel::Result<Deadline> {
+    if countable {
+        let before = deadline.clone();
+        update!(deadline {
+            alternate_trigger_kind: Some(alternate.kind),
+            alternate_trigger_date: Some(alternate.date),
+        })
+        .await?;
+        DeadlineChange::record(DeadlineChangeKind::PortalAdded, &before, &deadline, actor_id, None).await?;
+    }
+    record_activity(
+        Some(deadline.firm_id),
+        actor_id,
+        "deadline.alternate_trigger_kept_out",
+        Some("deadline"),
+        Some(deadline.id),
+        json!({ "legal_case_id": deadline.legal_case_id, "fatal_deadline": deadline.fatal_deadline }),
+    )
+    .await?;
+    Ok(deadline)
+}
+
+/// The engine's calculation with the portal trigger added; `None` when there is a portal date already or the engine
+/// refuses the pair.
 async fn alternate_recalculation(
     deadline: &Deadline,
     alternate: AlternateTrigger,
 ) -> laravel::Result<Option<Calculation>> {
-    let closed = deadline.completed_at.is_some() || deadline.cancelled_at.is_some();
-    if closed || deadline.alternate_trigger_kind.is_some() || deadline.hand_basis.is_some() {
+    if deadline.alternate_trigger_kind.is_some() {
         return Ok(None);
     }
     let Some(mut request) = request_for(deadline) else {
@@ -328,6 +389,11 @@ impl Deadline {
             .first()
             .await?
             .ok_or_else(|| laravel::abort(404))
+    }
+
+    /// Filed and waiting for the double check: what someone wants to decide about its dates waits too (#519).
+    pub fn awaits_double_check(&self) -> bool {
+        self.cancelled_at.is_none() && self.workflow() == WorkflowStatus::Filed
     }
 
     /// Why the dates may not change any more (#519), or `None` while they may: only work that is not filed yet.

@@ -158,6 +158,7 @@ async fn previewed_fatal(app: &Application, actor: &User, review: &PublicationRe
 }
 
 mod court_unit;
+mod filed_and_by_hand;
 mod flagging_and_decisions;
 mod views_and_corrections;
 

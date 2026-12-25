@@ -153,6 +153,8 @@ export interface LinkedDeadline {
     soft_deadline: string;
     workflow_status: string;
     workflow_label: string;
+    /** The filing will not be recorded on it. */
+    cancelled: boolean;
 }
 
 export interface AttachmentView {

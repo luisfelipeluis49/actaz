@@ -37,7 +37,7 @@ export type HomeDeadline = {
     days_left: number;
     /** `fatal` is due today; `warning` is within five business days of that court. */
     state: 'overdue' | 'fatal' | 'warning' | 'ok';
-    /** The responsible person can no longer do the work. */
+    /** Nobody answers for it, or a person who can no longer do the work. */
     needs_assignee: boolean;
     href: string;
 };

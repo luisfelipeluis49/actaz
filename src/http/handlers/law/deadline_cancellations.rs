@@ -21,7 +21,7 @@ pub async fn store(
 
     let seen = Seen {
         deadline_id: deadline.id,
-        fatal_deadline: change.current_fatal_deadline,
+        revision: change.seen_revision,
     };
     let deadline = Box::pin(cancel(&legal_case, &user, seen, change.reason.trim())).await?;
 

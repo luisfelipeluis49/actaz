@@ -4,15 +4,18 @@
 //!
 //! Nothing here logs or alerts with case text: activity metadata holds ids, dates and codes only (sealed cases, #28).
 
-use laravel::model::{create, update};
+use laravel::db;
+use laravel::model::update;
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use serde_json::json;
 
 use super::evaluation::{Decision, Facts, decide};
+use super::pairing::{link_publication, open_deadline_of, paired_publication};
 use crate::models::court::time_zone_for;
 use crate::models::deadline::{
-    NewDeadline, add_alternate_trigger, calendar_for, court_calendar, court_for, create_deadline_for_case_by,
+    NewDeadline, PortalDate, add_alternate_trigger, calendar_for, court_calendar, court_for,
+    create_deadline_for_case_by,
 };
 use crate::models::domicilio::{
     ALERT_CITATION_NOT_CONFIRMED, ALERT_DEADLINE_FAILED, ALERT_NEEDS_CASE, DomicilioClient, DomicilioCommunication,
@@ -20,8 +23,9 @@ use crate::models::domicilio::{
     OUTCOME_DEADLINE, OUTCOME_DEADLINE_FAILED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED,
     SUBJECT_COMMUNICATION, TYPE_CITATION,
 };
-use crate::models::{Deadline, LegalCase, Publication, PublicationDeadline, record_activity};
+use crate::models::{Deadline, LegalCase, Publication, record_activity};
 use crate::services::deadline_assignees::can_take;
+use crate::services::notifications::events::{notify_needs_assignee, notify_portal_date_kept};
 use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 
 /// CPC Art. 218 §3º: "Inexistindo preceito legal ou prazo determinado pelo juiz, será de 5 (cinco) dias o prazo para
@@ -40,6 +44,8 @@ pub enum Applied {
     DeadlineCreated(i64),
     /// The DJEN deadline of the same act got the portal date (#103 F3).
     DeadlineUpdated(i64),
+    /// The deadline of the same act keeps its date: it was set by hand or is already filed (#519).
+    DeadlineKept(i64),
     CitationNotConfirmed,
     NeedsCase,
     DeadlineFailed,
@@ -151,46 +157,124 @@ async fn needs_case(
 }
 
 /// Creates the deadline of a communication whose ciência was taken (or deemed taken), or adds the portal date to the
-/// DJEN deadline of the same act. On an engine refusal the communication keeps a critical alert: ciência happened,
-/// so a missing deadline must never go unnoticed.
+/// DJEN deadline of the same act, in one transaction with the communication itself. On an engine refusal the
+/// communication keeps a critical alert: ciência happened, so a missing deadline must never go unnoticed.
 pub async fn create_deadline(
-    mut communication: DomicilioCommunication,
+    communication: DomicilioCommunication,
     legal_case: &LegalCase,
     court: CourtRef,
     trigger: TriggerKind,
     date: Date,
     actor_id: Option<i64>,
 ) -> laravel::Result<Applied> {
+    let communication_id = communication.id;
     let portal = AlternateTrigger { kind: trigger, date };
+    let outcome = db::transaction(async |_| {
+        let Some(communication) = still_pending(&communication).await? else {
+            return Ok(Outcome::Unchanged);
+        };
+        Box::pin(settle_deadline(communication, legal_case, court, portal, actor_id)).await
+    })
+    .await?;
+    outcome.tell(legal_case, communication_id).await
+}
+
+/// What the transaction left behind; the notices go out once it is stored.
+enum Outcome {
+    Unchanged,
+    Failed,
+    Created(Deadline),
+    Updated(Deadline),
+    Kept(Deadline, Option<Date>),
+}
+
+impl Outcome {
+    async fn tell(self, legal_case: &LegalCase, communication_id: i64) -> laravel::Result<Applied> {
+        Ok(match self {
+            Outcome::Unchanged => Applied::Unchanged,
+            Outcome::Failed => Applied::DeadlineFailed,
+            Outcome::Updated(deadline) => Applied::DeadlineUpdated(deadline.id),
+            Outcome::Created(deadline) => {
+                if deadline.assignee_id.is_none() {
+                    notify_needs_assignee(&deadline, legal_case).await?;
+                }
+                Applied::DeadlineCreated(deadline.id)
+            }
+            Outcome::Kept(deadline, counted) => {
+                notify_portal_date_kept(&deadline, legal_case, communication_id, counted).await?;
+                Applied::DeadlineKept(deadline.id)
+            }
+        })
+    }
+}
+
+/// The communication, locked, unless the listing job or another person settled it in the meantime.
+async fn still_pending(seen: &DomicilioCommunication) -> laravel::Result<Option<DomicilioCommunication>> {
+    let locked = DomicilioCommunication::query()
+        .filter(DomicilioCommunication::id.eq(seen.id) & DomicilioCommunication::firm_id.eq(seen.firm_id))
+        .lock_for_update()
+        .first()
+        .await?;
+    Ok(locked.filter(|communication| communication.outcome == OUTCOME_PENDING))
+}
+
+async fn settle_deadline(
+    mut communication: DomicilioCommunication,
+    legal_case: &LegalCase,
+    court: CourtRef,
+    portal: AlternateTrigger,
+    actor_id: Option<i64>,
+) -> laravel::Result<Outcome> {
     let publication = paired_publication(&communication, legal_case).await?;
     if let Some(publication) = &publication
-        && let Some(id) = Box::pin(update_paired_deadline(publication, portal, actor_id)).await?
+        && let Some(outcome) = Box::pin(join_paired_deadline(&mut communication, publication, portal, actor_id)).await?
     {
-        let metadata = json!({ "deadline_id": id });
-        finish_deadline(&mut communication, id, "domicilio.deadline_updated", metadata, actor_id).await?;
-        return Ok(Applied::DeadlineUpdated(id));
+        return Ok(outcome);
     }
 
     let (length, provisional) = length_of(&communication);
     let new = NewDeadline {
         title: title_of(&communication, provisional),
         assignee_id: responsible_for(legal_case).await?,
-        request: deadline_request(court, trigger, date, length, publication.as_ref()),
+        request: deadline_request(court, portal.kind, portal.date, length, publication.as_ref()),
     };
     let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
     if calendar.calculate(&new.request).is_err() {
-        return fail_deadline(&mut communication, trigger, actor_id).await;
+        fail_deadline(&mut communication, portal.kind, actor_id).await?;
+        return Ok(Outcome::Failed);
     }
 
-    let id = Box::pin(create_deadline_for_case_by(legal_case, actor_id, new))
-        .await?
-        .id;
+    let deadline = Box::pin(create_deadline_for_case_by(legal_case, actor_id, new)).await?;
     if let Some(publication) = &publication {
-        link_publication(publication, id, actor_id).await?;
+        link_publication(publication, deadline.id, actor_id).await?;
     }
-    let metadata = json!({ "deadline_id": id, "trigger": trigger, "provisional_length": provisional });
-    finish_deadline(&mut communication, id, "domicilio.deadline_created", metadata, actor_id).await?;
-    Ok(Applied::DeadlineCreated(id))
+    let metadata = json!({ "deadline_id": deadline.id, "trigger": portal.kind, "provisional_length": provisional });
+    let action = "domicilio.deadline_created";
+    finish_deadline(&mut communication, deadline.id, action, metadata, actor_id).await?;
+    Ok(Outcome::Created(deadline))
+}
+
+/// Gives the portal date to the open deadline of the paired DJEN publication. A date set by hand and a filed deadline
+/// stay as they are, and the communication belongs to that deadline all the same: a second one for the same act would
+/// be wrong (#519). `None` when the act needs a deadline of its own.
+async fn join_paired_deadline(
+    communication: &mut DomicilioCommunication,
+    publication: &Publication,
+    portal: AlternateTrigger,
+    actor_id: Option<i64>,
+) -> laravel::Result<Option<Outcome>> {
+    let Some(existing) = open_deadline_of(publication).await? else {
+        return Ok(None);
+    };
+    let (id, action, outcome) = match Box::pin(add_alternate_trigger(&existing, portal, actor_id)).await? {
+        PortalDate::Applied(deadline) => (deadline.id, "domicilio.deadline_updated", Outcome::Updated(deadline)),
+        PortalDate::Kept(deadline, counted) => {
+            (deadline.id, "domicilio.deadline_kept", Outcome::Kept(deadline, counted))
+        }
+        PortalDate::NotApplicable => return Ok(None),
+    };
+    finish_deadline(communication, id, action, json!({ "deadline_id": id }), actor_id).await?;
+    Ok(Some(outcome))
 }
 
 /// The lawyer of the case, when they can do the work (#519); without one the deadline waits in triage and the firm hears
@@ -200,31 +284,6 @@ async fn responsible_for(legal_case: &LegalCase) -> laravel::Result<Option<i64>>
         Some(id) if can_take(id, legal_case.firm_id, legal_case.id).await? => Ok(Some(id)),
         _ => Ok(None),
     }
-}
-
-async fn link_publication(publication: &Publication, deadline_id: i64, actor_id: Option<i64>) -> laravel::Result<()> {
-    create!(PublicationDeadline {
-        firm_id: publication.firm_id,
-        publication_id: publication.id,
-        deadline_id: deadline_id,
-        created_by_id: actor_id,
-    })
-    .await?;
-    Ok(())
-}
-
-/// Adds the portal date to the open deadline of the paired DJEN publication; its id when there was one to update.
-async fn update_paired_deadline(
-    publication: &Publication,
-    portal: AlternateTrigger,
-    actor_id: Option<i64>,
-) -> laravel::Result<Option<i64>> {
-    let Some(existing) = open_deadline_of(publication).await? else {
-        return Ok(None);
-    };
-    Ok(Box::pin(add_alternate_trigger(existing, portal, actor_id))
-        .await?
-        .map(|updated| updated.id))
 }
 
 /// The procedural-deadline request; paired with a DJEN publication it counts from the availability date and the
@@ -263,7 +322,7 @@ async fn fail_deadline(
     communication: &mut DomicilioCommunication,
     trigger: TriggerKind,
     actor_id: Option<i64>,
-) -> laravel::Result<Applied> {
+) -> laravel::Result<()> {
     update!(communication {
         outcome: OUTCOME_DEADLINE_FAILED.to_string(),
         alert_kind: Some(ALERT_DEADLINE_FAILED.to_string()),
@@ -276,8 +335,7 @@ async fn fail_deadline(
         "domicilio.deadline_failed",
         json!({ "trigger": trigger }),
     )
-    .await?;
-    Ok(Applied::DeadlineFailed)
+    .await
 }
 
 /// Marks the communication as having a deadline (keeping only the J4 alert) and logs it.
@@ -370,61 +428,6 @@ fn title_of(communication: &DomicilioCommunication, provisional: bool) -> String
     } else {
         format!("{act} (Domicílio Judicial Eletrônico)")
     }
-}
-
-/// The DJEN publication of the same act: the one chosen by a lawyer, else the only active DJEN publication of the same
-/// case made available on the sending date. Anything else stays unpaired (a separate deadline is safer than a
-/// wrong pairing).
-async fn paired_publication(
-    communication: &DomicilioCommunication,
-    legal_case: &LegalCase,
-) -> laravel::Result<Option<Publication>> {
-    if let Some(id) = communication.djen_publication_id {
-        return Publication::query()
-            .filter(
-                Publication::id.eq(id)
-                    & Publication::firm_id.eq(communication.firm_id)
-                    & Publication::legal_case_id.eq(legal_case.id),
-            )
-            .first()
-            .await;
-    }
-    let candidates = Publication::query()
-        .filter(
-            Publication::firm_id.eq(communication.firm_id)
-                & Publication::legal_case_id.eq(legal_case.id)
-                & Publication::source.ne("stf_manual")
-                & Publication::availability_date.eq(communication.sent_on)
-                & Publication::cancelled_on.is_null()
-                & Publication::source_active.eq(true),
-        )
-        .limit(2)
-        .get()
-        .await?;
-    Ok(if candidates.len() == 1 {
-        candidates.into_iter().next()
-    } else {
-        None
-    })
-}
-
-async fn open_deadline_of(publication: &Publication) -> laravel::Result<Option<Deadline>> {
-    let ids = PublicationDeadline::query()
-        .filter(
-            PublicationDeadline::firm_id.eq(publication.firm_id)
-                & PublicationDeadline::publication_id.eq(publication.id),
-        )
-        .select_column(PublicationDeadline::deadline_id);
-    Deadline::query()
-        .filter(
-            Deadline::id.is_in(ids)
-                & Deadline::firm_id.eq(publication.firm_id)
-                & Deadline::completed_at.is_null()
-                & Deadline::cancelled_at.is_null(),
-        )
-        .order_by(Deadline::id.asc())
-        .first()
-        .await
 }
 
 async fn log(

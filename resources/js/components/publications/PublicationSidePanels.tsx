@@ -101,6 +101,9 @@ export function DeadlinesCard({ deadlines, askToLink }: { deadlines: GeneratedDe
                     ))}
                 </ul>
             )}
+            {deadlines.length > 0 && deadlines.every(({ cancelled }) => cancelled) && (
+                <p className="mt-3 text-sm font-medium">Não há prazo em aberto para esta publicação.</p>
+            )}
             {askToLink && (
                 <p className="mt-3 text-sm text-foreground-muted">
                     Vincule a publicação a um processo para gerar um prazo.

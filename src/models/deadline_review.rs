@@ -20,6 +20,10 @@ pub const REVIEW_DISMISSED: &str = "dismissed";
 /// A newer calendar change replaced this proposal before anyone acted on it.
 pub const REVIEW_SUPERSEDED: &str = "superseded";
 
+/// Why nothing is decided about a filed deadline yet.
+pub const REVIEW_WAITS: &str = "O prazo foi protocolado e aguarda a conferência. Esta revisão espera por ela: se o \
+                                protocolo for devolvido, a revisão ainda pode ser aplicada.";
+
 /// A proposed new fatal date after a calendar change. A fatal date never changes silently: a user with
 /// `law.cases.manage` accepts or dismisses it (spike 0008 §7.6; ADR 0012).
 #[model]
@@ -106,10 +110,10 @@ impl DeadlineReview {
         db::transaction(async |_| self.apply(actor).await).await
     }
 
-    async fn apply(mut self, actor: &User) -> laravel::Result<DeadlineReview> {
-        let mut deadline = Deadline::locked(self.firm_id, self.deadline_id).await?;
+    async fn apply(self, actor: &User) -> laravel::Result<DeadlineReview> {
+        let (mut review, mut deadline) = self.locked().await?;
         ensure_deadline_open(&deadline)?;
-        if deadline.fatal_deadline != self.previous_fatal_deadline {
+        if deadline.fatal_deadline != review.previous_fatal_deadline {
             return Err(refused(
                 "A data deste prazo mudou depois desta proposta; descarte a revisão.",
             ));
@@ -117,24 +121,24 @@ impl DeadlineReview {
 
         let before = deadline.clone();
         update!(deadline {
-            fatal_deadline: self.proposed_fatal_deadline,
-            soft_deadline: self.proposed_soft_deadline,
-            publication_date: self.proposed_publication_date.or(deadline.publication_date),
-            calculation: Some(self.proposed_calculation.clone()),
+            fatal_deadline: review.proposed_fatal_deadline,
+            soft_deadline: review.proposed_soft_deadline,
+            publication_date: review.proposed_publication_date.or(deadline.publication_date),
+            calculation: Some(review.proposed_calculation.clone()),
         })
         .await?;
         let kind = DeadlineChangeKind::CalendarAccepted;
-        DeadlineChange::record(kind, &before, &deadline, Some(actor.id), Some(&self.reason)).await?;
-        self.resolve(REVIEW_ACCEPTED, actor).await?;
+        DeadlineChange::record(kind, &before, &deadline, Some(actor.id), Some(&review.reason)).await?;
+        review.resolve(REVIEW_ACCEPTED, actor).await?;
 
         record_activity(
-            Some(self.firm_id),
+            Some(review.firm_id),
             Some(actor.id),
             "deadline.recalculation_accepted",
             Some("deadline"),
             Some(deadline.id),
             json!({
-                "review_id": self.id,
+                "review_id": review.id,
                 "previous_fatal_deadline": before.fatal_deadline,
                 "fatal_deadline": deadline.fatal_deadline,
                 "soft_deadline": deadline.soft_deadline,
@@ -142,28 +146,49 @@ impl DeadlineReview {
         )
         .await?;
 
-        Ok(self)
+        Ok(review)
     }
 
     /// Keeps the stored dates and logs the decision.
-    pub async fn dismiss(mut self, actor: &User) -> laravel::Result<DeadlineReview> {
-        self.resolve(REVIEW_DISMISSED, actor).await?;
+    pub async fn dismiss(self, actor: &User) -> laravel::Result<DeadlineReview> {
+        db::transaction(async |_| {
+            let (mut review, deadline) = self.locked().await?;
+            ensure_not_awaiting_check(&deadline)?;
+            review.resolve(REVIEW_DISMISSED, actor).await?;
 
-        record_activity(
-            Some(self.firm_id),
-            Some(actor.id),
-            "deadline.recalculation_dismissed",
-            Some("deadline"),
-            Some(self.deadline_id),
-            json!({
-                "review_id": self.id,
-                "fatal_deadline": self.previous_fatal_deadline,
-                "proposed_fatal_deadline": self.proposed_fatal_deadline,
-            }),
-        )
-        .await?;
+            record_activity(
+                Some(review.firm_id),
+                Some(actor.id),
+                "deadline.recalculation_dismissed",
+                Some("deadline"),
+                Some(review.deadline_id),
+                json!({
+                    "review_id": review.id,
+                    "fatal_deadline": review.previous_fatal_deadline,
+                    "proposed_fatal_deadline": review.proposed_fatal_deadline,
+                }),
+            )
+            .await?;
 
-        Ok(self)
+            Ok(review)
+        })
+        .await
+    }
+
+    /// The proposal and its deadline as they are now, locked: the deadline first, like every change of one (#519).
+    async fn locked(&self) -> laravel::Result<(DeadlineReview, Deadline)> {
+        let deadline = Deadline::locked(self.firm_id, self.deadline_id).await?;
+        let review = DeadlineReview::query()
+            .filter(
+                DeadlineReview::id.eq(self.id)
+                    & DeadlineReview::firm_id.eq(self.firm_id)
+                    & DeadlineReview::status.eq(REVIEW_PENDING),
+            )
+            .lock_for_update()
+            .first()
+            .await?
+            .ok_or_else(|| refused("Esta revisão já foi decidida. Recarregue a página."))?;
+        Ok((review, deadline))
     }
 
     async fn resolve(&mut self, status: &str, actor: &User) -> laravel::Result<()> {
@@ -331,16 +356,24 @@ async fn record_proposal(
 
 /// A review can only be accepted while the deadline is still open.
 fn ensure_deadline_open(deadline: &Deadline) -> laravel::Result<()> {
+    ensure_not_awaiting_check(deadline)?;
     let message = if deadline.completed_at.is_some() {
         "O prazo já foi cumprido; descarte a revisão."
     } else if deadline.cancelled_at.is_some() {
         "O prazo foi cancelado; descarte a revisão."
-    } else if deadline.change_refusal().is_some() {
-        "O prazo já foi protocolado; descarte a revisão."
     } else {
         return Ok(());
     };
     Err(refused(message))
+}
+
+/// While a filing waits for the double check, the review waits too: if the filing is returned, the new date matters
+/// again (#519).
+fn ensure_not_awaiting_check(deadline: &Deadline) -> laravel::Result<()> {
+    if deadline.awaits_double_check() {
+        return Err(refused(REVIEW_WAITS));
+    }
+    Ok(())
 }
 
 fn refused(message: &str) -> laravel::Error {

@@ -17,6 +17,7 @@ use crate::models::{
     DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, FirmUser, Hearing, HearingPolicy, LegalCase,
     LegalCasePolicy, User,
 };
+use crate::services::deadline_assignees::can_open;
 use crate::support::local_time::{TIMEZONE, local_day_start, local_today};
 
 /// Format sent by `<input type="datetime-local">`: a São Paulo wall-clock time without offset.
@@ -387,8 +388,8 @@ pub fn parse_local_instant(value: &str, field: &str) -> laravel::Result<Timestam
     Ok(local.in_tz(TIMEZONE)?.timestamp())
 }
 
-/// Rejects a responsible member who is not active in the firm or may not see the case (#519): they would get a 404 and
-/// no reminder. Someone the record already had may stay.
+/// Rejects a responsible member who can't open the case (#519), by the rule of the list the form offers: they would get
+/// a 404 and no reminder. Someone the record already had may stay.
 pub async fn ensure_responsible(
     legal_case: &LegalCase,
     user_id: Option<i64>,
@@ -400,10 +401,7 @@ pub async fn ensure_responsible(
     if Some(user_id) == current {
         return Ok(());
     }
-    let firm_id = legal_case.firm_id;
-    let sees = FirmUser::active_in_firm(user_id, firm_id).await?.is_some()
-        && LegalCase::can_view_id(user_id, firm_id, Some(legal_case.id)).await?;
-    if !sees {
+    if !can_open(user_id, legal_case).await? {
         return Err(field_error(
             "responsible_user_id",
             "Selecione um membro ativo do escritório, com acesso a este processo.",

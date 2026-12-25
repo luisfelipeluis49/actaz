@@ -10,7 +10,7 @@ use super::support::{
 async fn a_cancelled_deadline_leaves_the_lists_and_keeps_its_record(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
     let deadline = counted(&app, &w, Some(&w.lawyer)).await?;
-    cancel(&app, &w.admin, &deadline, "2026-09-29")
+    cancel(&app, &w.admin, &deadline)
         .await
         .assert_redirect_to(page(&deadline));
 
@@ -40,19 +40,6 @@ async fn a_cancelled_deadline_leaves_the_lists_and_keeps_its_record(app: Applica
     correct(&app, &w.admin, &deadline, correction(&w))
         .await
         .assert_invalid(&["workflow"]);
-    cancel(&app, &w.admin, &deadline, "2026-09-29")
-        .await
-        .assert_invalid(&["workflow"]);
-    Ok(())
-}
-
-#[laravel::test]
-async fn a_stale_screen_cancels_nothing(app: Application) -> laravel::Result<()> {
-    let w = world(&app).await?;
-    let deadline = counted(&app, &w, None).await?;
-    cancel(&app, &w.admin, &deadline, "2026-09-28")
-        .await
-        .assert_invalid_messages(&[("workflow", "A data deste prazo mudou")]);
-    assert!(Deadline::find_or_fail(deadline.id).await?.cancelled_at.is_none());
+    cancel(&app, &w.admin, &deadline).await.assert_invalid(&["workflow"]);
     Ok(())
 }

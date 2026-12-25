@@ -162,6 +162,7 @@ function LengthFields({ f }: Props) {
                 <Select
                     value={data.unit}
                     onChange={(e) => setData('unit', e.target.value)}
+                    placeholder={data.unit === '' ? 'Selecione…' : undefined}
                     options={UNITS[data.kind]}
                 />
             </FormField>
@@ -211,6 +212,7 @@ export function CountsFrom({ f, courts }: Props & { courts: CourtOption[] }) {
                 <Select
                     value={data.trigger_kind}
                     onChange={(e) => setData('trigger_kind', e.target.value)}
+                    placeholder={data.trigger_kind === '' ? 'Selecione…' : undefined}
                     className="truncate"
                     options={f.triggers}
                 />

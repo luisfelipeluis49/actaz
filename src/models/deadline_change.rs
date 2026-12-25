@@ -7,6 +7,7 @@ use laravel::prelude::Enum;
 use laravel::time::{Timestamp, civil::Date};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::models::Deadline;
 
@@ -84,6 +85,15 @@ impl DeadlineChange {
 
     pub fn reason(&self) -> Option<String> {
         self.reason_encrypted.as_deref().cloned()
+    }
+}
+
+impl Deadline {
+    /// What a form was opened on: its dates and its facts, as a fingerprint. A change made by someone else gives
+    /// another one, also when the date stays the same; assigning or starting the work does not.
+    pub fn revision(&self) -> String {
+        let shown = json!([self.fatal_deadline, self.soft_deadline, facts(self)]);
+        hex::encode(&Sha256::digest(shown.to_string())[..16])
     }
 }
 

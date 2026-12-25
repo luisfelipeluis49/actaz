@@ -91,10 +91,18 @@ pub(super) fn page(deadline: &Deadline) -> String {
 /// The corrected form: 10 days in place of 15, so fatal Tue 22/09/2026.
 pub(super) fn correction(w: &World) -> Vec<(&'static str, String)> {
     let mut form = with(facts(w.case.id), "length", "10");
-    form.push(("current_fatal_deadline", "2026-09-29".to_string()));
     form.push(("confirmed_fatal_deadline", "2026-09-22".to_string()));
     form.push(("reason", REASON.to_string()));
     form
+}
+
+/// A form opened on the deadline as it is now, unless the test says which revision it was opened on.
+async fn opened_now(deadline: &Deadline, form: Vec<(&'static str, String)>) -> Vec<(&'static str, String)> {
+    if form.iter().any(|(field, _)| *field == "seen_revision") {
+        return form;
+    }
+    let now = Deadline::find_or_fail(deadline.id).await.expect("the deadline");
+    with(form, "seen_revision", &now.revision())
 }
 
 pub(super) async fn correct(
@@ -106,7 +114,7 @@ pub(super) async fn correct(
     app.put(format!("{}/correcao", page(deadline)))
         .acting_as(user)
         .from(&format!("{}/correcao", page(deadline)))
-        .form(form)
+        .form(opened_now(deadline, form).await)
         .await
 }
 
@@ -116,7 +124,6 @@ pub(super) fn new_date() -> Vec<(&'static str, String)> {
         ("fatal_deadline", "2026-10-09"),
         ("basis", "judge_extension"),
         ("soft_offset_days", "2"),
-        ("current_fatal_deadline", "2026-09-29"),
         ("reason", REASON),
     ]
     .into_iter()
@@ -133,15 +140,16 @@ pub(super) async fn set_date(
     app.put(format!("{}/data", page(deadline)))
         .acting_as(user)
         .from(&page(deadline))
-        .form(form)
+        .form(opened_now(deadline, form).await)
         .await
 }
 
-pub(super) async fn cancel(app: &Application, user: &User, deadline: &Deadline, seen: &str) -> TestResponse {
+pub(super) async fn cancel(app: &Application, user: &User, deadline: &Deadline) -> TestResponse {
+    let form = vec![("reason", REASON.to_string())];
     app.post(format!("{}/cancelamento", page(deadline)))
         .acting_as(user)
         .from(&page(deadline))
-        .form([("current_fatal_deadline", seen), ("reason", REASON)])
+        .form(opened_now(deadline, form).await)
         .await
 }
 

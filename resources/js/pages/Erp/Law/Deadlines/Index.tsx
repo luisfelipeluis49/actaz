@@ -2,7 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
 import { DeadlineList, type DeadlineRow, deadlinesInWords } from '../../../../components/deadlines/DeadlineList';
-import { NeedsAssignee, type WaitingRow } from '../../../../components/deadlines/NeedsAssignee';
+import { NeedsAssignee, type Waiting } from '../../../../components/deadlines/NeedsAssignee';
 import PendingReviews, { type DeadlineReviewRow } from '../../../../components/deadlines/PendingReviews';
 import PublicationReviews, { type PublicationReviewRow } from '../../../../components/deadlines/PublicationReviews';
 import { FlashStatus } from '../../../../components/deadlines/surface';
@@ -14,6 +14,7 @@ import {
     FilterGroup,
     type Filters,
     FilterSelect,
+    FilterToggle,
     useFilters,
 } from '../../../../components/ui';
 import { WORKFLOW_STATUSES, workflowStatusLabels, type WorkflowStatus } from '../../../../i18n/deadlineWorkflow';
@@ -34,10 +35,11 @@ interface Props {
         assignee_id: number | null;
         legal_case_id: number | null;
         workflow_status: WorkflowStatus | null;
+        needs_assignee: boolean | null;
     };
     today: string;
     can_manage: boolean;
-    needs_assignee: WaitingRow[];
+    needs_assignee: Waiting;
     reviews: DeadlineReviewRow[];
     publication_reviews: PublicationReviewRow[];
 }
@@ -68,6 +70,7 @@ function DeadlineFilters({
                 <FilterSelect name="assignee_id" label="Responsável" empty="Todos" options={people} />
                 <FilterSelect name="legal_case_id" label="Processo" empty="Todos" options={caseOptions} />
                 <FilterSelect name="workflow_status" label="Etapa" empty="Todas" options={STEPS} />
+                <FilterToggle name="needs_assignee" label="Precisa de responsável" />
             </FilterGroup>
         </FilterBar>
     );
@@ -114,7 +117,7 @@ export default function DeadlinesIndex(props: Props) {
             <Head title="Prazos — ActaZ" />
             <div className="space-y-5">
                 <FlashStatus className="" />
-                <NeedsAssignee deadlines={props.needs_assignee} />
+                <NeedsAssignee waiting={props.needs_assignee} listed={props.filters.needs_assignee === true} />
                 <PendingReviews reviews={reviews} canManage={can_manage} />
                 <PublicationReviews reviews={publication_reviews} />
                 <DeadlineFilters filters={filters} cases={cases} members={members} today={today} />

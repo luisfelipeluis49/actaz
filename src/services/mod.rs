@@ -49,6 +49,7 @@ pub mod db_role_check;
 pub mod deadline_assignees;
 pub mod deadline_changes;
 pub mod deadline_creation;
+pub mod deadline_listing;
 pub mod deadline_workflow;
 pub mod demo_account_check;
 pub mod document_obligations;

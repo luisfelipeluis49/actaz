@@ -6,7 +6,7 @@ use serde::Serialize;
 use super::{Viewer, case_label};
 use crate::http::handlers::deadlines::{Urgency, UrgencyScale};
 use crate::models::{Deadline, LegalCase};
-use crate::services::deadline_assignees::needs_new_assignee;
+use crate::services::deadline_assignees::{needs_new_assignee, stranded};
 use crate::services::stagnation::days_between;
 
 const LISTED: u64 = 6;
@@ -21,7 +21,7 @@ pub struct DeadlineEntry {
     /// Calendar days to the fatal date: 0 today, negative once it has passed.
     days_left: i64,
     state: State,
-    /// The responsible person can no longer do the work (#519).
+    /// Nobody answers for it, or a person who can no longer do the work (#519).
     needs_assignee: bool,
     href: String,
 }
@@ -85,6 +85,16 @@ pub async fn nearest(viewer: &Viewer<'_>) -> laravel::Result<Option<Vec<Deadline
         });
     }
     Ok(Some(entries))
+}
+
+/// How many of all the open deadlines need a responsible person, not only of the listed ones (#519): the number of the
+/// notice on the Prazos page.
+pub async fn waiting(viewer: &Viewer<'_>) -> laravel::Result<Option<usize>> {
+    if !viewer.sees_deadlines {
+        return Ok(None);
+    }
+    let visible = Deadline::open_visible_to(viewer.user.id, viewer.firm_id);
+    Ok(Some(stranded(viewer.firm_id, visible).await?.len()))
 }
 
 fn entry(deadline: Deadline, case: Option<CaseRef>, state: State, today: civil::Date) -> DeadlineEntry {

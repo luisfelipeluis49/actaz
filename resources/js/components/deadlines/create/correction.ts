@@ -6,6 +6,8 @@ export interface CurrentDates {
     fatal_deadline: string;
     soft_deadline: string;
     set_by_hand: boolean;
+    /** Changes with the dates and the facts. */
+    revision: string;
 }
 
 /** The stored facts; a deadline from before the engine may lack some. */
@@ -33,11 +35,12 @@ export function correctionData(caseId: number, facts: StoredFacts): CreateData {
         ...usual,
         title: facts.title,
         kind: facts.kind,
-        trigger_kind: facts.trigger_kind ?? usual.trigger_kind,
+        trigger_kind: facts.trigger_kind ?? '',
         trigger_date: facts.trigger_date ?? '',
         length: facts.length === null ? '' : String(facts.length),
-        unit: facts.unit ?? (facts.kind === 'procedural' ? 'business_days' : 'days'),
+        unit: facts.unit ?? '',
         doubled_reason: facts.doubled_reason ?? '',
+        // Not a guess: the engine reads a deadline stored without a nature as judicial (#98).
         substantive_nature: facts.substantive_nature ?? usual.substantive_nature,
         court_ref: facts.court_ref ?? '',
         soft_offset_days: String(facts.soft_offset_days),

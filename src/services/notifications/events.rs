@@ -11,7 +11,9 @@ use crate::support::deadlines::format_date_br;
 use super::{NotificationCategory, NotifyPayload, notify_users};
 
 mod deadline_changes;
-pub use deadline_changes::{notify_deadline_cancelled, notify_deadline_date_changed, notify_needs_assignee};
+pub use deadline_changes::{
+    notify_deadline_cancelled, notify_deadline_date_changed, notify_needs_assignee, notify_portal_date_kept,
+};
 
 fn others(mut people: Vec<i64>, actor_id: i64) -> Vec<i64> {
     people.retain(|&id| id != actor_id);
