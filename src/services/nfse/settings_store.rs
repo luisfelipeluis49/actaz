@@ -36,7 +36,7 @@ const SELECT_SETTINGS_SQL: &str = "SELECT firm_id, enabled, environment,
     national_service_code, municipal_service_code, nbs_code,
     ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
     (SELECT f.iss_rate_bps FROM firms f WHERE f.id = firm_nfse_settings.firm_id) AS iss_rate_bps,
-    rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
+    rps_taxation,
     jsonb_build_object(
         'reg_ap_ibscbs_sn', reg_ap_ibscbs_sn,
         'ibscbs_reduction_confirmed_at', ibscbs_reduction_confirmed_at::text,
@@ -88,9 +88,9 @@ const INSERT_SETTINGS_SQL: &str = "INSERT INTO firm_nfse_settings (
     formerly_simples_migrated, op_simp_nac, reg_ap_trib_sn, reg_esp_trib,
     national_service_code, municipal_service_code, nbs_code,
     ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib,
-    dps_series, next_dps_number, rps_taxation, own_pis_rate_bps, own_cofins_rate_bps,
+    dps_series, next_dps_number, rps_taxation,
     revision, created_at, updated_at
-) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,1,NOW(),NOW())";
+) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,1,NOW(),NOW())";
 
 const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
  SET enabled = $1, environment = $2,
@@ -101,7 +101,7 @@ const UPDATE_SETTINGS_SQL: &str = "UPDATE firm_nfse_settings
      national_service_code = $13, municipal_service_code = $14, nbs_code = $15,
      ibscbs_c_ind_op = $16, ibscbs_cst = $17, ibscbs_c_class_trib = $18,
      dps_series = $19, next_dps_number = $20,
-     rps_taxation = $23, own_pis_rate_bps = $24, own_cofins_rate_bps = $25,
+     rps_taxation = $23,
      revision = revision + 1, updated_at = NOW()
  WHERE firm_id = $21";
 
@@ -144,8 +144,6 @@ pub(super) async fn insert_new_settings_tx(
         .bind(v.dps_series.as_deref())
         .bind(next_dps_number)
         .bind(v.rps_taxation.as_deref())
-        .bind(v.own_pis_rate_bps)
-        .bind(v.own_cofins_rate_bps)
         .insert()
         .await?;
     Ok(())
@@ -183,8 +181,6 @@ pub(super) async fn update_existing_settings_tx(
         .bind(firm_id)
         .bind(preserve)
         .bind(v.rps_taxation.as_deref())
-        .bind(v.own_pis_rate_bps)
-        .bind(v.own_cofins_rate_bps)
         .update()
         .await?;
     Ok(())

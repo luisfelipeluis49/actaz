@@ -25,8 +25,6 @@ pub(super) struct NfseSettingsInput {
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
     pub rps_taxation: Option<String>,
-    pub own_pis_rate_percent: Option<String>,
-    pub own_cofins_rate_percent: Option<String>,
     /// How a Simples firm pays IBS/CBS from 2027.
     pub reg_ap_ibscbs_sn: Option<String>,
     pub confirm_ibscbs_reduction: Option<bool>,
@@ -40,8 +38,6 @@ pub(super) struct NfseSettingsInput {
 }
 
 pub(super) fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<UpdateNfseSettingsInput> {
-    let own_pis_rate_bps = parse_optional_rate(input.own_pis_rate_percent.as_deref(), "own_pis_rate_percent")?;
-    let own_cofins_rate_bps = parse_optional_rate(input.own_cofins_rate_percent.as_deref(), "own_cofins_rate_percent")?;
     let tax_rules = tax_rules_input(&input)?;
     Ok(UpdateNfseSettingsInput {
         enabled: input.enabled,
@@ -62,8 +58,6 @@ pub(super) fn into_settings_input(input: NfseSettingsInput) -> laravel::Result<U
         ibscbs_cst: input.ibscbs_cst,
         ibscbs_c_class_trib: input.ibscbs_c_class_trib,
         rps_taxation: input.rps_taxation,
-        own_pis_rate_bps,
-        own_cofins_rate_bps,
         tax_rules,
         dps_series: input.dps_series,
         next_dps_number: input.next_dps_number,

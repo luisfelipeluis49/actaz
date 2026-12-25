@@ -3,6 +3,8 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+use app::services::certificates::LoadedA1Certificate;
+use app::services::nfse::PublicSale;
 use app::services::nfse::provider::{
     CancelNfseRequest, NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryDpsRequest,
 };
@@ -17,7 +19,9 @@ use crate::certificates::xmldsig::verify_xmldsig_independently;
 
 use super::lifecycle_and_http::TEST_CNPJ;
 use super::routing_and_xsd::assert_valid_xsd;
-use super::sao_paulo_city::{MockCity, Note, cancel_accepted, emission_payload, found, signed_lot, test_certificate};
+use super::sao_paulo_city::{
+    MockCity, Note, cancel_accepted, emission_payload, found, signed_lot, split_of, test_certificate,
+};
 
 type Change = fn(&mut NfseEmissionPayload);
 
@@ -122,29 +126,32 @@ async fn signed_lot_passes_an_independent_check_and_keeps_the_schema_order() {
         child(rps, "Assinatura").text().expect("signature"),
         concat!(
             "00001234567800001000000000001",
-            "20261222TNS000000000100000000000000000000",
+            "20270305TNS000000000100000000000000000000",
             "03220299999999000191"
         ),
     );
     assert_amounts(rps);
+    for absent in ["934.73", "46.74", "64.65", "ValorInicialCobrado"] {
+        assert!(!xml.contains(absent), "{absent}");
+    }
 }
 
 const RPS_ORDER: &str = "Assinatura ChaveRPS TipoRPS DataEmissao StatusRPS TributacaoRPS ValorDeducoes ValorPIS ValorCOFINS ValorINSS ValorIR ValorCSLL CodigoServico AliquotaServicos ISSRetido CPFCNPJTomador RazaoSocialTomador EnderecoTomador EmailTomador Discriminacao RetencaoPisCofins ValorFinalCobrado ValorIPI ExigibilidadeSuspensa NBS cLocPrestacao IBSCBS";
 
-/// The firm's own PIS and COFINS stay apart from the PIS, COFINS and CSLL withheld by the client.
+/// The client pays exactly the fee: no service value, CBS, IBS or ISS amount leaves ActaZ.
 fn assert_amounts(rps: roxmltree::Node<'_, '_>) {
     for (name, value) in [
-        ("DataEmissao", "2026-12-22"),
-        ("ValorPIS", "6.50"),
-        ("ValorCOFINS", "30.00"),
+        ("DataEmissao", "2027-03-05"),
+        ("ValorPIS", "0"),
+        ("ValorCOFINS", "0"),
         ("ValorIR", "15.00"),
-        ("ValorCSLL", "46.50"),
-        ("RetencaoPisCofins", "3"),
-        ("AliquotaServicos", "0.02"),
+        ("ValorCSLL", "10.00"),
+        ("RetencaoPisCofins", "8"),
+        ("AliquotaServicos", "0.05"),
         ("ISSRetido", "true"),
         ("ValorFinalCobrado", "1000.00"),
         ("RazaoSocialTomador", "Empresa \"Tomadora\" & Filhos Ltda"),
-        ("Discriminacao", "Honorários advocatícios|Fatura 2026-0001 - dezembro"),
+        ("Discriminacao", "Honorários advocatícios|Fatura 2027-0001 - março"),
     ] {
         assert_eq!(child(rps, name).text(), Some(value), "{name}");
     }
@@ -183,7 +190,7 @@ async fn lookup_and_cancellation_messages() -> Vec<String> {
         issuer_im: None,
         reason_code: "1",
         reason_text: "Erro de preenchimento identificado",
-        event_at_iso: "2026-12-22T15:00:00-03:00",
+        event_at_iso: "2027-03-05T15:00:00-03:00",
         cert: &cert,
     };
     provider.cancel_nfse(cancellation).await.expect("cancellation");
@@ -209,25 +216,85 @@ async fn signed_lookup_and_cancellation_pass_an_independent_check() {
     verify_rsa_sha1(&messages[1], signature, "12345678000000000321");
 }
 
+fn set_level(payload: &mut NfseEmissionPayload, level: Option<&str>) {
+    payload.taker.as_mut().expect("taker").public_body_level = level.map(str::to_owned);
+}
+
+const EARLIER_NOTE: &str = "35503081211222333000181000000000032127030000000017";
+
+/// A changed payload as a signed lot, checked against the city's schema.
+fn valid_lot(cert: &LoadedA1Certificate, change: impl Fn(&mut NfseEmissionPayload)) -> String {
+    let provider = SaoPauloNfseProvider::new();
+    let mut payload = emission_payload(NfseEnvironment::Producao);
+    change(&mut payload);
+    let id = provider.deterministic_document_id(&payload).expect("document id");
+    let xml = provider
+        .build_and_sign_emission(&payload, &id, cert)
+        .expect("signed lot");
+    assert_city_schema("PedidoEnvioLoteRPS_v02.xsd", &xml);
+    xml
+}
+
+#[tokio::test]
+async fn a_note_without_withheld_taxes_says_so() {
+    let (_, cert) = test_certificate().await;
+    let xml = valid_lot(&cert, |p| {
+        (p.csll_cents, p.irrf_cents, p.iss_retained) = (0, 0, false);
+    });
+    for part in [
+        "<ValorCSLL>0.00</ValorCSLL>",
+        "<RetencaoPisCofins>0</RetencaoPisCofins>",
+        "<ISSRetido>false</ISSRetido>",
+    ] {
+        assert!(xml.contains(part), "{part}");
+    }
+    assert!(!xml.contains("tpOper") && !xml.contains("tpEnteGov"));
+}
+
+/// Kinds 2 and 3 speak of a supply and a payment at different times, and name the earlier note.
+#[tokio::test]
+async fn a_public_purchase_follows_the_layout() {
+    let (_, cert) = test_certificate().await;
+    let reference = format!("<gRefNFSe><refNFSe>{EARLIER_NOTE}</refNFSe></gRefNFSe>");
+    for (level, kind) in [("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("4", "5")] {
+        let key = matches!(kind, "2" | "3").then(|| EARLIER_NOTE.to_owned());
+        let expected_reference = key.as_ref().map_or("", |_| reference.as_str());
+        let xml = valid_lot(&cert, |p| {
+            set_level(p, Some(level));
+            p.national.split = Some(split_of(Some(500), Some(level)));
+            p.national.public_sale = Some(PublicSale {
+                level: level.to_owned(),
+                kind: kind.to_owned(),
+                reference_key: key.clone(),
+            });
+        });
+        let group = format!(
+            "<cIndOp>100301</cIndOp><tpOper>{kind}</tpOper>{expected_reference}<tpEnteGov>{level}</tpEnteGov><indDest>0</indDest>"
+        );
+        assert!(xml.contains(&group), "{group}\n{xml}");
+    }
+}
+
 /// Each value the city needs is refused when missing, never replaced by a guess.
 #[tokio::test]
 async fn a_lot_is_never_built_with_a_missing_or_unsupported_value() {
     let (_, cert) = test_certificate().await;
-    let cases: [(&str, Change); 11] = [
+    let cases: [(&str, Change); 13] = [
         ("client", |p| p.taker = None),
         ("address", |p| p.taker.as_mut().expect("taker").address = None),
         ("personal use", |p| p.taker.as_mut().expect("taker").personal_use = None),
         ("service code", |p| p.municipal_service_code = None),
         ("NBS", |p| p.nbs_code = None),
         ("IBS/CBS", |p| p.ibscbs = None),
-        ("ISS rate", |p| p.iss_rate_bps = None),
-        ("taxation", |p| p.municipal_tax.rps_taxation = Some("I".to_owned())),
-        ("own PIS", |p| p.municipal_tax.own_pis_rate_bps = None),
-        ("2027", |p| {
-            p.issued_at_iso = "2027-01-01T08:00:00-03:00".to_owned();
-            p.competence_date = "2027-01-01".to_owned();
+        ("a split of the fee", |p| p.national.split = None),
+        ("ISS rate, as in a fixed ISS", |p| {
+            p.national.split = Some(split_of(None, None));
         }),
-        ("another month", |p| p.competence_date = "2026-11-01".to_owned()),
+        ("taxation", |p| p.municipal_tax.rps_taxation = Some("I".to_owned())),
+        ("PIS, COFINS and CSLL in one amount", |p| p.csrf_cents = 4_650),
+        ("public body answer", |p| set_level(p, None)),
+        ("kind of purchase", |p| set_level(p, Some("4"))),
+        ("another month", |p| p.competence_date = "2027-02-01".to_owned()),
     ];
     let provider = SaoPauloNfseProvider::new();
     for (what, change) in cases {

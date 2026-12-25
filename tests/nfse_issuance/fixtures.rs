@@ -39,8 +39,6 @@ pub(super) fn national_settings() -> UpdateNfseSettingsInput {
         ibscbs_cst: Some("000".to_owned()),
         ibscbs_c_class_trib: Some("000001".to_owned()),
         rps_taxation: None,
-        own_pis_rate_bps: None,
-        own_cofins_rate_bps: None,
         tax_rules: TaxRulesInput {
             approx_federal_bps: Some(1_345),
             approx_state_bps: Some(0),

@@ -9,7 +9,7 @@ use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, 
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, StateText,
+    ClientQuestions, EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, SplitAuthor, StateText,
 };
 use super::danfse::build_danfse_pdf_document;
 use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
@@ -131,6 +131,10 @@ impl NfseProvider for SefinNacionalProvider {
 
     fn fee_split(&self, check: &EmissionCheck<'_>) -> Option<FeeSplit> {
         national_split(check)
+    }
+
+    fn split_author(&self) -> SplitAuthor {
+        SplitAuthor::ActaZ
     }
 
     fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {

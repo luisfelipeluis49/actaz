@@ -2,8 +2,12 @@
 
 use crate::services::invoicing::round_bps;
 use crate::services::nfse::contract::{EmissionCheck, PreviewLine, SettingsIssue};
+use crate::services::nfse::fee_split::FeeSplit;
+use crate::services::nfse::national_fields::{national_split, public_body_unknown};
+use crate::services::nfse::national_lines::{br_date, ibscbs_lines, line, percent};
 use crate::services::nfse::settings::FirmNfseSettings;
-use crate::services::nfse::tax_checks::FIRST_REFUSED_DATE;
+use crate::services::nfse::tax_checks::split_issues;
+use crate::services::nfse::tax_start::TaxStart;
 use crate::services::nfse::xml::TakerData;
 use crate::support::money::Money;
 
@@ -48,16 +52,36 @@ pub(super) fn settings_issues(settings: &FirmNfseSettings) -> Vec<SettingsIssue>
     issues
 }
 
+/// A stored request goes again as it was signed, so no rule about its contents applies to it.
 pub(super) fn emission_issues(check: &EmissionCheck<'_>) -> Vec<String> {
+    if check.resends_stored_request {
+        return Vec::new();
+    }
+    if !check.start.covers(check.competence_date) || !check.start.covers(check.issue_date) {
+        return vec![before_first_note(check.start)];
+    }
     let mut issues: Vec<String> = settings_issues(check.settings).into_iter().map(|i| i.message).collect();
     missing_settings(check.settings, &mut issues);
+    issues.extend(split_issues(check, "portal da prefeitura"));
     unsupported_cases(check, &mut issues);
-    date_issues(check, &mut issues);
     if let Some(taker) = check.taker {
         taker_issues(taker, &mut issues);
     }
+    if public_body_unknown(check) {
+        issues.push(
+            "Informe nos dados do cliente se ele é um órgão público e de qual ente. A resposta muda o IBS e a CBS da nota."
+                .to_owned(),
+        );
+    }
     description_issues(check.service_description, &mut issues);
     issues
+}
+
+fn before_first_note(start: TaxStart) -> String {
+    format!(
+        "O ActaZ emite em São Paulo só notas de serviços a partir de {}. Emita esta nota no portal da prefeitura e registre-a manualmente na fatura.",
+        start.br()
+    )
 }
 
 fn missing_settings(settings: &FirmNfseSettings, issues: &mut Vec<String>) {
@@ -75,13 +99,7 @@ fn missing_settings(settings: &FirmNfseSettings, issues: &mut Vec<String>) {
             settings.ibscbs_classification().is_some(),
             "cIndOp, CST e cClassTrib de IBS/CBS",
         ),
-        (settings.iss_rate_bps.is_some(), "a alíquota de ISS"),
         (filled(&settings.rps_taxation).is_some(), "a tributação do RPS"),
-        (settings.own_pis_rate_bps.is_some(), "a alíquota de PIS do escritório"),
-        (
-            settings.own_cofins_rate_bps.is_some(),
-            "a alíquota de COFINS do escritório",
-        ),
     ];
     for (_, what) in required.iter().filter(|(present, _)| !present) {
         issues.push(format!(
@@ -91,45 +109,18 @@ fn missing_settings(settings: &FirmNfseSettings, issues: &mut Vec<String>) {
 }
 
 fn unsupported_cases(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    if check.settings.reg_esp_trib == "6" {
-        // TODO(legal): the official documents do not say how a fixed-ISS partnership fills taxation, rate
-        // and ISS in layout v2 (refusals 225 and 1614, alert 208).
+    if check.fixed_iss {
+        // TODO(legal): the official documents do not say how a fixed-ISS partnership fills taxation, rate and ISS in
+        // layout v2. The rate must be between 2% and 5% (225), and the city replaces another one with its own (208).
         issues.push(
-            "O ActaZ ainda não emite em São Paulo para sociedade de profissionais com ISS fixo, porque a regra de preenchimento não está clara no manual da prefeitura. Emita no portal da prefeitura e registre a nota manualmente."
-                .to_owned(),
-        );
-    }
-    if check.withheld.csll_cents > 0 {
-        // The layout is only known for PIS, COFINS and CSLL withheld together.
-        issues.push(
-            "O ActaZ ainda não emite em São Paulo com retenção só de CSLL. Emita no portal da prefeitura e registre a nota manualmente."
-                .to_owned(),
-        );
-    }
-    if check.public_body_payer {
-        // TODO(legal): government purchases need tpEnteGov and tpOper (refusals 240 and 642).
-        issues.push(
-            "O ActaZ ainda não emite em São Paulo para órgão público, porque a nota exige dados da compra governamental. Emita no portal da prefeitura e registre a nota manualmente."
-                .to_owned(),
-        );
-    }
-}
-
-/// The city takes the RPS date as the date of the taxable event and refuses future dates (313). A stored
-/// request is sent again as it was signed, so today's date does not matter for it.
-fn date_issues(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    if check.resends_stored_request {
-        return;
-    }
-    if check.issue_date >= FIRST_REFUSED_DATE {
-        // TODO(legal): IBS/CBS rules for 2027 are still open.
-        issues.push(
-            "O ActaZ ainda não emite em São Paulo a partir de 01/01/2027, até a revisão das regras de IBS/CBS. Emita no portal da prefeitura e registre a nota manualmente."
+            "O ActaZ ainda não emite em São Paulo para sociedade de profissionais com ISS fixo, porque o manual da prefeitura não diz como preencher a tributação e a alíquota. Emita no portal da prefeitura e registre a nota manualmente."
                 .to_owned(),
         );
     }
     if check.issue_date.get(..7) != check.competence_date.get(..7) {
-        // TODO(legal): which RPS date to use for a competence other than the current month.
+        // TODO(legal): the city takes the RPS date as the day of the service, refuses a future one (313) and fines a
+        // conversion after the 10th day (taxpayer manual v6.4, pp. 50 and 64). The invoice knows only the month, so
+        // any earlier day would be invented.
         issues.push(
             "A prefeitura de São Paulo usa a data do RPS como data do serviço, e a competência desta fatura não é o mês atual. Emita no portal da prefeitura e registre a nota manualmente."
                 .to_owned(),
@@ -183,21 +174,14 @@ pub(super) fn preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
             "O mesmo RPS assinado antes, sem nenhuma alteração.".to_owned(),
         )];
     }
-    let settings = check.settings;
     let mut lines = vec![
         line("Data do RPS e do serviço", br_date(check.issue_date)),
         line("Tributação", "Tributado em São Paulo".to_owned()),
     ];
-    // TODO(legal): confirm the base of the firm's own PIS and COFINS; ActaZ applies the rate to the full fee.
-    let own_taxes = [
-        ("PIS do escritório", settings.own_pis_rate_bps),
-        ("COFINS do escritório", settings.own_cofins_rate_bps),
-    ];
-    for (label, bps) in own_taxes {
-        if let Some(bps) = bps {
-            lines.push(line(label, tax_text(check.service_gross_cents, bps)));
-        }
+    if let Some(split) = national_split(check) {
+        iss_lines(check, &split, &mut lines);
     }
+    ibscbs_lines(check, &mut lines);
     if let Some(taker) = check.taker {
         taker_lines(taker, &mut lines);
     }
@@ -206,6 +190,35 @@ pub(super) fn preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
         lines.push(line("Descrição como será enviada", sent));
     }
     lines
+}
+
+/// The request carries the fee and the rate, never an ISS amount: the city calculates it. Its manual for 2026 applies
+/// the rate to the whole fee and says that 2027 will be different, without saying how.
+// TODO(legal): ActaZ keeps CBS and IBS out of the ISS base, as in the national note. A notice of the city of 2026-11-04
+// put them inside it and is no longer published. With ISS withheld, the client may follow the note instead of the invoice.
+fn iss_lines(check: &EmissionCheck<'_>, split: &FeeSplit, lines: &mut Vec<PreviewLine>) {
+    let Some(rate) = split.iss_rate_bps else { return };
+    let brl = |cents: i64| Money::brl(cents).format_pt_br();
+    lines.push(line(
+        "ISS pela conta do ActaZ",
+        format!(
+            "{} ({} sobre {})",
+            brl(split.iss_cents),
+            percent(rate),
+            brl(split.service_cents)
+        ),
+    ));
+    let mut text = format!(
+        "O ActaZ envia o valor combinado, e a prefeitura calcula o ISS, a CBS e o IBS. Se ela aplicar o ISS sobre o valor inteiro, como no manual de 2026, o ISS da nota será {}.",
+        brl(round_bps(split.fee_cents, rate))
+    );
+    if check.withheld.iss_cents > 0 {
+        text.push_str(&format!(
+            " A fatura descontou {} de ISS retido; confira com seu contador se a nota trouxer outro valor.",
+            brl(check.withheld.iss_cents)
+        ));
+    }
+    lines.push(line("Cálculo da prefeitura", text));
 }
 
 fn taker_lines(taker: &TakerData, lines: &mut Vec<PreviewLine>) {
@@ -222,22 +235,6 @@ fn taker_lines(taker: &TakerData, lines: &mut Vec<PreviewLine>) {
     {
         lines.push(line("Endereço do cliente", address.one_line()));
     }
-}
-
-fn line(label: &str, value: String) -> PreviewLine {
-    PreviewLine {
-        label: label.to_owned(),
-        value,
-    }
-}
-
-fn tax_text(gross_cents: i64, bps: i32) -> String {
-    let amount = Money::brl(round_bps(gross_cents, bps)).format_pt_br();
-    format!("{amount} ({},{:02}%)", bps / 100, bps % 100)
-}
-
-fn br_date(iso: &str) -> String {
-    iso.split('-').rev().collect::<Vec<_>>().join("/")
 }
 
 fn is_service_code(code: &str) -> bool {

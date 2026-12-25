@@ -22,6 +22,12 @@ async fn production_is_refused_in_settings_and_issuing_until_released(app: Appli
     const { assert!(!NFSE_PRODUCTION_RELEASED) };
     // No test provider is installed here: this firm is treated like a real one.
     let fx = national_fixture(&app).await?;
+    app.get("/erp/financeiro/faturamento")
+        .acting_as(&fx.admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("nfse_production_notice", PRODUCTION_NOT_RELEASED_MESSAGE);
     assert_settings_refuse_production(&app, &fx).await?;
     // A row already in production (saved below the handler) still cannot issue.
     enable_prod(&fx.firm, &fx.admin).await?;

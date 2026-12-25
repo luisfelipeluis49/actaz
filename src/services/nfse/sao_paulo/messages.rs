@@ -5,9 +5,8 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 
 use crate::services::certificates::{LoadedA1Certificate, sign_xml_enveloped};
-use crate::services::invoicing::round_bps;
+use crate::services::nfse::national_fields::PublicSale;
 use crate::services::nfse::provider::{NfseEmissionPayload, NfseTransportError};
-use crate::services::nfse::tax_checks::FIRST_REFUSED_DATE;
 use crate::services::nfse::xml::{TakerData, escape_xml, format_cents_decimal};
 
 use super::address::CityAddress;
@@ -36,8 +35,8 @@ struct RpsValues<'a> {
     c_ind_op: &'a str,
     c_class_trib: &'a str,
     iss_rate_bps: i32,
-    own_pis_cents: i64,
-    own_cofins_cents: i64,
+    withheld_csll_cents: i64,
+    public_sale: Option<&'a PublicSale>,
 }
 
 fn missing(what: &str) -> NfseTransportError {
@@ -47,16 +46,14 @@ fn missing(what: &str) -> NfseTransportError {
 impl<'a> RpsValues<'a> {
     fn from_payload(key: &RpsKey, src: &'a NfseEmissionPayload) -> Result<Self, NfseTransportError> {
         let issue_date = src.issued_at_iso.get(..10).ok_or_else(|| missing("issue date"))?;
-        ensure_supported_dates(issue_date, &src.competence_date)?;
+        ensure_month_of_service(issue_date, &src.competence_date)?;
+        // The split exists only from the start of the new rules, with the rates of the year and a usable reduction.
+        let split = src.national.split.ok_or_else(|| missing("split of the fee"))?;
         if src.municipal_tax.rps_taxation.as_deref() != Some(TAXED_IN_CITY) {
             return Err(missing("supported taxation"));
         }
         let ibscbs = src.ibscbs.as_ref().ok_or_else(|| missing("IBS/CBS classification"))?;
         let taker = src.taker.as_ref().ok_or_else(|| missing("client document"))?;
-        let own_tax = |bps: Option<i32>, what| {
-            bps.map(|rate| round_bps(src.service_gross_cents, rate))
-                .ok_or_else(|| missing(what))
-        };
         Ok(Self {
             key: key.clone(),
             issue_date,
@@ -69,19 +66,43 @@ impl<'a> RpsValues<'a> {
             nbs: src.nbs_code.as_deref().ok_or_else(|| missing("NBS"))?,
             c_ind_op: &ibscbs.c_ind_op,
             c_class_trib: &ibscbs.c_class_trib,
-            iss_rate_bps: src.iss_rate_bps.ok_or_else(|| missing("ISS rate"))?,
-            own_pis_cents: own_tax(src.municipal_tax.own_pis_rate_bps, "own PIS rate")?,
-            own_cofins_cents: own_tax(src.municipal_tax.own_cofins_rate_bps, "own COFINS rate")?,
+            // A split without a rate is one of a fixed ISS, which ActaZ does not know how to fill in.
+            iss_rate_bps: split.iss_rate_bps.ok_or_else(|| missing("ISS rate"))?,
+            withheld_csll_cents: withheld_csll(src)?,
+            public_sale: public_sale(src, taker)?,
         })
     }
 }
 
+/// An amount that joins PIS, COFINS and CSLL is from before the new rules.
+fn withheld_csll(src: &NfseEmissionPayload) -> Result<i64, NfseTransportError> {
+    match src.csrf_cents {
+        0 => Ok(src.csll_cents),
+        _ => Err(missing("CSLL apart from PIS and COFINS")),
+    }
+}
+
+/// An unknown answer, or a purchase without its kind, never goes out as a sale to a private company.
+fn public_sale<'a>(
+    src: &'a NfseEmissionPayload,
+    taker: &TakerData,
+) -> Result<Option<&'a PublicSale>, NfseTransportError> {
+    if taker.is_company() && taker.public_body_level.is_none() {
+        return Err(missing("public body answer"));
+    }
+    let sale = src.national.public_sale.as_ref();
+    if sale.map(|sale| sale.level.as_str()) != taker.public_level() {
+        return Err(missing("kind of government purchase"));
+    }
+    Ok(sale)
+}
+
 /// The city takes the RPS date as the date of the taxable event, so an RPS dated outside the invoice's
 /// competence month would tax the service in the wrong month.
-fn ensure_supported_dates(issue_date: &str, competence_date: &str) -> Result<(), NfseTransportError> {
-    if issue_date >= FIRST_REFUSED_DATE || issue_date.get(..7) != competence_date.get(..7) {
+fn ensure_month_of_service(issue_date: &str, competence_date: &str) -> Result<(), NfseTransportError> {
+    if issue_date.get(..7) != competence_date.get(..7) {
         return Err(NfseTransportError::Config(
-            "RPS date outside the supported competence".to_owned(),
+            "RPS date outside the month of the service".to_owned(),
         ));
     }
     Ok(())
@@ -146,15 +167,14 @@ fn write_rps_identity(
     Ok(())
 }
 
-/// `ValorPIS` and `ValorCOFINS` carry the firm's own tax on the service; the withheld PIS, COFINS and
-/// CSLL go together in `ValorCSLL` with `RetencaoPisCofins` 3 (city notice of 14/05/2026; manual, p. 36).
+/// PIS and COFINS ended when CBS started. Their fields are mandatory in the schema and accept zero.
 fn write_rps_amounts(xml: &mut String, payload: &NfseEmissionPayload, values: &RpsValues<'_>) {
     push_tag(xml, "ValorDeducoes", "0");
-    push_tag(xml, "ValorPIS", &format_cents_decimal(values.own_pis_cents));
-    push_tag(xml, "ValorCOFINS", &format_cents_decimal(values.own_cofins_cents));
+    push_tag(xml, "ValorPIS", "0");
+    push_tag(xml, "ValorCOFINS", "0");
     push_tag(xml, "ValorINSS", "0");
     push_tag(xml, "ValorIR", &format_cents_decimal(payload.irrf_cents));
-    push_tag(xml, "ValorCSLL", &format_cents_decimal(payload.csrf_cents));
+    push_tag(xml, "ValorCSLL", &format_cents_decimal(values.withheld_csll_cents));
     push_tag(xml, "CodigoServico", values.service_code);
     push_tag(xml, "AliquotaServicos", &rate_as_fraction(values.iss_rate_bps));
     push_tag(xml, "ISSRetido", if payload.iss_retained { "true" } else { "false" });
@@ -204,8 +224,10 @@ pub(super) fn sendable_email(raw: &str) -> Option<String> {
     fits.then(|| email.to_owned())
 }
 
+/// The fee goes as `ValorFinalCobrado`, which includes every tax (manual, p. 38), and the city divides it.
 fn write_service(xml: &mut String, payload: &NfseEmissionPayload, values: &RpsValues<'_>) {
-    let withheld = if payload.csrf_cents > 0 { "3" } else { "0" };
+    // 8: only CSLL withheld. 0: nothing withheld (manual, p. 23).
+    let withheld = if values.withheld_csll_cents > 0 { "8" } else { "0" };
     push_tag(
         xml,
         "Discriminacao",
@@ -225,10 +247,23 @@ fn write_service(xml: &mut String, payload: &NfseEmissionPayload, values: &RpsVa
     push_tag(xml, "finNFSe", "0");
     push_tag(xml, "indFinal", if values.personal_use { "1" } else { "0" });
     push_tag(xml, "cIndOp", values.c_ind_op);
+    if let Some(sale) = values.public_sale {
+        write_public_sale(xml, sale);
+    }
     push_tag(xml, "indDest", "0");
     xml.push_str("<valores><trib><gIBSCBS>");
     push_tag(xml, "cClassTrib", values.c_class_trib);
     xml.push_str("</gIBSCBS></trib></valores></IBSCBS>");
+}
+
+fn write_public_sale(xml: &mut String, sale: &PublicSale) {
+    push_tag(xml, "tpOper", &sale.kind);
+    if let Some(key) = &sale.reference_key {
+        xml.push_str("<gRefNFSe>");
+        push_tag(xml, "refNFSe", key);
+        xml.push_str("</gRefNFSe>");
+    }
+    push_tag(xml, "tpEnteGov", &sale.level);
 }
 
 /// Lookup of the notes issued for one RPS.

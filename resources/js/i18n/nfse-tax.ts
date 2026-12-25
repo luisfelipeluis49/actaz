@@ -31,6 +31,11 @@ export const nfseTaxText = {
         ibsOutside: 'CBS no DAS, IBS fora (sublimite)',
         bothOutside: 'Tudo fora do DAS (regime regular)',
     },
+    saoPaulo: {
+        title: 'Prefeitura de São Paulo',
+        note: (start: string) =>
+            `O ActaZ emite notas de serviços a partir de ${start}, sempre do mês atual. Ainda não emite para sociedade com ISS fixo nem para serviço de um mês anterior: nesses casos, use o portal da prefeitura. Em Homologação, a prefeitura só confere os dados e nenhuma nota é criada.`,
+    },
     split: {
         title: 'Como a nota divide o valor combinado',
         service: 'Valor dos serviços',
@@ -38,6 +43,10 @@ export const nfseTaxText = {
         ibs: 'IBS',
         total: 'Total da nota',
         included: 'CBS e IBS já estão dentro do valor combinado: o cliente não paga nada a mais.',
+        estimateTitle: 'Conta do ActaZ para o valor combinado',
+        estimate: 'A prefeitura calcula os impostos da nota, e os valores dela podem ser diferentes.',
+        estimateShortfall: (amount: string) =>
+            `As parcelas somam ${amount} a menos por arredondamento. A nota sai com o valor combinado.`,
         shortfall: (amount: string, invoiceNet: string) =>
             `Faltam ${amount} para o valor combinado (diferença de arredondamento): nenhum valor de serviço chega ao total exato, e a nota nunca passa dele. O valor líquido a pagar na fatura permanece ${invoiceNet}.`,
     },
