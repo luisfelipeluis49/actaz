@@ -197,10 +197,28 @@ order the engine draws them in).
 | 505 KiB of paragraphs | 159 | 33 ms | 20 ms |
 | Invoice, 1,900 lines | 79 | 93 ms | 64 ms |
 
-Five requests at once were all answered, each at the CPU time of a later request. So drafts, notes and invoices of a few
-pages fit the Free plan's 10 ms; long documents do not, and rely on the slack Cloudflare allows now and then. This is
-more than blood-pdf's README reports (about 1 ms an invoice), which was measured without tags, PDF/A or embedded fonts.
-**Still to do:** deploy the Worker, then the app, and measure on Cloudflare.
+This is more than blood-pdf's README reports (about 1 ms an invoice), which was measured without tags, PDF/A or embedded
+fonts.
+
+**On Cloudflare**, Free plan, 2026-12-25, from Brazil, invented text. The CPU time comes from `wrangler tail`, which drops
+part of the events under load. The answer time includes the network.
+
+| Document | Pages | CPU, median | CPU, highest | Answer, median |
+|---|---:|---:|---:|---:|
+| Invoice, 6 lines | 1 | 3 ms | 8 ms | 44 ms |
+| Contract | 3 | 4 ms | 5 ms | 37 ms |
+| Contract | 10 | 6 ms | 8 ms | 66 ms |
+| Contract | 29 | 12 ms | 17 ms | 129 ms |
+| Contract | 95 | 37 ms | 47 ms | 464 ms |
+| Contract, 474 KiB of source | 132 | 50 ms | 54 ms | 717 ms |
+| Invoice, 12 at once | 1 | 5 ms | 24 ms | 134 ms |
+| Contract, 12 at once | 3 | 5 ms | 19 ms | 154 ms |
+| Contract, 8 at once | 29 | 15 ms | 41 ms | 751 ms |
+| Contract, 5 at once | 95 | 37 ms | 66 ms | 2.2 s |
+
+All 232 requests were answered. Documents of up to about ten pages stay under the Free plan's 10 ms. Longer ones, and
+some requests in a burst, go over it and rely on the slack Cloudflare allows; none was refused here, but nothing
+guarantees that for steady traffic. A refused request answers 503 and can be repeated.
 
 ## Consequences
 
