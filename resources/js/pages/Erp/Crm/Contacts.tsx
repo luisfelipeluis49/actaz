@@ -15,6 +15,7 @@ import {
     useFilters,
 } from '../../../components/ui';
 import { contactSources, contactStatuses, crm } from '../../../i18n/crm';
+import { clientFormText } from '../../../i18n/crm-client';
 import { contactListText as text } from '../../../i18n/crm-contact';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -63,22 +64,31 @@ function Bar({ filters, type }: { filters: Filters; type: string | null }) {
     );
 }
 
+function AddContact() {
+    return (
+        <div className="flex flex-wrap gap-2">
+            <Link href="/erp/crm/clientes/novo" className={buttonClasses('secondary')}>
+                {clientFormText.create}
+            </Link>
+            <Link href="/erp/crm/triagem" className={buttonClasses('primary')}>
+                {crm.newLead}
+            </Link>
+        </div>
+    );
+}
+
 export default function Contacts({ firm, contacts, filters, can_create }: Props) {
     const { q, type, status, source } = filters;
     const state = useFilters(PATH, { q, status, source }, { fixed: type ? { type } : {} });
     const total = text.total(contacts.total, type);
-    const newLead = can_create && (
-        <Link href="/erp/crm/triagem" className={buttonClasses('primary')}>
-            {crm.newLead}
-        </Link>
-    );
+    const add = can_create && <AddContact />;
     const filtered = state.active || type !== null;
     return (
         <ErpLayout
             firmName={firm.name}
             title={crm.contacts}
             description={<p role="status">{state.active ? text.found(total) : `${total}.`}</p>}
-            actions={newLead}
+            actions={add}
         >
             <Head title={crm.contacts} />
             <div className="space-y-4">
@@ -87,7 +97,7 @@ export default function Contacts({ firm, contacts, filters, can_create }: Props)
                     <EmptyState
                         icon={<CrmIcon name="people" className="size-5" />}
                         title={filtered ? text.noMatch : text.none}
-                        action={!filtered && newLead}
+                        action={!filtered && add}
                     >
                         {filtered ? text.noMatchHint : text.noneHint}
                     </EmptyState>

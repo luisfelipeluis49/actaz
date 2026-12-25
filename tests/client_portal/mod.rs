@@ -2,6 +2,7 @@ mod auth;
 mod lifecycle;
 mod logout;
 mod outbox_and_hardening;
+mod shared_email;
 mod visibility;
 
 use app::jobs::DeliverMailOutbox;

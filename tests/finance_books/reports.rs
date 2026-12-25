@@ -206,8 +206,8 @@ async fn autonomo_book_splits_pf_pj_and_excludes_personal_spending(_: Applicatio
     let person = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Pagador PF" }).await?;
     let company = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Pagador PJ" }).await?;
     let no_document = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Pagador sem documento" }).await?;
-    finance_books::update_client_retention(firm.id, person.id, None, Some("12345678901"), admin.id).await?;
-    finance_books::update_client_retention(firm.id, company.id, None, Some("12345678000199"), admin.id).await?;
+    finance_books::update_client_retention(firm.id, person.id, None, Some("529.982.247-25"), admin.id).await?;
+    finance_books::update_client_retention(firm.id, company.id, None, Some("11.222.333/0001-81"), admin.id).await?;
     let bank = account(firm.id, &admin, "Caixa PF").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
     let expense_category = category(firm.id, "software").await?;

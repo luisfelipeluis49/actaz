@@ -150,7 +150,7 @@ async fn ensure_preview_taker_matches_tx(
         .ok_or_else(|| laravel::abort(404))?;
     let taker = client_row_tx(tx, firm_id, contact_id)
         .await?
-        .map(|row| taker_from_row(row, &name, None));
+        .and_then(|row| taker_from_row(row, &name, None));
     let expected_digest = compute_taker_digest(&name, taker.as_ref())?;
     let matches: bool = expected_digest.as_bytes().ct_eq(confirm.taker_digest.as_bytes()).into();
     if !matches {

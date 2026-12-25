@@ -5,6 +5,7 @@ const PARENTS: Array<[prefix: string, listHref: string]> = [
     ['/erp/juridico/cases', '/erp/juridico/processos'],
     ['/erp/juridico/reconciliacao-cadernos', '/erp/juridico/publicacoes'],
     ['/erp/juridico/vencimentos', '/erp/juridico/prazos'],
+    ['/erp/crm/clientes', '/erp/crm/contacts'],
     ['/erp/crm/oportunidades', '/erp/crm/funil'],
     ['/erp/crm/propostas', '/erp/crm/funil'],
     ['/adm/eliminacao-documentos', '/erp/juridico/documentos'],
