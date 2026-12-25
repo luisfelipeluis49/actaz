@@ -24,7 +24,19 @@ function RememberMe() {
     );
 }
 
-export default function Login() {
+/** Clients who type the address of the firm land here while its website is off (ADR 0091). */
+function ClientPortalLink() {
+    return (
+        <p className="mt-6 border-t border-border pt-4 text-center text-sm text-foreground">
+            {ptBR.auth.clientQuestion}{' '}
+            <a href="/portal/entrar" className="ax-focus-ring rounded-control font-medium underline">
+                {ptBR.auth.clientPortal}
+            </a>
+        </p>
+    );
+}
+
+export default function Login({ has_portal: hasPortal = false }: { has_portal?: boolean }) {
     const { status } = usePage<{ status?: string | null }>().props;
     return (
         <AuthCard title={ptBR.auth.title} subtitle={ptBR.auth.subtitle}>
@@ -52,6 +64,7 @@ export default function Login() {
                     </>
                 )}
             </Form>
+            {hasPortal && <ClientPortalLink />}
         </AuthCard>
     );
 }

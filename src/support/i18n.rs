@@ -52,6 +52,18 @@ pub const SITE_THEME_SAVED_PT_BR: &str = "Tema do site salvo.";
 pub const SITE_THEME_RESET_PT_BR: &str = "Tema do site restaurado para o padrão.";
 pub const SITE_THEME_LOGO_SAVED_PT_BR: &str = "Logotipo atualizado.";
 pub const SITE_THEME_FAVICON_SAVED_PT_BR: &str = "Favicon atualizado.";
+pub const WEBSITE_SAVED_PT_BR: &str = "Conteúdo do site salvo.";
+pub const WEBSITE_ENABLED_PT_BR: &str = "Site público ligado.";
+pub const WEBSITE_DISABLED_PT_BR: &str = "Site público desligado.";
+pub const WEBSITE_ACTION_PT_BR: &str = "Escolha ligar ou desligar o site público.";
+pub const WEBSITE_IDENTITY_REQUIRED_PT_BR: &str = "Antes de ligar o site, salve o responsável, uma inscrição na OAB e um canal de privacidade em Identificação pública.";
+pub const WEBSITE_ADDRESS_PT_BR: &str = "Use no máximo 200 caracteres no endereço.";
+pub const WEBSITE_HOURS_PT_BR: &str = "Use no máximo 80 caracteres no horário.";
+pub const WEBSITE_AREAS_PT_BR: &str = "Selecione áreas de atuação da lista.";
+pub const WEBSITE_LAWYERS_LENGTH_PT_BR: &str = "Use no máximo 5000 caracteres para os advogados.";
+pub const WEBSITE_LAWYERS_FORMAT_PT_BR: &str =
+    "Informe um advogado por linha, com UF, número da OAB e nome. Exemplo: SP 12345 Nome Completo.";
+pub const WEBSITE_LAWYERS_LIMIT_PT_BR: &str = "Informe até 30 advogados, com até 160 caracteres em cada nome.";
 pub const SITE_THEME_STALE_PT_BR: &str =
     "O tema do site foi alterado por outro usuário. Recarregue a página e tente novamente.";
 pub const SITE_THEME_INVALID_PALETTE_PT_BR: &str = "Selecione uma paleta de cores válida.";

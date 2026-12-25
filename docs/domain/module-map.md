@@ -4,6 +4,7 @@
 - Public firm pages (driven by Figma design, multi-tenant by host/domain)
 - Multi-tenant website theming ([ADR 0059](../adr/0059-multi-tenant-website-theming.md)): firm-scoped palette presets or WCAG AA validated hex colors, curated self-hosted fonts, sanitized public logo/favicon assets, and SSR CSS custom properties
 - Contact form (`website_form` lead capture + privacy acknowledgment + separate opt-ins + honeypot + rate limit)
+- Each firm's own content and the switch "Site público" ([ADR 0091](../adr/0091-own-public-website.md))
 - In-browser Transformers.js chatbot (`website_chatbot` FAQ + initial triage)
 - Links to ERP login (`/login`), Client Portal (`/portal`), and WhatsApp (`wa.me`)
 - Privacy Policy & Cookie Notice (LGPD)

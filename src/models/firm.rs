@@ -4,12 +4,15 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::models::{FirmUser, Profile, User};
+use crate::models::{FirmUser, Profile, PublicSiteContent, User};
 use crate::support::br_phone::normalize_phone;
 use crate::support::model_tier::ModelTier;
 
 pub const DEFAULT_WEBSITE_TRANSFER_DESTINATION: &str =
     "Estados Unidos e demais países onde o Google mantém infraestrutura";
+
+/// The firm that the demo seeder creates. It never exists on a server.
+pub const DEMO_FIRM_SLUG: &str = "gammaro-goncalves";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 pub struct FaqItem {
@@ -142,6 +145,11 @@ pub struct Firm {
     #[serde(skip)]
     pub public_site_identity: Option<PublicSiteIdentity>,
     #[default]
+    #[serde(skip)]
+    pub website_enabled: bool,
+    #[serde(skip)]
+    pub public_site_content: Option<PublicSiteContent>,
+    #[default]
     pub crm_auto_distribution_enabled: bool,
     #[default]
     pub court_filing_a1_custody_enabled: bool,
@@ -168,15 +176,20 @@ pub struct Firm {
 }
 
 pub enum LegacyRevocationContact {
-    InstitutionalEmail,
+    InstitutionalEmail(String),
     Phone(String),
 }
 
 impl Firm {
-    /// Public contact previously used by the Privacy page.
+    /// Public contact previously used by the Privacy page. Only the demo firm had its institutional e-mail there.
     pub fn legacy_revocation_contact(&self) -> Option<LegacyRevocationContact> {
-        if self.slug == "gammaro-goncalves" {
-            return Some(LegacyRevocationContact::InstitutionalEmail);
+        let institutional = self
+            .public_site_content
+            .as_ref()
+            .filter(|content| content.demo.is_some() && self.slug == DEMO_FIRM_SLUG)
+            .and_then(|content| content.email.clone());
+        if let Some(email) = institutional {
+            return Some(LegacyRevocationContact::InstitutionalEmail(email));
         }
         self.phone
             .as_deref()
@@ -225,6 +238,7 @@ impl FirmFactory {
         create!(Firm {
             name: fake.company(),
             slug: slug,
+            website_enabled: true,
         })
     }
 }

@@ -94,6 +94,8 @@ docs/
 
 **Rendering Mode:** with `INERTIA_SSR=true`, only the public websites are server-rendered, for SEO and first paint: the per-firm tenant site (`Site/*`) and ActaZ's own marketing site (`Marketing/*`, #210; never `.without_ssr()`). ERP, ADM, and auth pages are client-rendered: end every one of their `inertia::render(...)` calls with `.without_ssr()`.
 
+**Public website of a firm:** pages, structured data, sitemap and assistant read only `services::public_site::PublicSite`, the published data of the firm of the host. Never write a firm's name, text or picture into the code, and leave out what a firm has not published. A new content route goes into the `require_public_website` group ([ADR 0091](docs/adr/0091-own-public-website.md)).
+
 ---
 
 ## 4. Domain Glossary (pt-BR → Code)

@@ -150,7 +150,7 @@ async fn assert_theme_isolated_per_host(
     second_site
         .assert_ok()
         .assert_inertia()
-        .component("Site/Home")
+        .component("Site/Firm/Home")
         .equals("siteTheme.palette_key", "forest_ochre")
         .equals("siteTheme.colors.primary", "#1a332a")
         .equals("siteTheme.font_pair_key", "cormorant_inter");

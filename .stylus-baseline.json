@@ -11,7 +11,7 @@
         "resources/js/components/site/PrivacyNotice.tsx": { "long_fns": 1 },
         "resources/js/components/site/WebsiteChatbot.tsx": { "long_fns": 1 },
         "resources/js/components/site/sections.tsx": { "long_fns": 1 },
-        "resources/js/layouts/SiteLayout.tsx": { "long_fns": 3 },
+        "resources/js/layouts/SiteLayout.tsx": { "long_fns": 1 },
         "resources/js/pages/Site/Booking.tsx": { "long_fns": 1 },
         "resources/js/pages/Site/Contact.tsx": { "long_fns": 1 },
         "resources/js/pages/Site/Home.tsx": { "long_fns": 1 },

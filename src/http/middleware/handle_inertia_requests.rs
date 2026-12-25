@@ -127,5 +127,5 @@ async fn site_identity_checklist(member: &FirmUser) -> laravel::Result<Value> {
     }
     let firm = Firm::find_or_fail(member.firm_id).await?;
     let missing = firm.public_site_identity.unwrap_or_default().missing();
-    Ok(json!({ "missing": missing }))
+    Ok(json!({ "missing": missing, "website_enabled": firm.website_enabled }))
 }

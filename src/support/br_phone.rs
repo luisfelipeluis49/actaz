@@ -32,6 +32,17 @@ pub fn normalize_phone(input: &str) -> Option<String> {
     (DDDS.contains(&ddd) && valid_number).then(|| format!("+55{national}"))
 }
 
+/// The national form for readers, `(11) 91234-5678`, of a number from [`normalize_phone`].
+pub fn display_phone(normalized: &str) -> String {
+    let national = normalized.strip_prefix("+55").unwrap_or(normalized);
+    if !national.is_ascii() || national.len() < 10 {
+        return normalized.to_owned();
+    }
+    let (ddd, number) = national.split_at(2);
+    let (prefix, suffix) = number.split_at(number.len() - 4);
+    format!("({ddd}) {prefix}-{suffix}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,6 +58,13 @@ mod tests {
                 "DDD {ddd:02}",
             );
         }
+    }
+
+    #[test]
+    fn shows_landlines_and_mobile_numbers_in_the_national_form() {
+        assert_eq!(display_phone("+5511999876543"), "(11) 99987-6543");
+        assert_eq!(display_phone("+555532345678"), "(55) 3234-5678");
+        assert_eq!(display_phone("190"), "190");
     }
 
     #[test]

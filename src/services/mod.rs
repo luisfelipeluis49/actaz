@@ -74,6 +74,7 @@ pub mod pdf;
 pub mod portal;
 pub mod production_settings_check;
 pub mod public_api;
+pub mod public_site;
 pub mod rag;
 pub mod reports;
 pub mod security_hardening;

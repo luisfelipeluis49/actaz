@@ -27,9 +27,22 @@ export interface SiteIdentityProps {
         ai_limits_confirmed_on: string | null;
         ai_monthly_tokens_used: number;
     };
+    website?: Website;
     theme: SiteTheme;
     theme_presets: PalettePreset[];
     font_pair_presets: FontPairPreset[];
+}
+
+/** The public website: its switch and its content (ADR 0091). */
+export interface Website {
+    enabled: boolean;
+    phone: string | null;
+    email: string | null;
+    address: string | null;
+    office_hours: string | null;
+    practice_areas: string[];
+    lawyers: { state: string; number: string; name: string }[];
+    area_options: { slug: string; title: string }[];
 }
 
 export type Identity = SiteIdentityProps['identity'];

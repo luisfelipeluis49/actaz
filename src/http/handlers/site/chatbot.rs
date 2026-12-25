@@ -4,12 +4,11 @@ use serde_json::json;
 
 use crate::config::services::Gemini;
 use crate::http::middleware::resolve_firm::intake_firm;
-use crate::models::{FaqItem, record_activity};
+use crate::models::record_activity;
 use crate::services::agents::gemini::GeminiTransport;
 use crate::services::pii_redaction::factory;
 use crate::services::site_assistant::{self, Turn};
 use crate::support::i18n::SITE_CHATBOT_NOT_CONFIGURED_PT_BR;
-use crate::support::practice_areas::PRACTICE_AREAS;
 
 const CHATBOT_UNAVAILABLE: &str =
     "O assistente não está disponível agora. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
@@ -100,11 +99,10 @@ pub async fn store_chatbot_message(
     let Some(provider) = factory::gemini(&gemini, transport.into()) else {
         return Ok(unavailable(SITE_CHATBOT_NOT_CONFIGURED_PT_BR));
     };
-    let faq: Vec<FaqItem> = serde_json::from_value(firm.faq_items.clone()).unwrap_or_default();
     let history = visitor_turns(&form.history);
     let completion = match site_assistant::reply(
         provider.as_ref(),
-        site_assistant::system_prompt(PRACTICE_AREAS, &faq),
+        site_assistant::system_prompt(firm),
         &history,
         &form.message,
     )

@@ -2,9 +2,10 @@ use laravel::prelude::*;
 use laravel::storage;
 
 use crate::config::filesystems::PUBLIC_SITE_ASSETS_DISK;
-use crate::http::middleware::resolve_firm::resolve_public_firm;
+use crate::http::middleware::resolve_firm::require_public_firm;
 use crate::models::FirmSiteTheme;
-use crate::services::site_theme::AssetKind;
+use crate::services::public_site;
+use crate::services::site_theme::{self, AssetKind};
 
 pub async fn logo(request: Request) -> laravel::Result<Response> {
     serve_public_asset(&request, AssetKind::Logo).await
@@ -14,8 +15,19 @@ pub async fn favicon(request: Request) -> laravel::Result<Response> {
     serve_public_asset(&request, AssetKind::Favicon).await
 }
 
+/// The tab icon of a firm that has uploaded none: its initials in its colours.
+pub async fn initials_icon(request: Request) -> laravel::Result<Response> {
+    let firm = require_public_firm(&request).await?;
+    let theme = site_theme::resolve_for_firm(Some(&firm)).await?;
+    Ok(public_site::icon_svg(&public_site::initials(&firm.name), &theme.colors)
+        .with_header("content-type", "image/svg+xml")
+        .with_header("x-content-type-options", "nosniff")
+        .with_header("vary", "Host")
+        .with_header("cache-control", "public, max-age=3600"))
+}
+
 async fn serve_public_asset(request: &Request, kind: AssetKind) -> laravel::Result<Response> {
-    let firm = resolve_public_firm(request).await?.ok_or_else(|| laravel::abort(404))?;
+    let firm = require_public_firm(request).await?;
     let theme = FirmSiteTheme::query()
         .filter(FirmSiteTheme::firm_id.eq(firm.id))
         .first()

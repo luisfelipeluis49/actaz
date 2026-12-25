@@ -4,7 +4,7 @@ import { IntakeOptIn, PrivacyAcknowledgment, SensitiveDataNotice } from '../../c
 import { websiteIntakeOptions } from '../../i18n/crm';
 import type { FormEvent } from 'react';
 
-import { firm, heroText } from '../../components/site/content';
+import { ContactDetails, ContactMap } from '../../components/site/ContactDetails';
 import {
     Field,
     FormAlert,
@@ -16,19 +16,21 @@ import {
 } from '../../components/site/form';
 import PublicSiteIdentity, { type PublicIdentity } from '../../components/site/PublicSiteIdentity';
 import { siteIdentityText } from '../../i18n/siteIdentity';
-import { InnerHero } from '../../components/site/sections';
+import { InnerHero } from '../../components/site/InnerHero';
+import { type PublicSite, usePublicSite } from '../../components/site/publicSite';
 import { Container, cx, type } from '../../components/site/ui';
-import iconCall from '../../../images/site/icon-call-dark.svg';
-import iconLocation from '../../../images/site/icon-location-dark.svg';
-import iconMessage from '../../../images/site/icon-message-dark.svg';
-import iconTime from '../../../images/site/icon-time-dark.svg';
 import SiteLayout from '../../layouts/SiteLayout';
 
-const mapAddress = encodeURIComponent(firm.addressShort);
-const mapEmbedUrl = `https://maps.google.com/maps?q=${mapAddress}&hl=pt-BR&output=embed`;
-const mapDirectionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${mapAddress}`;
+/** Names the form only while it is there. Only the demo firm says when it answers. */
+function heroText({ demo }: PublicSite, hasForm: boolean) {
+    if (demo) {
+        return 'Fale com a nossa equipe por telefone, e-mail ou pelo formulário abaixo. Respondemos às mensagens durante o horário de atendimento.';
+    }
+    return hasForm ? 'Fale com o escritório pelos canais desta página ou envie sua mensagem.' : 'Canais do escritório.';
+}
 
 export default function Contact({ publicIdentity }: { publicIdentity: PublicIdentity | null }) {
+    const site = usePublicSite();
     const form = useForm({
         practice_area: 'outro',
         first_name: '',
@@ -51,35 +53,23 @@ export default function Contact({ publicIdentity }: { publicIdentity: PublicIden
         });
     };
 
-    const info = [
-        { key: 'phone', icon: iconCall, text: firm.phone, href: firm.phoneHref, pad: 'p-[0.2294rem]' },
-        {
-            key: 'address',
-            icon: iconLocation,
-            text: keepTogether(firm.addressFull),
-            pad: 'px-[0.4rem] py-[0.2294rem]',
-        },
-        {
-            key: 'email',
-            icon: iconMessage,
-            text: breakableEmail(firm.email),
-            href: `mailto:${firm.email}`,
-            pad: 'px-[0.1719rem] py-[0.2294rem]',
-        },
-        { key: 'hours', icon: iconTime, text: firm.hours, pad: 'p-[0.2294rem]' },
-    ];
-
     return (
-        <SiteLayout
-            title="Contato"
-            description="Fale com a Gammaro & Gonçalves: telefone, e-mail, endereço e formulário de contato."
-        >
-            <InnerHero title="Contato" current="contato" text={heroText.contato} />
+        <SiteLayout title="Contato" description={`Canais de contato de ${site.name}.`}>
+            <InnerHero title="Contato" current="contato" text={heroText(site, publicIdentity !== null)} />
 
             <section className="py-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw] lg:pb-0">
-                <Container className="grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,33.542dvw)] lg:gap-[8.542dvw]">
+                <Container
+                    className={
+                        site.address
+                            ? 'grid gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,33.542dvw)] lg:gap-[8.542dvw]'
+                            : 'lg:max-w-[60rem]'
+                    }
+                >
                     <div>
-                        <h2 id="intake-title" className={cx(type.h1, 'text-center text-ink-strong lg:text-left')}>
+                        <h2
+                            id="intake-title"
+                            className={cx(type.h1, 'text-center text-ink-strong', site.address && 'lg:text-left')}
+                        >
                             Entre em Contato
                         </h2>
                         {publicIdentity ? (
@@ -197,86 +187,11 @@ export default function Contact({ publicIdentity }: { publicIdentity: PublicIden
                         )}
                     </div>
 
-                    <ContactMap />
+                    {site.address && <ContactMap address={site.address} />}
                 </Container>
 
-                <Container className="@container mt-12 lg:mt-[9.375dvw]">
-                    <ul className="grid grid-cols-1 gap-6 @min-[61rem]:grid-cols-[repeat(2,minmax(0,max-content))] @min-[61rem]:justify-between @min-[99.625rem]:grid-cols-[repeat(4,minmax(0,max-content))]">
-                        {info.map((i) => (
-                            <li
-                                key={i.key}
-                                className="flex min-w-0 items-center justify-center-safe gap-[0.9375rem] lg:justify-start"
-                            >
-                                <img src={i.icon} alt="" className={cx('size-11 shrink-0', i.pad)} />
-                                {i.href ? (
-                                    <a
-                                        href={i.href}
-                                        className={cx(
-                                            type.h6,
-                                            'min-w-0 text-ink-strong [overflow-wrap:anywhere] hover:underline hover:underline-offset-4',
-                                        )}
-                                    >
-                                        {i.text}
-                                    </a>
-                                ) : (
-                                    <span className={cx(type.h6, 'min-w-0 text-ink-strong [overflow-wrap:anywhere]')}>
-                                        {i.text}
-                                    </span>
-                                )}
-                            </li>
-                        ))}
-                    </ul>
-                </Container>
+                <ContactDetails site={site} />
             </section>
         </SiteLayout>
-    );
-}
-
-/**
- * Contact details stay on one line whenever they fit and wrap instead of scrolling when they don't (narrow
- * screens, WCAG 1.4.10; user text spacing, 1.4.12). These helpers keep the suite number and postal code whole and
- * put the e-mail's line breaks after "@" and before the top-level domain.
- */
-function keepTogether(text: string) {
-    return text.split(/(Conj\. \d+|\d{5}-\d{3})/).map((part, index) =>
-        index % 2 ? (
-            <span key={index} className="whitespace-nowrap">
-                {part}
-            </span>
-        ) : (
-            part
-        ),
-    );
-}
-
-function breakableEmail(email: string) {
-    const [local, domain] = email.split('@');
-    const dot = domain.indexOf('.');
-    return (
-        <>
-            {local}@<wbr />
-            {domain.slice(0, dot)}
-            <wbr />
-            {domain.slice(dot)}
-        </>
-    );
-}
-
-// The Google Maps embed loads for every visitor (owner decision, 2026-12-02; see docs/design/website.md).
-function ContactMap() {
-    return (
-        <div className="mx-auto w-full max-w-[40.25rem] text-center lg:text-left">
-            <iframe
-                src={mapEmbedUrl}
-                title={`Google Maps — ${firm.addressShort}`}
-                className="block aspect-[644/950] min-h-[14rem] w-full border-0"
-                loading="lazy"
-                referrerPolicy="no-referrer"
-                allowFullScreen
-            />
-            <a href={mapDirectionsUrl} target="_blank" rel="noreferrer" className="mt-4 inline-block underline">
-                Como chegar pelo Google Maps
-            </a>
-        </div>
     );
 }

@@ -1,8 +1,8 @@
-use app::models::{Firm, StagnationRule, User};
+use app::models::{Firm, PublicSiteContent, StagnationRule, User};
 use app::seeders;
 use laravel::config::app::Environment;
 use laravel::db;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 use super::all_rows;
@@ -79,5 +79,35 @@ async fn a_deploy_adds_what_a_new_version_brings(_: Application) -> laravel::Res
     assert_eq!(all_rows().await?, complete);
     let rules = StagnationRule::query().filter(StagnationRule::firm_id.eq(firm.id));
     assert_eq!(rules.count().await?, 0, "an administrator may have deleted the rule");
+    Ok(())
+}
+
+/// The texts of the demo website moved out of the code (#495). A demo database from before gets them back, and what its
+/// administrator decided since stays.
+#[laravel::test]
+async fn an_older_demo_firm_gets_its_website_content_once(_: Application) -> laravel::Result<()> {
+    let mut firm = Firm::query().first_or_fail().await?;
+    let content = firm.public_site_content.take().expect("the demo firm has content");
+    update!(firm {
+        public_site_content: None,
+        website_enabled: false
+    })
+    .await?;
+    seeders::seed_for(&Environment::Testing).await?;
+    let mut firm = Firm::find_or_fail(firm.id).await?;
+    assert_eq!(firm.public_site_content.as_ref(), Some(&content));
+    assert!(!firm.website_enabled, "the seeder does not turn a website on");
+
+    let own = PublicSiteContent {
+        phone: Some("+551134567890".to_owned()),
+        ..content
+    };
+    let changed = own.clone();
+    update!(firm {
+        public_site_content: Some(changed)
+    })
+    .await?;
+    seeders::seed_for(&Environment::Testing).await?;
+    assert_eq!(Firm::find_or_fail(firm.id).await?.public_site_content, Some(own));
     Ok(())
 }

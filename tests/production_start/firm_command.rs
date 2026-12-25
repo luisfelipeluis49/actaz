@@ -121,6 +121,41 @@ async fn assert_modules_open(app: &Application) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Nobody of the firm has checked the texts of its website yet, so it goes online only on request (ADR 0091).
+#[laravel::test]
+async fn the_website_of_a_new_firm_is_off_unless_the_operator_publishes_it(app: Application) -> laravel::Result<()> {
+    let _mail = mail::fake();
+    run(&app, &[])
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Site público desligado");
+    let home = app.get("/").header("host", DOMAIN).await;
+    home.assert_redirect_to("/login");
+    app.get("/login").header("host", DOMAIN).await.assert_ok();
+
+    let published = [
+        ("--slug", "outro"),
+        ("--domain", "outro.example.test"),
+        ("--admin-email", "outra@example.test"),
+        ("--publish-website", ""),
+    ];
+    run(&app, &published)
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Site público ligado");
+    let home = app.get("/").header("host", "outro.example.test").await;
+    home.assert_ok()
+        .assert_inertia()
+        .component("Site/Firm/Home")
+        .equals("site.demo", serde_json::Value::Null);
+    let firms = Firm::query()
+        .filter(Firm::public_site_content.is_not_null())
+        .get()
+        .await?;
+    assert_eq!(firms.len(), 1, "only the demo firm starts with content");
+    Ok(())
+}
+
 /// Every table that the seeder fills for the demo firm has as many rows for a new firm. A default that is added only
 /// to the demo firm later fails here.
 #[laravel::test]

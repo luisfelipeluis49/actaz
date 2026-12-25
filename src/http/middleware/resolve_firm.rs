@@ -42,13 +42,14 @@ pub async fn require_marketing_host(request: Request, next: Next) -> laravel::Re
     Ok(next.run(request).await)
 }
 
+/// The firm of the host. `None` for the marketing host and for a host of no firm.
 pub async fn resolve_public_firm(request: &Request) -> laravel::Result<Option<Firm>> {
     // Marketing host never resolves to a tenant firm or the development fallback slug.
     let host = request.host();
     let config = laravel::config();
     let site = config.section::<Site>();
     if site.is_marketing_host(&host) {
-        return Err(laravel::abort(404));
+        return Ok(None);
     }
 
     // The framework resolves the trusted host and strips its port.
@@ -58,16 +59,29 @@ pub async fn resolve_public_firm(request: &Request) -> laravel::Result<Option<Fi
     }
 
     let Some(slug) = site.development_fallback_slug() else {
-        return Err(laravel::abort(404));
+        return Ok(None);
     };
     Firm::query().filter(Firm::slug.eq(slug)).first().await
 }
 
+/// The firm of the host, or a 404.
+pub async fn require_public_firm(request: &Request) -> laravel::Result<Firm> {
+    resolve_public_firm(request).await?.ok_or_else(|| laravel::abort(404))
+}
+
+/// Guards every content page and form of a firm's website: with the website off they do not exist (ADR 0091). The
+/// marketing site shares some of the paths and has no such switch.
+#[middleware]
+pub async fn require_public_website(request: Request, next: Next) -> laravel::Result<Response> {
+    if !is_marketing_request(&request) && !require_public_firm(&request).await?.website_enabled {
+        return Err(laravel::abort(404));
+    }
+    Ok(next.run(request).await)
+}
+
 #[middleware]
 pub async fn require_public_intake(mut request: Request, next: Next) -> laravel::Result<Response> {
-    let firm = resolve_public_firm(&request)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let firm = require_public_firm(&request).await?;
     if firm.published_site_identity().is_none() {
         return Err(laravel::abort_with(403, SITE_INTAKE_UNAVAILABLE_PT_BR));
     }

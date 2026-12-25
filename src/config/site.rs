@@ -5,6 +5,7 @@ use laravel::config::app::Environment;
 pub struct Site {
     #[env("APP_ENV", default = Environment::Production)]
     environment: Environment,
+    /// The firm of a host that no firm has, only in the local and testing environments.
     #[env("ACTAZ_DEFAULT_FIRM_SLUG", default = "gammaro-goncalves")]
     default_firm_slug: String,
     #[env("ACTAZ_MARKETING_HOST")]

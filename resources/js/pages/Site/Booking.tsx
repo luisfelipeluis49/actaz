@@ -6,7 +6,7 @@ import { IntakeOptIn, PrivacyAcknowledgment, SensitiveDataNotice } from '../../c
 import { websiteIntakeOptions } from '../../i18n/crm';
 import type { FormEvent } from 'react';
 
-import { practiceAreas, heroText } from '../../components/site/content';
+import { ClosingBand } from '../../components/site/ClosingBand';
 import {
     Field,
     FormAlert,
@@ -17,19 +17,27 @@ import {
     TextInput,
     useWebsiteFormFeedback,
 } from '../../components/site/form';
-import { CtaBand, InnerHero } from '../../components/site/sections';
+import { InnerHero } from '../../components/site/InnerHero';
+import { usePublicSite } from '../../components/site/publicSite';
 import { Container, cx, type } from '../../components/site/ui';
 import SiteLayout from '../../layouts/SiteLayout';
 
+// The server knows it as the area of a request that fits no published area.
+const OTHER_AREA = 'outro';
 const slots = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
 
 export default function Booking({ publicIdentity }: { publicIdentity: PublicIdentity | null }) {
+    const { name, practice_areas: areas, demo } = usePublicSite();
+    const hasAreas = areas.length > 0;
+    const heroText = publicIdentity
+        ? `Escolha ${hasAreas ? 'a área, a data' : 'a data'} e o horário de sua preferência. Nossa equipe confirmará o atendimento pelo telefone ou e-mail informado.`
+        : 'Os pedidos de agendamento pelo site estão fechados.';
     const form = useForm({
         practice_area: 'outro',
         name: '',
         email: '',
         phone: '',
-        area: '',
+        area: hasAreas ? '' : OTHER_AREA,
         date: '',
         time: '',
         message: '',
@@ -49,8 +57,8 @@ export default function Booking({ publicIdentity }: { publicIdentity: PublicIden
     };
 
     return (
-        <SiteLayout title="Agendamento" description="Agende uma consulta com a equipe da Gammaro & Gonçalves.">
-            <InnerHero title="Agendamento" current="agendamento" text={heroText.agendamento} />
+        <SiteLayout title="Agendamento" description={`Pedido de agendamento de consulta com ${name}.`}>
+            <InnerHero title="Agendamento" current="agendamento" text={heroText} />
 
             <section className="py-[clamp(3rem,8dvw,5rem)] lg:py-[9.375dvw]">
                 <Container>
@@ -108,23 +116,26 @@ export default function Booking({ publicIdentity }: { publicIdentity: PublicIden
                                         error={errors.phone}
                                     />
                                 </Field>
-                                <Field id="area" label="Áreas de Atuação*" error={errors.area}>
-                                    <Select
-                                        id="area"
-                                        name="area"
-                                        required
-                                        placeholder="Escolha as áreas relevantes"
-                                        value={data.area}
-                                        onChange={(e) => setData('area', e.target.value)}
-                                        error={errors.area}
-                                    >
-                                        {practiceAreas.map((a) => (
-                                            <option key={a.slug} value={a.slug}>
-                                                {a.title}
-                                            </option>
-                                        ))}
-                                    </Select>
-                                </Field>
+                                {hasAreas && (
+                                    <Field id="area" label="Áreas de Atuação*" error={errors.area}>
+                                        <Select
+                                            id="area"
+                                            name="area"
+                                            required
+                                            placeholder="Escolha as áreas relevantes"
+                                            value={data.area}
+                                            onChange={(e) => setData('area', e.target.value)}
+                                            error={errors.area}
+                                        >
+                                            {areas.map((a) => (
+                                                <option key={a.slug} value={a.slug}>
+                                                    {a.title}
+                                                </option>
+                                            ))}
+                                            <option value={OTHER_AREA}>Outro assunto</option>
+                                        </Select>
+                                    </Field>
+                                )}
                             </div>
                             <div className="flex flex-col gap-8 md:flex-row lg:gap-[2.604dvw]">
                                 <Field id="date" label="Datas*" error={errors.date}>
@@ -138,7 +149,11 @@ export default function Booking({ publicIdentity }: { publicIdentity: PublicIden
                                         error={errors.date}
                                     />
                                 </Field>
-                                <Field id="time" label="Horários Disponíveis*" error={errors.time}>
+                                <Field
+                                    id="time"
+                                    label={demo ? 'Horários Disponíveis*' : 'Horário de preferência*'}
+                                    error={errors.time}
+                                >
                                     <Select
                                         id="time"
                                         name="time"
@@ -208,7 +223,7 @@ export default function Booking({ publicIdentity }: { publicIdentity: PublicIden
                 </Container>
             </section>
 
-            <CtaBand />
+            <ClosingBand />
         </SiteLayout>
     );
 }

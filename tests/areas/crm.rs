@@ -38,6 +38,8 @@ mod crm_supervision;
 mod follow_ups;
 #[path = "../marketing_site.rs"]
 mod marketing_site;
+#[path = "../own_website/mod.rs"]
+mod own_website;
 #[path = "../site/mod.rs"]
 mod site;
 #[path = "../site_identity/mod.rs"]

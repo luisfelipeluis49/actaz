@@ -34,6 +34,11 @@ fn adm_admin_routes(route: &mut Router) {
         "/adm/site-identity/{firm_id}/website-assistant",
         adm::site_identity::set_website_assistant,
     );
+    route.put("/adm/site-identity/{firm_id}/website", adm::site_identity::save_website);
+    route.post(
+        "/adm/site-identity/{firm_id}/website-status",
+        adm::site_identity::set_website_status,
+    );
     route.post("/adm/site-identity/{firm_id}/erp-ai", adm::site_identity::set_erp_ai);
     route.post(
         "/adm/site-identity/{firm_id}/erp-ai-auto-run",

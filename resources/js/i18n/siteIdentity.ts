@@ -77,6 +77,29 @@ export const siteIdentityText = {
         anpdResolutionLink: 'Resolução CD/ANPD nº 19/2024',
     },
     settings: 'Identificação pública do site',
+    website: {
+        switchTitle: 'Site público',
+        switchHelp:
+            'Desligado, o endereço do escritório mostra só o login da equipe, o Portal do Cliente e a Política de Privacidade. Antes de ligar, preencha e salve a identificação pública e o conteúdo do site.',
+        on: 'O site público está ligado.',
+        off: 'O site público está desligado.',
+        enable: 'Ligar o site público',
+        disable: 'Desligar o site público',
+        view: 'Ver o site',
+        contentTitle: 'Conteúdo do site',
+        contentHelp:
+            'O site e o assistente usam só estes dados e a identificação pública. O que ficar em branco não aparece.',
+        phone: 'Telefone do escritório com DDD',
+        email: 'E-mail do escritório',
+        address: 'Endereço do escritório',
+        hours: 'Horário de atendimento',
+        areas: 'Áreas de atuação',
+        areasHelp: 'Marque só as áreas que o escritório atende. Cada uma ganha uma página própria.',
+        lawyers: 'Advogados no site',
+        lawyersHelp:
+            'Informe até 30 advogados que autorizaram a publicação, um por linha, com UF, número da OAB e nome. Exemplo: SP 12345 Nome Completo.',
+        save: 'Salvar conteúdo do site',
+    },
     missingTitle: 'O atendimento on-line do site está indisponível.',
     missing: {
         responsible_name: 'Nome da sociedade ou do advogado responsável',
@@ -135,7 +158,7 @@ export const siteIdentityText = {
         details:
             'Personalize a paleta de cores, as fontes auto-hospedadas, o logotipo e o favicon do site institucional do escritório.',
         confirmed: 'Última atualização do tema registrada em',
-        notConfirmed: 'Tema padrão ativo (Gammaro & Gonçalves).',
+        notConfirmed: 'Tema padrão ativo.',
         paletteLabel: 'Paleta de cores',
         customPaletteOption: 'Personalizado (hexadecimal)',
         primaryColorLabel: 'Cor primária (cabeçalho e rodapé)',

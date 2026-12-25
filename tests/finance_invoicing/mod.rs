@@ -173,6 +173,7 @@ mod contributions;
 mod expense_emission;
 mod expense_reservations;
 mod guards;
+mod letterhead;
 mod lifecycle;
 mod queue_and_numbering;
 mod simples_guards;

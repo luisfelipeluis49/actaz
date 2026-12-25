@@ -1,15 +1,18 @@
 import { Link } from '@inertiajs/react';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { usePublicSite } from './publicSite';
+
 const STORAGE_KEY = 'actaz-site-cookie-notice-v2';
 
 /**
- * Informational cookie notice, floating so it never shifts the page layout. It asks for no choice: the session cookie is technical and the Contact page always
- * loads the Google Maps embed. Dismissal is remembered in local storage.
+ * Informational cookie notice, floating so it never shifts the page layout. It asks for no choice: the session cookie is technical and the Contact page of a
+ * firm with a published address always loads the Google Maps embed. Dismissal is remembered in local storage.
  */
 export function PrivacyNoticeProvider({ children }: { children: ReactNode }) {
     // Hidden until the stored dismissal is read, so returning visitors don't see it flash.
     const [visible, setVisible] = useState(false);
+    const { address } = usePublicSite();
 
     useEffect(() => {
         try {
@@ -37,8 +40,9 @@ export function PrivacyNoticeProvider({ children }: { children: ReactNode }) {
                 >
                     <div className="flex flex-col gap-4">
                         <p className="text-sm leading-relaxed">
-                            Usamos um cookie técnico de sessão para o funcionamento dos formulários. A página de contato
-                            exibe um mapa do Google, que pode usar cookies próprios. Saiba mais na{' '}
+                            Usamos um cookie técnico de sessão para o funcionamento do site.{' '}
+                            {address && 'A página de contato exibe um mapa do Google, que pode usar cookies próprios. '}
+                            Saiba mais na{' '}
                             <Link className="underline underline-offset-2" href="/privacidade">
                                 Política de Privacidade
                             </Link>

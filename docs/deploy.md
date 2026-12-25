@@ -20,7 +20,6 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
 
 1. Set the environment: the [checklist](#production-environment-checklist), the [proxy](#proxy-and-hosts), [object storage](#object-storage), and the e-mail delivery (`MAIL_MAILER`).
 2. Point the firm's domain at the server, with a certificate. The invitation link is `https://<firm domain>/convites/...`.
-   **The public website still has fixed content:** the texts, the default logo and the assistant's knowledge are those of Gammaro & Gonçalves, also on the domain of another firm. The ERP is not affected. Do not announce another firm's website before that changes.
 3. Prepare the empty database and create the first firm:
 
    ```sh
@@ -32,13 +31,28 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
    ```
 
 4. Start the web server, a queue worker and the scheduler. `GET /up` answers 200.
-5. The administrator opens the link in the e-mail within 7 days, chooses a password and is signed in. Then the firm completes [the public site identity](#required-setup-for-website-intake-115).
+5. The administrator opens the link in the e-mail within 7 days, chooses a password and is signed in. Then the firm fills in and turns on [its public website](#the-public-website-of-a-firm-495).
 
 **`firm:create`** creates the firm, its default categories, checklists and rules, and the invitation in one transaction. When a value is wrong, the slug or domain is taken, or the e-mail cannot be sent, it says so and creates nothing. It needs only the normal database role. If the e-mail already has an ActaZ account, the person accepts with the password of that account.
+
+The public website of the new firm is off. `--publish-website` turns it on at once.
 
 `--print-invite-link` prints the link and sends no e-mail, for a server that cannot send e-mail yet. **The link is secret:** whoever opens it first becomes administrator. Do not use the option where the output is recorded, such as a deploy log. With `MAIL_MAILER=log` (the default) in production, the command works only with this option.
 
 Check the administrator's address before you run the command. An invitation that expired or went to a wrong address cannot be repeated from the console.
+
+## The public website of a firm (#495)
+
+A firm's website shows only what the firm has published ([ADR 0091](adr/0091-own-public-website.md)). While it is off, the domain shows the login page, the client portal and the privacy notice; every other public page answers 404, and `robots.txt` disallows everything.
+
+An administrator of the firm opens **Identificação pública do site** (`/adm/site-identity`) and
+
+1. saves the responsible lawyer or firm, the OAB registrations and a privacy contact. Without them the website cannot be turned on and accepts no messages;
+2. saves the content: phone, e-mail, address, office hours, practice areas, and the lawyers who agreed to be shown. An empty field does not appear on the website. A published address also shows a Google map on the contact page;
+3. chooses the colours and fonts and uploads a logo and an icon. Without them, the website shows the firm's initials;
+4. turns on **Site público** and checks every page.
+
+Firms that existed before this version keep their website on.
 
 ## Demo accounts
 
@@ -125,7 +139,7 @@ Set nothing: sessions live in the `sessions` table, with their content encrypted
 4. **Object Storage:** private S3-compatible buckets for the Vault (`vault`), firm logos and favicons (`public_site_assets`), filing proofs (`filing_proofs`), and case expense receipts (`case_expense_receipts`). See [Object storage](#object-storage) below.
 5. **Inertia SSR:** Enable the **Inertia SSR** toggle (`INERTIA_SSR=true`) so public website pages render server-side for SEO.
 6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks, CRM follow-ups).
-7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and store its lowercase hostname in `firms.domain`. `firm:create` stores it for a new firm. Unknown hosts get 400 ([Proxy and hosts](#proxy-and-hosts)); public pages and intake return 404 on a served host that belongs to no firm. The `/up` health check answers on every host.
+7. **Custom Domain:** Attach the firm's institutional domain (e.g., `silvasouza.com.br`) and store its lowercase hostname in `firms.domain`. `firm:create` stores it for a new firm. Unknown hosts get 400 ([Proxy and hosts](#proxy-and-hosts)); public pages and intake return 404 on a served host that belongs to no firm. The `/up` health check answers on every host.
 
 ## Object storage
 

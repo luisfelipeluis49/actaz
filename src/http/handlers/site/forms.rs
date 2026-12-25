@@ -3,7 +3,7 @@ use laravel::prelude::*;
 use crate::http::middleware::resolve_firm::intake_firm;
 use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use crate::services::contact_intake::ConsentChoices;
-use crate::support::practice_areas::PRACTICE_AREAS;
+use crate::services::public_site::PublicSite;
 
 const THANK_YOU: &str = "Recebemos sua mensagem. Em breve entraremos em contato.";
 
@@ -132,7 +132,7 @@ pub async fn store_booking(request: Request) -> laravel::Result<Redirect> {
         return Ok(Redirect::back().with("status", THANK_YOU));
     }
 
-    let Some((_, area_title)) = PRACTICE_AREAS.iter().find(|(s, _)| *s == form.area) else {
+    let Some(area_title) = PublicSite::of(firm).booking_area_title(&form.area) else {
         return Err(laravel::abort(422));
     };
 

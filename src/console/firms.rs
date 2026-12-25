@@ -28,6 +28,9 @@ pub async fn create(
     /// whoever opens it first becomes administrator. Do not run this where the output is recorded.
     #[arg(long)]
     print_invite_link: bool,
+    /// Put the public website online at once. Without it the domain shows only the login page and the client portal.
+    #[arg(long)]
+    publish_website: bool,
     console: &mut Console,
 ) -> laravel::Result<()> {
     let request = FirmRequest {
@@ -36,19 +39,28 @@ pub async fn create(
         domain: &domain,
         admin_name: &admin_name,
         admin_email: &admin_email,
+        website_enabled: publish_website,
     };
-    let delivery = if print_invite_link {
-        InviteDelivery::Caller
-    } else {
-        InviteDelivery::Email
-    };
-    let created = create_firm(&request, delivery).await?;
+    let created = create_firm(&request, delivery(print_invite_link)).await?;
     report(console, &created, print_invite_link);
     Ok(())
 }
 
+fn delivery(print_invite_link: bool) -> InviteDelivery {
+    if print_invite_link {
+        InviteDelivery::Caller
+    } else {
+        InviteDelivery::Email
+    }
+}
+
 fn report(console: &mut Console, created: &CreatedFirm, print_invite_link: bool) {
     console.success(format!("Escritório {} criado.", created.firm.name));
+    console.info(if created.firm.website_enabled {
+        "Site público ligado. Confira os textos no domínio do escritório."
+    } else {
+        "Site público desligado. O administrador liga em Administração > Identificação pública do site."
+    });
     if print_invite_link {
         console.warn(format!(
             "Link secreto, válido por {INVITE_TTL_DAYS} dias. Entregue-o só ao administrador:"
