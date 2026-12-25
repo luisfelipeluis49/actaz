@@ -40,6 +40,10 @@ pub fn routes(route: &mut Router) {
         "/erp/financeiro/faturamento/{id}/itens/{item_id}/despesa",
         refresh_expense_item,
     );
+    route.patch(
+        "/erp/financeiro/faturamento/{id}/retencao-digitada",
+        update_typed_withholding,
+    );
     route.post("/erp/financeiro/faturamento/{id}/emissao", emit);
     route.post("/erp/financeiro/faturamento/{id}/cancelamentos", cancel);
     route.patch("/erp/financeiro/faturamento/{id}/nsfe", update_nsfe);

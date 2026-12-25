@@ -13,6 +13,12 @@ use super::client::{ClientDocument, ClientInvoice, client_document};
 
 const CONTRIBUTIONS_NOT_CALCULATED: &str = "A retenção de PIS, COFINS e CSLL não está calculada nesta fatura. Se ela se aplicar ao pagamento, o valor líquido será menor.";
 
+const TYPED_CONTRIBUTIONS: &str =
+    "O valor retido de PIS, COFINS e CSLL foi digitado pelo escritório. Ele não foi calculado pelo sistema.";
+const TYPED_PUBLIC_BODY: &str = "O valor retido pelo órgão público foi digitado pelo escritório e está no lugar do IRRF e da CSLL. Ele não foi calculado pelo sistema.";
+const TYPED_RECEIPT: &str =
+    "O valor retido de IRPF e INSS foi digitado pelo escritório. Ele não foi calculado pelo sistema.";
+
 const STYLE: &str = "body{font-size:10.5pt;line-height:1.4}h1{text-align:left;font-size:18pt;margin:14pt 0 4pt}\
     .firm{border-bottom:2px solid #000;padding-bottom:8pt}.name{font-size:13pt;font-weight:bold}\
     .void{font-weight:bold;font-size:14pt;color:#a00000;margin:4pt 0}.note{border:1px solid #000;padding:6pt;margin:8pt 0}\
@@ -101,13 +107,21 @@ fn heading(body: &mut Html, document: &ClientDocument, title: &str) {
         };
         body.markup("<p class=\"note\">").text(notice).markup("</p>");
     }
-    if invoice.csll_cents.is_none() {
-        body.markup("<p class=\"note\">")
-            .text(CONTRIBUTIONS_NOT_CALCULATED)
-            .markup("</p>");
+    if let Some(notice) = contributions_notice(invoice) {
+        body.markup("<p class=\"note\">").text(notice).markup("</p>");
     }
     if invoice.autonomous {
         body.markup("<p class=\"note\">Retenções de IRPF/INSS calculadas pelo tomador.</p>");
+    }
+}
+
+/// Where the federal withholding came from, when ActaZ did not calculate it.
+fn contributions_notice(invoice: &ClientInvoice) -> Option<&'static str> {
+    match invoice.typed_withheld_kind.as_deref() {
+        None => invoice.csll_cents.is_none().then_some(CONTRIBUTIONS_NOT_CALCULATED),
+        Some("contribuicoes") => Some(TYPED_CONTRIBUTIONS),
+        Some("recibo") => Some(TYPED_RECEIPT),
+        Some(_) => Some(TYPED_PUBLIC_BODY),
     }
 }
 
@@ -142,9 +156,13 @@ fn summary(body: &mut Html, invoice: &ClientInvoice) {
         .filter(|_| old_contributions.is_none() && !invoice.legacy_tax_rules);
     let rows = [
         ("Honorários brutos", Some(money(&invoice.gross_cents))),
-        ("IRRF retido (1,5%)", Some(less(&invoice.irrf_cents))),
+        ("IRRF retido (1,5%)", invoice.irrf_cents.as_deref().map(less)),
         ("CSLL retida (1%)", csll.map(less)),
         ("PIS, COFINS e CSLL retidos (4,65%)", old_contributions),
+        (
+            "Tributos federais retidos (valor digitado)",
+            invoice.typed_withheld_cents.as_deref().map(less),
+        ),
         ("ISS retido", Some(less(&invoice.iss_cents))),
         ("Reembolso de despesas", Some(money(&invoice.expense_cents))),
     ];
@@ -210,7 +228,9 @@ mod tests {
                 competence_month: "2027-02-01".to_string(),
                 gross_cents: "123456".to_string(),
                 expense_cents: "0".to_string(),
-                irrf_cents: "1852".to_string(),
+                irrf_cents: text("1852"),
+                typed_withheld_cents: None,
+                typed_withheld_kind: None,
                 csrf_cents: "0".to_string(),
                 csll_cents: text("0"),
                 iss_cents: "0".to_string(),
@@ -283,6 +303,38 @@ mod tests {
             assert!(text.contains(expected), "{expected:?} is missing from: {text}");
         }
         assert!(!text.contains("Valor líquido"));
+    }
+
+    #[test]
+    fn a_typed_amount_is_never_shown_as_calculated() {
+        let mut document = issued();
+        document.invoice.csll_cents = None;
+        document.invoice.typed_withheld_cents = Some("46500".to_string());
+        let mut print_as = |kind: &str| {
+            document.invoice.typed_withheld_kind = Some(kind.to_string());
+            document.invoice.irrf_cents = (kind == "contribuicoes").then(|| "1852".to_string());
+            printed(&document)
+        };
+        // The kind alone decides: the firm of this old receipt is not autonomous any more.
+        let (company, public_body, receipt) =
+            (print_as("contribuicoes"), print_as("orgao_publico"), print_as("recibo"));
+        for text in [&company, &public_body, &receipt] {
+            assert!(
+                text.contains("Tributos federais retidos (valor digitado) − R$ 465,00")
+                    && text.contains("digitado pelo escritório"),
+                "{text}"
+            );
+            assert!(
+                !text.contains("não está calculada") && !text.contains("CSLL retida"),
+                "{text}"
+            );
+        }
+        assert!(company.contains("IRRF retido (1,5%) − R$ 18,52"), "{company}");
+        assert!(public_body.contains("no lugar do IRRF e da CSLL") && !public_body.contains("IRRF retido"));
+        assert!(
+            receipt.contains("IRPF e INSS") && !receipt.contains("IRRF retido") && !receipt.contains("órgão público"),
+            "{receipt}"
+        );
     }
 
     #[test]

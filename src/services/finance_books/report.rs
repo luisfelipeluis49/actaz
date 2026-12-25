@@ -18,12 +18,15 @@ pub struct WithholdingRow {
     pub payer_id: i64,
     pub payer_document_masked: String,
     pub invoice_number: String,
-    pub irrf_cents: String,
+    /// `None` when a typed amount replaces it.
+    pub irrf_cents: Option<String>,
     /// `None` when it was not calculated.
     pub csll_cents: Option<String>,
     /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
     pub csrf_cents: String,
     pub iss_cents: String,
+    /// Federal taxes withheld by the client, typed by a person; never a calculated tax.
+    pub typed_withheld_cents: Option<String>,
     pub total_cents: String,
 }
 
@@ -34,8 +37,10 @@ pub struct WithholdingTotalRow {
     pub payer_id: i64,
     pub payer_document_masked: String,
     pub total_cents: String,
-    /// Invoices whose withheld PIS, COFINS and CSLL were not calculated.
+    /// Invoices whose withheld PIS, COFINS and CSLL were neither calculated nor typed.
     pub not_calculated: i64,
+    /// Invoices whose federal withholding was typed by a person. The total includes it.
+    pub typed: i64,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -168,10 +173,12 @@ async fn withholding_sections(
     let withholding = db::query!(
         "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,c.id AS payer_id,
          COALESCE((SELECT '••••' || right(d.cnpj,4) FROM domicilio_clients d WHERE d.firm_id=c.firm_id AND d.contact_id=c.id LIMIT 1),'não informado') AS payer_document_masked,
-         COALESCE(i.invoice_number,'') AS invoice_number,i.irrf_cents::text AS irrf_cents,
+         COALESCE(i.invoice_number,'') AS invoice_number,
+         CASE WHEN i.irrf_calculated THEN i.irrf_cents::text END AS irrf_cents,
          CASE WHEN i.contributions_calculated THEN i.csll_cents::text END AS csll_cents,
          i.csrf_cents::text AS csrf_cents,i.iss_cents::text AS iss_cents,
-         (i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents)::text AS total_cents
+         i.typed_withheld_cents::text AS typed_withheld_cents,
+         (i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents+COALESCE(i.typed_withheld_cents,0))::text AS total_cents
          FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
          WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.issued_on >= ({from}||'-01')::date
           AND i.issued_on < (({until}||'-01')::date + interval '1 month')
@@ -180,8 +187,9 @@ async fn withholding_sections(
     let withholding_totals = db::query!(
         "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,c.id AS payer_id,
          COALESCE((SELECT '••••' || right(d.cnpj,4) FROM domicilio_clients d WHERE d.firm_id=c.firm_id AND d.contact_id=c.id LIMIT 1),'não informado') AS payer_document_masked,
-         sum(i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents)::text AS total_cents,
-         count(*) FILTER (WHERE NOT i.contributions_calculated) AS not_calculated
+         sum(i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents+COALESCE(i.typed_withheld_cents,0))::text AS total_cents,
+         count(*) FILTER (WHERE NOT i.contributions_calculated AND i.typed_withheld_cents IS NULL) AS not_calculated,
+         count(i.typed_withheld_cents) AS typed
          FROM invoices i JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
          WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.issued_on >= ({from}||'-01')::date
           AND i.issued_on < (({until}||'-01')::date + interval '1 month')

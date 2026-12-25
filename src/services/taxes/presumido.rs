@@ -4,7 +4,7 @@ use laravel::time::civil::Date;
 
 use super::calc::{self, PRESUMPTION_LIMIT_CENTS, PresumidoRates};
 use super::computation::{Credits, Draft, TaxLine, TaxMonth, line, next_month};
-use super::revenue::{has_uncalculated_withholding, revenue};
+use super::revenue::{revenue, withholding_warnings};
 use crate::services::nfse::fee_rules::{FeeFacts, MissingAnswer};
 use crate::services::nfse::{SplitRules, split_fee};
 
@@ -159,8 +159,6 @@ async fn warnings(input: &TaxMonth<'_>) -> laravel::Result<Vec<&'static str>> {
     if quarter_cents > PRESUMPTION_LIMIT_CENTS {
         warnings.push("presuncao_majorada");
     }
-    if has_uncalculated_withholding(input.firm_id, input.basis, input.month, until).await? {
-        warnings.push("retencao_nao_calculada");
-    }
+    warnings.extend(withholding_warnings(input.firm_id, input.basis, input.month, until).await?);
     Ok(warnings)
 }

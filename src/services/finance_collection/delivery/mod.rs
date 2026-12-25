@@ -386,7 +386,7 @@ async fn fetch_locked_snapshot_tx(
                 l.contact_id AS linked_contact_id, c.contact_type,
                 (c.anonymized_at IS NOT NULL) AS contact_anonymized,
                 c.email AS contact_email, c.phone AS contact_phone, c.timezone AS contact_timezone,
-                EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id = t.firm_id AND i.receivable_title_id = t.id AND NOT i.contributions_calculated) AS contributions_not_calculated
+                EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id = t.firm_id AND i.receivable_title_id = t.id AND NOT i.contributions_calculated AND i.typed_withheld_cents IS NULL) AS contributions_not_calculated
          FROM collection_outbox o
          JOIN collection_reminders r ON r.firm_id = o.firm_id AND r.id = o.reminder_id
          JOIN firms f ON f.id = o.firm_id

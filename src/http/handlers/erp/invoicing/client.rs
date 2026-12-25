@@ -71,7 +71,8 @@ pub(super) async fn client_document(user: &User, ctx: &FirmContext, id: i64) -> 
 async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoice> {
     let row = db::query!(
         "SELECT i.id,i.status,i.invoice_number,i.issued_on::text AS issued_on,i.due_on::text AS due_on,
-         i.competence_month::text AS competence_month,i.gross_cents::text,i.expense_cents::text,i.irrf_cents::text,
+         i.competence_month::text AS competence_month,i.gross_cents::text,i.expense_cents::text,
+         CASE WHEN i.irrf_calculated THEN i.irrf_cents::text END AS irrf_cents,i.typed_withheld_cents::text,i.typed_withheld_kind,
          CASE WHEN i.contributions_calculated THEN i.csll_cents::text END AS csll_cents,i.csrf_cents::text,
          i.iss_cents::text,i.net_cents::text,i.nsfe_number,i.nsfe_issued_on::text,
          i.public_body_payer,d.public_body_level,
@@ -323,7 +324,7 @@ fn push_masked_summary(group: ClientCaseItems, lines: &mut Vec<(i64, Value)>) {
 fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64, lines: &[Value]) -> Value {
     json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
         "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csll_cents":invoice.csll_cents,
-        "csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
+        "typed_withheld_cents":invoice.typed_withheld_cents,"typed_withheld_kind":invoice.typed_withheld_kind,"csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
         "public_body_payer":invoice.public_body_payer,"legacy_tax_rules":invoice.legacy_tax_rules,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
         "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")})
 }
@@ -338,7 +339,9 @@ struct StoredClientInvoice {
     competence_month: String,
     gross_cents: String,
     expense_cents: String,
-    irrf_cents: String,
+    irrf_cents: Option<String>,
+    typed_withheld_cents: Option<String>,
+    typed_withheld_kind: Option<String>,
     csll_cents: Option<String>,
     csrf_cents: String,
     iss_cents: String,
@@ -360,7 +363,12 @@ pub(super) struct ClientInvoice {
     pub(super) competence_month: String,
     pub(super) gross_cents: String,
     pub(super) expense_cents: String,
-    pub(super) irrf_cents: String,
+    /// `None` when the typed amount replaces it.
+    pub(super) irrf_cents: Option<String>,
+    /// Federal taxes withheld by the client, typed by a person and never calculated.
+    pub(super) typed_withheld_cents: Option<String>,
+    /// What the typed amount stood for when the invoice was issued. The firm and the client can change later.
+    pub(super) typed_withheld_kind: Option<String>,
     /// `None` when it was not calculated.
     pub(super) csll_cents: Option<String>,
     /// PIS, COFINS and CSLL together, only on invoices from before the new rules.
@@ -392,6 +400,8 @@ impl ClientInvoice {
             gross_cents: row.gross_cents,
             expense_cents: row.expense_cents,
             irrf_cents: row.irrf_cents,
+            typed_withheld_cents: row.typed_withheld_cents,
+            typed_withheld_kind: row.typed_withheld_kind,
             csll_cents: row.csll_cents,
             csrf_cents: row.csrf_cents,
             iss_cents: row.iss_cents,

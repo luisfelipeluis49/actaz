@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::calc::RULE_VERSION;
 use super::profile::{FirmFiscal, TaxProfile};
-use super::revenue::revenue;
+use super::revenue::{revenue, withholding_warnings};
 use super::{REGIME_PRESUMIDO, REGIME_SIMPLES, cents_str, presumido, simples};
 use super::{firm_fiscal, profile};
 use crate::services::nfse::{self, FirmNfseSettings, TaxStart};
@@ -223,12 +223,19 @@ async fn draft(regime: &str, input: &TaxMonth<'_>) -> laravel::Result<Draft> {
     match regime {
         REGIME_SIMPLES => simples::draft(input).await,
         REGIME_PRESUMIDO => presumido::draft(input).await,
-        _ => Ok(Draft {
-            credits: input.credits.clone(),
-            warnings: vec!["apuracao_manual"],
-            ..Draft::default()
-        }),
+        _ => manual_draft(input).await,
     }
+}
+
+/// Lucro Real: only the revenue and the withholdings of the month.
+async fn manual_draft(input: &TaxMonth<'_>) -> laravel::Result<Draft> {
+    let mut warnings = vec!["apuracao_manual"];
+    warnings.extend(withholding_warnings(input.firm_id, input.basis, input.month, next_month(input.month)?).await?);
+    Ok(Draft {
+        credits: input.credits.clone(),
+        warnings,
+        ..Draft::default()
+    })
 }
 
 /// The estimate of one regime before the totals are added up. Warnings and reasons are codes; the page has the texts.

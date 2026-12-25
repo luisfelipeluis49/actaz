@@ -104,6 +104,8 @@ export const impostosPtBR = {
             'A receita do trimestre passou de R$ 1,25 milhão. Acima desse valor a presunção de lucro aumenta 10% (LC 224/2025), e a estimativa não inclui esse aumento.',
         retencao_nao_calculada:
             'Há faturas sem o cálculo da retenção de PIS, COFINS e CSLL. Se o cliente reteve esses tributos, a receita e as retenções deste mês estão incompletas.',
+        retencao_digitada:
+            'Há faturas com valor de tributos federais retidos digitado à mão. Ele conta na receita, mas não entra nas retenções abatidas, porque o ActaZ não sabe quanto é de cada tributo. Confira o abatimento com seu contador.',
         rbt12_historico_curto:
             'Há menos de 12 meses de receita no sistema, então a RBT12 calculada pode estar abaixo da real. Informe a RBT12 no perfil tributário se necessário.',
         cpp_fora_do_das:

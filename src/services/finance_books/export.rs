@@ -44,7 +44,7 @@ const ACCOUNTS_HEADER: &str = "id,tipo,nome,aberta_em,saldo_inicial_centavos,sal
 const CATEGORIES_HEADER: &str = "id,codigo,nome,natureza,ativa\r\n";
 const TITLES_HEADER: &str = "id,tipo,categoria,numero_documento,emissao,vencimento,competencia,valor_centavos,liquidado_centavos,status,descricao\r\n";
 const SETTLEMENTS_HEADER: &str = "id,titulo_id,entrada_livro_id,data_pagamento,principal_centavos,acrescimo_centavos,desconto_centavos,estornada\r\n";
-const INVOICES_HEADER: &str = "id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,liquido_centavos\r\n";
+const INVOICES_HEADER: &str = "id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,liquido_centavos,tributos_federais_retidos_digitados_centavos\r\n";
 const EXPENSES_HEADER: &str = "id,data,categoria,valor_centavos,status,referencia_comprovantes\r\n";
 const BUDGET_HEADER: &str =
     "ano,base_reconhecimento,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps\r\n";
@@ -67,7 +67,7 @@ pub async fn accountant_csv(
         "expenses" => expenses_csv(firm_id, from, until).await,
         "budget_actual" => budget_actual_csv(firm_id, from, until).await,
         "third_party_subledger" => third_party_subledger_csv(firm_id, user_id).await,
-        "readme" => Ok("Exportação contábil ActaZ\r\n\r\nFormato: CSV UTF-8, separador vírgula e final de linha CRLF. Valores monetários são inteiros em centavos de BRL, sem separadores decimais. Datas usam ISO 8601 (AAAA-MM-DD); competências usam AAAA-MM. Campos textuais usam escape CSV e apóstrofo inicial para proteção contra fórmulas. Arquivos representam somente o período escolhido, exceto saldos iniciais e atuais das contas.\r\n\r\nledger.csv: id,conta_id,estorna_lancamento_id,data_movimento,competencia,direcao,valor_centavos,categoria,processo,descricao.\r\naccounts.csv: id,tipo,nome,aberta_em,saldo_inicial_centavos,saldo_atual_centavos,ativa,entradas_periodo_centavos,saidas_periodo_centavos. saldo_atual = saldo_inicial + entradas históricas - saídas históricas; os campos de período conciliam as linhas de ledger.csv pela conta.\r\ncategories.csv: id,codigo,nome,natureza,ativa.\r\ntitles.csv: id,tipo,categoria,numero_documento,emissao,vencimento,competencia,valor_centavos,liquidado_centavos,status,descricao.\r\nsettlements.csv: id,titulo_id,entrada_livro_id,data_pagamento,principal_centavos,acrescimo_centavos,desconto_centavos,estornada.\r\ninvoices.csv e withholding.csv: id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,liquido_centavos. csll_centavos fica vazio quando a retenção de PIS, COFINS e CSLL não foi calculada; csrf_centavos traz os três juntos e só existe em faturas antigas. withholding.csv exclui notas canceladas e sem retenção.\r\nexpenses.csv: id,data,categoria,valor_centavos,status,referencia_comprovantes. Arquivos de comprovantes não são incluídos; exportamos somente referência e contagem.\r\nbudget_actual.csv: ano,base_reconhecimento,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps. base_reconhecimento informa caixa ou competência conforme a configuração fiscal ativa.\r\nthird_party_subledger.csv: natureza,categoria,cliente,processo,recebimentos_abertos,saldo_centavos. Representa o saldo atual da obrigação em passivo_terceiros, independentemente do período selecionado; não é receita nem integra o Carnê-Leão.\r\nDescrições vinculadas a processos sigilosos são substituídas por Processo restrito.\r\n".to_owned()),
+        "readme" => Ok("Exportação contábil ActaZ\r\n\r\nFormato: CSV UTF-8, separador vírgula e final de linha CRLF. Valores monetários são inteiros em centavos de BRL, sem separadores decimais. Datas usam ISO 8601 (AAAA-MM-DD); competências usam AAAA-MM. Campos textuais usam escape CSV e apóstrofo inicial para proteção contra fórmulas. Arquivos representam somente o período escolhido, exceto saldos iniciais e atuais das contas.\r\n\r\nledger.csv: id,conta_id,estorna_lancamento_id,data_movimento,competencia,direcao,valor_centavos,categoria,processo,descricao.\r\naccounts.csv: id,tipo,nome,aberta_em,saldo_inicial_centavos,saldo_atual_centavos,ativa,entradas_periodo_centavos,saidas_periodo_centavos. saldo_atual = saldo_inicial + entradas históricas - saídas históricas; os campos de período conciliam as linhas de ledger.csv pela conta.\r\ncategories.csv: id,codigo,nome,natureza,ativa.\r\ntitles.csv: id,tipo,categoria,numero_documento,emissao,vencimento,competencia,valor_centavos,liquidado_centavos,status,descricao.\r\nsettlements.csv: id,titulo_id,entrada_livro_id,data_pagamento,principal_centavos,acrescimo_centavos,desconto_centavos,estornada.\r\ninvoices.csv e withholding.csv: id,numero,status,cliente,emissao,competencia,bruto_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,liquido_centavos,tributos_federais_retidos_digitados_centavos. tributos_federais_retidos_digitados_centavos traz o valor que uma pessoa digitou no rascunho; o ActaZ não o calculou, e vazio quer dizer que ninguém digitou. O líquido já desconta esse valor. irrf_centavos fica vazio quando o valor digitado entra no lugar do IRRF. csll_centavos fica vazio quando a retenção de PIS, COFINS e CSLL não foi calculada; csrf_centavos traz os três juntos e só existe em faturas antigas. withholding.csv exclui notas canceladas e sem retenção.\r\nexpenses.csv: id,data,categoria,valor_centavos,status,referencia_comprovantes. Arquivos de comprovantes não são incluídos; exportamos somente referência e contagem.\r\nbudget_actual.csv: ano,base_reconhecimento,categoria,mes,planejado_centavos,realizado_centavos,variacao_centavos,variacao_bps. base_reconhecimento informa caixa ou competência conforme a configuração fiscal ativa.\r\nthird_party_subledger.csv: natureza,categoria,cliente,processo,recebimentos_abertos,saldo_centavos. Representa o saldo atual da obrigação em passivo_terceiros, independentemente do período selecionado; não é receita nem integra o Carnê-Leão.\r\nDescrições vinculadas a processos sigilosos são substituídas por Processo restrito.\r\n".to_owned()),
         _ => Err(laravel::abort(404)),
     }
 }
@@ -237,19 +237,20 @@ async fn settlements_csv(firm_id: i64, from: &str, until: &str) -> laravel::Resu
 async fn invoices_csv(firm_id: i64, kind: &str, from: &str, until: &str) -> laravel::Result<String> {
     let mut csv = String::from(INVOICES_HEADER);
     let withholding_only = kind == "withholding";
+    let optional = |cents: Option<i64>| cents.map(|cents| cents.to_string()).unwrap_or_default();
     let rows = db::query!(
         "SELECT i.id,COALESCE(i.invoice_number,''),i.status,c.name,i.issued_on::text AS issued_on,i.competence_month::text AS competence,
-                 i.gross_cents,i.irrf_cents,CASE WHEN i.contributions_calculated THEN i.csll_cents END,i.csrf_cents,i.iss_cents,i.net_cents FROM invoices i
+                 i.gross_cents,CASE WHEN i.irrf_calculated THEN i.irrf_cents END,CASE WHEN i.contributions_calculated THEN i.csll_cents END,i.csrf_cents,i.iss_cents,i.net_cents,i.typed_withheld_cents FROM invoices i
                  JOIN contacts c ON c.firm_id=i.firm_id AND c.id=i.client_contact_id
                  WHERE i.firm_id={firm_id} AND i.status IN ('emitida','cancelada') AND i.issued_on >= ({from}||'-01')::date
                   AND i.issued_on < (({until}||'-01')::date+interval '1 month')
                   AND (NOT {withholding_only} OR (i.status='emitida' AND (i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents>0 OR NOT i.contributions_calculated))) ORDER BY i.issued_on,i.id"
     )
-    .select_as::<(i64,String,String,String,Option<String>,String,i64,i64,Option<i64>,i64,i64,i64)>()
+    .select_as::<(i64,String,String,String,Option<String>,String,i64,Option<i64>,Option<i64>,i64,i64,i64,Option<i64>)>()
     .await?;
     for r in rows {
         csv.push_str(&format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
             r.0,
             csv_text(&r.1),
             csv_text(&r.2),
@@ -257,11 +258,12 @@ async fn invoices_csv(firm_id: i64, kind: &str, from: &str, until: &str) -> lara
             r.4.unwrap_or_default(),
             r.5,
             r.6,
-            r.7,
-            r.8.map(|cents| cents.to_string()).unwrap_or_default(),
+            optional(r.7),
+            optional(r.8),
             r.9,
             r.10,
-            r.11
+            r.11,
+            optional(r.12)
         ));
     }
     Ok(csv)

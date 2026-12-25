@@ -56,6 +56,28 @@ pub(super) async fn update_client_simples(
     Ok(Redirect::to(PATH))
 }
 
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TypedWithholdingInput {
+    /// In reais, as typed. Empty clears it.
+    typed_withheld_brl: Option<String>,
+    /// What the page said that the amount stands for.
+    typed_withheld_kind: Option<String>,
+}
+
+pub(super) async fn update_typed_withholding(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<i64>,
+    Valid(input): Valid<TypedWithholdingInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let shown = input.typed_withheld_kind.as_deref();
+    invoicing::set_typed_withholding(ctx.firm.id, id, input.typed_withheld_brl.as_deref(), shown, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
 /// Resolves the selected time entries and expenses; a client and at least one item are required.
 async fn selected_items(
     user: &User,

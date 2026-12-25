@@ -169,6 +169,11 @@ export function SettleDialog({ title, accounts, chargePreview, previewDate, onCl
                     o valor recebido será menor.
                 </Notice>
             )}
+            {title.withholding_typed && (
+                <Notice tone="info" className={WIDE}>
+                    Este valor já está sem a retenção federal que uma pessoa digitou na fatura. O ActaZ não a calculou.
+                </Notice>
+            )}
             <DateAndAccount accounts={active} state={state} />
             <Amounts title={title} state={state} />
             {receiving && <Charges state={state} />}

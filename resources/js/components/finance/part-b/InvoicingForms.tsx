@@ -20,11 +20,17 @@ const checkbox = 'ax-focus-ring size-5 accent-primary';
 function WithheldAmounts({ preview }: { preview: WithholdingPreview }) {
     const labels = text.withholdingPreview;
     const amount = (cents: string | null) => (cents === null ? labels.notCalculated : money(cents));
-    const rows: [string, string | null][] = [
+    const typed = preview.typed_withheld_cents ?? null;
+    const calculated: [string, string | null][] = [
         [labels.irrf, preview.irrf_cents],
         [labels.csll, preview.csll_cents],
-        [labels.iss, preview.iss_cents],
     ];
+    // A typed amount takes the place of what is not calculated.
+    const federal: typeof calculated =
+        typed === null
+            ? calculated
+            : [...calculated.filter(([, cents]) => cents !== null), [text.typedWithholding.row, typed]];
+    const rows: typeof calculated = [...federal, [labels.iss, preview.iss_cents]];
     return (
         <>
             {rows.map(([label, cents]) => (
@@ -36,6 +42,22 @@ function WithheldAmounts({ preview }: { preview: WithholdingPreview }) {
             <dt className="font-semibold">{labels.net}</dt>
             <dd className="text-right font-semibold">{amount(preview.net_cents)}</dd>
         </>
+    );
+}
+
+/** Who made the federal amounts: a person, or nobody yet. */
+function FederalNote({ preview }: { preview: WithholdingPreview }) {
+    const { previewNote, previewReplaces } = text.typedWithholding;
+    if (preview.typed_withheld_cents != null) {
+        if (preview.missing_answer !== null) return null;
+        const replaces = preview.typed_field === 'orgao_publico' ? ` ${previewReplaces}` : '';
+        return <p className="mt-2 text-warning-emphasis">{`${previewNote}${replaces}`}</p>;
+    }
+    if (preview.contributions_from === null) return null;
+    return (
+        <p className="mt-2 text-warning-emphasis">
+            {text.withholdingPreview.contributionsFrom(brDate(preview.contributions_from))}
+        </p>
     );
 }
 
@@ -60,11 +82,7 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
                         : text.publicPayerClientNotice}
                 </p>
             )}
-            {preview.contributions_from !== null && (
-                <p className="mt-2 text-warning-emphasis">
-                    {labels.contributionsFrom(brDate(preview.contributions_from))}
-                </p>
-            )}
+            <FederalNote preview={preview} />
             <p className="mt-2 text-xs text-foreground-muted">{labels.note}</p>
         </section>
     );
@@ -221,6 +239,8 @@ type EmitProps = {
     defaultCategory: number | undefined;
     legalForm: string;
     today: string;
+    /** Asked before the invoice is issued; `false` stops it. */
+    isReady?: () => boolean;
 };
 
 const revenueCategories = (categories: InvoicingCategory[]) =>
@@ -252,10 +272,11 @@ function CategoryField({
     );
 }
 
-export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, today }: EmitProps) {
+export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, today, isReady }: EmitProps) {
     const form = useForm({ category_id: defaultCategory ? String(defaultCategory) : '', issued_on: today, due_on: '' });
     function submit(event: FormEvent) {
         event.preventDefault();
+        if (isReady?.() === false) return;
         form.post(`/erp/financeiro/faturamento/${invoiceId}/emissao`, {
             preserveScroll: true,
             preserveState: 'errors',
