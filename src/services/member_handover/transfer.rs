@@ -1,12 +1,10 @@
 //! The hand-over itself. It runs inside the transaction that removes the member.
 
-use std::collections::BTreeMap;
-
-use laravel::db;
-
+use super::assign::HandOver;
 use super::history::{self, Change};
+use super::sight::{Access, Sight};
 use super::successors::{Successor, successors};
-use super::work::{OpenWork, Table, open_work, visible_cases};
+use super::work::{OpenWork, open_work};
 use super::{Answer, Answers, Moved, WorkKind};
 use crate::models::{CaseMember, FirmUser, LegalCase};
 use crate::support::validation::field_error;
@@ -18,10 +16,8 @@ use crate::support::validation::field_error;
 pub async fn hand_over(actor_id: i64, member: &FirmUser, answers: &Answers) -> laravel::Result<Moved> {
     let items = open_work(member).await?;
     let team = successors(member).await?;
-    let seen = visible_cases(actor_id, member.firm_id, &items).await?;
-    let (shown, hidden): (Vec<OpenWork>, Vec<OpenWork>) = items
-        .into_iter()
-        .partition(|item| item.legal_case_id.is_none_or(|id| seen.contains(&id)));
+    let sight = Sight::of(actor_id, member.firm_id, &items, Access::Now).await?;
+    let (shown, hidden): (Vec<OpenWork>, Vec<OpenWork>) = items.into_iter().partition(|item| sight.covers(item));
 
     let mut moved = Moved::new();
     let mut changes = Vec::new();
@@ -30,21 +26,42 @@ pub async fn hand_over(actor_id: i64, member: &FirmUser, answers: &Answers) -> l
         if mine.is_empty() {
             continue;
         }
-        let successor = chosen(kind, answers, &team)?;
-        if let Some(successor) = successor {
-            ensure_access(successor, member.firm_id, kind, &mine).await?;
+        let to = chosen(kind, answers, &team)?;
+        let opened = match to {
+            Some(successor) => ensure_access(successor, member.firm_id, kind, &mine).await?,
+            None => Vec::new(),
+        };
+        let done = HandOver { member, actor_id, to }.assign(&mine).await?;
+        if !done.is_empty() {
+            moved.insert(kind, done.len());
         }
-        assign(member, actor_id, successor, &mine).await?;
-        moved.insert(kind, mine.len());
-        changes.extend(mine.into_iter().map(|item| Change::new(item, successor)));
+        changes.extend(done.into_iter().map(|item| Change::new(item, to, &opened)));
     }
-    for item in hidden {
-        let keeper = keeper(member, &team, &item).await?;
-        assign(member, actor_id, keeper, &[item]).await?;
-        changes.push(Change::new(item, keeper));
-    }
+    changes.extend(hand_hidden_work_over(actor_id, member, &team, hidden).await?);
     history::write(actor_id, member, &changes).await?;
     Ok(moved)
+}
+
+/// Work that the administrator may not see. When some of it stays without a person, those who manage the team hear
+/// that it happened, without a case and without a number: nobody else would ever look for it.
+async fn hand_hidden_work_over(
+    actor_id: i64,
+    member: &FirmUser,
+    team: &[Successor],
+    hidden: Vec<OpenWork>,
+) -> laravel::Result<Vec<Change>> {
+    let mut changes = Vec::new();
+    let mut nobody = false;
+    for item in hidden {
+        let to = keeper(member, team, &item).await?;
+        let done = HandOver { member, actor_id, to }.assign(&[item]).await?;
+        nobody |= to.is_none() && !done.is_empty();
+        changes.extend(done.into_iter().map(|item| Change::new(item, to, &[])));
+    }
+    if nobody {
+        history::tell_that_work_is_left(member).await?;
+    }
+    Ok(changes)
 }
 
 /// The person chosen for this kind; `None` is "sem responsável".
@@ -68,69 +85,75 @@ fn chosen<'a>(kind: WorkKind, answers: &Answers, team: &'a [Successor]) -> larav
     }
 }
 
+/// Refuses a successor who may not see an item, and returns the confidential cases that open for them.
+///
 /// Access to a sealed case is a decision of its own, so a hand-over never gives it. Whoever becomes responsible for a
-/// case that is only confidential may see it from then on, as on the page of the case.
-async fn ensure_access(successor: &Successor, firm_id: i64, kind: WorkKind, items: &[OpenWork]) -> laravel::Result<()> {
-    let seen = visible_cases(successor.user_id, firm_id, items).await?;
+/// case that is only confidential sees it from then on, as on the page of the case; the dialog says so before.
+async fn ensure_access(
+    successor: &Successor,
+    firm_id: i64,
+    kind: WorkKind,
+    items: &[OpenWork],
+) -> laravel::Result<Vec<i64>> {
+    let sight = Sight::of(successor.user_id, firm_id, items, Access::Lasting).await?;
     let mut closed: Vec<i64> = items
         .iter()
+        .filter(|item| !sight.covers_case(item))
         .filter_map(|item| item.legal_case_id)
-        .filter(|id| !seen.contains(id))
         .collect();
     closed.sort_unstable();
     closed.dedup();
+    let mut opened = Vec::new();
     if kind == WorkKind::Cases && !closed.is_empty() {
-        closed = only_sealed(firm_id, closed).await?;
+        let sealed = only_sealed(firm_id, &closed).await?;
+        opened = closed.into_iter().filter(|id| !sealed.contains(id)).collect();
+        closed = sealed;
     }
-    if closed.is_empty() {
-        return Ok(());
-    }
-    let count = match closed.len() {
-        1 => "1 processo sigiloso ou confidencial".to_owned(),
-        many => format!("{many} processos sigilosos ou confidenciais"),
-    };
     let name = &successor.name;
-    Err(field_error(
-        kind.as_str(),
-        &format!("{name} não tem acesso a {count}. Dê o acesso na página do processo ou escolha outra pessoa."),
-    ))
+    if !closed.is_empty() {
+        let cases = match closed.len() {
+            1 => "1 processo sigiloso ou confidencial".to_owned(),
+            many => format!("{many} processos sigilosos ou confidenciais"),
+        };
+        let message =
+            format!("{name} não tem acesso a {cases}. Dê o acesso na página do processo ou escolha outra pessoa.");
+        return Err(field_error(kind.as_str(), &message));
+    }
+    if items.iter().any(|item| !sight.covers(item)) {
+        let message = format!("{name} não pode ver um dos documentos deste trabalho. Escolha outra pessoa.");
+        return Err(field_error(kind.as_str(), &message));
+    }
+    Ok(opened)
 }
 
-async fn only_sealed(firm_id: i64, cases: Vec<i64>) -> laravel::Result<Vec<i64>> {
+async fn only_sealed(firm_id: i64, cases: &[i64]) -> laravel::Result<Vec<i64>> {
     let sealed = LegalCase::query()
-        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.is_in(cases) & LegalCase::is_sealed.eq(true))
+        .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.is_in(cases.to_vec()) & LegalCase::is_sealed.eq(true))
         .get()
         .await?;
     Ok(sealed.into_iter().map(|legal_case| legal_case.id).collect())
 }
 
-/// Who takes an item that the administrator may not know about: somebody who may already see its case, first the
-/// responsible lawyer, then the people on its list. Only a deadline without any such person stops the removal, and the
+/// Who takes an item that the administrator may not know about: somebody who may already see it, first the responsible
+/// lawyer of its case, then the people on its list. Only a deadline without any such person stops the removal, and the
 /// message does not say why.
 async fn keeper<'a>(
     member: &FirmUser,
     team: &'a [Successor],
     item: &OpenWork,
 ) -> laravel::Result<Option<&'a Successor>> {
-    let Some(case_id) = item.legal_case_id else {
-        return Ok(None);
-    };
-    let legal_case = LegalCase::find_or_fail(case_id).await?;
-    let listed: Vec<i64> = CaseMember::for_case(case_id)
-        .await?
-        .into_iter()
-        .map(|entry| entry.user_id)
-        .collect();
+    let (responsible, listed) = people_of_case(item).await?;
     let mut able: Vec<&Successor> = team
         .iter()
         .filter(|successor| successor.may_take(item.kind()))
         .collect();
     able.sort_by_key(|successor| {
-        let responsible = legal_case.responsible_user_id == Some(successor.user_id);
-        (!responsible, !listed.contains(&successor.user_id))
+        let first = responsible == Some(successor.user_id);
+        (!first, !listed.contains(&successor.user_id))
     });
     for successor in able {
-        if LegalCase::can_view_id(successor.user_id, member.firm_id, Some(case_id)).await? {
+        let sight = Sight::of(successor.user_id, member.firm_id, &[*item], Access::Lasting).await?;
+        if sight.covers(item) {
             return Ok(Some(successor));
         }
     }
@@ -143,128 +166,12 @@ async fn keeper<'a>(
     Ok(None)
 }
 
-/// Changes the responsible person of `items`, which are all of one kind.
-async fn assign(
-    member: &FirmUser,
-    actor_id: i64,
-    successor: Option<&Successor>,
-    items: &[OpenWork],
-) -> laravel::Result<()> {
-    let mut tables: BTreeMap<Table, Vec<i64>> = BTreeMap::new();
-    for item in items {
-        tables.entry(item.table).or_default().push(item.id);
-    }
-    let user_id = successor.map(|successor| successor.user_id);
-    let membership_id = successor.map(|successor| successor.membership_id);
-    for (table, ids) in tables {
-        match table {
-            Table::Cases => assign_cases(member.firm_id, user_id, &ids).await?,
-            Table::Opportunities => assign_opportunities(member.firm_id, membership_id, &ids).await?,
-            Table::Messages => assign_messages(member.firm_id, actor_id, user_id, &ids).await?,
-            Table::Obligations => assign_obligations(member.firm_id, actor_id, user_id, &ids).await?,
-            Table::Deadlines | Table::Tasks => assign_to_do(member.firm_id, table, user_id, &ids).await?,
-            Table::Appointments | Table::Hearings | Table::Examinations => {
-                assign_dates(member.firm_id, table, user_id, &ids).await?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The open "sem movimentação" alerts of a case go to the same person.
-async fn assign_cases(firm_id: i64, user_id: Option<i64>, ids: &[i64]) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-    db::query!(
-        "UPDATE legal_cases SET responsible_user_id = {user_id}, updated_at = {now}
-         WHERE firm_id = {firm_id} AND id IN ({...ids})"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "UPDATE stagnation_alerts SET responsible_user_id = {user_id}, updated_at = {now}
-         WHERE firm_id = {firm_id} AND legal_case_id IN ({...ids}) AND status = 'open'"
-    )
-    .update()
-    .await?;
-    Ok(())
-}
-
-/// A deadline keeps its place in the workflow: work that was started goes on with the new person.
-async fn assign_to_do(firm_id: i64, table: Table, user_id: Option<i64>, ids: &[i64]) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-    let query = if table == Table::Deadlines {
-        db::query!(
-            "UPDATE deadlines SET assignee_id = {user_id}, updated_at = {now}
-             WHERE firm_id = {firm_id} AND id IN ({...ids})"
-        )
-    } else {
-        db::query!(
-            "UPDATE tasks SET assignee_id = {user_id}, updated_at = {now}
-             WHERE firm_id = {firm_id} AND id IN ({...ids})"
-        )
+/// The responsible lawyer of the item's case, and the people on its list.
+async fn people_of_case(item: &OpenWork) -> laravel::Result<(Option<i64>, Vec<i64>)> {
+    let Some(case_id) = item.legal_case_id else {
+        return Ok((None, Vec::new()));
     };
-    query.update().await?;
-    Ok(())
-}
-
-/// `updated_at` stays: for `services::stagnation` a change of a hearing or an examination is movement of the case, and
-/// a new responsible person is not.
-async fn assign_dates(firm_id: i64, table: Table, user_id: Option<i64>, ids: &[i64]) -> laravel::Result<()> {
-    let query = match table {
-        Table::Hearings => db::query!(
-            "UPDATE hearings SET responsible_user_id = {user_id} WHERE firm_id = {firm_id} AND id IN ({...ids})"
-        ),
-        Table::Examinations => db::query!(
-            "UPDATE expert_examinations SET responsible_user_id = {user_id}
-             WHERE firm_id = {firm_id} AND id IN ({...ids})"
-        ),
-        _ => db::query!(
-            "UPDATE appointments SET responsible_user_id = {user_id} WHERE firm_id = {firm_id} AND id IN ({...ids})"
-        ),
-    };
-    query.update().await?;
-    Ok(())
-}
-
-async fn assign_obligations(firm_id: i64, actor_id: i64, user_id: Option<i64>, ids: &[i64]) -> laravel::Result<()> {
-    db::query!(
-        "UPDATE document_obligations SET responsible_user_id = {user_id}, updated_by_user_id = {actor_id},
-             revision = revision + 1, updated_at = now()
-         WHERE firm_id = {firm_id} AND id IN ({...ids})"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "INSERT INTO document_obligation_events (firm_id, obligation_id, action, actor_user_id)
-         SELECT firm_id, id, 'reassigned', {actor_id}::bigint FROM document_obligations
-         WHERE firm_id = {firm_id} AND id IN ({...ids})"
-    )
-    .statement()
-    .await?;
-    Ok(())
-}
-
-/// The follow-ups of an opportunity go along by a trigger.
-async fn assign_opportunities(firm_id: i64, membership_id: Option<i64>, ids: &[i64]) -> laravel::Result<()> {
-    db::query!(
-        "UPDATE opportunities SET responsible_member_id = {membership_id}, updated_at = now()
-         WHERE firm_id = {firm_id} AND id IN ({...ids})"
-    )
-    .update()
-    .await?;
-    Ok(())
-}
-
-async fn assign_messages(firm_id: i64, actor_id: i64, user_id: Option<i64>, ids: &[i64]) -> laravel::Result<()> {
-    let now = laravel::now().timestamp();
-    let assigned_by = user_id.map(|_| actor_id);
-    let assigned_at = user_id.map(|_| now);
-    db::query!(
-        "UPDATE channel_capture_entries SET assigned_user_id = {user_id}, assigned_by_user_id = {assigned_by},
-             assigned_at = {assigned_at}, revision = revision + 1, updated_at = {now}
-         WHERE firm_id = {firm_id} AND id IN ({...ids})"
-    )
-    .update()
-    .await?;
-    Ok(())
+    let responsible = LegalCase::find_or_fail(case_id).await?.responsible_user_id;
+    let listed = CaseMember::for_case(case_id).await?;
+    Ok((responsible, listed.into_iter().map(|entry| entry.user_id).collect()))
 }

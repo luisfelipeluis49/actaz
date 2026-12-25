@@ -32,6 +32,7 @@ function SuccessorField({ kind, work, value, error, onChange }: FieldProps) {
         <FormField
             id={`hand-over-${kind}`}
             label={`${teamText.work[kind].label} (${work.counts[kind]})`}
+            hint={kind === 'cases' ? text.givesAccess : undefined}
             error={error ?? (options.length === 0 ? teamText.noSuccessor : undefined)}
         >
             <Select
@@ -122,6 +123,7 @@ export function RemoveMemberDialog({ member, onClose }: { member: MemberRow; onC
         >
             <form id={FORM_ID} onSubmit={submit} className="flex flex-col gap-4">
                 {work ? <Questions work={work} form={form} /> : <Waiting state={state} />}
+                <p className={mutedText}>{text.alsoEnds}</p>
                 {work && !work.sees_all_cases && <p className={mutedText}>{teamText.partial}</p>}
                 {form.errors.member && (
                     <p role="alert" className={errorText}>

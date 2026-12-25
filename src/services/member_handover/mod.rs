@@ -5,9 +5,11 @@
 //! "sem responsável". Closed work keeps the person it had.
 //!
 //! What the administrator may not see (sealed and confidential cases, `docs/domain/sealed-cases.md`) is not counted and
-//! not named. It goes to somebody who may already see the case.
+//! not named. It goes to somebody who may already see it.
 
+mod assign;
 mod history;
+mod sight;
 mod successors;
 mod transfer;
 mod work;

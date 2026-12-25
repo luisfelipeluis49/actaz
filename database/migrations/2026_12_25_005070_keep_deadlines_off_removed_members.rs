@@ -4,10 +4,16 @@ use laravel::db::Transaction;
 ///
 /// The removal locks the membership, hands the deadlines over and commits. A request that assigns a deadline to the
 /// same person at that time waits here for the lock, and then finds the membership removed.
+///
+/// Code that takes the person from somewhere else, such as the responsible lawyer of a case, must ask first whether they
+/// are still active (`LegalCase::active_responsible`). Otherwise this refusal loses the whole deadline.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     for statement in [
         "CREATE FUNCTION refuse_deadline_of_removed_member() RETURNS trigger LANGUAGE plpgsql AS $$
          BEGIN
+            -- The same order as the removal, firm first: the foreign key would lock the firm only after this trigger,
+            -- and the two would wait for each other.
+            PERFORM 1 FROM firms WHERE id = NEW.firm_id FOR KEY SHARE;
             PERFORM 1 FROM firm_user
             WHERE firm_id = NEW.firm_id AND user_id = NEW.assignee_id FOR SHARE;
             IF EXISTS (

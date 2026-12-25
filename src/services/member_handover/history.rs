@@ -8,6 +8,7 @@ use super::WorkKind;
 use super::successors::Successor;
 use super::work::OpenWork;
 use crate::models::{FirmUser, record_activity};
+use crate::services::notifications::events::active_users_with_permission;
 use crate::services::notifications::{NotificationCategory, NotifyPayload, notify_users};
 
 /// End of every action that a hand-over logs. `services::stagnation` leaves these rows out: a new responsible person is
@@ -18,13 +19,17 @@ pub const HANDED_OVER: &str = "handed_over";
 pub(super) struct Change {
     item: OpenWork,
     to_user_id: Option<i64>,
+    /// The person sees this confidential case only because they are responsible for it now.
+    gives_access: bool,
 }
 
 impl Change {
-    pub(super) fn new(item: OpenWork, successor: Option<&Successor>) -> Self {
+    /// `opened`: the confidential cases that open for the successor by this hand-over.
+    pub(super) fn new(item: OpenWork, successor: Option<&Successor>, opened: &[i64]) -> Self {
         Self {
             item,
             to_user_id: successor.map(|successor| successor.user_id),
+            gives_access: item.kind() == WorkKind::Cases && opened.contains(&item.id),
         }
     }
 }
@@ -34,6 +39,11 @@ type Counts = BTreeMap<WorkKind, usize>;
 pub(super) async fn write(actor_id: i64, member: &FirmUser, changes: &[Change]) -> laravel::Result<()> {
     let mut by_case: BTreeMap<(i64, Option<i64>), Counts> = BTreeMap::new();
     let mut by_person: BTreeMap<i64, Counts> = BTreeMap::new();
+    let opened: Vec<i64> = changes
+        .iter()
+        .filter(|change| change.gives_access)
+        .map(|change| change.item.id)
+        .collect();
     for change in changes {
         let kind = change.item.kind();
         if let Some(case_id) = change.item.legal_case_id {
@@ -46,7 +56,10 @@ pub(super) async fn write(actor_id: i64, member: &FirmUser, changes: &[Change]) 
         log_item(actor_id, member, change).await?;
     }
     for ((case_id, to_user_id), counts) in by_case {
-        let metadata = json!({ "from_user_id": member.user_id, "to_user_id": to_user_id, "work": counts });
+        let gives_access = counts.contains_key(&WorkKind::Cases) && opened.contains(&case_id);
+        let metadata = json!({
+            "from_user_id": member.user_id, "to_user_id": to_user_id, "work": counts, "gives_access": gives_access,
+        });
         let action = format!("legal_case.{HANDED_OVER}");
         log(actor_id, member, &action, ("LegalCase", case_id), metadata).await?;
     }
@@ -112,6 +125,27 @@ async fn tell(actor_id: i64, member: &FirmUser, user_id: i64, counts: &Counts) -
         dedupe_key: None,
     };
     notify_users(&[user_id], &payload).await?;
+    Ok(())
+}
+
+/// Some hidden work has no person any more. The people who manage the team cannot see it, so this names nothing.
+pub(super) async fn tell_that_work_is_left(member: &FirmUser) -> laravel::Result<()> {
+    let mut managers = active_users_with_permission(member.firm_id, "adm.users.manage").await?;
+    managers.retain(|user_id| *user_id != member.user_id);
+    let payload = NotifyPayload {
+        firm_id: member.firm_id,
+        legal_case_id: None,
+        category: NotificationCategory::DeadlineWorkflow,
+        kind: "hidden_work_left".to_owned(),
+        title: "Trabalho sem responsável".to_owned(),
+        body:
+            "Uma pessoa saiu do escritório e parte do trabalho dela, de acesso restrito, ficou sem responsável. Peça \
+               a quem vê todos os processos que escolha alguém."
+                .to_owned(),
+        link_url: None,
+        dedupe_key: None,
+    };
+    notify_users(&managers, &payload).await?;
     Ok(())
 }
 

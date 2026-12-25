@@ -233,6 +233,25 @@ async fn pseudonymize_vault_logs(firm_id: i64, user_id: i64, pseudonym: &str) ->
     Ok(())
 }
 
+/// Expiration and obligation alerts (#68): the hand-over found a person for the open rows. One that came in since then
+/// stays without a person (the sweep then notifies the admins); a closed row keeps the one it had. The references as
+/// an actor become pseudonyms in the history. Each column on its own: the others may name a colleague.
+async fn release_obligations(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE document_obligations SET \
+             responsible_user_id = CASE WHEN status = 'aberta' THEN NULLIF(responsible_user_id, {user_id}) \
+                 ELSE responsible_user_id END, \
+             created_by_user_id = NULLIF(created_by_user_id, {user_id}), \
+             updated_by_user_id = NULLIF(updated_by_user_id, {user_id}), \
+             closed_by_user_id = NULLIF(closed_by_user_id, {user_id}), updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND (responsible_user_id = {user_id} OR created_by_user_id = {user_id} \
+             OR updated_by_user_id = {user_id} OR closed_by_user_id = {user_id})"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
 async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
     db::query!(
         "UPDATE break_glass_requests SET status = 'revoked', updated_at = NOW() \
@@ -240,16 +259,7 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     )
     .update()
     .await?;
-    // Expiration and obligation alerts (#68): the member leaves responsibility (the sweep then notifies the admins
-    // to reassign), and their actor references become pseudonyms in the history.
-    db::query!(
-        "UPDATE document_obligations SET responsible_user_id = NULL, created_by_user_id = NULL, \
-             updated_by_user_id = NULL, closed_by_user_id = NULL, updated_at = now() AT TIME ZONE 'UTC' \
-             WHERE firm_id = {firm_id} AND (responsible_user_id = {user_id} OR created_by_user_id = {user_id} \
-             OR updated_by_user_id = {user_id} OR closed_by_user_id = {user_id})"
-    )
-    .update()
-    .await?;
+    release_obligations(firm_id, user_id).await?;
     pseudonymize_service_memberships(firm_id, user_id, pseudonym).await?;
     db::query!(
         "UPDATE legal_cases

@@ -15,6 +15,9 @@ export const teamText = {
         nothingOpen: 'Esta pessoa não tem trabalho em aberto.',
         handOver: 'Quem assume o trabalho em aberto?',
         handOverHint: 'O que já foi concluído continua no histórico.',
+        givesAccess: 'A pessoa escolhida passa a ver os processos confidenciais que receber.',
+        alsoEnds:
+            'Também terminam os vínculos de supervisão e de assistente com esta pessoa. Os relatórios agendados só com o trabalho dela são pausados.',
         confirm: 'Remover',
     },
     suspension: {

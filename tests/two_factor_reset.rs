@@ -211,3 +211,90 @@ async fn the_server_command_resets_the_only_administrator(app: Application) -> l
     .await;
     Ok(())
 }
+
+/// Every firm whose member became easier to break into finds it in its own log.
+#[laravel::test]
+async fn the_server_command_is_logged_in_every_firm_of_the_person(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let second = create!(Firm::factory() {}).await?;
+    let left = create!(Firm::factory() {}).await?;
+    let profile_id = seeded_profile("AutonomousLawyer").await?.id;
+    for firm in [&second, &left] {
+        add_member(firm, &w.lawyer, profile_id).await?;
+    }
+    db::query!(
+        "UPDATE firm_user SET active = false, status = 'removido', removed_at = now() WHERE firm_id = {left.id}"
+    )
+    .update()
+    .await?;
+    app.command_args(["user:reset-2fa", "--email", LAWYER_EMAIL, "--reason", "Conferido"])
+        .await
+        .assert_successful();
+    let logged = db::query!("SELECT firm_id FROM activity_log WHERE action = 'auth.2fa_reset' ORDER BY firm_id")
+        .select_as::<i64>()
+        .await?;
+    assert_eq!(logged, [w.firm.id, second.id]);
+    Ok(())
+}
+
+/// A person who cannot sign in, or has no second factor, is no target.
+#[laravel::test]
+async fn only_an_active_member_with_a_second_factor_is_a_target(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let id = w.lawyer_membership;
+    for status in ["suspenso", "removido"] {
+        db::query!(
+            "UPDATE firm_user SET active = false, status = {status},
+                 removed_at = CASE WHEN {status} = 'removido' THEN now() END WHERE id = {id}"
+        )
+        .update()
+        .await?;
+        w.reset(&app, id, "password", "").await.assert_invalid(&["member"]);
+        w.assert_still_protected().await?;
+    }
+    db::query!("UPDATE firm_user SET active = true, status = 'ativo', removed_at = NULL WHERE id = {id}")
+        .update()
+        .await?;
+    db::query!("DELETE FROM user_two_factor WHERE user_id = {w.lawyer.id}")
+        .delete()
+        .await?;
+    w.reset(&app, id, "password", "").await.assert_invalid(&["member"]);
+    let logged = db::query!("SELECT count(*) FROM activity_log WHERE action = 'auth.2fa_reset'")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(logged, Some(0));
+    Ok(())
+}
+
+/// Anybody can be invited anywhere. If that counted, a stranger could keep a firm from helping its own member.
+#[laravel::test]
+async fn an_invitation_of_another_firm_does_not_count(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let other = create!(Firm::factory() {}).await?;
+    add_member(&other, &w.lawyer, seeded_profile("AutonomousLawyer").await?.id).await?;
+    db::query!("UPDATE firm_user SET active = false, status = 'convidado' WHERE firm_id = {other.id}")
+        .update()
+        .await?;
+    w.reset(&app, w.lawyer_membership, "password", "")
+        .await
+        .assert_redirect_to("/adm/users");
+    assert!(!user_has_enabled_2fa(w.lawyer.id).await?);
+    Ok(())
+}
+
+/// Somebody looked over the administrator's shoulder: the code that was used is worth nothing.
+#[laravel::test]
+async fn a_code_of_the_administrator_works_once(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let secret = protect(&w.admin).await?;
+    let step = (laravel::now().timestamp().as_second() / 30) as u64;
+    let code = compute_totp_code(&secret, step).expect("code");
+    w.reset(&app, w.lawyer_membership, "password", &code)
+        .await
+        .assert_redirect_to("/adm/users");
+    protect(&w.lawyer).await?;
+    w.reset(&app, w.lawyer_membership, "password", &code)
+        .await
+        .assert_invalid(&["code"]);
+    w.assert_still_protected().await
+}

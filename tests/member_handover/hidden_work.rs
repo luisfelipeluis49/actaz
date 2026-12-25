@@ -1,6 +1,6 @@
 //! Cases that the administrator, or the successor, may not see.
 
-use app::models::{CaseMember, Deadline, User};
+use app::models::{CaseMember, Deadline, LegalCase, User};
 use laravel::db;
 use laravel::testing::prelude::*;
 
@@ -90,5 +90,42 @@ async fn a_successor_without_access_is_refused(app: Application) -> laravel::Res
         .await
         .assert_redirect_to("/adm/users");
     assert_eq!(assignee(&sealed).await?, Some(w.lawyer.id));
+    Ok(())
+}
+
+/// Nobody is left who may see the case, so nobody would look for it. The people who manage the team hear that something
+/// is left, without a case and without a number.
+#[laravel::test]
+async fn work_that_nobody_may_see_is_reported_without_details(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let hidden = sealed_work(&w).await?;
+    db::query!("UPDATE deadlines SET completed_at = now() WHERE id = {hidden.id}")
+        .update()
+        .await?;
+    let manager = manager(&w).await?;
+    db::query!(
+        "UPDATE firm_user SET active = false, status = 'suspenso' WHERE firm_id = {w.firm.id} AND user_id = {w.admin.id}"
+    )
+    .update()
+    .await?;
+    w.remove(&app, &manager, &w.all_to(&w.lawyer))
+        .await
+        .assert_redirect_to("/adm/users");
+
+    let left = LegalCase::find_or_fail(hidden.legal_case_id).await?;
+    assert_eq!(left.responsible_user_id, None);
+    let told = db::query!(
+        "SELECT body, legal_case_id, link_url FROM in_app_notifications
+         WHERE kind = 'hidden_work_left' AND user_id = {manager.id}"
+    )
+    .select_as::<(String, Option<i64>, Option<String>)>()
+    .await?;
+    let [(body, None, None)] = told.as_slice() else {
+        panic!("one message without a case: {told:?}");
+    };
+    assert!(
+        !body.contains(&left.text().title) && !body.chars().any(char::is_numeric),
+        "{body}"
+    );
     Ok(())
 }

@@ -214,9 +214,6 @@ impl LegalCase {
 impl LegalCase {
     /// Condition for `LegalCase` queries: the firm's cases this user may see.
     pub fn visible_to(user_id: i64, firm_id: i64) -> Condition {
-        let allowed = CaseMember::query()
-            .filter(CaseMember::firm_id.eq(firm_id) & CaseMember::user_id.eq(user_id))
-            .select_column(CaseMember::legal_case_id);
         let break_glass_allowed = BreakGlassRequest::query()
             .filter(
                 BreakGlassRequest::firm_id.eq(firm_id)
@@ -226,13 +223,25 @@ impl LegalCase {
                     & BreakGlassRequest::expires_at.gt(laravel::now().timestamp()),
             )
             .select_column(BreakGlassRequest::legal_case_id);
+        let for_a_while = LegalCase::firm_id.eq(firm_id)
+            & LegalCase::is_sealed.eq(false)
+            & LegalCase::confidentiality_level.eq(LEVEL_CONFIDENCIAL)
+            & LegalCase::id.is_in(break_glass_allowed);
+        Self::lastingly_visible_to(user_id, firm_id) | for_a_while
+    }
+
+    /// [`LegalCase::visible_to`] without the access of a break-glass request, which ends after some hours. For the
+    /// question whether somebody can be given work in a case.
+    pub fn lastingly_visible_to(user_id: i64, firm_id: i64) -> Condition {
+        let allowed = CaseMember::query()
+            .filter(CaseMember::firm_id.eq(firm_id) & CaseMember::user_id.eq(user_id))
+            .select_column(CaseMember::legal_case_id);
 
         let unsealed_visible = LegalCase::is_sealed.eq(false)
             & (LegalCase::confidentiality_level.eq(LEVEL_NORMAL)
                 | (LegalCase::confidentiality_level.eq(LEVEL_CONFIDENCIAL)
                     & (LegalCase::responsible_user_id.eq(user_id)
                         | LegalCase::id.is_in(allowed.clone())
-                        | LegalCase::id.is_in(break_glass_allowed)
                         | LegalCase::firm_id.is_in(firms_with_permission(
                             user_id,
                             firm_id,
@@ -282,6 +291,15 @@ impl LegalCase {
             .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user_id, firm_id))
             .exists()
             .await
+    }
+
+    /// The responsible person, if still an active member. A closed case keeps the person who left the firm (ADR 0019).
+    pub async fn active_responsible(&self) -> laravel::Result<Option<i64>> {
+        let Some(user_id) = self.responsible_user_id else {
+            return Ok(None);
+        };
+        let active = FirmUser::active_in_firm(user_id, self.firm_id).await?;
+        Ok(active.map(|membership| membership.user_id))
     }
 
     /// Whether this user may see an already loaded case. Same rule as [`LegalCase::visible_to`] (one source of

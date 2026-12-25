@@ -11,17 +11,22 @@ export interface ActivityRow {
     user_name: string | null;
     from_name: string | null;
     to_name: string | null;
-    metadata: { fields?: string[]; from?: string; to?: string; work?: Partial<Record<WorkKind, number>> } & Record<
-        string,
-        unknown
-    >;
+    metadata: {
+        fields?: string[];
+        from?: string;
+        to?: string;
+        work?: Partial<Record<WorkKind, number>>;
+        gives_access?: boolean;
+    } & Record<string, unknown>;
     created_at: string;
 }
 
 /** "De Usuário removido (3f2a) para Ana Prado: 1 processo, 2 prazos". */
-function describeHandOver({ from_name, to_name, metadata: { work } }: ActivityRow): string {
+function describeHandOver({ from_name, to_name, metadata: { work, gives_access } }: ActivityRow): string {
     const parts = Object.entries(work ?? {}).map(([kind, count]) => countOf(kind as WorkKind, count));
-    return `De ${from_name ?? 'Usuário removido'} para ${to_name ?? teamText.nobody.toLowerCase()}: ${parts.join(', ')}`;
+    const people = `De ${from_name ?? 'Usuário removido'} para ${to_name ?? teamText.nobody.toLowerCase()}`;
+    const access = gives_access ? '. Com isso, passou a ver este processo confidencial' : '';
+    return `${people}: ${parts.join(', ')}${access}`;
 }
 
 function describe(row: ActivityRow): string {

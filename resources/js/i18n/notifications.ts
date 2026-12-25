@@ -18,6 +18,8 @@ export const notificationKindLabels: Record<string, string> = {
     stagnation_alert: 'Processo parado',
     deadline_assigned: 'Prazo atribuído',
     work_handed_over: 'Trabalho transferido',
+    hidden_work_left: 'Trabalho sem responsável',
+    deadline_without_person: 'Prazo sem responsável',
     deadline_filed: 'Prazo protocolado',
     deadline_returned: 'Prazo devolvido',
     deadline_soft_reminder: 'Prazo interno',

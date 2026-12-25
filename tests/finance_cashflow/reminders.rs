@@ -452,3 +452,34 @@ async fn assert_escalation_task(firm: &Firm, custom_schedule_title: i64) -> lara
     );
     Ok(())
 }
+
+/// A closed case keeps the lawyer who left the firm. The collection task needs somebody who is still there (#519).
+#[laravel::test]
+async fn a_collection_task_never_goes_to_a_removed_lawyer(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    app.travel_to("2027-02-08T12:00:00Z".parse::<Timestamp>()?);
+    let fees = category(firm.id, "honorarios_contratuais").await?;
+    let contact_id = contact(firm.id, "Cliente de caso encerrado", true, false).await?;
+    let title_id = receivable_title(
+        &firm,
+        &admin,
+        fees,
+        12_000,
+        "2027-02-08",
+        Some(contact_id),
+        "Honorários finais",
+    )
+    .await?;
+    let gone = create!(User::factory() {}).await?;
+    let case = create!(LegalCase::factory() { firm_id: firm.id, responsible_user_id: Some(gone.id) }).await?;
+    query!("UPDATE finance_title_links SET legal_case_id={case.id} WHERE firm_id={firm.id} AND title_id={title_id}")
+        .update()
+        .await?;
+    app.travel_to("2027-03-17T12:01:00Z".parse::<Timestamp>()?);
+    sweep_twice(&app).await;
+    let assignee = query!("SELECT assignee_id FROM tasks WHERE firm_id={firm.id} AND collection_title_id={title_id}")
+        .scalar::<Option<i64>>()
+        .await?;
+    assert_eq!(assignee, Some(Some(admin.id)));
+    Ok(())
+}

@@ -1,11 +1,12 @@
 //! Which work of a member is still open.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use laravel::db;
 use serde::Serialize;
 
-use crate::models::{FirmUser, LegalCase};
+use super::sight::{Access, Sight};
+use crate::models::FirmUser;
 
 /// The kinds of work, in the order in which they are handed over. Cases come first: whoever becomes responsible for a
 /// confidential case may see it, and then may take its deadlines too.
@@ -55,7 +56,7 @@ impl WorkKind {
 }
 
 /// The table that holds an item.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) enum Table {
     Cases,
     Deadlines,
@@ -97,12 +98,13 @@ impl Table {
     }
 }
 
-/// One open item, and the case that decides who may see it.
+/// One open item, and the case and the document that decide who may see it.
 #[derive(Clone, Copy, Debug)]
 pub struct OpenWork {
     pub(super) table: Table,
     pub id: i64,
     pub legal_case_id: Option<i64>,
+    pub document_id: Option<i64>,
 }
 
 impl OpenWork {
@@ -118,12 +120,13 @@ pub async fn open_work(member: &FirmUser) -> laravel::Result<Vec<OpenWork>> {
     rows.extend(other_work(firm_id, user_id, member.id).await?);
     let mut items = rows
         .into_iter()
-        .map(|(table, id, legal_case_id)| {
+        .map(|(table, id, legal_case_id, document_id)| {
             let table = Table::parse(&table)?;
             Ok(OpenWork {
                 table,
                 id,
                 legal_case_id,
+                document_id,
             })
         })
         .collect::<laravel::Result<Vec<_>>>()?;
@@ -131,45 +134,46 @@ pub async fn open_work(member: &FirmUser) -> laravel::Result<Vec<OpenWork>> {
     Ok(items)
 }
 
-type Row = (String, i64, Option<i64>);
+type Row = (String, i64, Option<i64>, Option<i64>);
 
 /// A hearing in the past that nobody marked as held is still open, and so is a postponed one.
 async fn work_on_cases(firm_id: i64, user_id: i64) -> laravel::Result<Vec<Row>> {
     db::query!(
-        "SELECT 'legal_cases', id, id FROM legal_cases
+        "SELECT 'legal_cases', id, id, NULL::bigint FROM legal_cases
          WHERE firm_id = {firm_id} AND responsible_user_id = {user_id} AND status NOT IN ('closed', 'archived')
          UNION ALL
-         SELECT 'deadlines', id, legal_case_id FROM deadlines
+         SELECT 'deadlines', id, legal_case_id, NULL::bigint FROM deadlines
          WHERE firm_id = {firm_id} AND assignee_id = {user_id} AND completed_at IS NULL AND cancelled_at IS NULL
          UNION ALL
-         SELECT 'hearings', id, legal_case_id FROM hearings
+         SELECT 'hearings', id, legal_case_id, NULL::bigint FROM hearings
          WHERE firm_id = {firm_id} AND responsible_user_id = {user_id} AND status NOT IN ('held', 'cancelled')
          UNION ALL
-         SELECT 'expert_examinations', id, legal_case_id FROM expert_examinations
+         SELECT 'expert_examinations', id, legal_case_id, NULL::bigint FROM expert_examinations
          WHERE firm_id = {firm_id} AND responsible_user_id = {user_id} AND status <> 'concluded'"
     )
     .select_as::<Row>()
     .await
 }
 
-/// An obligation of a document follows the case of the document.
+/// An obligation of a document follows the document and its case.
 async fn other_work(firm_id: i64, user_id: i64, membership_id: i64) -> laravel::Result<Vec<Row>> {
     let now = laravel::now().timestamp();
     db::query!(
-        "SELECT 'tasks', id, legal_case_id FROM tasks
+        "SELECT 'tasks', id, legal_case_id, NULL::bigint FROM tasks
          WHERE firm_id = {firm_id} AND assignee_id = {user_id} AND status <> 'done'
          UNION ALL
-         SELECT 'appointments', id, legal_case_id FROM appointments
+         SELECT 'appointments', id, legal_case_id, NULL::bigint FROM appointments
          WHERE firm_id = {firm_id} AND responsible_user_id = {user_id} AND ends_at >= {now}
          UNION ALL
-         SELECT 'document_obligations', o.id, COALESCE(o.legal_case_id, d.legal_case_id) FROM document_obligations o
+         SELECT 'document_obligations', o.id, COALESCE(o.legal_case_id, d.legal_case_id), o.vault_document_id
+         FROM document_obligations o
          LEFT JOIN vault_documents d ON d.firm_id = o.firm_id AND d.id = o.vault_document_id
          WHERE o.firm_id = {firm_id} AND o.responsible_user_id = {user_id} AND o.status = 'aberta'
          UNION ALL
-         SELECT 'opportunities', id, NULL::bigint FROM opportunities
+         SELECT 'opportunities', id, NULL::bigint, NULL::bigint FROM opportunities
          WHERE firm_id = {firm_id} AND responsible_member_id = {membership_id} AND status = 'open'
          UNION ALL
-         SELECT 'channel_capture_entries', e.id, r.legal_case_id FROM channel_capture_entries e
+         SELECT 'channel_capture_entries', e.id, r.legal_case_id, NULL::bigint FROM channel_capture_entries e
          LEFT JOIN document_requirements r ON r.firm_id = e.firm_id AND r.id = e.portal_requirement_id
          WHERE e.firm_id = {firm_id} AND e.assigned_user_id = {user_id} AND e.status = 'pending'"
     )
@@ -177,29 +181,13 @@ async fn other_work(firm_id: i64, user_id: i64, membership_id: i64) -> laravel::
     .await
 }
 
-/// The cases of `items` that this user may see.
-pub(super) async fn visible_cases(user_id: i64, firm_id: i64, items: &[OpenWork]) -> laravel::Result<HashSet<i64>> {
-    let cases: HashSet<i64> = items.iter().filter_map(|item| item.legal_case_id).collect();
-    if cases.is_empty() {
-        return Ok(cases);
-    }
-    let cases: Vec<i64> = cases.into_iter().collect();
-    let seen = LegalCase::query()
-        .filter(LegalCase::id.is_in(cases) & LegalCase::visible_to(user_id, firm_id))
-        .get()
-        .await?;
-    Ok(seen.into_iter().map(|legal_case| legal_case.id).collect())
-}
-
 /// How much open work of each kind this member has, counting only what `viewer_id` may see.
 pub async fn visible_counts(viewer_id: i64, member: &FirmUser) -> laravel::Result<BTreeMap<WorkKind, usize>> {
     let items = open_work(member).await?;
-    let seen = visible_cases(viewer_id, member.firm_id, &items).await?;
+    let sight = Sight::of(viewer_id, member.firm_id, &items, Access::Now).await?;
     let mut counts = BTreeMap::new();
-    for item in &items {
-        if item.legal_case_id.is_none_or(|id| seen.contains(&id)) {
-            *counts.entry(item.kind()).or_insert(0) += 1;
-        }
+    for item in items.iter().filter(|item| sight.covers(item)) {
+        *counts.entry(item.kind()).or_insert(0) += 1;
     }
     Ok(counts)
 }

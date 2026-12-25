@@ -42,7 +42,8 @@ pub async fn sweep(now: laravel::time::Timestamp) -> laravel::Result<SweepReport
         report.queued += u32::from(inserted);
     }
     let targets = db::query!("SELECT t.id AS title_id,t.firm_id,l.legal_case_id AS case_id,t.due_on::text AS due_on,
-        COALESCE(lc.responsible_user_id,admin_member.user_id) AS assignee_id
+        COALESCE((SELECT fu.user_id FROM firm_user fu WHERE fu.firm_id=t.firm_id AND fu.user_id=lc.responsible_user_id
+            AND fu.active=true AND fu.status='ativo' AND fu.removed_at IS NULL LIMIT 1),admin_member.user_id) AS assignee_id
         FROM finance_titles t LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
         LEFT JOIN legal_cases lc ON lc.firm_id=l.firm_id AND lc.id=l.legal_case_id
         LEFT JOIN LATERAL (SELECT fu.user_id FROM firm_user fu JOIN profiles p ON p.id=fu.profile_id

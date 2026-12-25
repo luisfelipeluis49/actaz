@@ -72,10 +72,10 @@ pub async fn reset_by_administrator(firm: &Firm, actor: &User, member_id: i64, r
         let target = find_target(firm.id, actor.id, member_id).await?;
         let mail = TwoFactorResetMail {
             name: &target.name,
-            by: &format!("{}, do escritório {}", actor.name, firm.name),
+            by: &format!("por {}, do escritório {}", actor.name, firm.name),
         };
         let metadata = json!({ "membership_id": member_id, "reason": reason, "source": "administrator" });
-        switch_off(&target, Some(firm.id), Some(actor.id), metadata).await?;
+        switch_off(&target, Some(actor.id), metadata).await?;
         mail_outbox::enqueue_in_tx(tx, notice(firm.id, &target, &mail)?).await
     })
     .await?;
@@ -104,10 +104,10 @@ pub async fn reset_by_operator(email: &str, reason: &str) -> laravel::Result<()>
     db::transaction(async |tx| {
         let mail = TwoFactorResetMail {
             name: &user.name,
-            by: "o responsável pelo servidor do ActaZ",
+            by: "pelo responsável pelo servidor do ActaZ",
         };
         let metadata = json!({ "reason": reason, "source": "console" });
-        switch_off(&user, Some(member.firm_id), None, metadata).await?;
+        switch_off(&user, None, metadata).await?;
         mail_outbox::enqueue_in_tx(tx, notice(member.firm_id, &user, &mail)?).await
     })
     .await?;
@@ -127,18 +127,35 @@ fn checked_reason(reason: &str) -> laravel::Result<&str> {
 }
 
 /// The key and the recovery codes go, and with them every session: whoever holds the lost phone is out.
-async fn switch_off(
-    target: &User,
-    firm_id: Option<i64>,
-    actor_id: Option<i64>,
-    metadata: Value,
-) -> laravel::Result<()> {
+///
+/// Every firm where the person is active finds it in its own log, because the login of its member became weaker.
+async fn switch_off(target: &User, actor_id: Option<i64>, metadata: Value) -> laravel::Result<()> {
     db::query!("DELETE FROM user_two_factor WHERE user_id = {target.id}")
         .delete()
         .await?;
     end_all_sessions(target.id).await?;
-    let action = "auth.2fa_reset";
-    record_activity(firm_id, actor_id, action, Some("User"), Some(target.id), metadata).await?;
+    let memberships = FirmUser::query()
+        .filter(
+            FirmUser::user_id.eq(target.id)
+                & FirmUser::active.eq(true)
+                & FirmUser::status.eq(MEMBER_STATUS_ACTIVE)
+                & FirmUser::removed_at.is_null(),
+        )
+        .order_by(FirmUser::id.asc())
+        .get()
+        .await?;
+    for membership in memberships {
+        let (firm_id, action) = (Some(membership.firm_id), "auth.2fa_reset");
+        record_activity(
+            firm_id,
+            actor_id,
+            action,
+            Some("User"),
+            Some(target.id),
+            metadata.clone(),
+        )
+        .await?;
+    }
     Ok(())
 }
 

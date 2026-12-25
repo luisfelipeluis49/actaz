@@ -21,6 +21,7 @@ use crate::models::domicilio::{
     SUBJECT_COMMUNICATION, TYPE_CITATION,
 };
 use crate::models::{Deadline, LegalCase, Publication, PublicationDeadline, record_activity};
+use crate::services::notifications::events::notify_deadline_without_person;
 use crate::support::deadlines::{AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 
 /// CPC Art. 218 §3º: "Inexistindo preceito legal ou prazo determinado pelo juiz, será de 5 (cinco) dias o prazo para
@@ -149,6 +150,15 @@ async fn needs_case(
     Ok(Applied::NeedsCase)
 }
 
+/// Creates the deadline. When nobody is on it, the people who can give it to somebody hear about it.
+async fn create_and_tell(legal_case: &LegalCase, actor_id: Option<i64>, new: NewDeadline) -> laravel::Result<i64> {
+    let deadline = create_deadline_for_case_by(legal_case, actor_id, new).await?;
+    if deadline.assignee_id.is_none() {
+        notify_deadline_without_person(&deadline, legal_case).await?;
+    }
+    Ok(deadline.id)
+}
+
 /// Creates the deadline of a communication whose ciência was taken (or deemed taken), or adds the portal date to the
 /// DJEN deadline of the same act. On an engine refusal the communication keeps a critical alert: ciência happened,
 /// so a missing deadline must never go unnoticed.
@@ -173,7 +183,8 @@ pub async fn create_deadline(
     let (length, provisional) = length_of(&communication);
     let new = NewDeadline {
         title: title_of(&communication, provisional),
-        assignee_id: legal_case.responsible_user_id,
+        // A closed case keeps a person who left. The deadline must exist all the same.
+        assignee_id: legal_case.active_responsible().await?,
         request: deadline_request(court, trigger, date, length, publication.as_ref()),
     };
     let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
@@ -181,9 +192,7 @@ pub async fn create_deadline(
         return fail_deadline(&mut communication, trigger, actor_id).await;
     }
 
-    let id = Box::pin(create_deadline_for_case_by(legal_case, actor_id, new))
-        .await?
-        .id;
+    let id = Box::pin(create_and_tell(legal_case, actor_id, new)).await?;
     if let Some(publication) = &publication {
         link_publication(publication, id, actor_id).await?;
     }

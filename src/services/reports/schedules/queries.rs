@@ -239,13 +239,16 @@ pub async fn recent_outbox_failures(
 
 /// Removes a departing member from scheduled report recipients, clears their references,
 /// and pauses any active firm schedule left without active recipients (#222).
+///
+/// A report about the work of this person is paused and keeps them as its filter (#519): without the filter it would
+/// send the work of the whole firm to its recipients.
 pub async fn remove_member_from_schedules(firm_id: i64, user_id: i64) -> laravel::Result<()> {
     db::query!("DELETE FROM scheduled_report_recipients WHERE firm_id = {firm_id} AND user_id = {user_id}")
         .delete()
         .await?;
     db::query!(
         "UPDATE scheduled_reports
-         SET responsible_user_id = NULL, updated_at = now()
+         SET paused_at = COALESCE(paused_at, now()), updated_at = now()
          WHERE firm_id = {firm_id} AND responsible_user_id = {user_id}"
     )
     .update()
