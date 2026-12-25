@@ -113,14 +113,16 @@ function UnitField({ d, court }: { d: ReturnType<typeof usePublicationDeadlineFo
     );
 }
 
-function DeadlineFormFields({ d, members }: { d: ReturnType<typeof usePublicationDeadlineForm>; members: Members }) {
+type FieldsProps = { d: ReturnType<typeof usePublicationDeadlineForm>; members: Members; court: string | null };
+
+function DeadlineFormFields({ d, members, court }: FieldsProps) {
     const { data, setData, errors } = d.form;
     return (
         <>
             <FormField id="title" label="Título" error={errors.title}>
                 <Input maxLength={255} value={data.title} onChange={(e) => setData('title', e.target.value)} />
             </FormField>
-            <KindRadios kind={data.kind} error={errors.kind} onChange={d.setKind} />
+            <KindRadios kind={data.kind} court={data.court_ref || court} error={errors.kind} onChange={d.setKind} />
             <LengthUnitFields data={data} errors={errors} onChange={(key, value) => setData(key, value)} />
             {data.kind === 'procedural' && (
                 <Reveal>
@@ -189,7 +191,7 @@ export function PublicationDeadlineForm({
                     </p>
                     <InlineError id="legal_case_id-error" error={caseError} role="alert" />
                     <UnitField d={d} court={court} />
-                    <DeadlineFormFields d={d} members={members} />
+                    <DeadlineFormFields d={d} members={members} court={court.court} />
                     <Button type="submit" disabled={d.form.processing}>
                         Salvar prazo
                     </Button>

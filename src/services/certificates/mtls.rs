@@ -1,4 +1,4 @@
-//! Mutual-TLS `reqwest::Identity` builder for Laravel for Rust's `reqwest 0.13` (`rustls-no-provider` + `ring`) (#439, #436).
+//! Mutual-TLS `reqwest::Identity` builder for Laravel for Rust's `reqwest 0.13` (`rustls-no-provider` + `aws-lc-rs`) (#439, #436).
 
 use std::time::Duration;
 

@@ -1,6 +1,7 @@
 use super::{app_with_gemini, completion, enable_erp_ai, has_tool_result, setup_firm_and_admin, system_prompt};
 use app::models::{
-    AgentRun, AgentSession, AgentSubtask, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission, User,
+    AgentRun, AgentSession, AgentSubtask, Deadline, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission,
+    User,
 };
 use app::services::agent_runtime::tools::{ToolExecutionOutput, execute_tool};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, SubagentType, execute_run_with_budgets};
@@ -189,6 +190,44 @@ async fn seed_running_subtask(firm: &Firm, admin: &User, case_id: i64) -> larave
     })
     .await?;
     Ok((run, subtask))
+}
+
+/// The assistant explains a deadline with the articles its stored trail cites (#429), each once and as a page shows
+/// them.
+#[laravel::test]
+async fn the_deadline_tool_returns_the_articles_of_the_stored_trail(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    let case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Reclamação Trabalhista".to_string(),
+    })
+    .await?;
+    let counted = json!({ "legal_basis": "Art. 775 CLT; Art. 219 CPC c/c art. 769 CLT" });
+    create!(Deadline::factory() {
+        firm_id: firm.id,
+        legal_case_id: case.id,
+        calculation: Some(json!({ "rule_version": "2026-12-25.1", "trail": [
+            { "legal_basis": null }, counted.clone(), counted, { "legal_basis": "Art. 62 (TODO(legal) L2)" },
+        ] })),
+    })
+    .await?;
+    let (run, subtask) = seed_running_subtask(&firm, &admin, case.id).await?;
+    let ctx = ToolCtx {
+        user: &admin,
+        firm_id: firm.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        default_case_id: Some(case.id),
+    };
+
+    let args = json!({ "legal_case_id": case.id });
+    let out = run_tool(&ctx, SubagentType::Prazos, "cited", "list_case_deadlines", args).await?;
+
+    assert_eq!(
+        out.result["deadlines"][0]["legal_basis"],
+        json!(["Art. 775 CLT; Art. 219 CPC c/c art. 769 CLT", "Art. 62 (a confirmar)"])
+    );
+    Ok(())
 }
 
 struct RagSearchRunProvider {

@@ -72,3 +72,6 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 
 ## 2026-12-25 — Closing a case fills in the closing date
 - A case that is closed or archived gets today's date when nobody typed another one ([#519](https://github.com/luisfelipeluis49/actaz/issues/519)). This replaces the decision of 2026-12-03 to leave the date empty: without a date the 5 years of retention never start. Cases that are already closed keep an empty date until a person gives it ([cases.md](domain/cases.md)).
+
+## 2026-12-25 — One small server at Google Cloud
+- Production runs on **one small server at Google Cloud in São Paulo** (2 GB of memory), with everything on it, instead of Laravel Cloud, which has no region in Brazil. The managed setup (Cloud Run and Cloud SQL) was rejected because of its price. Decisions and limits: ADR [0094](adr/0094-one-server.md).

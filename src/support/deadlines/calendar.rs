@@ -17,6 +17,8 @@ pub struct CourtRef {
 
 /// CNJ segment `J = 4`: Justiça Federal (Res. CNJ 65/2008).
 const FEDERAL_JUSTICE_SEGMENT: u8 = 4;
+/// CNJ segment `J = 5`: Justiça do Trabalho, the labour courts, the TRTs and the TST (Res. CNJ 65/2008).
+const LABOUR_JUSTICE_SEGMENT: u8 = 5;
 /// CNJ segment `J = 3`: Superior Tribunal de Justiça (Res. CNJ 65/2008).
 const STJ_SEGMENT: u8 = 3;
 /// CNJ segment `J = 1`: Supremo Tribunal Federal.
@@ -83,6 +85,11 @@ impl CourtRef {
             Some(unit) => format!("{court}/{unit}"),
             None => court,
         })
+    }
+
+    /// CNJ segment `J = 5` (Justiça do Trabalho, Res. CNJ 65/2008), where the CLT rules the deadlines (#429).
+    pub fn is_labour_justice(&self) -> bool {
+        self.segment == Some(LABOUR_JUSTICE_SEGMENT)
     }
 
     /// CNJ segment `J = 4` (Justiça Federal, Res. CNJ 65/2008).

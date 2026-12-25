@@ -1,0 +1,9 @@
+[Unit]
+Description=ActaZ: restart the server when an update needs it
+ConditionPathExists=/run/reboot-required
+
+[Service]
+Type=oneshot
+# Waits for a deploy, backup or restore that is running. The sleep keeps the lock until the server goes down.
+ExecStart=/usr/bin/flock -w 10800 /run/actaz.lock /bin/sh -c 'systemctl --no-block reboot; sleep 60'
+TimeoutStartSec=4h

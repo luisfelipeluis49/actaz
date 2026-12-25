@@ -2,9 +2,9 @@
 
 use laravel::time::civil::Date;
 
-use super::calc::{self, PRESUMPTION_LIMIT_CENTS, PresumidoRates};
+use super::calc::{self, PresumidoRates, PresumptionIncrease, Quarter};
 use super::computation::{Credits, Draft, TaxLine, TaxMonth, line, next_month};
-use super::revenue::{revenue, withholding_warnings};
+use super::revenue::{first_revenue_month, revenue, withholding_warnings};
 use crate::services::nfse::fee_rules::{FeeFacts, MissingAnswer};
 use crate::services::nfse::{SplitRules, split_fee};
 
@@ -36,14 +36,17 @@ pub(super) async fn draft(input: &TaxMonth<'_>) -> laravel::Result<Draft> {
     if fixed_iss && fixed_iss_cents == 0 {
         return Ok(Draft::not_calculated("iss_fixo_sem_valor"));
     }
-    let mut lines = Vec::from(income_lines(input));
+    let (excess_cents, year_end_check) = excess_of_month(input).await?;
+    let increase = PresumptionIncrease::on(input.month, excess_cents);
+    let mut lines = Vec::from(income_lines(input, increase));
     lines.extend(consumption_lines(input, &rules).await?);
     lines.push(iss_line(input, &rules, fixed_iss_cents));
     apply_credits(&mut lines, &input.credits);
     Ok(Draft {
         lines,
         credits: input.credits.clone(),
-        warnings: warnings(input).await?,
+        warnings: warnings(input, excess_cents, year_end_check).await?,
+        presumption_increase: (excess_cents > 0).then_some(increase),
         ..Draft::default()
     })
 }
@@ -57,10 +60,11 @@ fn reason(missing: MissingAnswer) -> &'static str {
 }
 
 /// IRPJ, its additional and CSLL on the presumed profit.
-fn income_lines(input: &TaxMonth<'_>) -> [TaxLine; 3] {
+fn income_lines(input: &TaxMonth<'_>, increase: PresumptionIncrease) -> [TaxLine; 3] {
     let profile = input.profile;
     let result = calc::presumido(
         input.gross_cents,
+        increase,
         &PresumidoRates {
             presumption_bps: profile.presumption_bps,
             irpj_bps: profile.irpj_bps,
@@ -69,18 +73,18 @@ fn income_lines(input: &TaxMonth<'_>) -> [TaxLine; 3] {
             csll_bps: profile.csll_bps,
         },
     );
-    let above = (result.base_cents - profile.irpj_additional_threshold_cents).max(0);
+    let above = (result.irpj_base_cents - profile.irpj_additional_threshold_cents).max(0);
     let due = calc::due_date(input.month, profile.darf_due_day);
     let tribute = |name, base, bps: i32, cents| line(name, base, i64::from(bps) * 100, cents, due);
     [
-        tribute("irpj", result.base_cents, profile.irpj_bps, result.irpj_cents),
+        tribute("irpj", result.irpj_base_cents, profile.irpj_bps, result.irpj_cents),
         tribute(
             "irpj_adicional",
             above,
             profile.irpj_additional_bps,
             result.irpj_additional_cents,
         ),
-        tribute("csll", result.base_cents, profile.csll_bps, result.csll_cents),
+        tribute("csll", result.csll_base_cents, profile.csll_bps, result.csll_cents),
     ]
 }
 
@@ -150,15 +154,53 @@ fn credit(lines: &mut [TaxLine], tribute: &str, available: i64) -> i64 {
     available - used
 }
 
-async fn warnings(input: &TaxMonth<'_>) -> laravel::Result<Vec<&'static str>> {
+fn first_of(year: i16, month: i8) -> laravel::Result<Date> {
+    Date::new(year, month, 1).map_err(|_| laravel::abort(500))
+}
+
+/// The revenue of the month above the limit of its quarter, and whether the check of the whole year in the last quarter
+/// can give back increase paid in earlier ones (IN RFB 2.305/2025, art. 15 §5º). The months of the year that ActaZ
+/// does not calculate count here too.
+async fn excess_of_month(input: &TaxMonth<'_>) -> laravel::Result<(i64, bool)> {
+    let (year, earlier) = (input.month.year(), (input.month.month() - 1) / 3);
+    let start = first_of(year, earlier * 3 + 1)?;
+    let standing = calc::quarter_limit(&earlier_quarters(input, earlier).await?);
+    let before = revenue(input.firm_id, input.basis, start, input.month)
+        .await?
+        .gross_cents;
+    let through = revenue(input.firm_id, input.basis, start, next_month(input.month)?)
+        .await?
+        .gross_cents;
+    let excess = calc::month_excess(standing.limit_cents, before, through, input.gross_cents);
+    let year_end_check = earlier == 3 && standing.earlier_excess_cents > 0 && through < standing.limit_cents;
+    Ok((excess, year_end_check))
+}
+
+/// Revenue of the first `count` quarters of the year. A quarter is known when ActaZ has revenue from its start or before:
+/// without that, a firm that came to ActaZ in the middle of the year would look as if it had not used its limit.
+async fn earlier_quarters(input: &TaxMonth<'_>, count: i8) -> laravel::Result<Vec<Quarter>> {
+    let known_since = first_revenue_month(input.firm_id).await?;
+    let mut quarters = Vec::new();
+    for index in 0..count {
+        let from = first_of(input.month.year(), index * 3 + 1)?;
+        let until = first_of(input.month.year(), index * 3 + 4)?;
+        quarters.push(Quarter {
+            revenue_cents: revenue(input.firm_id, input.basis, from, until).await?.gross_cents,
+            known: known_since.is_some_and(|first| first <= from),
+        });
+    }
+    Ok(quarters)
+}
+
+async fn warnings(input: &TaxMonth<'_>, excess_cents: i64, year_end: bool) -> laravel::Result<Vec<&'static str>> {
     let mut warnings = vec!["cbs_ibs_sem_creditos", "irpj_csll_base", "irpj_csll_trimestral"];
-    let until = next_month(input.month)?;
-    let quarter_month = (input.month.month() - 1) / 3 * 3 + 1;
-    let quarter = Date::new(input.month.year(), quarter_month, 1).map_err(|_| laravel::abort(500))?;
-    let quarter_cents = revenue(input.firm_id, input.basis, quarter, until).await?.gross_cents;
-    if quarter_cents > PRESUMPTION_LIMIT_CENTS {
+    if excess_cents > 0 {
         warnings.push("presuncao_majorada");
     }
+    if year_end {
+        warnings.push("presuncao_ajuste_anual");
+    }
+    let until = next_month(input.month)?;
     warnings.extend(withholding_warnings(input.firm_id, input.basis, input.month, until).await?);
     Ok(warnings)
 }
