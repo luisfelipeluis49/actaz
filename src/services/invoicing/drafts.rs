@@ -144,7 +144,11 @@ fn unique_ids(ids: &[i64], field: &'static str, message: &'static str) -> larave
 }
 
 /// Loads `(is_company, is_anonymized)` for a firm client; returns 404 for missing or non-client contacts.
-async fn load_client_state_tx(tx: &mut Transaction<'_>, firm_id: i64, client_id: i64) -> laravel::Result<(bool, bool)> {
+pub(super) async fn load_client_state_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    client_id: i64,
+) -> laravel::Result<(bool, bool)> {
     let client = tx
         .query(
             "SELECT contact_type, is_company, anonymized_at IS NOT NULL

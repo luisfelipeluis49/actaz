@@ -1,5 +1,6 @@
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
+use crate::services::invoicing::{self, PublicRule};
 use laravel::auth::Authenticated;
 use laravel::crypt::Encrypted;
 use laravel::db;
@@ -75,11 +76,13 @@ async fn load_invoice(ctx: &FirmContext, id: i64) -> laravel::Result<ClientInvoi
          CASE WHEN i.irrf_calculated THEN i.irrf_cents::text END AS irrf_cents,i.typed_withheld_cents::text,i.typed_withheld_kind,
          CASE WHEN i.contributions_calculated THEN i.csll_cents::text END AS csll_cents,i.csrf_cents::text,
          i.iss_cents::text,i.net_cents::text,i.nsfe_number,i.nsfe_issued_on::text,
-         i.public_body_payer,d.public_body_level,
+         i.public_body_payer,i.withholding_rule,
+         d.public_body_level,COALESCE(d.federal_state_company,false) AS federal_state_company,
          (SELECT legal_form FROM firms WHERE id=i.firm_id)='autonomo_pf' AS autonomous,
          (SELECT tax_regime FROM firms WHERE id=i.firm_id)='simples_nacional' AS simples_nacional
          FROM invoices i
-         LEFT JOIN finance_contact_documents d ON d.firm_id=i.firm_id AND d.contact_id=i.client_contact_id
+         LEFT JOIN finance_contact_documents d
+            ON d.firm_id=i.firm_id AND d.contact_id=i.client_contact_id AND d.document_kind='cnpj'
          WHERE i.firm_id={ctx.firm.id} AND i.id={id} AND i.status IN ('emitida','cancelada')"
     )
     .select_as::<StoredClientInvoice>()
@@ -325,7 +328,8 @@ fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64, 
     json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
         "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csll_cents":invoice.csll_cents,
         "typed_withheld_cents":invoice.typed_withheld_cents,"typed_withheld_kind":invoice.typed_withheld_kind,"csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
-        "public_body_payer":invoice.public_body_payer,"legacy_tax_rules":invoice.legacy_tax_rules,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
+        "public_body_payer":invoice.public_body_payer,"withholding_basis":invoice.withholding_basis(),"payer_notice":invoice.payer_notice(),"is_exempt":invoice.is_exempt(),"irrf_rate_bps":invoicing::irrf_rate_bps(invoice.rule),
+        "legacy_tax_rules":invoice.legacy_tax_rules,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
         "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")})
 }
 
@@ -349,10 +353,15 @@ struct StoredClientInvoice {
     nsfe_number: Option<String>,
     nsfe_issued_on: Option<String>,
     public_body_payer: bool,
+    withholding_rule: Option<String>,
     public_body_level: Option<String>,
+    federal_state_company: bool,
     autonomous: bool,
     simples_nacional: bool,
 }
+
+/// IN RFB 2.356/2026 replaces IN RFB 1.234/2012 from this day on (arts. 146 and 147).
+const IN_2356_START: &str = "2027-01-01";
 
 pub(super) struct ClientInvoice {
     pub(super) id: i64,
@@ -377,7 +386,10 @@ pub(super) struct ClientInvoice {
     pub(super) net_cents: String,
     pub(super) nsfe_number: Option<String>,
     pub(super) nsfe_issued_on: Option<String>,
+    /// A public body or a company of the Union, by the invoice or by the client's data of today.
     pub(super) public_body_payer: bool,
+    /// The rule stored when the invoice was issued; the client's data never change it.
+    pub(super) rule: Option<PublicRule>,
     /// True for invoices under the pre-2027 rules (4.65% CSRF or issued before `tax_start`).
     pub(super) legacy_tax_rules: bool,
     pub(super) autonomous: bool,
@@ -386,8 +398,8 @@ pub(super) struct ClientInvoice {
 
 impl ClientInvoice {
     fn from_stored(row: StoredClientInvoice, start: crate::services::nfse::TaxStart) -> Self {
-        let public_body_payer =
-            crate::services::invoicing::is_public_body_payer(row.public_body_payer, row.public_body_level.as_deref());
+        let public_body_payer = row.federal_state_company
+            || invoicing::is_public_body_payer(row.public_body_payer, row.public_body_level.as_deref());
         let legacy_tax_rules =
             row.csrf_cents != "0" || row.issued_on.as_deref().is_some_and(|date| !start.covers(date));
         Self {
@@ -409,10 +421,35 @@ impl ClientInvoice {
             nsfe_number: row.nsfe_number,
             nsfe_issued_on: row.nsfe_issued_on,
             public_body_payer,
+            rule: row.withholding_rule.as_deref().and_then(PublicRule::from_code),
             legacy_tax_rules,
             autonomous: row.autonomous,
             simples_nacional: row.simples_nacional,
         }
+    }
+
+    /// The rule behind the amounts, when it is not the one of an ordinary company.
+    pub(super) fn withholding_basis(&self) -> Option<&'static str> {
+        let is_zero = |cents: &Option<String>| cents.as_deref() == Some("0");
+        invoicing::rule_basis(self.rule, is_zero(&self.irrf_cents) && is_zero(&self.csll_cents))
+    }
+
+    /// Asks a public payer to check the withholding that ActaZ did not calculate by its rule.
+    pub(super) fn payer_notice(&self) -> Option<&'static str> {
+        if !self.public_body_payer || self.rule.is_some() {
+            return None;
+        }
+        let under_old_rule = self.issued_on.as_deref().is_some_and(|date| date < IN_2356_START);
+        Some(if under_old_rule {
+            "Conferir retenções aplicáveis a órgão público pagador (IN RFB nº 1.234/2012)."
+        } else {
+            "Conferir retenções aplicáveis a órgão público pagador (IN RFB 2.356/2026)."
+        })
+    }
+
+    /// Nobody withholds IRRF or CSLL from this firm, so the document has no line for them.
+    pub(super) fn is_exempt(&self) -> bool {
+        self.rule == Some(PublicRule::FirmInSimples)
     }
 
     pub(super) fn is_cancelled(&self) -> bool {

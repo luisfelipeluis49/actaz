@@ -3,7 +3,8 @@
 use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 
-use super::contract::{EmissionCheck, ExpectedNoteIdentity};
+use super::client_details::load_taker_data;
+use super::contract::{EmissionCheck, ExpectedNoteIdentity, NoteDoubt};
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
 use super::issuance_close::AttemptRef;
 use super::issuance_finalize::{finalize_rejected, finalize_validated_only, store_refused_resend};
@@ -13,7 +14,7 @@ use super::issuance_store::{ClaimInput, ClaimedSlot, claim_emission_slot};
 use super::issuance_unsettled::{mark_not_sent, mark_uncertain};
 use super::national_fields::{GovernmentPurchase, NationalFields, national_fields};
 use super::preview::{
-    InvoiceForNfse, NfseDocumentSummary, emission_check, load_doc_summary_by_id, load_emitted_invoice, load_taker_data,
+    InvoiceForNfse, NfseDocumentSummary, emission_check, load_doc_summary_by_id, load_emitted_invoice,
     preview_for_invoice, resolved_service_description,
 };
 use super::provider::{
@@ -21,6 +22,7 @@ use super::provider::{
     NfseTransportError,
 };
 use super::settings::{FirmNfseSettings, get_settings};
+use super::state_notes::validated_texts;
 use super::tax_start::tax_start;
 
 /// Snapshot echoed by the human confirmation form to prove it matches the preview shown (H5).
@@ -201,8 +203,13 @@ async fn apply_emit_outcome(
             let expected = expected_from_claimed(claimed, sent.signed_xml);
             store_returned_note(attempt, actor_id, &expected, &note, provider).await
         }
-        Ok(EmitDpsOutcome::ValidatedOnly { summary, raw_xml }) => {
-            finalize_validated_only(firm_id, doc_id, rev, actor_id, &summary, &raw_xml).await
+        Ok(EmitDpsOutcome::ValidatedOnly {
+            summary,
+            raw_xml,
+            names_a_note,
+        }) => {
+            let texts = validated_texts(names_a_note);
+            finalize_validated_only(firm_id, doc_id, rev, actor_id, &summary, texts, &raw_xml).await
         }
         Ok(EmitDpsOutcome::Rejected { code, message }) => apply_refusal(attempt, actor_id, sent, &code, &message).await,
         Err(NfseTransportError::NotSent(cause)) => {
@@ -255,10 +262,14 @@ pub(super) async fn store_returned_note(
     note: &AuthorizedNote,
     provider: &dyn NfseProvider,
 ) -> laravel::Result<()> {
-    let mismatch = provider.verify_authorized_note(note, expected).err();
-    let finding = match mismatch.as_deref() {
-        Some(detail) => Finding::Foreign { note, detail },
-        None => Finding::Ours(note),
+    let verified = provider.verify_authorized_note(note, expected);
+    let finding = match &verified {
+        Ok(()) => Finding::Ours(note),
+        Err(NoteDoubt::NotOurs(detail)) => Finding::Foreign { note, detail },
+        Err(NoteDoubt::Unclear(message)) => Finding::Seen {
+            number: note.nfse_number.as_deref(),
+            message,
+        },
     };
     let found = FoundNote {
         attempt,

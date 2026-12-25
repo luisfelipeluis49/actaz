@@ -80,14 +80,14 @@ pub(super) async fn finalize_validated_only(
     expected_rev: i64,
     actor_id: i64,
     summary: &str,
+    (code, guidance): (&str, &str),
     raw_xml: &str,
 ) -> laravel::Result<()> {
     let enc_xml = crypt::encrypt_string(raw_xml)?;
     let updated = db::query!(
         "UPDATE nfse_documents
          SET status = 'validada_teste', authorized_xml_encrypted = {enc_xml},
-             rejection_code = 'VALIDADA_TESTE', rejection_message = {summary},
-             rejection_guidance = 'Modo de validação em teste (sem valor fiscal): nenhuma nota fiscal foi criada. A emissão de notas reais ainda não está liberada no ActaZ.',
+             rejection_code = {code}, rejection_message = {summary}, rejection_guidance = {guidance},
              last_checked_at = NOW(), revision = revision + 1, updated_at = NOW()
          WHERE firm_id = {firm_id} AND id = {doc_id} AND status = 'enviando' AND revision = {expected_rev}"
     )

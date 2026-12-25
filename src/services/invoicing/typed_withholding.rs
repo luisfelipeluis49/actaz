@@ -5,8 +5,8 @@
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
-use super::withholding::{FirmFiscal, PayerFiscal, draft_gross_tx, load_parties};
-use super::{TaxedFee, Withholding, audit_tx, field_error, is_public_body_payer, lock_firm, withholding_for};
+use super::withholding::{FirmFiscal, PayerFiscal, draft_totals_tx, load_parties};
+use super::{TaxedFee, Withholding, audit_tx, field_error, lock_firm, withholding_for};
 use crate::services::finance::parse_brl_cents;
 use crate::services::nfse::TaxStart;
 
@@ -19,7 +19,7 @@ const NOTHING_LEFT: &str = "O valor retido digitado, somado às outras retençõ
 pub(super) enum TypedField {
     /// A company, before the new rules: PIS, COFINS and CSLL. The IRRF is still calculated.
     Contributions,
-    /// A public body has its own rates. The typed amount replaces the calculated IRRF and CSLL.
+    /// A public body or a company of the Union. The typed amount replaces the calculated IRRF and CSLL.
     PublicBody,
     /// An autonomous lawyer's receipt: the client calculates and withholds IRPF and INSS.
     Receipt,
@@ -43,7 +43,7 @@ impl TypedField {
     const fn meaning(self) -> &'static str {
         match self {
             Self::Contributions => "PIS, COFINS e CSLL retidos por uma empresa",
-            Self::PublicBody => "todos os tributos federais retidos por um órgão público",
+            Self::PublicBody => "todos os tributos federais retidos por um órgão público ou estatal federal",
             Self::Receipt => "IRPF e INSS retidos de um advogado autônomo",
         }
     }
@@ -67,7 +67,7 @@ impl TypedAmount {
 /// Whether this fee can have a typed amount on some issue date. `None` when nobody withholds a federal tax from it.
 pub(super) fn typed_field(firm: &FirmFiscal, payer: Option<&PayerFiscal>, fee: &TaxedFee<'_>) -> Option<TypedField> {
     let payer = payer.filter(|_| fee.gross_cents > 0 && firm.tax_regime != "simples_nacional")?;
-    let public_body = is_public_body_payer(fee.public_body_payer, payer.public_body_level.as_deref());
+    let public_body = payer.has_own_rates(fee.public_body_payer);
     if firm.legal_form == "autonomo_pf" {
         return (public_body || payer.is_company).then_some(TypedField::Receipt);
     }
@@ -160,7 +160,7 @@ pub async fn set_typed_withholding(
         let fee = TaxedFee {
             firm_id,
             client_contact_id,
-            gross_cents: draft_gross_tx(tx, firm_id, invoice_id).await?,
+            gross_cents: draft_totals_tx(tx, firm_id, invoice_id).await?.0,
             competence_month: &competence_month,
             issued_on: &today,
             public_body_payer,

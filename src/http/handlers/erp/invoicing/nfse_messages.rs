@@ -33,6 +33,9 @@ pub(super) fn after_issue(doc: &NfseDocumentSummary) -> String {
             "NFS-e autorizada e salva, mas a fatura ainda não foi atualizada. Veja o motivo na fatura."
         }
         "autorizada" => "NFS-e autorizada com sucesso pela autoridade fiscal.",
+        "validada_teste" if doc.rejection_code.as_deref() == Some("TESTE_COM_NOTA") => {
+            "Envio validado em modo de teste, mas a resposta cita uma nota. Veja o número na fatura e confira no portal da autoridade fiscal."
+        }
         "validada_teste" => "Envio validado em modo de teste (SEM VALOR FISCAL): nenhuma nota fiscal foi criada.",
         "incerta" => doc.rejection_guidance.as_deref().unwrap_or(
             "Resultado incerto na transmissão. Consulte o resultado na autoridade fiscal antes de qualquer nova ação.",

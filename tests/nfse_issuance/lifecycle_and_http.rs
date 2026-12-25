@@ -83,10 +83,10 @@ async fn insert_billable_time_entry(
     .expect("time entry"))
 }
 
-/// The address of the client, who is not a public body.
-async fn save_private_client(firm_id: i64, client_id: i64, admin_id: i64) -> laravel::Result<()> {
+/// The address of the client, and whether it is a state without the agreement on CSLL or no public body.
+async fn save_client(firm_id: i64, client_id: i64, admin_id: i64, public_body: bool) -> laravel::Result<()> {
     let mut answers = city_client();
-    answers.public_body_level = Some("0".to_owned());
+    answers.set_payer(Some(if public_body { "2" } else { "0" }), public_body.then_some(false))?;
     nfse::save_client_details(firm_id, client_id, admin_id, answers).await
 }
 
@@ -111,7 +111,7 @@ pub(super) async fn emit_test_invoice_with_opts(
     .await?;
     let member_id = finance::member_id(firm_id, admin_id).await?;
     payments::save_payer_document(firm_id, client.id, "cnpj", TAKER_CNPJ, member_id, admin_id).await?;
-    save_private_client(firm_id, client.id, admin_id).await?;
+    save_client(firm_id, client.id, admin_id, public_body_payer).await?;
     let entry_id = insert_billable_time_entry(firm_id, member_id, case.id, &day_of(competence_month, 5)).await?;
     let category_id = finance::category(firm_id, "honorarios_contratuais").await?;
     let draft_id = invoicing::create_draft(
@@ -413,6 +413,7 @@ async fn rejection_shows_pt_br_guidance_and_validate_only_does_not_issue_a_note(
     validate_fake.push_emit(Ok(EmitDpsOutcome::ValidatedOnly {
         summary: "Lote validado pela prefeitura sem emissão de nota.".to_owned(),
         raw_xml: "<RetornoEnvioLoteRPS><Sucesso>true</Sucesso></RetornoEnvioLoteRPS>".to_owned(),
+        names_a_note: false,
     }));
     let tested = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &validate_fake).await?;
     assert_eq!(tested.status, "validada_teste");

@@ -7,6 +7,7 @@ use laravel::db::query;
 use laravel::storage;
 use sha2::Digest;
 
+mod budget_refusals;
 mod budgets;
 mod exports;
 mod receipts;

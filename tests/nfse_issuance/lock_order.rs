@@ -13,7 +13,7 @@ use app::services::nfse::{
     self, AttemptRef, FakeNfseProvider, NfseEnvironment, NfseTransportError, QueryDpsOutcome,
     install_test_provider_for_firm,
 };
-use laravel::db::{self, Transaction};
+use laravel::db::{self, Connection, Transaction};
 use laravel::testing::prelude::*;
 
 use super::fixtures::{COMPETENCE, SERVICE_CENTS, national_fixture};
@@ -44,15 +44,13 @@ async fn service_connection_pid() -> laravel::Result<i32> {
 /// Longer than any wait here needs, so a lock that is never freed fails the test instead of blocking it.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+const BLOCKED_BY_ME: &str = "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))";
+
 /// Returns once Postgres reports that the service's connection waits for a lock this transaction holds.
 async fn until_blocked(holder: &mut Transaction<'_>, service_pid: i32) -> laravel::Result<()> {
     let blocked = async {
         loop {
-            let waiting = holder
-                .query("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))")
-                .bind(service_pid)
-                .scalar::<bool>()
-                .await?;
+            let waiting = holder.query(BLOCKED_BY_ME).bind(service_pid).scalar::<bool>().await?;
             if waiting == Some(true) {
                 return laravel::Result::Ok(());
             }
@@ -67,6 +65,9 @@ async fn until_blocked(holder: &mut Transaction<'_>, service_pid: i32) -> larave
 const FIRM: &str = "SELECT id FROM firms WHERE id = $1 FOR UPDATE";
 const FREE_INVOICE: &str = "SELECT id FROM invoices WHERE id = $1 FOR UPDATE NOWAIT";
 const INVOICE: &str = "SELECT id FROM invoices WHERE id = $1 FOR UPDATE";
+const DOCUMENT: &str = "SELECT id FROM nfse_documents WHERE id = $1 FOR UPDATE";
+/// What Postgres takes on the certificate when a document names it.
+const NAMED_CERTIFICATE: &str = "SELECT id FROM firm_certificates WHERE id = $1 FOR KEY SHARE NOWAIT";
 const FREE_DOCUMENT: &str = "SELECT id FROM nfse_documents WHERE id = $1 FOR UPDATE NOWAIT";
 
 type Lock = (&'static str, i64);
@@ -105,7 +106,88 @@ async fn nfse_transactions_take_their_locks_in_one_order(app: Application) -> la
     invoice_cancellation_and_manual_record_start_at_the_firm(&fx).await?;
     discard_and_close_start_at_the_firm(&fx).await?;
     let doc_id = claim_starts_at_the_firm(&fx, &fake).await?;
-    finalizing_locks_the_invoice_before_the_document(&fx, &fake, doc_id).await
+    finalizing_locks_the_invoice_before_the_document(&fx, &fake, doc_id).await?;
+    rotating_keys_leaves_certificates_free_to_be_named(&fx, doc_id).await
+}
+
+/// The rotation has the certificates and waits for a document. A claim that holds this document can still name
+/// another certificate, so the two never wait for each other.
+async fn rotating_keys_leaves_certificates_free_to_be_named(fx: &NfseFixture, doc_id: i64) -> laravel::Result<()> {
+    let locks = ((DOCUMENT, doc_id), (NAMED_CERTIFICATE, fx.cert_id));
+    waits_before_the_next_lock("rotating", locks.0, locks.1, nfse::rotate_encrypted_fields()).await?;
+    Ok(())
+}
+
+/// A second connection. Not a `Transaction`: its commit would only release a savepoint, so no other connection would
+/// ever see what it wrote.
+fn writer() -> laravel::Result<Connection> {
+    Ok(db::default_connection()?.outside_transaction())
+}
+
+/// Holds the invoice until the writer commits.
+async fn write_a_manual_number(invoice_id: i64) -> laravel::Result<()> {
+    writer()?.query(INVOICE).bind(invoice_id).scalar::<i64>().await?;
+    writer()?
+        .query("SELECT set_config('actaz.invoice_nsfe_write','on',true)")
+        .statement()
+        .await?;
+    writer()?
+        .query("UPDATE invoices SET nsfe_number = 'MANUAL-RACE', nsfe_issued_on = '2027-03-05' WHERE id = $1")
+        .bind(invoice_id)
+        .update()
+        .await?;
+    Ok(())
+}
+
+async fn commit_once_blocked(service_pid: i32) -> laravel::Result<()> {
+    let blocked = async {
+        loop {
+            let waiting = writer()?.query(BLOCKED_BY_ME).bind(service_pid).scalar::<bool>();
+            if waiting.await? == Some(true) {
+                return Ok::<_, laravel::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, blocked)
+        .await
+        .expect("the claim must wait for the invoice")?;
+    writer()?
+        .query("COMMIT AND CHAIN; SAVEPOINT laravel_checkout")
+        .unprepared()
+        .await?;
+    Ok(())
+}
+
+/// The preview passed and the claim already waits for the invoice when a person's manual registration is committed.
+/// The claim must see it (B2).
+#[laravel::test]
+async fn a_claim_sees_a_manual_note_committed_while_it_waited(app: Application) -> laravel::Result<()> {
+    let fx = national_fixture(&app).await?;
+    enable_prod(&fx.firm, &fx.admin).await?;
+    let fake = FakeNfseProvider::new();
+    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
+    commit_fixtures().await?;
+    let service_pid = service_connection_pid().await?;
+    write_a_manual_number(fx.invoice_id).await?;
+
+    let (firm_id, invoice_id, admin, provider) = (fx.firm.id, fx.invoice_id, fx.admin.clone(), fake.clone());
+    let issue =
+        laravel::task::spawn(
+            async move { nfse::issue_for_invoice(firm_id, invoice_id, &admin, &confirm, &provider).await },
+        );
+    commit_once_blocked(service_pid).await?;
+
+    let refused = issue
+        .await
+        .expect("issuing task")
+        .expect_err("the invoice has a note already");
+    assert!(
+        refused.to_string().contains("já possui uma NFS-e registrada"),
+        "{refused}"
+    );
+    assert!(fake.recorded_emits().is_empty());
+    Ok(())
 }
 
 async fn another_invoice(fx: &NfseFixture) -> laravel::Result<i64> {

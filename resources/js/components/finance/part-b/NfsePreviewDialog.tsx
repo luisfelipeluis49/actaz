@@ -22,6 +22,7 @@ function confirmLabel(preview: NfsePreview | null, previous: NfseDocumentSummary
 }
 
 function PreviewWarnings({ preview, errors }: { preview: NfsePreview | null; errors: string[] }) {
+    const notes = preview?.withholding_notes ?? [];
     return (
         <>
             {preview?.environment === 'homologacao' && (
@@ -30,7 +31,14 @@ function PreviewWarnings({ preview, errors }: { preview: NfsePreview | null; err
                     {isValidateOnly(preview) && <p className="mt-1">{t.validateOnlyNotice}</p>}
                 </Notice>
             )}
-            {preview?.public_body_payer && (
+            {notes.length > 0 && (
+                <Notice tone="info" role="status">
+                    {notes.map((note) => (
+                        <p key={note}>{note}</p>
+                    ))}
+                </Notice>
+            )}
+            {preview?.public_body_payer && notes.length === 0 && (
                 <Notice tone="warning" role="status">
                     {text.publicPayerClientNotice}
                 </Notice>

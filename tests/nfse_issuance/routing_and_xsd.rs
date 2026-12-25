@@ -313,6 +313,8 @@ fn sample_taker() -> TakerData {
         address: None,
         personal_use: None,
         public_body_level: None,
+        federal_state_company: None,
+        csll_agreement: None,
     }
 }
 

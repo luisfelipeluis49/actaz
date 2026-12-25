@@ -74,8 +74,14 @@ Kinds: **BLOCK** = the server refuses; **WARN** = a visible warning, needs confi
       - ISS not retained by default (configurable, never for ISS fixo), at the city's rate on the service value of the note.
     - Firm on Simples Nacional: no IRRF or CSLL, plus a notice to attach the Simples declaration.
     - Autonomous lawyer: IRPF table plus INSS 11% (capped at the ceiling), and an RPA. ActaZ calculates neither; a person can type what a company client withholds.
-    - Public-body payer: WARN to check the withholding of public bodies (IN RFB 2.356/2026). A typed amount (IRRF, CSLL, PIS and COFINS together) replaces the calculated IRRF and CSLL.
-    - Examples without retained ISS: R$ 10.000,00 → net R$ 9.750,00; R$ 1.000,00 → R$ 985,00; R$ 500,00 → R$ 500,00.
+    - Public body or company of the Union as payer (IN RFB 2.356/2026, arts. 13 to 18 and 135): **[2026-12-25, #479]**
+      - federal body, autarchy or foundation, public company or mixed-capital company of the Union, or another company that it controls and that must use Siafi: IRRF 4,8% + CSLL 1%, waived when the sum is ≤ R$ 10,00;
+      - state, Federal District or city: IRRF 4,8% without a waiver; CSLL 1% only with an agreement with the Union, waived when ≤ R$ 10,00;
+      - company of a state or city: an ordinary company;
+      - firm on Simples Nacional: nothing;
+      - BLOCK the issue while the answer that decides the amount is missing. WARN when reimbursed expenses are billed too. Before the start date: WARN to check, as before;
+      - a typed amount (IRRF, CSLL, PIS and COFINS together) replaces the calculated IRRF and CSLL.
+    - Examples without retained ISS: R$ 10.000,00 → net R$ 9.750,00; R$ 1.000,00 → R$ 985,00; R$ 500,00 → R$ 500,00. Paid by a federal body: R$ 10.000,00 → R$ 9.420,00; by a city without the agreement: R$ 9.520,00.
     - Sources, start date and open questions: ADR [0039](../adr/0039-consolidated-invoicing.md) and [0086](../adr/0086-nfse-issuance.md).
 
 ## G. Books and record keeping (#50, #51)

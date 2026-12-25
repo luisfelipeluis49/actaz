@@ -64,7 +64,7 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 - A firm's idle limit and maximum session age also end "Manter conectado": the next page asks for the password and the second factor ([#476](https://github.com/luisfelipeluis49/actaz/issues/476), ADR [0062](adr/0062-user-lifecycle-revocation-sod.md)).
 
 ## 2026-12-24 — Withheld tax typed by hand
-- **The 4.65% rule does not come back.** When ActaZ does not calculate a federal withholding, or a public body pays, a person types the amount on the draft invoice. ActaZ never suggests it and never shows it as calculated ([#485](https://github.com/luisfelipeluis49/actaz/issues/485), ADR [0039](adr/0039-consolidated-invoicing.md)).
+- **The 4.65% rule does not come back.** When ActaZ does not calculate a federal withholding, or a public body pays, a person types the amount on the draft invoice. Since #479 ActaZ calculates public bodies from the start of the 2027 rules, and a person can still type another amount. ActaZ never suggests it and never shows it as calculated ([#485](https://github.com/luisfelipeluis49/actaz/issues/485), ADR [0039](adr/0039-consolidated-invoicing.md)).
 
 ## 2026-12-25 — One small server at Google Cloud
 - Production runs on **one small server at Google Cloud in São Paulo** (2 GB of memory), with everything on it, instead of Laravel Cloud, which has no region in Brazil. The managed setup (Cloud Run and Cloud SQL) was rejected because of its price. Decisions and limits: ADR [0094](adr/0094-one-server.md).

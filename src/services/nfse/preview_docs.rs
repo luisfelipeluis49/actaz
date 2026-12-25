@@ -104,7 +104,8 @@ pub async fn latest_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeM
 }
 
 /// Returns the latest `homologacao` document per invoice so an active/uncertain test note is also
-/// exposed alongside an active production note when both exist (#14).
+/// exposed alongside an active production note when both exist (#14). A test whose answer named a note comes before
+/// later tests, because somebody has to look for that note at the authority (#459).
 pub async fn latest_test_documents_by_invoice(firm_id: i64) -> laravel::Result<BTreeMap<i64, NfseDocumentSummary>> {
     let rows = db::query!(
         "SELECT DISTINCT ON (d.invoice_id)
@@ -121,7 +122,8 @@ pub async fn latest_test_documents_by_invoice(firm_id: i64) -> laravel::Result<B
          FROM nfse_documents d
          JOIN invoices i ON i.firm_id = d.firm_id AND i.id = d.invoice_id
          WHERE d.firm_id = {firm_id} AND d.environment = 'homologacao'
-         ORDER BY d.invoice_id, (d.reopened_late AND d.status = 'incerta') DESC, d.id DESC"
+         ORDER BY d.invoice_id, (d.reopened_late AND d.status = 'incerta') DESC, (d.status = 'incerta') DESC,
+                  (COALESCE(d.rejection_code, '') = 'TESTE_COM_NOTA') DESC, d.id DESC"
     )
     .select_as::<NfseDocumentSummary>()
     .await?;
