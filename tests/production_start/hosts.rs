@@ -2,9 +2,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use app::http::links::return_address;
 use app::http::middleware::is_served_host;
 use app::models::Firm;
 use app::services::firm_hosts::FirmHosts;
+use laravel::http::Request;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -43,8 +45,10 @@ async fn a_firm_with_its_own_domain_is_served_and_a_made_up_host_is_not(_: Appli
 }
 
 const PROBE: &str = "/teste/aberto";
+/// Shows the address that Microsoft 365 is told to send the browser back to.
+const RETURN: &str = "/teste/retorno";
 
-fn production_site() -> Application {
+pub(super) fn production_site() -> Application {
     let settings = [
         ("DURABLE_FILES_ON_LOCAL_DISK", "accepted"),
         ("APP_URL", "https://erp.actaz.test"),
@@ -54,6 +58,7 @@ fn production_site() -> Application {
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.get(PROBE, async || "aberto");
+                route.get(RETURN, async |request: Request| return_address(&request));
             });
         })
         .create()
@@ -115,7 +120,17 @@ async fn pages_without_the_database_work_while_it_is_down(app: Application) {
 /// The proxy or a monitor on the same machine asks by address.
 #[laravel::test(app = production_site)]
 async fn the_health_check_answers_on_every_host(app: Application) {
+    serve_firms(&app, &Arc::default());
     for host in ["127.0.0.1", "127.0.0.1:8000", "localhost"] {
         assert_eq!(status(&app, "/up", host).await, 200, "{host}");
+        assert_eq!(status(&app, PROBE, host).await, 400, "{host}");
     }
+}
+
+/// The session cookie is at the host of the request, but its scheme and port are those of the proxy.
+#[laravel::test(app = production_site)]
+async fn another_service_sends_the_browser_back_over_https(app: Application) {
+    serve_firms(&app, &Arc::new(Mutex::new(vec!["um.example.test".to_owned()])));
+    let page = app.get(RETURN).header("host", "um.example.test:9999").await;
+    assert_eq!(page.assert_ok().text(), "https://um.example.test");
 }

@@ -117,6 +117,21 @@ async fn a_corrected_address_replaces_the_wrong_one(app: Application) -> laravel
 }
 
 #[laravel::test]
+async fn a_corrected_name_counts_with_the_same_address(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    run(&app, &[("--admin-name", "Mariana Sousa")])
+        .await
+        .assert_successful();
+    let old = last_path(&mail);
+    invite_again(&app, &with_address(NEW_ADMIN)).await.assert_successful();
+    let invitee = User::query().filter(User::email.eq(NEW_ADMIN)).first_or_fail().await?;
+    assert_eq!(invitee.name, "Marina Souza");
+    assert_opens(&app, &old, false).await;
+    accept(&app, &last_path(&mail)).await;
+    Ok(())
+}
+
+#[laravel::test]
 async fn an_accepted_invitation_ends_the_command(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
     run(&app, &[]).await.assert_successful();

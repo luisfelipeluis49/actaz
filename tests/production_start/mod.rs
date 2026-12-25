@@ -10,6 +10,7 @@ mod firm_invite;
 mod hosts;
 mod links;
 mod proxies;
+mod secret_links;
 mod seeding;
 mod settings;
 

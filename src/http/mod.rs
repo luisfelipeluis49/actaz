@@ -1,3 +1,3 @@
 pub mod handlers;
-mod links;
+pub mod links;
 pub mod middleware;

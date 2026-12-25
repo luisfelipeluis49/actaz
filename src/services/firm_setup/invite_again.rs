@@ -4,11 +4,11 @@ use laravel::validation::Validate;
 use super::create::{InviteDelivery, administrator_profile, ensure_delivery};
 use crate::config::public_address::firm_origin;
 use crate::models::profile::MEMBER_STATUS_INVITED;
-use crate::models::{Firm, FirmUser, User};
+use crate::models::{Firm, FirmUser};
 use crate::services::user_lifecycle::{InviteParams, IssuedInvite, cancel_invite, issue_invite, renew_invite};
 use crate::support::validation::field_error;
 
-/// The right administrator, when the first invitation went to a wrong address. The name is asked again: the wrong address
+/// The right administrator, when the first invitation had a wrong address or name. Both are asked again: the wrong address
 /// can belong to somebody of another firm, whose account and name are not ours to copy.
 #[derive(Validate)]
 pub struct RightPerson {
@@ -40,8 +40,7 @@ pub async fn invite_administrator_again(
     let firm = firm_of(slug).await?;
     db::transaction(async |_| {
         let pending = only_pending_member(firm.id).await?;
-        let invitee = User::find_or_fail(pending.user_id).await?;
-        let invite = match right_person.filter(|person| person.admin_email != invitee.email) {
+        let invite = match right_person {
             Some(person) => replace_invitee(&firm, &pending, &person).await?,
             None => {
                 let origin = firm_origin(&laravel::config().app, firm.domain.as_deref());
@@ -76,7 +75,7 @@ async fn only_pending_member(firm_id: i64) -> laravel::Result<FirmUser> {
     }
 }
 
-/// Withdraws the invitation of the wrong address and invites the right one.
+/// Withdraws the wrong invitation and invites the right person.
 async fn replace_invitee(firm: &Firm, pending: &FirmUser, person: &RightPerson) -> laravel::Result<IssuedInvite> {
     cancel_invite(firm.id, None, pending.id, pending.revision).await?;
     issue_invite(InviteParams {

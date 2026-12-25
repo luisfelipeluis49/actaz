@@ -23,11 +23,15 @@ npm run build:ssr
 make dev-build
 node bootstrap/ssr/app.js &   # SSR server on :13714
 
-# The app with production marketing settings, on a spare port:
+# The app with production marketing settings, on a spare port and an empty database: the site needs no data, and the app
+# does not start in production on a database with the demo accounts or with a superuser. Nothing is stored on its disk.
+createdb actaz_marketing_export && export DATABASE_URL=postgres://.../actaz_marketing_export
+./target/debug/app migrate
+DURABLE_FILES_ON_LOCAL_DISK=accepted \
 APP_ENV=production APP_DEBUG=false APP_URL=https://actaz.com.br \
 ACTAZ_MARKETING_HOST=actaz.com.br ACTAZ_MARKETING_ORIGIN=https://actaz.com.br \
 ACTAZ_MARKETING_ALLOW_INDEXING=true INERTIA_SSR=true \
-DATABASE_URL=postgres://... ./target/debug/app serve --host 127.0.0.1 --port 18090 &
+./target/debug/app serve --host 127.0.0.1 --port 18090 &
 
 node deploy/cloudflare-marketing/scripts/export.mjs   # fails if a local URL leaks into the export
 cd deploy/cloudflare-marketing

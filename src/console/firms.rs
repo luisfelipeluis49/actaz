@@ -52,10 +52,10 @@ pub async fn invite(
     /// Short name of the firm, as given to `firm:create`.
     #[arg(long)]
     slug: String,
-    /// The right e-mail of the administrator, when the first one was wrong. Needs `--admin-name`.
+    /// The right e-mail of the administrator, when the address or the name was wrong. Needs `--admin-name`.
     #[arg(long, requires = "admin_name")]
     admin_email: Option<String>,
-    /// Name of the administrator with the new e-mail.
+    /// Name of the administrator with this e-mail.
     #[arg(long, requires = "admin_email")]
     admin_name: Option<String>,
     /// Print the invitation link instead of sending it, for a server that cannot send e-mail yet. The link is SECRET:

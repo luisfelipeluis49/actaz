@@ -26,23 +26,25 @@ where
     F: Future<Output = laravel::Result<T>> + Send,
 {
     let end = Instant::now() + limit;
-    let mut warned = false;
+    let mut last = None;
     while let Ok(answer) = timeout_at(end, query()).await {
         let error = match answer {
             Ok(answer) => return Ok(answer),
             Err(error) => error,
         };
-        if !std::mem::replace(&mut warned, true) {
+        if last.is_none() {
             tracing::warn!(%error, "{check}: the query failed; trying again for {} seconds", limit.as_secs());
         }
+        last = Some(error.to_string());
         if Instant::now() + pause >= end {
             break;
         }
         sleep(pause).await;
     }
+    let reason = last.as_deref().unwrap_or("no answer");
     Err(std::io::Error::other(format!(
-        "refusing to start: {check}: the database did not answer; check DATABASE_URL and that `migrate` has run (see \
-         docs/deploy.md)"
+        "refusing to start: {check}: the database did not answer the question ({reason}); check DATABASE_URL and that \
+         `migrate` has run (see docs/deploy.md)"
     ))
     .into())
 }
@@ -74,8 +76,15 @@ mod tests {
             Err::<(), _>(std::io::Error::other("connection refused").into())
         });
         let silent = ask_within(SHORT, TICK, "test", std::future::pending::<laravel::Result<()>>);
-        for error in [refused.await.expect_err("refused"), silent.await.expect_err("silent")] {
-            assert!(error.to_string().starts_with("refusing to start: test"), "{error}");
+        for (error, reason) in [
+            (refused.await.expect_err("refused"), "(connection refused)"),
+            (silent.await.expect_err("silent"), "(no answer)"),
+        ] {
+            let error = error.to_string();
+            assert!(
+                error.starts_with("refusing to start: test") && error.contains(reason),
+                "{error}"
+            );
         }
     }
 }

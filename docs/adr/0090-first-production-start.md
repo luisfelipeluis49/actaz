@@ -43,8 +43,8 @@ the `log` mailer is refused, because it would write the secret link to the log a
 members send are refused for the same reason.
 
 `firm:invite` repeats the first invitation, to the same or to a corrected address, only while the invited administrator
-is the only member and has not accepted. For the same address it renews the link; for another one it withdraws the
-invitation, with the account that was made for it, and issues a new one. The name is typed again then, because the wrong
+is the only member and has not accepted. Without a new address or name it renews the link; otherwise it withdraws the
+invitation, with the account that was made for it, and issues a new one. Both are typed again then, because the wrong
 address can belong to somebody of another firm. Later invitations belong to the firm.
 
 ### 4. Proxies and hosts
@@ -67,7 +67,8 @@ firm do not work then, but static files must.
 Links that leave ActaZ (invitations, the client portal, the webhook address of the payment provider) use the domain of
 the firm and the scheme and port of `APP_URL`, never the address of the request. In production they are always `https`.
 The return address for Microsoft 365 keeps the host of the request, because the session cookie is there, with the same
-rule for scheme and port. Only with `APP_ENV=local` does the address of the request count.
+rule for scheme and port. Only with `APP_ENV=local` does the address of the request count. So a copy of the production
+database on another server links to production until its `firms.domain` is changed.
 
 ### 5. Files on a local disk need consent
 

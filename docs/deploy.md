@@ -38,7 +38,7 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
 
 `--print-invite-link` prints the link and sends no e-mail, for a server that cannot send e-mail yet. **The link is secret:** whoever opens it first becomes administrator. Do not use the option where the output is recorded, such as a deploy log. With `MAIL_MAILER=log` (the default) in production, the command works only with this option.
 
-**`firm:invite`** invites the first administrator again, when the invitation expired or went to a wrong address:
+**`firm:invite`** invites the first administrator again, when the invitation expired or had a wrong address or name:
 
 ```sh
 ./target/release/app firm:invite --slug silva-souza
@@ -46,7 +46,7 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
   --admin-name "Marina Souza" --admin-email marina.souza@silvasouza.com.br
 ```
 
-The old link stops working at once. The command follows the rules of `firm:create` for e-mail and `--print-invite-link`, and is refused as soon as somebody has accepted an invitation of the firm. From then on, its administrators invite people under Administração → Usuários & Perfis.
+To correct only the name, give it with the same address. The old link stops working at once. The command follows the rules of `firm:create` for e-mail and `--print-invite-link`, and is refused as soon as somebody has accepted an invitation of the firm. From then on, its administrators invite people under Administração → Usuários & Perfis.
 
 ## Demo accounts
 
@@ -70,9 +70,9 @@ This keeps the firm and its records, but it also closes an account whose passwor
 
 ## E-mail delivery
 
-- **`MAIL_MAILER`**: the default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log. In production ActaZ then logs a warning and refuses to send invitations of members. Set a real mailer and its secrets.
+- **`MAIL_MAILER`**: the default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log. In production ActaZ then logs a warning and refuses invitations of members and logins to the client portal. Set a real mailer and its secrets.
 - **`MAIL_FROM_ADDRESS`** and **`MAIL_FROM_NAME`**: the sender. The default address is `hello@example.com`, which mail services refuse. Use an address of a domain that your mail service has verified.
-- Links in e-mails and the webhook address for the payment provider use the domain of the firm, or `APP_URL` for a firm without a domain. In production they are always `https`, with the port of an `https` `APP_URL`.
+- Links in e-mails and the webhook address for the payment provider use the domain of the firm, or `APP_URL` for a firm without a domain. In production they are always `https`, with the port of an `https` `APP_URL`. **A test server with a copy of the production database** would therefore send people to the production server: change `firms.domain` in the copy before the first start, and use the log mailer there.
 
 ## Proxy and hosts
 
