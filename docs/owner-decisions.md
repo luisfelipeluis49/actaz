@@ -65,3 +65,7 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 
 ## 2026-12-24 — Withheld tax typed by hand
 - **The 4.65% rule does not come back.** When ActaZ does not calculate a federal withholding, or a public body pays, a person types the amount on the draft invoice. Since #479 ActaZ calculates public bodies from the start of the 2027 rules, and a person can still type another amount. ActaZ never suggests it and never shows it as calculated ([#485](https://github.com/luisfelipeluis49/actaz/issues/485), ADR [0039](adr/0039-consolidated-invoicing.md)).
+
+## 2026-12-25 — IP address and browser name of website visitors
+- **Basis:** legitimate interest of the firm (LGPD art. 7 IX with art. 10): security of the site, protection against bots and fraud, technical audit. Not consent, and not Marco Civil art. 15 ([#510](https://github.com/luisfelipeluis49/actaz/issues/510)).
+- **Period:** six months from the submission, then both values are erased and the consent evidence stays. A record of an incident or illegal act under investigation, or evidence for a contract, may stay longer on another basis; no new feature for that ([retention.md](domain/retention.md), [lia-site-forms.md](domain/lia-site-forms.md)).
