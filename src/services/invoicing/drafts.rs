@@ -173,7 +173,8 @@ async fn classify_client_tx(tx: &mut Transaction<'_>, req: &DraftRequest<'_>) ->
             return Err(laravel::abort(404));
         }
         tx.query(
-            "UPDATE contacts SET is_company=$1, is_simples_nacional=CASE WHEN $1 THEN is_simples_nacional ELSE NULL END
+            "UPDATE contacts SET is_company=$1, is_simples_nacional=CASE WHEN $1 THEN is_simples_nacional ELSE NULL END,
+                updated_at=now()
              WHERE firm_id=$2 AND id=$3 AND contact_type='client' AND anonymized_at IS NULL",
         )
         .bind(is_company)

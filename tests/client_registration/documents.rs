@@ -129,3 +129,43 @@ async fn an_unreadable_number_counts_as_missing(app: Application) -> laravel::Re
     assert_eq!(client_documents::number_to_review(firm_id, marina.id).await?, None);
     Ok(())
 }
+
+async fn merge_into(app: &Application, admin: &User, source: &Contact, target: &Contact) {
+    app.post(format!("/erp/crm/contatos/{}/mesclar", source.id))
+        .acting_as(admin)
+        .json(json!({ "target_contact_id": target.id }))
+        .await
+        .assert_redirect();
+}
+
+/// A value that no key opens is no number, so it never pushes a good one out.
+#[laravel::test]
+async fn a_merge_takes_the_number_that_can_be_read(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = user("admin").await?;
+    for unreadable_is_target in [true, false] {
+        let good = create!(Contact::factory() { firm_id: firm_id, contact_type: "client" }).await?;
+        let bad = create!(Contact::factory() { firm_id: firm_id, contact_type: "client" }).await?;
+        for (contact, number) in [(&good, CNPJ), (&bad, CPF)] {
+            let document = ClientDocument::parse(number).unwrap();
+            client_documents::save(firm_id, contact.id, &document, client_documents::Writer::default()).await?;
+            old_number(contact, "12345678901").await?;
+        }
+        db::query!("UPDATE finance_contact_documents SET document_encrypted = 'ilegível' WHERE contact_id = {bad.id}")
+            .update()
+            .await?;
+        db::query!("UPDATE contacts SET tax_document_encrypted = 'ilegível' WHERE id = {bad.id}")
+            .update()
+            .await?;
+        let (source, target) = if unreadable_is_target {
+            (&good, &bad)
+        } else {
+            (&bad, &good)
+        };
+        merge_into(&app, &admin, source, target).await;
+        assert_eq!(number_of(target).await?.as_deref(), Some("11222333000181"));
+        let left = client_documents::number_to_review(firm_id, target.id).await?;
+        assert_eq!(left.as_deref(), Some("••••8901"));
+    }
+    Ok(())
+}

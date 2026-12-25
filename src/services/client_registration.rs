@@ -154,10 +154,11 @@ pub async fn ensure_current(firm_id: i64, contact_id: i64, shown: Option<&str>) 
     Err(InvalidInput::new().with("revision", STALE).into())
 }
 
-/// The contact first and its document second, as `client_documents::save_tx` does.
+/// The contact first and its document second, as `client_documents::save_tx` does. `NO KEY`, so that the edit does not
+/// wait for a portal login that stores a row of this contact, while the login waits for the portal access.
 async fn lock_tx(tx: &mut Transaction<'_>, (firm_id, contact_id): (i64, i64)) -> laravel::Result<()> {
     for sql in [
-        "SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE",
+        "SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR NO KEY UPDATE",
         "SELECT contact_id FROM finance_contact_documents WHERE firm_id = $1 AND contact_id = $2 FOR UPDATE",
     ] {
         tx.query(sql).bind(firm_id).bind(contact_id).scalar::<i64>().await?;

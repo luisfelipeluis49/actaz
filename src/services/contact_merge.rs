@@ -425,6 +425,7 @@ async fn move_fund_bank_details(tx: &mut Transaction<'_>, ids: Ids, moved: &mut 
 
 /// Fills the target's empty fields from the source, then deletes the source.
 async fn absorb_source(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
+    payer_document::drop_unreadable_old_number(tx, ids).await?;
     run_update(
         tx,
         ids,

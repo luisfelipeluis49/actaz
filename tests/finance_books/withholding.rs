@@ -87,3 +87,21 @@ async fn the_document_of_the_client_wins_over_the_one_of_the_domicilio(_: Applic
     assert_eq!(shown().await?, "••••0181");
     Ok(())
 }
+
+/// One value that no key opens does not stop the report.
+#[laravel::test]
+async fn an_unreadable_number_is_listed_as_not_informed(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let (client_id, case_id) = lucro_presumido_client_case(&firm, "Pagador PJ", "Consultoria").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    issue_invoice(firm.id, &admin, client_id, case_id, revenue, "2027-06-05", 1_000_000).await?;
+    let member = member_id(firm.id, admin.id).await?;
+    payments::save_payer_document(firm.id, client_id, "cnpj", "11222333000181", member, admin.id).await?;
+    query!("UPDATE finance_contact_documents SET document_encrypted = 'ilegível' WHERE contact_id = {client_id}")
+        .update()
+        .await?;
+    let report = finance_books::books_report(firm.id, admin.id, "2027-06", "2027-06").await?;
+    assert_eq!(report.withholding[0].payer_document_masked, "não informado");
+    assert_eq!(report.withholding_totals[0].payer_document_masked, "não informado");
+    Ok(())
+}

@@ -3,12 +3,15 @@
 use app::mail::OutboxPlainMail;
 use app::models::{Contact, Firm};
 use app::services::portal;
+use laravel::db;
 use laravel::mail;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
-use super::{deliver_outbox, invite_contact, login_portal, setup_fixture};
+use super::{
+    deliver_outbox, extract_magic_token_from_body, extract_otp_from_body, invite_contact, login_portal, setup_fixture,
+};
 
 const EMAIL: &str = "ana@cliente.com.br";
 
@@ -81,5 +84,44 @@ async fn a_new_address_ends_the_sessions_of_the_old_one(app: Application) -> lar
         .with_cookies_from(&login)
         .await
         .assert_redirect_to("/portal/entrar");
+    Ok(())
+}
+
+/// A login that was stored just after the address changed: the change could not end it, so the login itself is refused.
+#[laravel::test]
+async fn a_login_asked_for_with_the_old_address_opens_nothing(app: Application) -> laravel::Result<()> {
+    let (_, admin, _, _, _, ana, _) = setup_fixture().await?;
+    let mail = mail::fake();
+    invite_contact(&app, &admin, &ana).await;
+    app.post("/portal/entrar").form([("email", EMAIL)]).await;
+    deliver_outbox().await?;
+    let body = mail
+        .sent::<OutboxPlainMail>()
+        .last()
+        .expect("login mail")
+        .mailable()
+        .body
+        .clone();
+    db::query!("UPDATE contacts SET email = 'ana.nova@cliente.com.br' WHERE id = {ana.id}")
+        .update()
+        .await?;
+
+    let code = extract_otp_from_body(&body);
+    app.post("/portal/codigo")
+        .form([("email", EMAIL), ("code", code.as_str())])
+        .await;
+    let token = extract_magic_token_from_body(&body);
+    app.post("/portal/magic").form([("token", token.as_str())]).await;
+    app.assert_database_missing("portal_sessions", json!({ "contact_id": ana.id }))
+        .await;
+
+    // The same link works for the address it was sent to.
+    db::query!("UPDATE contacts SET email = {EMAIL} WHERE id = {ana.id}")
+        .update()
+        .await?;
+    app.post("/portal/magic")
+        .form([("token", token.as_str())])
+        .await
+        .assert_redirect_to("/portal");
     Ok(())
 }

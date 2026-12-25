@@ -8,12 +8,12 @@ use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, DeliverMailOutbo
 use crate::support::validation::field_error;
 use laravel::config::app::Environment;
 use laravel::crypt;
-use laravel::db;
+use laravel::db::{self, Transaction};
 use laravel::queue;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
-use super::login_tx::complete_login;
+use super::login_tx::{complete_login, lock_address_tx};
 use super::{
     LOGIN_COOLDOWN_SECONDS, MAX_LOGIN_REQUESTS_PER_HOUR, MAX_OTP_ATTEMPTS, TOKEN_TTL_MINUTES, ct_eq_str, email_hash,
     generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
@@ -235,35 +235,50 @@ async fn issue_login_tokens_and_enqueue_mail(
     base_origin: &str,
     now: Timestamp,
 ) -> laravel::Result<Option<i64>> {
-    let expires_at = now + TOKEN_TTL_MINUTES.minutes();
     let raw_magic = generate_token();
     let raw_otp = generate_otp_code();
-    let e_hash = email_hash(firm.id, normalized);
-    let magic_hash = sha256_hex(&raw_magic);
-    let otp_hash = sha256_hex(&raw_otp);
+    let hashes = [
+        email_hash(firm.id, normalized),
+        sha256_hex(&raw_magic),
+        sha256_hex(&raw_otp),
+    ];
     let outbox_mail = build_login_outbox_mail(firm, contact, normalized, base_origin, &raw_magic, &raw_otp);
-    let (firm_id, contact_id) = (firm.id, contact.id);
+    let ids = (firm.id, contact.id);
 
     db::transaction(async |tx| {
-        tx.query(
-            "INSERT INTO portal_login_tokens (
-                firm_id, contact_id, email_hash, magic_token_hash, otp_code_hash,
-                attempt_count, expires_at, consumed_at, created_at
-             )
-             VALUES ($1, $2, $3, $4, $5, 0, $6, NULL, $7)",
-        )
-        .bind(firm_id)
-        .bind(contact_id)
-        .bind(e_hash)
-        .bind(magic_hash)
-        .bind(otp_hash)
-        .bind(expires_at)
-        .bind(now)
-        .insert()
-        .await?;
+        // The address was found before this transaction and may have changed since.
+        if !lock_address_tx(tx, ids, &hashes[0]).await? {
+            return Ok(None);
+        }
+        insert_token_tx(tx, ids, &hashes, now).await?;
         mail_outbox::enqueue_in_tx(tx, outbox_mail).await
     })
     .await
+}
+
+async fn insert_token_tx(
+    tx: &mut Transaction<'_>,
+    (firm_id, contact_id): (i64, i64),
+    [email_hash, magic_hash, otp_hash]: &[String; 3],
+    now: Timestamp,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO portal_login_tokens (
+            firm_id, contact_id, email_hash, magic_token_hash, otp_code_hash,
+            attempt_count, expires_at, consumed_at, created_at
+         )
+         VALUES ($1, $2, $3, $4, $5, 0, $6, NULL, $7)",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .bind(email_hash.as_str())
+    .bind(magic_hash.as_str())
+    .bind(otp_hash.as_str())
+    .bind(now + TOKEN_TTL_MINUTES.minutes())
+    .bind(now)
+    .insert()
+    .await?;
+    Ok(())
 }
 
 /// Verifies a magic link token and returns a newly minted raw session token.
