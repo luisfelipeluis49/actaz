@@ -119,3 +119,23 @@ The guard was one statement trigger, where `OLD` and `NEW` are empty, so it coul
 contact-merge branch accept any `UPDATE`). `UPDATE` now has a row trigger, with the name that `sealed:rotate-keys`
 disables; `DELETE` and `TRUNCATE` keep a statement trigger. Migration `2026_12_25_005040`.
 
+## Amendment (2026-12-25, #519): the work of a removed member goes to somebody else
+
+Until now a removed member stayed responsible for their cases, deadlines and tasks, and the pages showed `usuario_removido_…` as the name.
+
+1. **The administrator says who takes the open work over**, for each kind that exists: cases, deadlines, tasks, agenda (appointments, hearings, expert examinations),
+   obligations, opportunities, received messages. Everything except a deadline may stay "Sem responsável". A deadline needs an active member with
+   `law.cases.manage`. Without an answer for each kind the server refuses the removal, also if the work came in after the dialog was opened.
+2. **One transaction** (`services::member_handover`, called by `member_removal::remove`) locks the firm and the membership, hands over and removes. Two
+   removals at the same time run one after the other, so work never goes to somebody who is being removed. A trigger on `deadlines` refuses an
+   assignee whose membership was removed; it covers a request that assigns a deadline during the removal.
+3. **What the administrator may not see is not counted.** For each kind the dialog counts only visible cases, and says that the numbers cover only those when the
+   administrator does not see every case. The hidden work goes to somebody who may already see the case: its responsible lawyer, then the allow-list, then others. If a
+   hidden deadline has no such person, the removal stops with a text that names no case and no number. A hand-over never puts a person on an allow-list; the
+   dialog refuses a successor who may not see one of the visible sealed cases.
+4. **The history of the case** gets one `legal_case.handed_over` for each person who receives work, with ids and numbers. The receiver gets one notification, not one for each item.
+   A hand-over is not a movement of the case: stagnation alerts ignore it.
+5. **Closed work keeps its person.** The name on the `users` row is now the readable "Usuário removido (3f2a)". The full pseudonym stays in
+   the e-mail address of the row and in the view log, whose trigger still demands the `usuario_removido_` prefix.
+6. **A suspension hands nothing over**, because it can be lifted. The page only shows the same numbers. (The database already empties the responsible person of opportunities on
+   a suspension; the page says so.)

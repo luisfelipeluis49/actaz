@@ -14,6 +14,7 @@ use crate::models::{
 };
 use crate::services::ged;
 use crate::services::vault::{self, DOCUMENT_KINDS};
+use crate::support::pseudonym::readable_name;
 
 #[laravel::query]
 pub struct VaultFilterQuery {
@@ -376,7 +377,7 @@ async fn lifecycle_log_rows(firm_id: i64, document_id: i64) -> laravel::Result<V
     for log in logs_raw {
         let actor = match log.user_id {
             Some(uid) => resolve_firm_user_name(firm_id, Some(uid)).await?,
-            None => log.user_pseudonym,
+            None => log.user_pseudonym.as_deref().map(readable_name),
         };
         lifecycle_logs.push(LifecycleLogRow {
             id: log.id,

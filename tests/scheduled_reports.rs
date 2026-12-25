@@ -340,7 +340,7 @@ async fn member_removal_cleans_recipients_and_pauses_empty_schedule(app: Applica
         .expect("active membership");
 
     let id = create_schedule_via_http(&app, &admin, "Só do Saindo", "kpis", &[leaving.id], Some(leaving.id)).await?;
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
 
     let remaining: i64 = db::query!(
         "SELECT COUNT(*) FROM scheduled_report_recipients WHERE firm_id = {firm.id} AND user_id = {leaving.id}"

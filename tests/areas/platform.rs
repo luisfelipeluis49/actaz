@@ -22,6 +22,8 @@ mod erp_home;
 mod ged_lifecycle;
 #[path = "../lgpd_requests/mod.rs"]
 mod lgpd_requests;
+#[path = "../member_handover/mod.rs"]
+mod member_handover;
 #[path = "../notifications/mod.rs"]
 mod notifications;
 #[path = "../oab_registrations.rs"]
@@ -50,6 +52,8 @@ mod session_ending;
 mod signatures;
 #[path = "../tenancy_and_rbac/mod.rs"]
 mod tenancy_and_rbac;
+#[path = "../two_factor_reset.rs"]
+mod two_factor_reset;
 #[path = "../user_lifecycle/mod.rs"]
 mod user_lifecycle;
 #[path = "../vault/mod.rs"]

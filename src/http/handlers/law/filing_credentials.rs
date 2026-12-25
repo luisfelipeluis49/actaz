@@ -20,6 +20,7 @@ use crate::services::court_filing::{
     ChannelCapabilitySource, CourtInstance, HomologationProbeInput, all_homologation_endpoints,
     pje_mni_homologation_enabled, run_homologation_probe,
 };
+use crate::support::pseudonym::readable_name;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -385,7 +386,8 @@ fn map_credentials(
 fn map_usage_logs(rows: Vec<CertificateUsageLog>, names: &HashMap<i64, String>) -> Vec<UsageLogView> {
     rows.into_iter()
         .map(|l| {
-            let actor_label = l.user_id.and_then(|id| names.get(&id).cloned()).or(l.actor_pseudonym);
+            let known = l.user_id.and_then(|id| names.get(&id).cloned());
+            let actor_label = known.or_else(|| l.actor_pseudonym.as_deref().map(readable_name));
             UsageLogView {
                 id: l.id,
                 credential_id: l.credential_id,

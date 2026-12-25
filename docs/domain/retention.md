@@ -71,7 +71,7 @@ date.
 | Firm member invitations (`firm_user.invite_token_hash`) | 7 days (expiry) or until accepted/cancelled | SHA-256 hash cleared on acceptance or cancellation ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Access reviews (`access_reviews`) | Append-only audit record | Trigger blocks `UPDATE`/`DELETE`/`TRUNCATE` ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Confidential access logs (`confidential_access_logs`, #74, ADR 0064) | 5 years after access or after the linked case's final archiving, whichever is later | Daily job `ApplyRetention` deletes expired rows under `actaz.erasure = 'on'`; member removal pseudonymizes `user_id` -> `NULL` and sets `user_pseudonym`. |
-| User 2FA secrets (`user_two_factor`, #74, ADR 0064) | Deleted on member removal when no active firm membership remains | `services::member_removal::remove` hard-deletes `user_two_factor` when `!still_active`. |
+| User 2FA secrets (`user_two_factor`, #74, ADR 0064) | Deleted on member removal when no active firm membership remains | `services::member_removal::remove` hard-deletes `user_two_factor` when `!still_active`. A reset by an administrator or `user:reset-2fa` deletes the row too (#519). |
 | GED document categories (`vault_retention_policies`, #65, ADR 0065) | Per-category firm policy (`petition`, `evidence`, `power_of_attorney`, `contract`, `receipt`: 5-year legal floor; `other`: 1-year floor / 5-year default; case-linked documents keep the 5-year case-closure rule from ADR 0019). *Floors & defaults to be validated by a lawyer before launch.* | Computed at archiving or case closure (`retention_ends_on`); blocked by manual or case legal hold and open #76 LGPD erasure requests. Past due documents enter the `/adm/eliminacao-documentos` queue for two-person disposal (`documentos.descartar`), writing an immutable `vault_disposal_terms` record (IDs & SHA-256 hashes only) and erasing Vault objects, wrapped keys, and all `vault_document_versions` while keeping `vault_document_lifecycle_logs` and the disposal term. |
 | ActaZ commercial marketing inquiries (`marketing_inquiries`, #210) | Platform-level controller (ActaZ, not tenant-owned); `TODO(legal)` retention window & Art. 18 VI erasure command follow-up before launch | Contact fields (`name_encrypted`, `email_encrypted`, `phone_encrypted`, `message_encrypted`) encrypted at rest with `APP_KEY` and rotated via `sealed:rotate-keys`; explicit consent text version (`marketing-demo-2026-12`) and timestamp recorded. |
 | Publication watchlist hits (`publication_watchlist_hits`, #217) | Unlinked/pending/dismissed/expired hits: 30 days (`expires_at`); linked hits: follow case/contact retention | Daily job `ApplyRetention` calls `watchlist::purge_expired_hits` to delete expired hits where `status IN ('pending_review', 'dismissed', 'expired')`. Contact erasure deletes the contact's watchlists and hits; contact merge re-points and deduplicates them; member removal clears `created_by_user_id` and `reviewed_by_user_id`. |
@@ -103,7 +103,7 @@ Obligation records for documents and contracts ([ADR 0067](../adr/0067-expiratio
 | Obligations of an erased Vault document | Until the document is erased | Erasure replaces the title and notes with `[removido]` and cuts the document link; the date and status remain. |
 
 Electronic signature records ([ADR 0068](../adr/0068-electronic-signatures.md), #67) follow the document: the signed version is a Vault version (ADR 0065); the request keeps its status and digest after the document is erased; signer names and e-mails are scrubbed when their contact is erased. The provider keeps its own copy, which ActaZ cannot delete yet. Signer PII is also scrubbed 5 years after the request closes (see the table in section 2). Automatic purges (the 5-year case job) skip Vault documents under a legal hold or with `retention_ends_on` in the future, and also scrub the template-generation values (`document_generations.values_encrypted`) of the erased documents.
-| Obligations of a removed member | Until the firm's own retention or erasure | The member leaves responsibility (admins are told to reassign), and history actors become pseudonyms. |
+| Obligations of a removed member | Until the firm's own retention or erasure | The administrator chose who takes over the open ones when the member was removed (or nobody), and history actors become pseudonyms. |
 | In-app notifications of obligations (`in_app_notifications`) | As for in-app notifications | They carry only the kind, date and days left, never the title, notes or document content. |
 
 ## 3. The retention job
@@ -124,7 +124,12 @@ ADM > Usuários & Perfis, "Remover" (`DELETE /adm/users/{member_id}`, `adm.users
 confirmation. Another firm's member is a 404; nobody removes themselves, and the firm's last holder of
 `adm.users.manage` can't be removed (the page shows a pt-BR error and nothing changes).
 
-In one transaction (`services::member_removal::remove`), with a fresh pseudonym `usuario_removido_<uuid>`:
+The dialog shows how much open work the person has (`GET /adm/users/{member_id}/trabalho`) and asks who takes over each
+kind. Everything except a deadline may stay "Sem responsável" (#519, ADR 0019). Closed work keeps the person it had.
+Work in cases that the administrator may not see is not counted; it goes to somebody who may already see the case.
+
+First the open work changes hands (`services::member_handover`). Then, in the same
+transaction (`services::member_removal::remove`), with a fresh pseudonym `usuario_removido_<uuid>`:
 
 1. The membership: `active = false`, `removed_at` set (a soft delete; the row stays and the page shows "Removido").
 2. The court credentials they hold (`holder_user_id`) are hard-deleted.
@@ -137,10 +142,10 @@ In one transaction (`services::member_removal::remove`), with a fresh pseudonym 
    `user_pseudonym` → the pseudonym, so the record of the ciência stays for its retention period without the CPF.
 6. The activity log keeps every row and its `user_id`; new `auth.login` entries log `user_id` only, and any legacy
    `email` key in metadata is stripped on removal.
-7. If they have no active membership left in any firm, the `users` row is pseudonymized: name = the pseudonym, e-mail
-   = `<pseudonym>@removido.invalid`, password scrambled, remember token and sessions removed, `deleted_at` set. Every
+7. If they have no active membership left in any firm, the `users` row is pseudonymized: name = "Usuário removido (3f2a)"
+   (the first characters of the pseudonym's uuid), e-mail = `<pseudonym>@removido.invalid`, password scrambled, remember token and sessions removed, `deleted_at` set. Every
    log and workflow record (deadline assignments and double checks, filing proofs, publication and deadline reviews,
-   hearings, calendar entries…) refers to the person by id only, so all of them now show the pseudonym. If the person
+   hearings, calendar entries…) refers to the person by id only, so all of them now show that name. If the person
    still works for another firm, the row is left alone (that firm still needs it) and only this firm's view log and
    metadata are pseudonymized.
 

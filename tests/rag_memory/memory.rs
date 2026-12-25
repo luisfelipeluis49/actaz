@@ -426,7 +426,7 @@ async fn assert_member_removal_purges_personal_memory(
         .filter(app::models::FirmUser::firm_id.eq(f.firm_a.id) & app::models::FirmUser::user_id.eq(f.outsider_a.id))
         .first_or_fail()
         .await?;
-    app::services::member_removal::remove(&membership).await?;
+    app::services::member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     assert!(
         !memory_exists(personal_mem.id).await?,
         "member removal must delete personal firm_memories"

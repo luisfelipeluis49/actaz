@@ -1,0 +1,129 @@
+//! What the hand-over leaves in the history of the cases, and the message to the people who took work over.
+
+use std::collections::BTreeMap;
+
+use serde_json::json;
+
+use super::WorkKind;
+use super::successors::Successor;
+use super::work::OpenWork;
+use crate::models::{FirmUser, record_activity};
+use crate::services::notifications::{NotificationCategory, NotifyPayload, notify_users};
+
+/// End of every action that a hand-over logs. `services::stagnation` leaves these rows out: a new responsible person is
+/// not movement of the case.
+pub const HANDED_OVER: &str = "handed_over";
+
+/// One item and its new person.
+pub(super) struct Change {
+    item: OpenWork,
+    to_user_id: Option<i64>,
+}
+
+impl Change {
+    pub(super) fn new(item: OpenWork, successor: Option<&Successor>) -> Self {
+        Self {
+            item,
+            to_user_id: successor.map(|successor| successor.user_id),
+        }
+    }
+}
+
+type Counts = BTreeMap<WorkKind, usize>;
+
+pub(super) async fn write(actor_id: i64, member: &FirmUser, changes: &[Change]) -> laravel::Result<()> {
+    let mut by_case: BTreeMap<(i64, Option<i64>), Counts> = BTreeMap::new();
+    let mut by_person: BTreeMap<i64, Counts> = BTreeMap::new();
+    for change in changes {
+        let kind = change.item.kind();
+        if let Some(case_id) = change.item.legal_case_id {
+            let counts = by_case.entry((case_id, change.to_user_id)).or_default();
+            *counts.entry(kind).or_insert(0) += 1;
+        }
+        if let Some(user_id) = change.to_user_id {
+            *by_person.entry(user_id).or_default().entry(kind).or_insert(0) += 1;
+        }
+        log_item(actor_id, member, change).await?;
+    }
+    for ((case_id, to_user_id), counts) in by_case {
+        let metadata = json!({ "from_user_id": member.user_id, "to_user_id": to_user_id, "work": counts });
+        let action = format!("legal_case.{HANDED_OVER}");
+        log(actor_id, member, &action, ("LegalCase", case_id), metadata).await?;
+    }
+    for (user_id, counts) in by_person {
+        tell(actor_id, member, user_id, &counts).await?;
+    }
+    Ok(())
+}
+
+/// Work with a history of its own, or without a case, gets its own entry.
+async fn log_item(actor_id: i64, member: &FirmUser, change: &Change) -> laravel::Result<()> {
+    let (subject, name) = match change.item.kind() {
+        WorkKind::Deadlines => ("deadline", "deadline"),
+        WorkKind::Tasks => ("Task", "task"),
+        WorkKind::Opportunities => ("Opportunity", "opportunity"),
+        _ => return Ok(()),
+    };
+    let metadata = json!({
+        "legal_case_id": change.item.legal_case_id,
+        "from_user_id": member.user_id,
+        "to_user_id": change.to_user_id,
+    });
+    let action = format!("{name}.{HANDED_OVER}");
+    log(actor_id, member, &action, (subject, change.item.id), metadata).await
+}
+
+async fn log(
+    actor_id: i64,
+    member: &FirmUser,
+    action: &str,
+    (subject, id): (&str, i64),
+    metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    record_activity(
+        Some(member.firm_id),
+        Some(actor_id),
+        action,
+        Some(subject),
+        Some(id),
+        metadata,
+    )
+    .await?;
+    Ok(())
+}
+
+/// One message with the numbers. It names no case, so it is safe for the sealed ones.
+async fn tell(actor_id: i64, member: &FirmUser, user_id: i64, counts: &Counts) -> laravel::Result<()> {
+    if user_id == actor_id {
+        return Ok(());
+    }
+    let work: Vec<String> = counts.iter().map(|(kind, count)| in_words(*kind, *count)).collect();
+    let payload = NotifyPayload {
+        firm_id: member.firm_id,
+        legal_case_id: None,
+        category: NotificationCategory::DeadlineWorkflow,
+        kind: "work_handed_over".to_owned(),
+        title: "Trabalho transferido para você".to_owned(),
+        body: format!(
+            "Você assumiu o trabalho em aberto de uma pessoa que saiu do escritório: {}.",
+            work.join(", ")
+        ),
+        link_url: Some("/erp".to_owned()),
+        dedupe_key: None,
+    };
+    notify_users(&[user_id], &payload).await?;
+    Ok(())
+}
+
+fn in_words(kind: WorkKind, count: usize) -> String {
+    let (one, many) = match kind {
+        WorkKind::Cases => ("processo", "processos"),
+        WorkKind::Deadlines => ("prazo", "prazos"),
+        WorkKind::Tasks => ("tarefa", "tarefas"),
+        WorkKind::Agenda => ("compromisso", "compromissos"),
+        WorkKind::Obligations => ("vencimento", "vencimentos"),
+        WorkKind::Opportunities => ("oportunidade", "oportunidades"),
+        WorkKind::Messages => ("mensagem", "mensagens"),
+    };
+    format!("{count} {}", if count == 1 { one } else { many })
+}

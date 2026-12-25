@@ -268,7 +268,7 @@ async fn member_removal_deletes_preferences_notifications_and_outbox(_app: Appli
         .filter(FirmUser::firm_id.eq(firm.id) & FirmUser::user_id.eq(member_user.id))
         .first_or_fail()
         .await?;
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
 
     let pref = NotificationPreference::query()
         .filter(NotificationPreference::user_id.eq(member_user.id))

@@ -178,3 +178,25 @@ client portal. API tokens are not sessions and stay.
 
 **3. A refused member reads why.** The per-request check answered with a bare "403 Forbidden". It now shows a page, still with status 403, that says "Acesso
 suspenso" or "Acesso encerrado" and to ask an administrator. It names neither the firm, nor the person, nor the reason. JSON requests still get a plain 403.
+
+## Amendment (2026-12-25, #519): a lost second factor
+
+Before, a member who lost the phone and the recovery codes could not get in again without somebody editing the database.
+
+**1. An administrator resets it** (`POST /adm/users/{member_id}/verificacao`, `adm.users.manage`; `services::two_factor_reset`).
+
+- They give a reason, their own password, and their own code if they use one. Wrong passwords count for the login lockout, wrong codes for the
+  2FA lockout. The target is checked first, so a refused request uses up no attempt.
+- The key and the recovery codes of the member are deleted, all their sessions and remember cookies end, `auth.2fa_reset` goes to the activity log
+  with the reason, and the member gets an e-mail that says who did it. The password stays as it is.
+- Nobody resets their own second factor here. Only an active member can be a target.
+- **A person who also belongs to another firm is refused.** The second factor belongs to the person, not to a membership, so one firm would
+  weaken the login of the other one. A suspended membership there counts too, because it can be lifted; an open invitation does not count. The message
+  does not say that there is another firm. *Not chosen:* asking the other firm to agree (it would tell each firm about the other), and a second factor
+  per firm (the login happens before a firm is chosen).
+
+**2. Whoever runs the server resets it** with `app user:reset-2fa --email … --reason …`, for a firm whose only administrator is locked out and for the people
+that a firm may not reset. It is a command and not a page: the right to run it is the access to the server. [deploy.md](../deploy.md#a-locked-out-administrator-519)
+says how to check who is asking.
+
+**3. The QR code** for the authenticator app is drawn in the page as an SVG by `uqr` (MIT, no dependencies of its own). The key goes to no other service.

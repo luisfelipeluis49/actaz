@@ -1,6 +1,7 @@
 import { Section } from '@/components/ui';
 
 import { activityLabels, caseFieldLabels, caseStatusLabels, labelFor } from '../../../i18n/cases';
+import { countOf, teamText, type WorkKind } from '../../../i18n/team';
 import HistoryLine from './HistoryLine';
 import LongList from './LongList';
 
@@ -8,11 +9,25 @@ export interface ActivityRow {
     id: number;
     action: string;
     user_name: string | null;
-    metadata: { fields?: string[]; from?: string; to?: string } & Record<string, unknown>;
+    from_name: string | null;
+    to_name: string | null;
+    metadata: { fields?: string[]; from?: string; to?: string; work?: Partial<Record<WorkKind, number>> } & Record<
+        string,
+        unknown
+    >;
     created_at: string;
 }
 
-function describe({ action, metadata: { from, to, fields } }: ActivityRow): string {
+/** "De Usuário removido (3f2a) para Ana Prado: 1 processo, 2 prazos". */
+function describeHandOver({ from_name, to_name, metadata: { work } }: ActivityRow): string {
+    const parts = Object.entries(work ?? {}).map(([kind, count]) => countOf(kind as WorkKind, count));
+    return `De ${from_name ?? 'Usuário removido'} para ${to_name ?? teamText.nobody.toLowerCase()}: ${parts.join(', ')}`;
+}
+
+function describe(row: ActivityRow): string {
+    const { from, to, fields } = row.metadata;
+    const { action } = row;
+    if (action === 'legal_case.handed_over') return describeHandOver(row);
     if (action === 'legal_case.status_changed' && from && to) {
         return `De ${labelFor(caseStatusLabels, from)} para ${labelFor(caseStatusLabels, to)}`;
     }

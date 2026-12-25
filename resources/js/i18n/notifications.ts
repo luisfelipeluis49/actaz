@@ -17,6 +17,7 @@ export const notificationKindLabels: Record<string, string> = {
     publication_review: 'Revisão de publicação',
     stagnation_alert: 'Processo parado',
     deadline_assigned: 'Prazo atribuído',
+    work_handed_over: 'Trabalho transferido',
     deadline_filed: 'Prazo protocolado',
     deadline_returned: 'Prazo devolvido',
     deadline_soft_reminder: 'Prazo interno',

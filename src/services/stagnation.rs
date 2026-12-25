@@ -13,6 +13,7 @@ use crate::models::stagnation_alert::{
 };
 use crate::models::stagnation_rule::Thresholds;
 use crate::models::{Firm, LegalCase, StagnationAlert, record_activity};
+use crate::services::member_handover::HANDED_OVER;
 use crate::services::stall_periods;
 
 pub const TIMEZONE: &str = "America/Sao_Paulo";
@@ -54,7 +55,7 @@ pub fn visible_alerts(user_id: i64, firm_id: i64) -> laravel::db::Builder<Stagna
 /// - a hearing: created, updated, or held (`starts_at` of a hearing with status `held`);
 /// - an expert examination: created, updated, or held (`examination_at`);
 /// - any `activity_log` row about the case (`subject_type = 'LegalCase'` with its id, or `metadata.legal_case_id`),
-///   except this module's own `stagnation_alert.*` rows;
+///   except this module's own `stagnation_alert.*` rows and the hand-over of a member who leaves (#519);
 /// - and, as a floor, the case's own `created_at`, so a case with nothing else still has a date.
 ///
 /// Moments after `now` (a future hearing or appointment) are ignored. Timestamps are stored in UTC and turned
@@ -99,7 +100,7 @@ async fn movement_rows(
 ) -> laravel::Result<Vec<MovementRow>> {
     let excluded = format!("{ACTIVITY_PREFIX}%");
     let settings_action = STALL_PERIODS_UPDATED_ACTION;
-    let case_type = CASE_SUBJECT_TYPE;
+    let handed_over = format!("%.{HANDED_OVER}");
     db::query!(
         "WITH moments AS (
             SELECT id AS legal_case_id, created_at AS at FROM legal_cases WHERE firm_id = {firm_id}
@@ -107,14 +108,14 @@ async fn movement_rows(
             UNION ALL SELECT legal_case_id, completed_at FROM tasks WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, created_at FROM appointments WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, ends_at FROM appointments WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, created_at FROM hearings WHERE firm_id = {firm_id}
             UNION ALL SELECT legal_case_id, updated_at FROM hearings WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, starts_at FROM hearings WHERE firm_id = {firm_id} AND status = 'held' UNION ALL SELECT legal_case_id, created_at FROM expert_examinations WHERE firm_id = {firm_id} UNION ALL SELECT legal_case_id, updated_at FROM expert_examinations WHERE firm_id = {firm_id}
             UNION ALL SELECT legal_case_id, examination_at FROM expert_examinations WHERE firm_id = {firm_id} UNION ALL SELECT
-                CASE WHEN subject_type = {case_type} THEN subject_id
+                CASE WHEN subject_type = {CASE_SUBJECT_TYPE} THEN subject_id
                      ELSE (metadata->>'legal_case_id')::bigint END,
                 created_at
             FROM activity_log
             WHERE firm_id = {firm_id}
               AND action NOT LIKE {excluded}
-              AND action <> {settings_action}
-              AND ((subject_type = {case_type} AND subject_id IS NOT NULL)
+              AND action <> {settings_action} AND action NOT LIKE {handed_over}
+              AND ((subject_type = {CASE_SUBJECT_TYPE} AND subject_id IS NOT NULL)
                    OR json_typeof(metadata->'legal_case_id') = 'number')
         ),
         latest AS (

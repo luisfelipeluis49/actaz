@@ -31,6 +31,7 @@ Rules:
 
 - **Not movement:** recording the statutory fields of §9 (`legal_case.stall_periods_updated`, #106). Entering a milestone or a pending act is bookkeeping, and counting it would reset the Art. 485 II count.
 - **Not movement:** this module's own activity rows (`stagnation_alert.*`). They carry `legal_case_id`, and counting them would make an alert resolve itself the day after it opened, or a dismissal lift itself.
+- **Not movement:** the hand-over of the work of a removed member (`*.handed_over`, #519). Nothing happened in the case, and the open alert goes to the new responsible lawyer.
 - **Future moments are ignored:** anything later than "now" (a hearing or an appointment still to come, a publication made available in the future) is not movement yet.
 - **Time zone:** timestamps are stored in UTC and turned into São Paulo dates, so 01:30Z on 11/03 counts as 10/03. Publication dates are already calendar dates.
 - **Cancelled deadlines (#91):** a deadline's `cancelled_at` counts as movement.

@@ -217,17 +217,28 @@ async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Activi
         .limit(ACTIVITY_LIMIT)
         .get()
         .await?;
-    let actor_names = user_names(logs.iter().filter_map(|l| l.user_id)).await?;
+    let mut people: Vec<i64> = logs.iter().filter_map(|l| l.user_id).collect();
+    for key in ["from_user_id", "to_user_id"] {
+        people.extend(logs.iter().filter_map(|l| l.metadata[key].as_i64()));
+    }
+    let names = user_names(people.into_iter()).await?;
     Ok(logs
         .into_iter()
         .map(|l| ActivityRow {
-            user_name: l.user_id.and_then(|id| actor_names.get(&id).cloned()),
+            user_name: l.user_id.and_then(|id| names.get(&id).cloned()),
+            from_name: name_in(&l.metadata, "from_user_id", &names),
+            to_name: name_in(&l.metadata, "to_user_id", &names),
             id: l.id,
             action: l.action,
             metadata: l.metadata,
             created_at: l.created_at,
         })
         .collect())
+}
+
+/// The name behind a user id in the metadata: the log itself stores no names.
+fn name_in(metadata: &serde_json::Value, key: &str, names: &HashMap<i64, String>) -> Option<String> {
+    metadata[key].as_i64().and_then(|id| names.get(&id).cloned())
 }
 
 async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models::Firm, legal_case: &LegalCase) {
