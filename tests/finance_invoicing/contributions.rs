@@ -274,13 +274,13 @@ async fn emit_raw_with_csll(firm_id: i64, draft: i64, title_id: i64, net_cents: 
     .await
 }
 
-/// Stored `public_body_level` activates the public-body warning across draft preview, emitted invoice, client page and PDF.
+/// A stored `public_body_level` counts across draft preview, issued invoice, client page and PDF, without the draft box.
+/// The rule takes the place of the warning (#479).
 #[laravel::test]
-async fn public_body_level_sets_warning_across_draft_client_and_pdf(app: Application) -> laravel::Result<()> {
+async fn public_body_level_sets_the_rule_across_draft_client_and_pdf(app: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
     mark_client_as_union_public_body(firm.id, admin.id, client.id).await?;
     let entry = approved_entry(firm.id, admin.id, case.id, 1_000_000).await?;
-    // Draft checkbox is FALSE, yet stored `public_body_level = "1"` must activate the warning everywhere.
     let draft =
         invoicing::create_draft(firm.id, client.id, &[entry], "2027-06-01", false, None, None, admin.id).await?;
     let preview = invoicing::preview_withholding(firm.id, draft).await?.expect("preview");
@@ -294,7 +294,8 @@ async fn public_body_level_sets_warning_across_draft_client_and_pdf(app: Applica
     let renderer = fake_renderer(&app);
     app.get(format!("{path}.pdf")).acting_as(&admin).await.assert_ok();
     let html = &renderer.pages()[0].html;
-    assert!(html.contains("órgão público pagador (IN RFB 2.356/2026)"), "{html}");
+    assert!(html.contains("Órgão público federal: retém 4,8% de IRRF"), "{html}");
+    assert!(!html.contains("Conferir retenções aplicáveis"), "{html}");
     Ok(())
 }
 
@@ -317,9 +318,8 @@ pub(super) async fn mark_client_as_union_public_body(
         client_id,
         admin_id,
         nfse::ClientDetails {
-            address: None,
-            personal_use: None,
             public_body_level: Some("1".to_owned()),
+            ..nfse::ClientDetails::default()
         },
     )
     .await

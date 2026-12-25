@@ -1,5 +1,6 @@
 //! Tax consistency (H6) and competence checks (H8) shared between preview and claim (#439, ADR 0086).
 
+use crate::services::invoicing::{PublicRule, withheld_now};
 use crate::support::money::Money;
 
 use super::contract::EmissionCheck;
@@ -43,6 +44,9 @@ pub(crate) fn collect_tax_consistency_issues(
         );
     }
     check_contributions(inv, check.start, issues);
+    if !firm_is_simples && !check.resends_stored_request {
+        check_payer_rule(inv, check, issues);
+    }
     check_iss_consistency(inv, check, issues);
 }
 
@@ -106,6 +110,34 @@ fn check_contributions(inv: &InvoiceForNfse, start: TaxStart, issues: &mut Vec<S
             start.br()
         ));
     }
+}
+
+/// The client's answers can change after the invoice, and the note carries the amounts of the invoice. It is refused only
+/// when the amounts would be others: a small fee can have the same ones under both rules (#479).
+fn check_payer_rule(inv: &InvoiceForNfse, check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
+    let Some(taker) = check
+        .taker
+        .filter(|_| inv.contributions_calculated && inv.csrf_cents == 0)
+    else {
+        return;
+    };
+    let paid_by_public_body = inv.rule().is_some_and(|rule| rule != PublicRule::FirmInSimples);
+    if paid_by_public_body && taker.document_kind != "cnpj" {
+        issues.push("A fatura foi emitida com a retenção de um órgão público ou de uma estatal federal, mas o cliente agora tem um CPF. Corrija o documento do cliente, ou cancele a fatura e emita outra.".to_owned());
+        return;
+    }
+    let now = withheld_now(inv.gross_cents, inv.rule(), taker.payer_answers());
+    let Some((irrf, csll)) = now.filter(|now| *now != (inv.irrf_cents, inv.csll_cents)) else {
+        return;
+    };
+    let brl = |cents: i64| Money::brl(cents).format_pt_br();
+    issues.push(format!(
+        "Divergência na retenção: a fatura reteve {} de IRRF e {} de CSLL, mas quem paga, pelos dados do cliente de hoje, retém {} e {} (IN RFB 2.356/2026). Se os dados estiverem certos, cancele a fatura e emita outra. Se não, corrija os dados do cliente.",
+        brl(inv.irrf_cents),
+        brl(inv.csll_cents),
+        brl(irrf),
+        brl(csll),
+    ));
 }
 
 /// What every authority needs before a fee can be split, and contributions withheld under the old rule. `portal` is

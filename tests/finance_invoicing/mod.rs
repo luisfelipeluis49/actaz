@@ -175,6 +175,7 @@ mod expense_reservations;
 mod guards;
 mod letterhead;
 mod lifecycle;
+mod public_body;
 mod queue_and_numbering;
 mod simples_guards;
 mod snapshots_and_nsfe;

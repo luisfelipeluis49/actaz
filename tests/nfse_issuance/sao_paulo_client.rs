@@ -193,6 +193,7 @@ async fn in_a_merge_the_answers_follow_their_cnpj(app: Application) -> laravel::
         address: Some(client_address()),
         personal_use: Some(personal_use),
         public_body_level: Some("4".to_owned()),
+        ..ClientDetails::default()
     };
     assert_eq!(after_merge(&fx, None).await?, Some(moved(false)));
     // The same number: only the empty answers are filled, and the target keeps its own one.

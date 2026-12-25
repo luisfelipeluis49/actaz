@@ -6,12 +6,14 @@ use app::models::{
 };
 use app::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use app::services::lgpd_requests::{self, export};
-use app::services::retention;
+use app::services::{nfse, payments, retention};
 use laravel::db;
 use laravel::model::create;
 use laravel::queue;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
+
+use crate::common::finance::member_id;
 
 use super::{LgpdFixture, find_zip_entry, portal_login, setup_fixture};
 
@@ -390,5 +392,31 @@ async fn export_rejects_terminal_and_processing_and_tombstones_previous_doc(app:
         .await
         .assert_status(422);
 
+    Ok(())
+}
+
+/// The export has the answers about who pays, which are kept beside the client's CNPJ (#479).
+#[laravel::test]
+async fn export_has_the_answers_about_who_pays(_: Application) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
+    let contact = create!(Contact::factory() {
+        firm_id: f.firm_a.id,
+        name: "Prefeitura Export",
+        email: Some("prefeitura@exemplo.com.br".to_string()),
+        contact_type: "client",
+    })
+    .await?;
+    let member = member_id(f.firm_a.id, f.admin_a.id).await?;
+    payments::save_payer_document(f.firm_a.id, contact.id, "cnpj", "99999999000191", member, f.admin_a.id).await?;
+    let mut details = nfse::ClientDetails::default();
+    details.set_payer(Some("4"), Some(true))?;
+    nfse::save_client_details(f.firm_a.id, contact.id, f.admin_a.id, details).await?;
+
+    let exported: serde_json::Value = serde_json::from_str(&export_titular_json(&f, &contact).await?)?;
+    let details = &exported["nfse_client_details"];
+    assert_eq!(
+        (&details["public_body_level"], &details["csll_agreement"]),
+        (&json!("4"), &json!(true))
+    );
     Ok(())
 }
