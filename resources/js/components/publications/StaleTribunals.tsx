@@ -1,4 +1,5 @@
 import { formatPlainDateBR } from '../deadlines/CalculationTrail';
+import { unreadableText } from '../../i18n/unreadable';
 import { Notice } from '../ui';
 
 /** A tribunal of the firm's active cases without a DJEN batch for N business days (#90). */
@@ -18,6 +19,16 @@ function describe(tribunal: StaleTribunal): string {
     return `último envio ao DJEN em ${formatPlainDateBR(tribunal.last_sent_on)} (${days} ${
         days === 1 ? 'dia útil' : 'dias úteis'
     } sem lote)`;
+}
+
+/** Beside that warning: the user's cases that the import cannot search for, as no key opens their number (#519). */
+export function UnsearchedCases({ count }: { count: number }) {
+    if (count === 0) return null;
+    return (
+        <Notice tone="warning" title={unreadableText.unsearchedCases(count)} titleAs="h2">
+            <p className="mt-1">{unreadableText.unsearchedCasesHelp}</p>
+        </Notice>
+    );
 }
 
 /** Warning of the publications inbox and of Início. Renders nothing when every tribunal is fresh. */

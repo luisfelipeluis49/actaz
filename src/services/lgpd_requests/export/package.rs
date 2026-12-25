@@ -5,6 +5,7 @@ use laravel::time::civil::Date;
 use crate::models::Firm;
 use crate::services::channel_capture;
 use crate::services::whatsapp::retention::{self as whatsapp_retention};
+use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
 
 use super::filings::load_court_filings;
 use super::personal::load_personal_records;
@@ -209,6 +210,9 @@ async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {
     Ok(firm)
 }
 
+/// In the copy of the person, in the place of a text of theirs that no key opens (#519).
+const NOT_READABLE: &str = "Este dado está guardado, mas não pôde ser lido.";
+
 #[derive(FromRow)]
 struct ContactRow {
     id: i64,
@@ -220,8 +224,8 @@ struct ContactRow {
     contact_person: Option<String>,
     is_simples_nacional: Option<bool>,
     source: String,
-    subject: Option<Encrypted<String>>,
-    description: Option<Encrypted<String>>,
+    subject: LenientEncrypted<String>,
+    description: LenientEncrypted<String>,
     privacy_acknowledged_at: Option<i64>,
     legal_basis: Option<String>,
     created_at: i64,
@@ -229,7 +233,11 @@ struct ContactRow {
 
 impl From<ContactRow> for ExportedContact {
     fn from(row: ContactRow) -> Self {
-        let opened = |value: Option<Encrypted<String>>| value.map(|text| text.as_str().to_string());
+        let opened = |value: &LenientEncrypted<String>| match value.read("contacts", row.id) {
+            Ok(text) => text.cloned(),
+            Err(Unreadable) => Some(NOT_READABLE.to_owned()),
+        };
+        let (subject, description) = (opened(&row.subject), opened(&row.description));
         Self {
             id: row.id,
             name: row.name,
@@ -240,8 +248,8 @@ impl From<ContactRow> for ExportedContact {
             contact_person: row.contact_person,
             is_simples_nacional: row.is_simples_nacional,
             source: row.source,
-            subject: opened(row.subject),
-            description: opened(row.description),
+            subject,
+            description,
             privacy_acknowledged_at: row.privacy_acknowledged_at,
             legal_basis: row.legal_basis,
             created_at: row.created_at,

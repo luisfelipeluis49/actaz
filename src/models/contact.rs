@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
@@ -9,6 +8,7 @@ use laravel::time::Timestamp;
 use crate::models::firm_context::FirmContext;
 use crate::models::opportunity::OpportunityPolicy;
 use crate::models::{FirmUser, Profile, User};
+use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
 use crate::support::search::{digits_of, like_literal, words};
 
 #[model]
@@ -27,15 +27,28 @@ pub struct Contact {
     pub contact_person: Option<String>,
     #[default]
     pub timezone: String,
+    #[default]
     #[serde(skip)]
-    pub subject: Option<Encrypted<String>>,
+    pub subject: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub description: Option<Encrypted<String>>,
+    pub description: LenientEncrypted<String>,
     pub privacy_acknowledged_at: Option<Timestamp>,
     pub legal_basis: Option<String>,
     pub anonymized_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl Contact {
+    /// What the client asked for, as intake wrote it down.
+    pub fn read_subject(&self) -> Result<Option<&str>, Unreadable> {
+        Ok(self.subject.read("contacts", self.id)?.map(String::as_str))
+    }
+
+    pub fn read_description(&self) -> Result<Option<&str>, Unreadable> {
+        Ok(self.description.read("contacts", self.id)?.map(String::as_str))
+    }
 }
 
 pub async fn find_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Contact> {

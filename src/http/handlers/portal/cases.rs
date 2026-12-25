@@ -14,6 +14,7 @@ use super::{
 };
 
 fn case_summary(c: LegalCase, open_requests_count: i64) -> PortalCaseSummary {
+    let portal_status_summary = c.summary_for_client();
     PortalCaseSummary {
         id: c.id,
         title: c.title,
@@ -21,10 +22,7 @@ fn case_summary(c: LegalCase, open_requests_count: i64) -> PortalCaseSummary {
         status_label: case_status_label_pt(&c.status),
         status: c.status,
         court: c.court,
-        portal_status_summary: c
-            .portal_status_summary_encrypted
-            .as_ref()
-            .map(|s| s.as_str().to_string()),
+        portal_status_summary,
         open_requests_count,
     }
 }

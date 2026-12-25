@@ -96,15 +96,18 @@ async fn nothing_crosses_from_one_firm_to_another(app: Application) -> laravel::
     Ok(())
 }
 
-/// A sealed case whose text cannot be decrypted breaks the blocks that name it, and only those.
+/// A publication whose text cannot be decrypted breaks the blocks that read it, and only those. The unreadable text of a
+/// sealed case breaks none (#519).
 #[laravel::test]
 async fn a_failing_block_is_reported_and_the_page_still_opens(app: Application) -> laravel::Result<()> {
     let office = office(&app).await?;
     let broken = sealed_case(&office.firm, &office.admin, "Divórcio litigioso", None).await?;
     deadline(&broken, "Contestação", "2027-03-11").await?;
-    publication(&office.firm, "2027-03-10").await?;
-    // Closed, so the tribunal check of `publication_ops` does not read it.
-    db::query!("UPDATE legal_cases SET sealed_text = 'ilegível', status = 'closed' WHERE id = {broken.id}")
+    let publication = publication(&office.firm, "2027-03-10").await?;
+    db::query!("UPDATE legal_cases SET sealed_text = 'ilegível' WHERE id = {broken.id}")
+        .update()
+        .await?;
+    db::query!("UPDATE publications SET sealed_content = 'ilegível' WHERE id = {publication.id}")
         .update()
         .await?;
 
@@ -112,9 +115,10 @@ async fn a_failing_block_is_reported_and_the_page_still_opens(app: Application) 
     response.assert_ok().assert_reported::<db::DatabaseError>();
     response
         .assert_inertia()
-        .equals("deadlines", Value::Null)
+        .equals("publications", Value::Null)
+        .has_count("deadlines", 1)
+        .equals("deadlines.0.case.label", "Texto ilegível: fale com o suporte")
         .equals("kpis.fatal_deadlines.count", 1)
-        .has_count("publications", 1)
         .has_count("agenda", 0)
         .has("publication_ops.my_pending_reviews");
     Ok(())

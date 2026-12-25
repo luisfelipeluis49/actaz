@@ -38,6 +38,7 @@ interface Props extends Identity {
     contact: Contact;
     subject: string | null;
     description: string | null;
+    unreadable_texts: string[];
     consents: Consent[];
     can_view_cases?: boolean;
     client_cases?: ClientCase[];
@@ -122,6 +123,7 @@ function TaskDialogs({ props, task, onClose }: { props: Props; task: ContactTask
                 opportunityId={props.assisted_ids[0]}
                 subject={props.subject}
                 description={props.description}
+                unreadable={props.unreadable_texts}
             />
             <MergeDialog open={task === 'merge'} onClose={onClose} contactId={id} />
             <ErasureDialog open={task === 'erase'} onClose={onClose} contactId={id} />
@@ -154,7 +156,13 @@ function Aside({ props, log }: { props: Props; log: InteractionLog }) {
     const { contact } = props;
     return (
         <div className="min-w-0 space-y-6">
-            <ContactData contact={contact} identity={props} subject={props.subject} description={props.description} />
+            <ContactData
+                contact={contact}
+                identity={props}
+                subject={props.subject}
+                description={props.description}
+                unreadable={props.unreadable_texts}
+            />
             {props.follow_ups.length > 0 && (
                 <ContactFollowUps followUps={props.follow_ups} onInteraction={() => log.open('dialog')} />
             )}

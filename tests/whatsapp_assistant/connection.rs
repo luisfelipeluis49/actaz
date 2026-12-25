@@ -82,7 +82,7 @@ pub(super) fn answering(app: &Application, answers: impl IntoIterator<Item = Ans
 }
 
 /// The replies to incoming messages go here: the test queue runs each job at once.
-fn replies(app: &Application) -> Arc<FakeWhatsappClient> {
+pub(super) fn replies(app: &Application) -> Arc<FakeWhatsappClient> {
     let client = Arc::new(FakeWhatsappClient::new("verify-secret"));
     app.swap(WhatsappClientOverride(Some(client.clone())));
     client
@@ -177,7 +177,7 @@ pub(super) async fn state(firm: &Firm) -> (String, Option<String>) {
     (conn.status, conn.last_error_code)
 }
 
-async fn queued_events(firm: &Firm) -> u64 {
+pub(super) async fn queued_events(firm: &Firm) -> u64 {
     WhatsappWebhookEvent::query()
         .filter(WhatsappWebhookEvent::firm_id.eq(firm.id))
         .count()
@@ -252,7 +252,7 @@ async fn every_refusal_keeps_the_data_and_names_the_reason(app: Application) -> 
 
         assert_eq!(state(&firm).await, ("error".to_string(), Some(reason.to_string())));
         let conn = connection_of(firm.id).await.unwrap();
-        assert_eq!(conn.access_token_encrypted.as_str(), "system-user-token", "{reason}");
+        assert_eq!(conn.read_access_token(), Ok(Some("system-user-token")), "{reason}");
         assert!(meta.answers.lock().unwrap().is_empty(), "{reason}: calls left over");
         app.get("/adm/whatsapp").acting_as(&admin).await.assert_status(200);
         disconnect(&app, &firm, &admin).await;

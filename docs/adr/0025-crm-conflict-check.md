@@ -175,7 +175,7 @@ new check. A clearance given before does not cover the new client. The case is a
 | `NULL` | Nobody checked the case: it is older than the check, or it names neither a client nor an opposing party | “Conflitos ainda não verificados.” |
 | `NULL` after a merge | The client was merged into another contact | Notice above the dossier: “Verifique os conflitos novamente” |
 | `clear` | No match in the last check | “Nenhum possível conflito na última verificação.” |
-| `partial` | No match, but a record could not be read or the opposing party is no name | “Nenhum possível conflito no que foi comparado, mas algo ficou de fora.” |
+| `partial` | No match, but a record could not be read or the opposing party is no name; or no open match, but the opposing party of the case itself could not be read (#519) | “Nenhum conflito em aberto no que foi comparado, mas algo ficou de fora.” |
 | `possible` | At least one match without a clearance | Warning above the dossier |
 | `incomplete` | The check hit a limit or failed, so it found nothing out | Warning above the dossier |
 | `released` | Every match has a clearance | “Possíveis conflitos liberados com justificativa.” |

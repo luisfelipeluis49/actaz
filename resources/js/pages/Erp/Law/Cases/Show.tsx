@@ -1,7 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { buttonClasses, cn } from '@/components/ui';
+import { buttonClasses, cn, Notice } from '@/components/ui';
 
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
 import type { CourtEventsSection } from '../../../../components/hearings/types';
@@ -54,6 +54,7 @@ import CaseFilingPackagesSection from '../../../../components/law/filing/CaseFil
 import type { DossierPackageSummary } from '../../../../components/law/filing/types';
 import StfLawyersNote from '../../../../components/law/StfLawyersNote';
 import CaseStallPeriods from '../../../../components/stagnation/CaseStallPeriods';
+import { unreadableText } from '../../../../i18n/unreadable';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -84,6 +85,7 @@ interface Props {
     can_manage_portal: boolean;
     portal_enabled: boolean;
     portal_status_summary: string | null;
+    portal_summary_unreadable: boolean;
     portal_publications: PortalPublicationRow[];
     portal_releases?: CaseReleases | null;
     filing_packages?: DossierPackageSummary[];
@@ -191,6 +193,7 @@ function PortalAndSecrecy(props: Props) {
             canManagePortal={props.can_manage_portal}
             portalEnabled={props.portal_enabled}
             portalStatusSummary={props.portal_status_summary}
+            summaryUnreadable={props.portal_summary_unreadable}
             deadlines={props.deadlines}
             publications={props.portal_publications}
             requirements={props.document_requirements}
@@ -272,7 +275,12 @@ function usePartsOf(props: Props, conflicts: CaseConflictsModel): CasePart[] {
             label: 'Partes',
             content: (
                 <>
-                    <CaseParties client={props.client} opposingParty={c.opposing_party} polo={c.client_polo} />
+                    <CaseParties
+                        client={props.client}
+                        opposingParty={c.opposing_party}
+                        unreadable={c.has_unreadable_text}
+                        polo={c.client_polo}
+                    />
                     <CaseConflicts
                         conflicts={conflicts}
                         canManage={props.can_manage}
@@ -328,6 +336,12 @@ export default function Show(props: Props) {
                 showExpenses={props.can_log_expenses}
                 showFees={props.can_view_fees}
             />
+            {c.has_unreadable_text && (
+                <Notice tone="warning" title={unreadableText.caseTitle} className="mb-6">
+                    <p>{unreadableText.caseShow}</p>
+                    {c.case_type === 'judicial' && <p className="mt-2">{unreadableText.caseNotSearched}</p>}
+                </Notice>
+            )}
             <CaseConflictNotice {...conflicts} />
             <CaseParts label="Partes do processo" parts={parts} />
         </ErpLayout>

@@ -13,12 +13,13 @@ use crate::models::{
 };
 use crate::services::crm_funnel::field_error;
 use crate::services::portal::{self, InvitationOutcome, RequestNotice};
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct CasePortalInput {
     pub portal_enabled: bool,
-    #[validate(max_length(1000).message("Use até :max caracteres."))]
+    #[validate(max_length(1000).message("Use até :max caracteres."), NotThePlaceholder)]
     pub portal_status_summary: Option<String>,
 }
 
@@ -262,7 +263,10 @@ async fn update_case_portal(
         ));
     }
 
-    let summary_encrypted = non_blank(input.portal_status_summary.as_deref());
+    let summary_encrypted = legal_case
+        .portal_status_summary_encrypted
+        .after_form(non_blank(input.portal_status_summary.as_deref()))
+        .await?;
 
     update!(legal_case {
         portal_enabled: input.portal_enabled,

@@ -65,3 +65,26 @@ await test('a refused save says why, links to the current case and still sends t
         delete globalThis.__INERTIA_FORM_ERRORS__;
     }
 });
+
+const unreadable = () => document.querySelector('input[name="keeps_unreadable_text"]');
+
+await test('a case whose text no key opens has empty fields, a warning and a word for the server', async () => {
+    installDom();
+    setPage({ url: '/erp/juridico/cases/5/editar', props: { auth: { user: { name: 'Ana' }, permissions: [] } } });
+    const page = props(OPENED, '');
+    page.legal_case.has_unreadable_text = true;
+    await mount(React.createElement(CaseForm, page));
+    assert.equal(unreadable().value, '1');
+    assert.equal(document.querySelector('input[name="title"]').value, '');
+    assert.match(document.body.textContent, /Deixe os cinco em branco para mantê-lo/);
+    assert.match(document.body.textContent, /não são buscadas pelo número/);
+    // The five fields that the notice speaks of are all there, the subject as an optional one.
+    for (const name of ['title', 'case_number', 'subject', 'opposing_party', 'description']) {
+        assert.equal(document.querySelectorAll(`[name="${name}"]`).length, 1, name);
+    }
+    assert.equal(document.querySelector('[name="subject"]').required, false);
+
+    await open(OPENED);
+    assert.equal(unreadable(), null);
+    assert.equal(document.querySelector('[name="subject"]'), null);
+});

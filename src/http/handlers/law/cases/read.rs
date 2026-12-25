@@ -65,6 +65,7 @@ fn filter_condition(user: &User, firm_id: i64, filters: &CaseFilters) -> laravel
 }
 
 fn case_row(c: LegalCase, client_names: &HashMap<i64, String>, user_names: &HashMap<i64, String>) -> CaseRow {
+    let has_unreadable_text = c.has_unreadable_text();
     let confidentiality_level = c.effective_confidentiality_level().to_string();
     let text = c.text();
     CaseRow {
@@ -74,6 +75,7 @@ fn case_row(c: LegalCase, client_names: &HashMap<i64, String>, user_names: &Hash
         title: text.title,
         case_type: c.case_type,
         case_number: text.case_number,
+        has_unreadable_text,
         subject: text.subject,
         is_sealed: c.is_sealed,
         confidentiality_level,
@@ -315,13 +317,11 @@ async fn can_generate_documents(user: &User, legal_case: &LegalCase) -> bool {
 /// Client-portal settings and the publications shown there (never for sealed cases).
 async fn insert_portal(props: &mut Props, firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {
     props.insert("portal_enabled", legal_case.portal_enabled);
-    props.insert(
-        "portal_status_summary",
-        legal_case
-            .portal_status_summary_encrypted
-            .as_ref()
-            .map(|s| s.as_str().to_string()),
-    );
+    let summary = legal_case
+        .portal_status_summary_encrypted
+        .read("legal_cases", legal_case.id);
+    props.insert("portal_summary_unreadable", summary.is_err());
+    props.insert("portal_status_summary", summary.ok().flatten().cloned());
     let publications = if legal_case.is_sealed {
         Vec::new()
     } else {

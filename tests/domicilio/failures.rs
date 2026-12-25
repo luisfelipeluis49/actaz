@@ -27,7 +27,7 @@ async fn no_deadline_can_be_stored() -> laravel::Result<()> {
     Ok(())
 }
 
-async fn open_communication(app: &Application, w: &World) -> TestResponse {
+pub(super) async fn open_communication(app: &Application, w: &World) -> TestResponse {
     let c = communication("C-1").await;
     app.post(format!("/erp/juridico/domicilio/comunicacoes/{}/abertura", c.id))
         .acting_as(&w.autonomous)

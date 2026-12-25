@@ -280,8 +280,7 @@ async fn build_sealed_monitoring_section(
         reason: if legal_case.is_sealed && legal_case.sealed_monitoring_opted_in {
             legal_case
                 .sealed_monitoring_reason_encrypted
-                .as_ref()
-                .map(|r| r.as_str().to_string())
+                .shown("legal_cases", legal_case.id)
         } else {
             None
         },

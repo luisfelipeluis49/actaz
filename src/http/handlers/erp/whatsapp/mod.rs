@@ -162,7 +162,7 @@ async fn is_connected(firm_id: i64) -> laravel::Result<bool> {
         .filter(WhatsappConnection::firm_id.eq(firm_id))
         .first()
         .await?;
-    Ok(connection.is_some_and(|connection| connection.status == "connected"))
+    Ok(connection.is_some_and(|connection| connection.live_token().is_some()))
 }
 
 fn select_active_thread(
@@ -341,14 +341,14 @@ async fn resolve_whatsapp_client(
         .first()
         .await?
         .ok_or_else(|| laravel::abort_with(422, "Conexão WhatsApp não configurada para o escritório."))?;
-    if conn.status != "connected" || conn.access_token_encrypted.as_str().is_empty() {
+    let Some(token) = conn.live_token() else {
         return Err(laravel::abort_with(422, "A conexão do WhatsApp está desconectada."));
-    }
+    };
     Ok(Arc::new(MetaWhatsappClient::new(
         &whatsapp_config.graph_base_url,
-        conn.phone_number_id,
-        conn.access_token_encrypted.as_str(),
-        conn.verify_token_encrypted.as_str(),
+        conn.phone_number_id.as_str(),
+        token,
+        conn.verify_token_or_empty(),
         whatsapp_transport.into(),
     )))
 }

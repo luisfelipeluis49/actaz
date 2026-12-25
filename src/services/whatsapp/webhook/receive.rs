@@ -54,8 +54,11 @@ pub async fn verify_challenge(mode: &str, token: &str, fallback_token: Option<&s
 
     let connections = WhatsappConnection::query().get().await?;
     for conn in connections {
-        let expected = conn.verify_token_encrypted.as_str();
-        if !expected.is_empty() && bool::from(expected.as_bytes().ct_eq(token.as_bytes())) {
+        // The word of another firm that cannot be read must not stop this one.
+        let Ok(Some(expected)) = conn.read_verify_token() else {
+            continue;
+        };
+        if bool::from(expected.as_bytes().ct_eq(token.as_bytes())) {
             return Ok(true);
         }
     }

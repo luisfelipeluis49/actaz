@@ -18,24 +18,45 @@ pub const SOFT_OFFSET_DAYS: u32 = 2;
 
 /// The court of a communication (#519): the superior court it names, else its own `J.TR` (from the CNJ number), else the
 /// one of the linked case. The comarca of the case counts only for an act of that comarca (`place_of_act`): the city
-/// holidays of another place would make the date late.
+/// holidays of another place would make the date late. Refused when only an unreadable number could tell the court (#519).
 pub async fn court_of(
     communication: &DomicilioCommunication,
     legal_case: Option<&LegalCase>,
 ) -> laravel::Result<CourtRef> {
     let courts = CourtDirectory::load().await?;
     let (own, named) = (communication.court_ref.as_deref(), communication.court_name.as_deref());
+    if let (None, Some(legal_case)) = (courts.court_of_act(own, named), legal_case) {
+        courts.place_to_count(legal_case)?;
+    }
+    Ok(likely_court(&courts, communication, legal_case))
+}
+
+/// The same court for the time zone of a ciência, which is never refused: a court that nobody knows has the zone of
+/// Brasília, as in `deadline_workflow::court_time_zone`.
+pub(super) async fn court_for_zone(
+    communication: &DomicilioCommunication,
+    legal_case: Option<&LegalCase>,
+) -> laravel::Result<CourtRef> {
+    Ok(likely_court(&CourtDirectory::load().await?, communication, legal_case))
+}
+
+fn likely_court(
+    courts: &CourtDirectory,
+    communication: &DomicilioCommunication,
+    legal_case: Option<&LegalCase>,
+) -> CourtRef {
+    let (own, named) = (communication.court_ref.as_deref(), communication.court_name.as_deref());
     let of_act = courts.court_of_act(own, named);
     let Some(legal_case) = legal_case else {
-        return Ok(of_act.unwrap_or_default());
+        return of_act.unwrap_or_default();
     };
     let case = courts.place_of(legal_case).court;
     let moved_up = named.is_none() && (case.is_higher_court() || is_at_a_superior_court(legal_case));
-    Ok(match of_act {
+    match of_act {
         Some(_) if moved_up => case,
         Some(court) if court.unit.is_some() || !court.same_tribunal(&case) => court,
         _ => courts.place_of_act(&case, communication.court_unit.as_deref()),
-    })
+    }
 }
 
 pub async fn linked_case(communication: &DomicilioCommunication) -> laravel::Result<Option<LegalCase>> {

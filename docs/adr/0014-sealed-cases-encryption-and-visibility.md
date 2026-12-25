@@ -74,6 +74,14 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
   summaries, the command holds an exclusive table lock and restores the append-only trigger within the transaction.
   Run the command with the table owner's privileges during a maintenance window. See
   [ADR 0021](0021-crm-intake-and-consent.md) and [ADR 0022](0022-crm-interaction-logs.md).
+- A page does not fail because of one such value (#519). The encrypted columns of `legal_cases` and `contacts` and the
+  tokens of `whatsapp_connections` have the type `support::lenient_encrypted::LenientEncrypted<T>`: it keeps a value
+  that no key opens as it is stored, and `read` makes the caller decide. A page shows a fixed text. That text is never
+  stored, and saving a form without a new value keeps the ciphertext. An act that needs the value (a filing, a deadline
+  that takes its court from the number, monitoring, lifting the secrecy) is refused. The case stays sealed, with the
+  same visibility and the same CNJ index. Its publications are not searched for by number, and the people who may see
+  it are told so. Two contacts are not merged when that would delete a text beside an unreadable one. The log names table and ID once per record and process, without content.
+  Every other column is still `Encrypted<T>` and fails its query.
 - Changing `APP_CIPHER` makes existing ciphertext unreadable even with old keys; don't.
 
 ## Consequences

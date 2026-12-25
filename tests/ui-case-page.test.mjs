@@ -119,6 +119,7 @@ const pageProps = (extra = {}) => ({
     can_manage_portal: true,
     portal_enabled: false,
     portal_status_summary: null,
+    portal_summary_unreadable: false,
     portal_publications: [],
     ...extra,
 });
@@ -553,4 +554,50 @@ await test('conflicts: a check that fails or finds nobody to compare is told, an
     globalThis.__HTTP__ = { [`post ${CHECK}`]: { status: null, report: null } };
     await press('Verificar conflitos');
     assert.match(textOf(section('case-conflicts')), /Informe o cliente ou a parte contrária/);
+});
+
+await test('unreadable text: the page says so where the value would be, and never that there is none', async () => {
+    const lost = 'Texto ilegível: fale com o suporte';
+    await open({
+        legal_case: { ...legalCase, title: lost, has_unreadable_text: true, case_number: null, opposing_party: null },
+        portal_summary_unreadable: true,
+    });
+    assert.equal(textOf($('h1')), lost);
+    const page = document.body.textContent;
+    assert.match(page, /O texto deste processo está ilegível/);
+    assert.match(page, /Número CNJ ilegível/);
+    assert.match(page, /não são buscadas pelo número. Alguém precisa acompanhá-lo no tribunal/);
+    assert.doesNotMatch(page, /Sem número CNJ/);
+    assert.match(textOf(section('case-parties')), /Texto ilegível/);
+
+    // The form of the summary starts empty: the words about the fault are nothing to save.
+    await press('Configurar portal');
+    const summary = $('#portal-status-summary');
+    assert.equal(summary.value, '');
+    assert.match(document.body.textContent, /Deixe em branco para mantê-lo/);
+});
+
+await test('unreadable text: only a judicial case speaks of its publications', async () => {
+    await open({
+        legal_case: { ...legalCase, case_type: 'extrajudicial', case_number: null, has_unreadable_text: true },
+    });
+    assert.match(document.body.textContent, /O texto deste processo está ilegível/);
+    assert.doesNotMatch(document.body.textContent, /não são buscadas pelo número/);
+});
+
+await test('releasing a case after the secrecy was lifted: a refusal says why', async () => {
+    const lifted = { is_sealed: true, can_lift_secrecy: true, secrecy_lifted_on: '2026-12-10' };
+    await open({ confidentiality: { ...confidentiality, ...lifted } });
+    const box = section('case-confidentiality');
+    assert.equal($('[role="alert"]', box), null);
+    await press('Liberar para o escritório', box);
+    await answer('Sim, liberar');
+    assert.deepEqual(calls(), [['post', '/erp/juridico/cases/5/liberacao']]);
+    await act(() => globalThis.__INERTIA_POST_OPTIONS__.onError({ confirm: 'Não foi possível ler o texto.' }));
+    assert.equal(textOf($('[role="alert"]', box)), 'Não foi possível ler o texto.');
+
+    // The next try starts without the old reason.
+    await press('Liberar para o escritório', box);
+    await answer('Sim, liberar');
+    assert.equal($('[role="alert"]', box), null);
 });

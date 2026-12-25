@@ -116,6 +116,9 @@ pub struct Report {
     pub message: Option<&'static str>,
     /// A stored name or number that no key opens was left out. The rest was compared.
     unreadable_record: bool,
+    /// It is the opposing party of the subject itself, so no clearance answers for it (#519).
+    #[serde(skip)]
+    unreadable_party: bool,
     /// The text of an opposing party names nobody, "-" or "não informado", so it was not compared.
     unnamed_party: bool,
     /// The marked parties that the subject names.
@@ -278,6 +281,7 @@ fn incomplete_screening() -> (Screening, serde_json::Value) {
         can_clear: false,
         message: Some(INCOMPLETE_MESSAGE),
         unreadable_record: false,
+        unreadable_party: false,
         unnamed_party: false,
         frequent: Vec::new(),
         offers: Vec::new(),

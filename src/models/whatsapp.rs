@@ -4,6 +4,7 @@ use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
 
 pub const MANAGE_WHATSAPP_PERMISSION: &str = "whatsapp.gerir";
 
@@ -15,9 +16,9 @@ pub struct WhatsappConnection {
     pub phone_number_id: String,
     pub display_phone_number: Option<String>,
     #[serde(skip)]
-    pub access_token_encrypted: Encrypted<String>,
+    pub access_token_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub verify_token_encrypted: Encrypted<String>,
+    pub verify_token_encrypted: LenientEncrypted<String>,
     #[default]
     pub status: String,
     #[default]
@@ -37,6 +38,33 @@ pub struct WhatsappConnection {
     pub app_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl WhatsappConnection {
+    /// The token of the System User, `None` when there is none.
+    pub fn read_access_token(&self) -> Result<Option<&str>, Unreadable> {
+        filled(&self.access_token_encrypted, self.id)
+    }
+
+    pub fn read_verify_token(&self) -> Result<Option<&str>, Unreadable> {
+        filled(&self.verify_token_encrypted, self.id)
+    }
+
+    /// The token to send with, only while the connection is up. A token that no key opens is no connection (#519).
+    pub fn live_token(&self) -> Option<&str> {
+        let token = self.read_access_token().ok().flatten()?;
+        (self.status == "connected").then_some(token)
+    }
+
+    /// For the client that sends: it compares this word only when Meta asks, and an empty one matches nothing.
+    pub fn verify_token_or_empty(&self) -> &str {
+        self.read_verify_token().ok().flatten().unwrap_or_default()
+    }
+}
+
+fn filled(token: &LenientEncrypted<String>, id: i64) -> Result<Option<&str>, Unreadable> {
+    let token = token.read("whatsapp_connections", id)?;
+    Ok(token.map(String::as_str).filter(|token| !token.is_empty()))
 }
 
 #[model]

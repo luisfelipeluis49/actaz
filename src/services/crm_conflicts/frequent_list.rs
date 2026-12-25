@@ -114,9 +114,10 @@ async fn log(firm_id: i64, actor: &User, action: &str, id: i64) -> laravel::Resu
 }
 
 /// The marked parties among the opposing parties of a case. The dossier shows the saved status of the last check without
-/// running one, and no result is silent about them. It reads the text of this case only, so it says nothing of others.
+/// running one, and no result is silent about them. It reads the text of this case only, so it says nothing of others, and
+/// nothing at all when no key opens that text (#519).
 pub async fn marked_in_case(legal_case: &LegalCase) -> laravel::Result<Vec<String>> {
-    let Some(text) = legal_case.text().opposing_party else {
+    let Some(text) = legal_case.real_text().ok().and_then(|text| text.opposing_party) else {
         return Ok(Vec::new());
     };
     let encrypter = Encrypter::from_config(&laravel::config().app)?;

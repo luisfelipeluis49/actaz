@@ -10,6 +10,8 @@ const PIN_FORMAT: &str = "O PIN tem 6 dígitos, só números.";
 const REGISTERED: &str = "A Meta registrou o número. Guarde o PIN: ninguém consegue lê-lo depois.";
 const ALREADY_REGISTERED: &str = "Este número já está registrado. O PIN digitado agora não foi enviado à Meta.";
 const BUSY: &str = "Um pedido de registro já está em andamento. Espere um minuto e recarregue a página.";
+const TOKEN_UNREADABLE: &str = "O token guardado está ilegível e não pode ser usado. Cole o token do usuário do sistema \
+                                de novo, salve e registre outra vez. O PIN não foi enviado.";
 const CHANGED: &str = "Os dados da conexão mudaram. Recarregue a página e tente de novo. O PIN não foi enviado.";
 
 #[laravel::input]
@@ -65,6 +67,7 @@ fn answer(outcome: Outcome) -> laravel::Result<Redirect> {
         Outcome::Registered { .. } => Ok(Redirect::to(ADM_WHATSAPP_PATH).with("status", REGISTERED)),
         Outcome::AlreadyRegistered => Ok(Redirect::to(ADM_WHATSAPP_PATH).with("status", ALREADY_REGISTERED)),
         Outcome::Busy => refused(BUSY),
+        Outcome::TokenUnreadable => refused(TOKEN_UNREADABLE),
         Outcome::Changed => refused(CHANGED),
         Outcome::Refused(refusal) => refused(&sentence(refusal)),
     }

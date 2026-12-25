@@ -115,7 +115,8 @@ async fn assert_opt_in_persisted_and_audited(w: &World, case_id: i64) -> laravel
     assert_eq!(
         refreshed
             .sealed_monitoring_reason_encrypted
-            .as_deref()
+            .read("legal_cases", case_id)
+            .unwrap()
             .map(String::as_str),
         Some(OPT_IN_REASON)
     );

@@ -233,11 +233,17 @@ pub(super) async fn validate_create_input(legal_case: &LegalCase, input: &Create
     Ok(())
 }
 
-pub(super) fn resolve_cnj_input(legal_case: &LegalCase, override_cnj: Option<&str>) -> String {
+pub(super) fn resolve_cnj_input(legal_case: &LegalCase, override_cnj: Option<&str>) -> laravel::Result<String> {
     if let Some(raw) = override_cnj.map(str::trim).filter(|s| !s.is_empty()) {
-        return raw.to_string();
+        return Ok(raw.to_string());
     }
-    legal_case.text().case_number.unwrap_or_default()
+    let text = legal_case.real_text().map_err(|_| {
+        invalid(
+            "cnj_number",
+            "Não foi possível ler o número deste processo. Digite o número ou fale com o suporte.",
+        )
+    })?;
+    Ok(text.case_number.unwrap_or_default())
 }
 
 pub(super) fn classify_cnj_fields(cnj_raw: &str) -> (String, String, String) {

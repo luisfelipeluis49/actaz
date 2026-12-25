@@ -35,6 +35,7 @@ use crate::services::crm_funnel::lock_funnel;
 use crate::services::follow_ups::{self, Scope};
 use crate::services::retention;
 use crate::support::cnj::{CnjError, CnjNumber};
+use crate::support::lenient_encrypted::{LenientEncrypted, is_placeholder};
 use crate::support::money::{Money, parse_brl_cents};
 use crate::support::practice_areas::{PRACTICE_AREAS, is_practice_area};
 

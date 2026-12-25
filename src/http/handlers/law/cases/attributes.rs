@@ -4,7 +4,8 @@ use super::*;
 pub(super) struct CaseAttributes {
     pub(super) case_type: String,
     /// Title, CNJ number, subject, opposing party and description: encrypted when the case is sealed.
-    pub(super) text: CaseText,
+    /// `None`: no key opens the stored text and nobody typed another one, so it stays as it is (#519).
+    pub(super) text: Option<CaseText>,
     pub(super) status: String,
     pub(super) court: Option<String>,
     pub(super) court_unit: Option<String>,
@@ -56,7 +57,12 @@ impl CaseAttributes {
         if input.closed_on != current.and_then(|c| c.closed_on) {
             ensure_not_in_the_future(input.closed_on)?;
         }
-        Ok(Self::from_input(input))
+        let mut attributes = Self::from_input(input);
+        attributes.text = attributes.text.filter(|text| !keeps_stored_text(text, current));
+        if let Some(text) = &attributes.text {
+            ensure_whole_text(text, &attributes.case_type, current)?;
+        }
+        Ok(attributes)
     }
 
     fn from_input(input: CaseInput) -> Self {
@@ -69,13 +75,13 @@ impl CaseAttributes {
             .map(|n| n.to_string());
 
         Self {
-            text: CaseText {
-                title: input.title,
+            text: Some(CaseText {
+                title: input.title.unwrap_or_default(),
                 case_number: judicial_only(case_number),
                 subject: input.subject,
                 opposing_party: input.opposing_party,
                 description: input.description,
-            },
+            }),
             court: judicial_only(input.court),
             court_unit: judicial_only(input.court_unit),
             district: judicial_only(input.district),
@@ -97,6 +103,32 @@ impl CaseAttributes {
             responsible_user_id: input.responsible_user_id,
         }
     }
+}
+
+/// The page shows a text that no key opens as empty fields, so saving them empty changes nothing.
+fn keeps_stored_text(typed: &CaseText, current: Option<&LegalCase>) -> bool {
+    typed.is_blank() && current.is_some_and(LegalCase::has_unreadable_text)
+}
+
+/// What was typed replaces the whole text, also one that cannot be read. The number is asked for when the case had one:
+/// without it, its index would go and nobody would find the case or its publications by the number.
+fn ensure_whole_text(text: &CaseText, case_type: &str, current: Option<&LegalCase>) -> laravel::Result<()> {
+    let mut errors = InvalidInput::new();
+    if text.title.trim().is_empty() || is_placeholder(&text.title) {
+        errors.add("title", "Informe o título do caso.");
+    }
+    let judicial = case_type == CASE_TYPE_JUDICIAL;
+    if !judicial && text.subject.as_deref().is_none_or(|subject| subject.trim().is_empty()) {
+        errors.add("subject", SUBJECT_MISSING);
+    }
+    let lost_number = current.is_some_and(|c| c.has_unreadable_text() && c.case_number_index.is_some());
+    if judicial && lost_number && text.case_number.is_none() {
+        errors.add(
+            "case_number",
+            "O número guardado também está ilegível. Digite o número do processo para substituir o texto.",
+        );
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors.into()) }
 }
 
 /// The closing date to store (#519). The 5 years of retention start on it, so a case that ends always gets one:

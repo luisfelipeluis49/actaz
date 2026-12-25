@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 
 import { crm, retentionText } from '../../../i18n/crm';
 import { contactText as text } from '../../../i18n/crm-contact';
+import { unreadableText } from '../../../i18n/unreadable';
 import { Button, Dialog, FormField, Input, Notice, Textarea } from '../../ui';
 
 /** The page's rare tasks, one at a time. */
@@ -46,9 +47,23 @@ export function ErasureDialog({ contactId, open, onClose }: TaskProps & { contac
 
 const TRIAGE_FORM = 'triage-form';
 
-type TriageProps = TaskProps & { opportunityId?: number; subject: string | null; description: string | null };
+type TriageProps = TaskProps & {
+    opportunityId?: number;
+    subject: string | null;
+    description: string | null;
+    /** The fields whose stored text cannot be opened: empty here, and kept when they are saved empty (#519). */
+    unreadable: string[];
+};
 
-function TriageForm({ opportunityId, subject, description, onClose, onBusy }: TriageProps & { onBusy: Busy }) {
+function TriageForm({
+    opportunityId,
+    subject,
+    description,
+    unreadable,
+    onClose,
+    onBusy,
+}: TriageProps & { onBusy: Busy }) {
+    const lost = (field: string) => (unreadable.includes(field) ? unreadableText.fieldHint : undefined);
     return (
         <Form
             id={TRIAGE_FORM}
@@ -62,10 +77,10 @@ function TriageForm({ opportunityId, subject, description, onClose, onBusy }: Tr
         >
             {({ errors }) => (
                 <>
-                    <FormField label={crm.subject} hint={text.subjectHint} error={errors.subject}>
+                    <FormField label={crm.subject} hint={lost('subject') ?? text.subjectHint} error={errors.subject}>
                         <Input name="subject" defaultValue={subject ?? ''} maxLength={200} />
                     </FormField>
-                    <FormField label={crm.description} error={errors.description}>
+                    <FormField label={crm.description} hint={lost('description')} error={errors.description}>
                         <Textarea name="description" defaultValue={description ?? ''} maxLength={5000} rows={6} />
                     </FormField>
                 </>

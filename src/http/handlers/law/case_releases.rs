@@ -7,9 +7,11 @@
 
 use laravel::auth::Authenticated;
 use laravel::prelude::*;
+use laravel::validation::InvalidInput;
 use serde_json::json;
 
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::legal_case::UNREADABLE_CASE;
 use crate::models::{LegalCase, LegalCasePolicy, User, record_activity};
 
 #[laravel::input]
@@ -79,6 +81,13 @@ pub async fn store(
         return Err(laravel::abort(409));
     }
     enforce_separate_decider(&ctx, &user, &legal_case).await?;
+
+    // Released without its text, the case would lose the ciphertext for good.
+    if legal_case.has_unreadable_text() {
+        let mut errors = InvalidInput::new();
+        errors.add("confirm", UNREADABLE_CASE);
+        return Err(errors.into());
+    }
 
     let was_strict = legal_case.strict_seal;
     legal_case.unseal().await?;

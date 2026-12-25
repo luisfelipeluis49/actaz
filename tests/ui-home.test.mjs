@@ -296,8 +296,19 @@ await test('blocks without permission or without news are not there', async () =
     for (const title of ['Próximos prazos', 'Intimações', 'Agenda', 'Prazos para revisar', 'Meus processos parados']) {
         assert.equal(section(main, title), undefined, title);
     }
-    const quiet = { publication_ops: { my_pending_reviews: 0, my_reviews: [], stale_tribunals: [] } };
+    const quiet = {
+        publication_ops: { my_pending_reviews: 0, my_reviews: [], stale_tribunals: [], unsearched_cases: 0 },
+    };
     assert.equal(section(await home(quiet), 'Prazos para revisar'), undefined);
+});
+
+await test('cases that the import cannot search for are counted, also when every tribunal is fresh', async () => {
+    const ops = (count) => ({
+        publication_ops: { my_pending_reviews: 0, my_reviews: [], stale_tribunals: [], unsearched_cases: count },
+    });
+    assert.match((await home(ops(1))).textContent, /1 processo não é buscado pelo número nas publicações/);
+    assert.match((await home(ops(3))).textContent, /3 processos não são buscados pelo número nas publicações/);
+    assert.doesNotMatch((await home(ops(0))).textContent, /pelo número nas publicações/);
 });
 
 await test('the start page counts every deadline without a responsible person, not only the listed ones', async () => {

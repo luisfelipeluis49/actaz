@@ -264,6 +264,24 @@ async fn assert_whatsapp_phone_mismatch_fails(app: &Application, firm_id: i64, a
     assert_state(firm_id, tid, "falhou", Some("destinatario_alterado")).await
 }
 
+/// A token that no key opens is no connection (#519): the reminder fails at once, and nothing is sent or tried again.
+#[laravel::test]
+async fn an_unreadable_token_fails_the_reminder_at_once(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = setup().await?;
+    app.travel_to("2027-03-10T14:00:00Z".parse::<Timestamp>()?);
+    finance_collection::set_auto_send(firm.id, true, admin.id).await?;
+    connect_wa(firm.id).await?;
+    query!("UPDATE whatsapp_connections SET access_token_encrypted = 'no ciphertext' WHERE firm_id = {firm.id}")
+        .update()
+        .await?;
+    let (tid, _) = seed_wa_ready(firm.id, &admin, "Cli Token Perdido", "2027-03-10", "+5511999998009").await?;
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+    let transport = Arc::new(HookedWhatsappTransport::new(vec![meta_ok("wamid.never")], None));
+    let report = finance_collection::deliver_batch(10, &meta_cfg(), transport.clone()).await?;
+    assert_eq!((report.failed, transport.call_count()), (1, 0));
+    assert_state(firm.id, tid, "falhou", Some("whatsapp_nao_conectado")).await
+}
+
 async fn assert_meta_5xx_with_rate_limit_codes_is_unconfirmed(
     app: &Application,
     firm_id: i64,

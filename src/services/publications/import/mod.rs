@@ -36,7 +36,7 @@ pub const SUBJECT_TYPE: &str = "Publication";
 pub const CASE_CATCH_UP_DAYS: i32 = 8;
 
 /// Case statuses whose CNJ numbers are queried directly.
-const QUERIED_CASE_STATUSES: &[&str] = &["active", "suspended"];
+pub(super) const QUERIED_CASE_STATUSES: &[&str] = &["active", "suspended"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImportPlan {

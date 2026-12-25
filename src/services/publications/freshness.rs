@@ -14,9 +14,11 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::SourceError;
+use super::import::QUERIED_CASE_STATUSES;
 use super::rate_limiter::{RateLimiter, parse_remaining};
 use crate::config::services::Djen;
 use crate::models::deadline::court_calendar;
+use crate::models::legal_case::CASE_TYPE_JUDICIAL;
 use crate::models::{DjenTribunal, LegalCase};
 use crate::support::deadlines::{CourtRef, is_excluded};
 use crate::support::tribunals::djen_acronym;
@@ -194,6 +196,22 @@ pub async fn stale_tribunals(
     }
 
     Ok(stale)
+}
+
+/// How many cases that this user may see are left out of the search by CNJ number, because no key opens the number (#519).
+/// Their publications arrive only when they name a lawyer of the firm.
+pub async fn unsearched_cases(user_id: i64, firm_id: i64) -> laravel::Result<usize> {
+    let sealed = LegalCase::query()
+        .filter(
+            LegalCase::visible_to(user_id, firm_id)
+                & LegalCase::is_sealed.eq(true)
+                & LegalCase::case_type.eq(CASE_TYPE_JUDICIAL)
+                & LegalCase::case_number_index.is_not_null()
+                & LegalCase::status.is_in(QUERIED_CASE_STATUSES.iter().copied()),
+        )
+        .get()
+        .await?;
+    Ok(sealed.iter().filter(|case| case.has_unreadable_text()).count())
 }
 
 /// The courts of the user's visible active cases, keyed by DJEN acronym, with their active case counts.
