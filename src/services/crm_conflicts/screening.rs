@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Instant;
 
 use laravel::crypt::Encrypter;
@@ -13,10 +13,15 @@ use super::budget::{Budget, set_statement_deadline};
 use super::candidates::{Candidate, Names, Own, Source, candidate_names, candidate_page};
 use super::disclose::disclose_hits;
 use super::documents::{DocumentIndexes, Documents};
+use super::frequent::{Marks, Silenced};
 use super::matching::{MatchKind, Name, exact_match};
 use super::party_names::person_names;
 use super::party_words::is_distinctive;
 use super::subject::{Party, Subject};
+use marked::{OwnDocument, PartyMarks, Verdict, own_party, verdict};
+
+mod marked;
+
 use super::{
     HIT_LABEL, Hit, MAX_VISIBLE_CASES, MatchedCandidate, PAGE_SIZE, SNAPSHOT_LABEL, Screening, Side, normalize_name,
 };
@@ -41,6 +46,10 @@ pub(super) async fn run_screening(
     let can_clear = subject.can_clear(actor).await;
     set_statement_deadline(deadline).await?;
     let (mut screening, metadata) = disclose_hits(subject, actor, matched, &initially_visible, redact_sealed).await?;
+    let report = &mut screening.report;
+    screener
+        .add_notes(report, actor, &initially_visible, redact_sealed)
+        .await?;
     screener.fill_report(&mut screening, can_clear);
     Ok(Some((screening, metadata)))
 }
@@ -67,6 +76,9 @@ struct Screener<'a> {
     contact: Option<OwnContact>,
     /// Of the contact, and of the candidates when an opposing party has a document to compare.
     documents: Documents,
+    marks: Marks,
+    /// The cases that a mark left without a warning.
+    silenced: Vec<Silenced>,
     unreadable_record: bool,
     unnamed_party: bool,
     budget: Budget,
@@ -75,8 +87,13 @@ struct Screener<'a> {
 /// An opposing party of the subject.
 struct OwnParty {
     id: i64,
+    /// As the subject writes it.
+    text: String,
     names: Vec<Name>,
+    document: OwnDocument,
     document_index: Option<String>,
+    /// What stays of the party beside the marked names, when it holds one.
+    marked: Option<PartyMarks>,
 }
 
 /// The contact of the subject: their name and documents are compared with everybody on the other side of a matter.
@@ -88,6 +105,8 @@ struct OwnContact {
 /// One side of the subject to compare with a candidate, with the documents the other side holds.
 struct Comparison<'a> {
     party_id: i64,
+    /// `None` for the contact.
+    party: Option<&'a OwnParty>,
     side: Side,
     names: &'a [Name],
     document: Option<&'a str>,
@@ -115,18 +134,20 @@ impl<'a> Screener<'a> {
             return Ok(None);
         };
         let unnamed_party = subject.has_unnamed_party() || parties.iter().any(Party::is_unknown);
-        let parties = parties.into_iter().map(|party| OwnParty {
-            id: party.id,
-            names: names_of(party.name_keys, similar_names_available),
-            document_index: party.document_index,
-        });
+        let encrypter = Encrypter::from_config(&laravel::config().app)?;
+        let marks = Marks::load(&encrypter, subject.firm_id()).await?;
+        let parties = parties
+            .into_iter()
+            .map(|party| own_party(party, &marks, similar_names_available));
         let mut screener = Self {
             subject,
             similar_names_available,
-            encrypter: Encrypter::from_config(&laravel::config().app)?,
+            encrypter,
             parties: parties.collect(),
             contact: None,
             documents: Documents::default(),
+            marks,
+            silenced: Vec::new(),
             unreadable_record: false,
             unnamed_party,
             budget: Budget::new(max_rows, deadline),
@@ -228,7 +249,7 @@ impl<'a> Screener<'a> {
         } = candidate_names(source, candidate);
         self.unreadable_record |= is_unreadable;
         let names = names_of(keys, self.similar_names_available);
-        let Some(hits) = self.compare_sides(source, candidate, &names) else {
+        let Some((hits, silent)) = self.compare_sides(source, candidate, shown.as_deref(), &names) else {
             return false;
         };
         if !hits.is_empty() {
@@ -241,33 +262,29 @@ impl<'a> Screener<'a> {
                 name: shown.filter(|_| !source.is_record()).unwrap_or_default(),
                 hits,
             });
+        } else if !silent.is_empty() {
+            self.silenced.push(Silenced {
+                case_id: candidate.id,
+                sealed: candidate.sealed,
+                marks: silent,
+            });
         }
         true
     }
 
-    /// Compares the candidate with the opposing parties and with the contact, whichever its source is compared with.
-    fn compare_sides(&mut self, source: Source, candidate: &Candidate, others: &[Name]) -> Option<Vec<Hit>> {
+    /// Compares the candidate with the opposing parties and with the contact, whichever its source is compared with: the
+    /// matches, and the marks that left some out. `None` when a limit or the deadline was hit.
+    fn compare_sides(
+        &mut self,
+        source: Source,
+        candidate: &Candidate,
+        text: Option<&str>,
+        others: &[Name],
+    ) -> Option<(Vec<Hit>, BTreeSet<i64>)> {
         let no_indexes = DocumentIndexes::new();
         let indexes = self.documents.of(candidate.contact_id).unwrap_or(&no_indexes);
-        let parties: &[OwnParty] = if source.compares_parties() { &self.parties } else { &[] };
-        let contact = self.contact.as_ref().filter(|_| source.compares_contact());
-        let comparisons = parties
-            .iter()
-            .map(|party| Comparison {
-                party_id: party.id,
-                side: Side::OpposingParty,
-                names: &party.names,
-                document: party.document_index.as_deref(),
-                other_documents: indexes,
-            })
-            .chain(contact.map(|contact| Comparison {
-                party_id: 0,
-                side: Side::Contact,
-                names: &contact.names,
-                document: candidate.document_index.as_deref(),
-                other_documents: &contact.indexes,
-            }));
-        let mut hits = Vec::new();
+        let comparisons = comparisons(source, candidate, &self.parties, self.contact.as_ref(), indexes);
+        let (mut hits, mut silent) = (Vec::new(), BTreeSet::new());
         for comparison in comparisons {
             if !self.budget.spend_comparisons(comparison.names.len() * others.len()) {
                 return None;
@@ -275,12 +292,23 @@ impl<'a> Screener<'a> {
             let Some(found) = find_match(source, candidate, others, &comparison) else {
                 continue;
             };
+            let similar = self.similar_names_available;
+            let (kind, offers) = match verdict(&self.marks, source, comparison.party, text, others, found.kind, similar)
+            {
+                Verdict::Shown(kind, offers) => (kind, offers),
+                Verdict::Silent(marks) => {
+                    silent.extend(marks);
+                    continue;
+                }
+            };
             if !self.budget.spend_match() {
                 return None;
             }
-            hits.push(self.new_hit(source, candidate, &comparison, &found));
+            // The fingerprint stays that of the first match, so a mark never undoes a clearance.
+            let hit = self.new_hit(source, candidate, &comparison, &found);
+            hits.push(Hit { kind, offers, ..hit });
         }
-        Some(hits)
+        Some((hits, silent))
     }
 
     fn new_hit(&self, source: Source, candidate: &Candidate, comparison: &Comparison<'_>, found: &Match<'_>) -> Hit {
@@ -304,6 +332,7 @@ impl<'a> Screener<'a> {
             kind: found.kind,
             side: comparison.side,
             cleared: false,
+            offers: Vec::new(),
         }
     }
 
@@ -341,6 +370,9 @@ impl<'a> Screener<'a> {
         screening.report.unreadable_record = self.unreadable_record || self.documents.is_unreadable;
         screening.report.unnamed_party = self.unnamed_party;
         screening.report.can_clear = can_clear && !screening.fingerprints.is_empty();
+        if !can_clear {
+            screening.report.forget_offers();
+        }
         screening.report.snapshot = firm_index(
             self.encrypter.key(),
             SNAPSHOT_LABEL,
@@ -348,6 +380,34 @@ impl<'a> Screener<'a> {
             &format!("{}:{}", self.subject.snapshot_scope(), screening.fingerprints.join(",")),
         );
     }
+}
+
+/// Each opposing party and the contact of the subject, whichever the source is compared with.
+fn comparisons<'a>(
+    source: Source,
+    candidate: &'a Candidate,
+    parties: &'a [OwnParty],
+    contact: Option<&'a OwnContact>,
+    indexes: &'a DocumentIndexes,
+) -> impl Iterator<Item = Comparison<'a>> {
+    let parties: &[OwnParty] = if source.compares_parties() { parties } else { &[] };
+    let parties = parties.iter().map(move |party| Comparison {
+        party_id: party.id,
+        party: Some(party),
+        side: Side::OpposingParty,
+        names: &party.names,
+        document: party.document_index.as_deref(),
+        other_documents: indexes,
+    });
+    let contact = contact.filter(|_| source.compares_contact());
+    parties.chain(contact.map(|contact| Comparison {
+        party_id: 0,
+        party: None,
+        side: Side::Contact,
+        names: &contact.names,
+        document: candidate.document_index.as_deref(),
+        other_documents: &contact.indexes,
+    }))
 }
 
 /// The whole text comes first. A part of it that only holds common words is compared with equal names only.

@@ -4,6 +4,7 @@
 use laravel::db::{self, query};
 use serde_json::{Value, json};
 
+use crate::models::LEVEL_NORMAL;
 use crate::models::opportunity::{Opportunity, OpportunityPolicy};
 use crate::models::{Contact, LegalCase, LegalCasePolicy, User, record_activity};
 
@@ -41,7 +42,11 @@ impl<'a> From<&'a LegalCase> for Subject<'a> {
 /// One opposing party of the subject. The text may name several people, or nobody: "não informado".
 pub(super) struct Party {
     pub(super) id: i64,
+    /// As the subject writes it.
+    pub(super) text: String,
     pub(super) name_keys: Vec<String>,
+    /// The CPF or CNPJ, encrypted.
+    pub(super) document: Option<String>,
     pub(super) document_index: Option<String>,
 }
 
@@ -107,6 +112,15 @@ impl Subject<'_> {
         }
     }
 
+    /// Whether the text of the opposing parties may be repeated to people who cannot see the record: not for a sealed or
+    /// confidential case.
+    pub(super) fn is_ordinary(self) -> bool {
+        match self {
+            Self::Opportunity(_) | Self::Contact(_) => true,
+            Self::Case(legal_case) => !legal_case.is_sealed && legal_case.confidentiality_level == LEVEL_NORMAL,
+        }
+    }
+
     pub(super) async fn can_clear(self, actor: &User) -> bool {
         match self {
             Self::Opportunity(opportunity) => OpportunityPolicy::clear_conflicts(actor, opportunity).await,
@@ -162,13 +176,14 @@ struct PartyRow {
     id: i64,
     name: String,
     name_key: String,
+    document: Option<String>,
     document_index: Option<String>,
 }
 
 async fn opportunity_parties(opportunity: &Opportunity, max: i64) -> laravel::Result<Option<Vec<Party>>> {
     let (firm_id, opportunity_id, limit) = (opportunity.firm_id, opportunity.id, max + 1);
     let rows = query!(
-        "SELECT id, name, name_key, document_index FROM opportunity_opposing_parties
+        "SELECT id, name, name_key, document, document_index FROM opportunity_opposing_parties
         WHERE firm_id = {firm_id} AND opportunity_id = {opportunity_id} ORDER BY id LIMIT {limit}"
     )
     .select_as::<PartyRow>()
@@ -179,6 +194,8 @@ async fn opportunity_parties(opportunity: &Opportunity, max: i64) -> laravel::Re
     let parties = rows.into_iter().map(|row| Party {
         id: row.id,
         name_keys: party_names(&row.name, Some(row.name_key)),
+        text: row.name,
+        document: row.document,
         document_index: row.document_index,
     });
     Ok(Some(parties.collect()))
@@ -189,6 +206,8 @@ fn case_party(legal_case: &LegalCase) -> Option<Party> {
     names_somebody(&text).then(|| Party {
         id: CASE_PARTY,
         name_keys: party_names(&text, None),
+        text,
+        document: None,
         document_index: None,
     })
 }

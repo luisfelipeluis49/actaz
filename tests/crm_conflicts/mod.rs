@@ -6,6 +6,8 @@ use crate::common::crm::user;
 mod case_changes;
 mod cases;
 mod clearance;
+mod frequent;
+mod frequent_access;
 mod limits;
 mod matching;
 mod matrix;

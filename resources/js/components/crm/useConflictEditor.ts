@@ -36,6 +36,8 @@ export interface Hit {
     contact_name: string | null;
     record_id: number | null;
     cleared: boolean;
+    /** The names of the row that the reader may mark as frequent. */
+    markable?: string[];
 }
 
 export interface Report {
@@ -49,6 +51,8 @@ export interface Report {
     unreadable_record?: boolean;
     /** The opposing party of the case is no name, for example "-". */
     unnamed_party?: boolean;
+    /** The frequent opposing parties that the subject names, with the cases that gave no warning. */
+    frequent?: { name: string; cases: number }[];
 }
 
 export interface ConflictState {
@@ -145,7 +149,8 @@ export function useConflictEditor(opportunityId: number, onChecked?: () => void)
         initialized.current = true;
         void s.actions.get(s.partyPath, { onSuccess: s.setState }).catch(() => s.setError(text.failed));
     }
-    const onCleared = (response: ConflictState) => {
+    /** After a clearance or a mark: the new result, and the focus back on the check. */
+    const onDecided = (response: ConflictState) => {
         handlers.update(response);
         requestAnimationFrame(() => s.checkButton.current?.focus());
     };
@@ -153,7 +158,8 @@ export function useConflictEditor(opportunityId: number, onChecked?: () => void)
     return {
         ...s,
         ...handlers,
-        clearance: useClearance<ConflictState>(s.root, onCleared),
+        clearance: useClearance<ConflictState>(s.root, onDecided),
+        onDecided,
         load,
         check,
         addParty: addPartyHandler(s, handlers),

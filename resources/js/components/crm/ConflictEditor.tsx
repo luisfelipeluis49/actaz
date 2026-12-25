@@ -3,6 +3,7 @@ import { Lively, Unfold } from '../motion';
 import { Badge, Button, FormField, Input, Notice } from '../ui';
 import { CrmIcon } from './icons';
 import { ConflictClearance } from './ConflictClearance';
+import { MarkFrequent } from './MarkFrequent';
 import { type ConflictBlock, ConflictResults } from './ConflictResults';
 import { type ConflictEditorModel, type Party, useConflictEditor } from './useConflictEditor';
 
@@ -117,7 +118,12 @@ function CheckResult({ editor, refused }: Model & Pick<EditorProps, 'refused'>) 
     );
     return (
         <div tabIndex={-1} data-autofocus={refused ? '' : undefined} className="outline-none">
-            <ConflictResults report={report} message={refused?.message} action={clearance || undefined} />
+            <ConflictResults
+                report={report}
+                message={refused?.message}
+                action={clearance || undefined}
+                rowAction={(names) => <MarkFrequent root={editor.root} names={names} onMarked={editor.onDecided} />}
+            />
         </div>
     );
 }

@@ -57,18 +57,26 @@ function reasonOf({ kind, side, cleared }: Hit, subject: ConflictSubject): strin
     return [match, cleared && text.cleared].filter(Boolean).join(' · ');
 }
 
-function Row({ hit, subject }: { hit: Hit; subject: ConflictSubject }) {
+/** What the reader can do about a row: mark its party as frequent. */
+export type RowAction = (names: string[]) => ReactNode;
+
+type RowProps = { hit: Hit; subject: ConflictSubject; action?: RowAction };
+
+function Row({ hit, subject, action }: RowProps) {
     const reason = reasonOf(hit, subject);
     return (
         <li>
             <Place hit={hit} />
             {reason && <span className="block text-xs">{reason}</span>}
+            {action && hit.markable && hit.markable.length > 0 && (
+                <span className="mt-1.5 block">{action(hit.markable)}</span>
+            )}
         </li>
     );
 }
 
 /** Who may be in conflict: each person once, with every place where their name was found. */
-export function ConflictPeople({ hits, subject }: { hits: Hit[]; subject: ConflictSubject }) {
+export function ConflictPeople({ hits, subject, action }: Omit<RowProps, 'hit'> & { hits: Hit[] }) {
     return (
         <ul className="mt-1.5 divide-y divide-current/15">
             {peopleOf(hits).map((rows) => (
@@ -76,7 +84,7 @@ export function ConflictPeople({ hits, subject }: { hits: Hit[]; subject: Confli
                     <p className="font-medium">{rows[0].name || text.conflictRecord}</p>
                     <ul className={isRestricted(rows[0].source) ? undefined : 'mt-1 space-y-1.5'}>
                         {rows.map((hit, index) => (
-                            <Row key={index} hit={hit} subject={subject} />
+                            <Row key={index} hit={hit} subject={subject} action={action} />
                         ))}
                     </ul>
                 </li>

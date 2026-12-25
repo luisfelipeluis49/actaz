@@ -3,6 +3,7 @@ import { Button, buttonClasses, Notice, Section } from '@/components/ui';
 import { caseConflictText as text } from '../../../i18n/cases';
 import { ConflictClearance } from '../../crm/ConflictClearance';
 import { ConflictResults } from '../../crm/ConflictResults';
+import { MarkFrequent } from '../../crm/MarkFrequent';
 import type { CaseConflictsModel } from './useCaseConflicts';
 
 /** Stands above the dossier until somebody clears the matches with a reason, or the check runs to its end. */
@@ -50,7 +51,14 @@ export default function CaseConflicts({ conflicts, canManage }: { conflicts: Cas
                 </Notice>
             )}
             {report ? (
-                <ConflictResults report={report} subject="legalCase" action={release || undefined} />
+                <ConflictResults
+                    report={report}
+                    subject="legalCase"
+                    action={release || undefined}
+                    rowAction={(names) => (
+                        <MarkFrequent root={conflicts.root} names={names} onMarked={conflicts.onDecided} />
+                    )}
+                />
             ) : (
                 <p className="text-sm text-foreground-muted">{savedStatus(conflicts)}</p>
             )}

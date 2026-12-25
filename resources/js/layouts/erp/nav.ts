@@ -2,6 +2,7 @@ import { checklistText, crm, followUpText, funnelText, reportText, retentionText
 import { ptBR } from '../../i18n/pt-BR';
 import { siteIdentityText } from '../../i18n/siteIdentity';
 import { financeText } from '../../i18n/finance';
+import { frequentText } from '../../i18n/frequentParties';
 import { invoicingText } from '../../i18n/invoicing';
 import { collectionText } from '../../i18n/finance-collection';
 import { whatsappText } from '../../i18n/whatsapp';
@@ -233,6 +234,8 @@ const CLIENTS: NavSection = {
             children: [
                 { label: checklistText.templates, href: '/erp/crm/checklist-templates', administratorOnly: true },
                 { label: retentionText.records, href: '/erp/crm/registros-de-conflito', administratorOnly: true },
+                // The seeded profiles with this permission are those that may clear a conflict.
+                { label: frequentText.title, href: '/erp/crm/partes-frequentes', permission: 'crm.funnel.manage' },
                 { label: reportText.title, href: '/erp/crm/relatorios', administratorOnly: true },
             ],
         },
