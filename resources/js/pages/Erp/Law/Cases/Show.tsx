@@ -61,6 +61,7 @@ interface Props {
     can_manage: boolean;
     conflict_status?: ConflictStatus;
     conflict_client_merged?: boolean;
+    conflict_frequent_parties?: string[];
     can_log_expenses: boolean;
     can_view_fees: boolean;
     can_validate_documents: boolean;
@@ -277,7 +278,11 @@ function usePartsOf(props: Props, conflicts: CaseConflictsModel): CasePart[] {
                         unreadable={c.has_unreadable_text}
                         polo={c.client_polo}
                     />
-                    <CaseConflicts conflicts={conflicts} canManage={props.can_manage} />
+                    <CaseConflicts
+                        conflicts={conflicts}
+                        canManage={props.can_manage}
+                        frequent={props.conflict_frequent_parties}
+                    />
                 </>
             ),
         },

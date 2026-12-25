@@ -1,4 +1,5 @@
 use app::models::Deadline;
+use app::services::crm_conflicts::{Offer, mark_frequent, normalize_name};
 use laravel::time::civil;
 
 use super::*;
@@ -49,6 +50,12 @@ async fn the_list_keeps_the_case_and_shows_every_other_one(app: Application) -> 
         [PLACEHOLDER],
         "the index of the number still finds the case"
     );
+    let found = app
+        .get(format!("{LIST}?q={NUMBER}"))
+        .acting_as(&office.admin)
+        .await
+        .assert_inertia();
+    found.equals("cases.data.0.has_unreadable_text", true);
     app.get(case_path(&case))
         .acting_as(&office.admin)
         .await
@@ -110,5 +117,38 @@ async fn the_other_pages_that_name_cases_open(app: Application) -> laravel::Resu
         .await
         .assert_see(PLACEHOLDER)
         .assert_see("Contestação");
+    Ok(())
+}
+
+/// The page of a case names its frequent opposing parties. Of a text that no key opens it says nothing, and it opens.
+#[laravel::test]
+async fn an_unreadable_party_is_no_frequent_party(app: Application) -> laravel::Result<()> {
+    const BANK: &str = "Banco Aurora Austral";
+    let office = office().await?;
+    let offer = Offer {
+        name: BANK.to_owned(),
+        key: normalize_name(BANK),
+        cnpj: None,
+    };
+    mark_frequent(office.firm.id, &office.admin, &offer, "Ré em muitos processos", None).await?;
+    let mut case = create!(LegalCase::factory() {
+        firm_id: office.firm.id,
+        title: TITLE,
+        opposing_party: Some(BANK.to_owned()),
+    })
+    .await?;
+    case.seal(office.admin.id).await?;
+    let named = async |names: Value| {
+        let page = app.get(case_path(&case)).acting_as(&office.admin).await;
+        page.assert_ok()
+            .assert_inertia()
+            .equals("conflict_frequent_parties", names);
+    };
+    named(json!([BANK])).await;
+    let lost = lost()?;
+    db::query!("UPDATE legal_cases SET sealed_text = {lost} WHERE id = {case.id}")
+        .update()
+        .await?;
+    named(json!([])).await;
     Ok(())
 }

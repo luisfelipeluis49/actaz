@@ -21,7 +21,7 @@ and `tests/crm_conflicts/matrix.rs` has a test for each cell. A silent miss is t
 | Contact: a current or former client, or a lead whose opportunity names an opposing party | Not compared: the same person twice is a duplicate, not a conflict ([ADR 0031](0031-crm-contact-deduplication.md)) | **Match**: the firm would act against its own client |
 | Opposing party of another contact's opportunity | **Match**: the firm was asked to act against this person | Not compared: the same person is on the other side twice |
 | Client of a registered case | Not compared: duplicate | **Match** |
-| Opposing party of a registered case | **Match**: the firm acts against this person (missing before #519) | **Match**: rule 9 names every party to a registered case |
+| Opposing party of a registered case | **Match**: the firm acts against this person (missing before #519) | **Match**: rule 9 names every party to a registered case. Not for a [frequent opposing party](#frequent-opposing-parties-519) |
 | Former lead (minimal record) | Not compared: duplicate | **Match** |
 | Opposing party of a former lead | **Match** | Not compared |
 | Former client (minimal record) | Not compared: duplicate | **Match** |
@@ -122,6 +122,31 @@ opportunity or a case. The log entry is `contact.conflict_checked`.
 
 Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. A number that waits for a person in the older column `contacts.tax_document_encrypted` ([ADR 0096](0096-client-registration-and-document.md)) is not compared: it is wrong, or differs from the one in use. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
 
+## Frequent opposing parties (#519)
+
+A bank or the INSS stands against a firm in case after case. A warning on each new one teaches people to stop reading
+warnings, so the owner decided that a firm may mark such a party. Companies and public bodies only: a CPF is not accepted.
+`frequent_opposing_parties` holds the name, its key, an optional CNPJ (encrypted with a firm-scoped blind index), who
+marked it, when and why. The reason is free text and is encrypted. `sealed:rotate-keys` covers both.
+
+A mark changes **one cell** of the table: the opposing party of the subject against the opposing party of a registered
+case. The party as a contact, lead, client, former client or client of a case warns as before.
+
+- Only the equal normalized name or the equal CNPJ is marked, never a similar name. In a text with several parties only the
+  marked one is silent. “Banco Aurora e outros” is silent, “Banco Aurora e Serviços” and “Banco Aurora Leasing” are not. A
+  similar pair of which only one side is marked still warns.
+- A CNPJ identifies a party of the subject only when its text names one party. Case opposing parties have no document.
+- The result says “Banco Aurora é parte contrária frequente: 12 processos não geram aviso”, without numbers or titles.
+  Only cases that the reader may see are counted, and a sealed one is logged as viewed.
+- A case saves only the status of its check, without counts. Its dossier names the frequent parties among its own opposing
+  parties (“processos contra essa parte não geram aviso”), so that a new case is not silent about them either.
+- A mark is made from a row with an equal name, by who may clear the conflicts of that opportunity or case. A name that
+  only a sealed or confidential record holds cannot be marked, because the whole firm sees the list. The list, **Partes
+  frequentes**, is for Administrators and AutonomousLawyers with `crm.contacts.manage`, who may also undo a mark.
+- A mark changes no fingerprint, so an earlier clearance stays. Without the mark the warning is back at the next check.
+  The stored status of a case changes only at its next check.
+- The log has `frequent_party.marked` and `frequent_party.unmarked` with the id of the mark and never the name.
+
 ## Conversion and clearance
 
 A check runs after each addition or removal, on demand, and again before a move to Ganho. The opportunity writer takes the existing firm funnel lock, then the contact row lock for a move. Checks, clearances and opposing-party changes use the same firm lock. Clearance locks the actor’s active membership before the opportunity row in the order from [ADR 0023](0023-crm-opportunities-and-funnel.md) and authorizes the current assignment under those locks. A blocked move returns a private, non-cacheable HTTP 409 with a pt-BR alert and keeps the check and block audit entries. It does not change the stage or convert the contact. A later attempt rereads the current matching records.
@@ -182,6 +207,7 @@ Base: `/erp/crm/funil/oportunidades/{id}`.
 | `DELETE /partes-contrarias/{party_id}` | Remove a party and screen |
 | `POST /verificacoes-de-conflito` | Screen on demand |
 | `POST /liberacoes-de-conflito` | Recheck and record clearance |
+| `POST /partes-frequentes` | Recheck and mark a party that a row offers |
 | `PATCH /etapa` | Screen before winning and return 409 for unresolved hits or an unreadable record |
 
 Base: `/erp/juridico/cases/{id}`.
@@ -190,3 +216,6 @@ Base: `/erp/juridico/cases/{id}`.
 | --- | --- |
 | `POST /verificacoes-de-conflito` | Screen the case on demand and store the status |
 | `POST /liberacoes-de-conflito` | Recheck and record clearance |
+| `POST /partes-frequentes` | Recheck and mark a party that a row offers |
+
+The list of marks is `GET /erp/crm/partes-frequentes`; `DELETE /erp/crm/partes-frequentes/{id}` undoes one.

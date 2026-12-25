@@ -11,3 +11,8 @@ export const unreadableText = {
     caseForm:
         'Os campos título, número CNJ, assunto, parte contrária e descrição estão vazios porque o texto guardado não pôde ser lido. Deixe os cinco em branco para mantê-lo. Se você preencher algum deles, o que digitar substitui os cinco, e o texto guardado não poderá mais ser recuperado.',
 };
+
+/** What stands in the place of a CNJ number that the page does not have. */
+export function missingCaseNumber(unreadable: boolean | undefined): string {
+    return unreadable ? unreadableText.caseNumber : 'Sem número CNJ';
+}

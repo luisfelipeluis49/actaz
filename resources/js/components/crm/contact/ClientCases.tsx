@@ -1,6 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import { clientCasesText as text } from '../../../i18n/crm-contact';
+import { missingCaseNumber } from '../../../i18n/unreadable';
 import CaseStatusBadge from '../../erp/CaseStatusBadge';
 import { textLinkClass } from '../../law/cases/links';
 import LongList from '../../law/cases/LongList';
@@ -12,6 +13,7 @@ export interface ClientCase {
     id: number;
     title: string;
     case_number: string | null;
+    has_unreadable_text?: boolean;
     status: string;
     is_sealed: boolean;
 }
@@ -23,7 +25,9 @@ function CaseLine({ row }: { row: ClientCase }) {
                 <Link href={`/erp/juridico/cases/${row.id}`} className={textLinkClass}>
                     {row.title}
                 </Link>
-                <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">{row.case_number ?? text.noNumber}</p>
+                <p className="mt-0.5 text-xs text-foreground-muted tabular-nums">
+                    {row.case_number ?? missingCaseNumber(row.has_unreadable_text)}
+                </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
                 {row.is_sealed && <SealedBadge />}

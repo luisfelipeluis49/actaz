@@ -98,6 +98,7 @@ pub(super) struct CaseRow {
     pub(super) title: String,
     pub(super) case_type: String,
     pub(super) case_number: Option<String>,
+    pub(super) has_unreadable_text: bool,
     pub(super) subject: Option<String>,
     pub(super) is_sealed: bool,
     pub(super) confidentiality_level: String,

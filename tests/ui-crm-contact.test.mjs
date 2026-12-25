@@ -284,3 +284,13 @@ await test('Contact: a text that no key opens is named, and the triage starts wi
     assert.equal(dialog().querySelector('textarea[name="description"]').value, 'Relato');
     assert.equal(dialog().textContent.match(/Deixe em branco para mantê-lo/g).length, 1);
 });
+
+await test('a case of the client whose text cannot be read is not said to have no number (#519)', async () => {
+    const lost = { id: 3, title: 'Texto ilegível: fale com o suporte', case_number: null, status: 'active' };
+    await renderContact({
+        can_view_cases: true,
+        client_cases: [{ ...lost, is_sealed: true, has_unreadable_text: true }],
+    });
+    assert.match(document.body.textContent, /Número CNJ ilegível/);
+    assert.doesNotMatch(document.body.textContent, /Sem número CNJ/);
+});

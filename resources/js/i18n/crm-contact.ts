@@ -62,7 +62,6 @@ export const clientCasesText = {
     none: 'Nenhum processo deste cliente que você possa ver.',
     create: 'Novo processo',
     generate: 'Gerar documento',
-    noNumber: 'Sem número CNJ',
 };
 
 export const interactionKinds = {

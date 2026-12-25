@@ -15,6 +15,28 @@ interface CaseConflictState {
     report: Report | null;
 }
 
+function failedCheck(status: number) {
+    return status === 403 ? conflictText.forbidden : conflictText.failed;
+}
+
+type Checking = ReturnType<typeof useHttp<Record<string, never>, CaseConflictState>>;
+
+function runCheck(
+    checking: Checking,
+    root: string,
+    onSuccess: (response: CaseConflictState) => void,
+    setError: (message: string) => void,
+) {
+    if (checking.processing) return;
+    setError('');
+    const options = {
+        onSuccess,
+        onHttpException: ({ status }: { status: number }) => setError(failedCheck(status)),
+        onNetworkError: () => setError(conflictText.failed),
+    };
+    void checking.post(`${root}/verificacoes-de-conflito`, options).catch(() => {});
+}
+
 /** The conflict check of one case. The matches are read only when somebody asks: they name other clients. */
 export function useCaseConflicts(caseId: number, saved: ConflictStatus, clientMerged = false) {
     const root = `/erp/juridico/cases/${caseId}`;
@@ -28,21 +50,12 @@ export function useCaseConflicts(caseId: number, saved: ConflictStatus, clientMe
         setState({ saved, checked: response });
         setError(response.report ? '' : caseConflictText.nothingToCompare);
     };
-    const clearance = useClearance<CaseConflictState>(root, (response) => {
+    /** After a clearance or a mark: the new result, and the focus back on the check. */
+    const onDecided = (response: CaseConflictState) => {
         update(response);
         requestAnimationFrame(() => checkButton.current?.focus());
-    });
-    const check = () => {
-        if (checking.processing) return;
-        setError('');
-        const options = {
-            onSuccess: update,
-            onHttpException: ({ status }: { status: number }) =>
-                setError(status === 403 ? conflictText.forbidden : conflictText.failed),
-            onNetworkError: () => setError(conflictText.failed),
-        };
-        void checking.post(`${root}/verificacoes-de-conflito`, options).catch(() => {});
     };
+    const clearance = useClearance<CaseConflictState>(root, onDecided);
     return {
         status: checked ? checked.status : saved,
         /** The last check was about a client who was merged into another contact, and nobody checked again. */
@@ -50,9 +63,11 @@ export function useCaseConflicts(caseId: number, saved: ConflictStatus, clientMe
         report: checked?.report ?? null,
         busy: checking.processing,
         error,
-        check,
+        check: () => runCheck(checking, root, update, setError),
         checkButton,
         clearance,
+        root,
+        onDecided,
     };
 }
 

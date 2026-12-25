@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 
 import { conflictText as text } from '../../i18n/crm';
+import { frequentText } from '../../i18n/frequentParties';
 import { Notice, type NoticeTone } from '../ui';
-import { ConflictPeople, type ConflictSubject } from './ConflictPeople';
+import { ConflictPeople, type ConflictSubject, type RowAction } from './ConflictPeople';
 import type { Report } from './useConflictEditor';
 
 export interface ConflictBlock extends Report {
@@ -43,24 +44,40 @@ function headline(report: Report, subject: ConflictSubject, alert: string | null
     return report.unreadable_record ? ['warning', text.releasedCompared] : ['success', text[subject].released];
 }
 
+/** A check is never silent about a party that it did not warn about. */
+export function FrequentParties({ parties }: { parties: NonNullable<Report['frequent']> }) {
+    if (parties.length === 0) return null;
+    return (
+        <Notice tone="info" role="status">
+            {parties.map((party) => (
+                <p key={party.name} className="[overflow-wrap:anywhere]">
+                    {frequentText.note(party.name, party.cases)}
+                </p>
+            ))}
+        </Notice>
+    );
+}
+
 type ResultsProps = {
     report: Report;
     subject?: ConflictSubject;
     message?: string;
     /** What the reader can do about it. */
     action?: ReactNode;
+    rowAction?: RowAction;
 };
 
 /** The result of a check for conflicts of interest. */
-export function ConflictResults({ report, subject = 'opportunity', message, action }: ResultsProps) {
+export function ConflictResults({ report, subject = 'opportunity', message, action, rowAction }: ResultsProps) {
     const alert = message ?? report.message;
     const [tone, title] = headline(report, subject, alert);
     return (
         <div className="space-y-2 text-sm">
             <Notice tone={tone} title={title} action={action} role={report.unresolved ? 'alert' : 'status'}>
                 {report.unresolved && !alert && <p>{advice(report, subject)}</p>}
-                {report.hits.length > 0 && <ConflictPeople hits={report.hits} subject={subject} />}
+                {report.hits.length > 0 && <ConflictPeople hits={report.hits} subject={subject} action={rowAction} />}
             </Notice>
+            <FrequentParties parties={report.frequent ?? []} />
             <NotCompared report={report} subject={subject} />
             {!report.similar_names_available && !report.message && (
                 <p className="text-xs text-foreground-muted">{text.noSimilarity}</p>

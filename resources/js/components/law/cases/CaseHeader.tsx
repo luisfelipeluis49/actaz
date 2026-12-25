@@ -5,7 +5,7 @@ import { Badge, Button, buttonClasses, Menu } from '@/components/ui';
 
 import { levelLabels, type OpenLevel } from '../../../i18n/case-access';
 import { caseTypeLabels, labelFor } from '../../../i18n/cases';
-import { unreadableText } from '../../../i18n/unreadable';
+import { missingCaseNumber } from '../../../i18n/unreadable';
 import CaseStatusBadge from '../../erp/CaseStatusBadge';
 import type { Confidentiality } from '../CaseConfidentialityPanel';
 import SealedBadge from '../SealedBadge';
@@ -26,8 +26,7 @@ export function useCanAddDeadline(status: string): boolean {
 }
 
 function CaseNumber({ number, unreadable = false }: { number: string | null; unreadable?: boolean }) {
-    if (unreadable) return <span>{unreadableText.caseNumber}</span>;
-    if (!number) return <span>Sem número CNJ</span>;
+    if (!number) return <span>{missingCaseNumber(unreadable)}</span>;
     return (
         <span className="inline-flex items-center gap-0.5 font-mono text-foreground tabular-nums">
             {number}

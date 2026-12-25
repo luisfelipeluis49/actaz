@@ -65,6 +65,7 @@ fn filter_condition(user: &User, firm_id: i64, filters: &CaseFilters) -> laravel
 }
 
 fn case_row(c: LegalCase, client_names: &HashMap<i64, String>, user_names: &HashMap<i64, String>) -> CaseRow {
+    let has_unreadable_text = c.has_unreadable_text();
     let confidentiality_level = c.effective_confidentiality_level().to_string();
     let text = c.text();
     CaseRow {
@@ -74,6 +75,7 @@ fn case_row(c: LegalCase, client_names: &HashMap<i64, String>, user_names: &Hash
         title: text.title,
         case_type: c.case_type,
         case_number: text.case_number,
+        has_unreadable_text,
         subject: text.subject,
         is_sealed: c.is_sealed,
         confidentiality_level,
@@ -109,6 +111,10 @@ pub async fn show(
     props.insert("firm", ctx.firm);
     props.insert("conflict_status", legal_case.conflict_status.clone());
     props.insert("conflict_client_merged", crm_conflicts::asks_again(&legal_case).await?);
+    props.insert(
+        "conflict_frequent_parties",
+        crm_conflicts::marked_in_case(&legal_case).await?,
+    );
     props.insert("legal_case", CaseView::from(legal_case));
     Ok(inertia::render("Erp/Law/Cases/Show", props)
         .without_ssr()
