@@ -436,3 +436,36 @@ async fn assert_manual_exit_rejected(firm_id: i64, ids: [i64; 2], description: &
     let error = finance::create_entry(firm_id, entry).await.unwrap_err();
     assert_eq!(error.status(), 422, "{label}");
 }
+
+/// Money out on an income category lowers the revenue and the taxes (#519): only with the answer that it is a refund.
+#[laravel::test]
+async fn money_out_on_an_income_category_needs_the_answer_that_it_is_a_refund(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
+    let account_id = account(firm.id, "Conta de devolução", 0).await?;
+    let fees = category_id(firm.id, "honorarios_contratuais").await?;
+    let mut body = json!({
+        "account_id": account_id, "category_id": fees, "amount_brl": "1,00", "direction": "saida",
+        "occurred_on": "2027-04-01", "competence_month": "2027-04-01", "description": "Devolução de honorários"
+    });
+    let refused = app
+        .post("/erp/financeiro/lancamentos")
+        .acting_as(&admin)
+        .json(body.clone())
+        .await;
+    refused.assert_status(422);
+    assert!(refused.text().contains("income_refund"));
+    let booked = async || {
+        query!("SELECT count(*) FROM finance_entries WHERE firm_id = {firm.id} AND account_id = {account_id}")
+            .scalar::<i64>()
+            .await
+    };
+    assert_eq!(booked().await?, Some(0));
+    body["income_refund"] = json!(true);
+    app.post("/erp/financeiro/lancamentos")
+        .acting_as(&admin)
+        .json(body)
+        .await
+        .assert_redirect();
+    assert_eq!(booked().await?, Some(1));
+    Ok(())
+}

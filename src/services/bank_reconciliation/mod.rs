@@ -11,7 +11,7 @@ mod ofx;
 mod parse;
 mod summary;
 
-pub use actions::{confirm_match, create_from_line, ignore_line, unmatch};
+pub use actions::{LineCategory, confirm_match, create_from_line, ignore_line, unmatch};
 pub use import::import_statement;
 pub use lines::{reconciliation_entry, statement_lines, statement_lines_page};
 pub use parse::{has_multiple_statement_accounts, parse_statement};

@@ -7,6 +7,7 @@ import { bind } from '../forms/bind';
 import { FileDrop } from '../forms/FileDrop';
 import { FormDialog, WIDE } from '../forms/FormDialog';
 import { staying } from '../forms/staying';
+import { IncomeRefund } from '../IncomeRefund';
 import { optionsOf, takesManualEntries, usualAccounts } from '../ledger-types';
 import { money } from '../money';
 import { nameOf, RECONCILIATION_URL, type ReconciliationPage, type StatementLine } from './lines';
@@ -101,9 +102,9 @@ function categoriesFor(line: StatementLine, categories: ReconciliationPage['cate
 
 function NewEntryDialog({ line, page, onClose }: LineProps) {
     const { notify } = useToast();
-    const form = useForm({ category_id: '' });
+    const form = useForm({ category_id: '', income_refund: false });
     const submit = () => {
-        form.transform((data) => ({ category_id: Number(data.category_id) }));
+        form.transform((data) => ({ ...data, category_id: Number(data.category_id) }));
         const saved = () => {
             onClose();
             notify({ tone: 'success', title: 'Lançamento criado e linha conciliada' });
@@ -127,6 +128,13 @@ function NewEntryDialog({ line, page, onClose }: LineProps) {
                     required
                 />
             </FormField>
+            <IncomeRefund
+                category={page.categories.find(({ id }) => String(id) === form.data.category_id)}
+                direction={line.amount_cents.startsWith('-') ? 'saida' : 'entrada'}
+                checked={form.data.income_refund}
+                error={form.errors.income_refund}
+                onChange={(refund) => form.setData('income_refund', refund)}
+            />
         </FormDialog>
     );
 }
