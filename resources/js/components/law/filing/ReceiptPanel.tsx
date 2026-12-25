@@ -134,6 +134,21 @@ function FiledRecord({ pkg }: { pkg: PackageDetail }) {
     );
 }
 
+/** Every number the panel does not already show. A second number can mean that the court has the petition twice. */
+function numbersToExplain(pkg: PackageDetail): string[] {
+    const secondary = pkg.status === 'filed' && pkg.secondary_protocol_number ? [pkg.secondary_protocol_number] : [];
+    return [...secondary, ...(pkg.other_court_numbers ?? [])];
+}
+
+function OtherNumbersNotice({ numbers }: { numbers: string[] }) {
+    if (numbers.length === 0) return null;
+    return (
+        <Notice tone="warning" data-filing="other-court-numbers">
+            {t.receipt.otherNumbersNotice(numbers)}
+        </Notice>
+    );
+}
+
 function Pending({
     pkg,
     access,
@@ -173,7 +188,8 @@ function receiptDescription(pkg: PackageDetail, hasReceiptForm: boolean): string
 
 /** Assisted filing: records the protocol number and receipt in the Vault (also directly after handoff). */
 export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    if (pkg.status === 'cancelled' && !isFlaggedProtocolRecovery(pkg)) return null;
+    const otherNumbers = numbersToExplain(pkg);
+    if (pkg.status === 'cancelled' && !isFlaggedProtocolRecovery(pkg) && otherNumbers.length === 0) return null;
     const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard
@@ -182,6 +198,7 @@ export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; acce
             description={receiptDescription(pkg, hasReceiptForm)}
             className="space-y-4"
         >
+            <OtherNumbersNotice numbers={otherNumbers} />
             {pkg.status === 'filed' ? (
                 <FiledRecord pkg={pkg} />
             ) : (

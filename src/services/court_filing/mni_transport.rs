@@ -6,7 +6,7 @@
 //! - Explicit connect (10 s) and request (60 s) timeouts; zero automatic retries.
 //! - Streamed response reader capped at `MAX_MNI_RESPONSE_BYTES` (10 MiB); oversized replies abort
 //!   immediately with `ResponseTooLarge` (`handoff_required`).
-//! - Fixed endpoint allowlist (`is_allowlisted_endpoint`); never accepts arbitrary URLs.
+//! - Fixed endpoint allowlist (`MniAddressBook`); never accepts arbitrary URLs.
 //! - Request/response bodies and credentials are never logged or returned in error strings.
 
 use std::error::Error as StdError;
@@ -18,17 +18,16 @@ use laravel::stream::TryStreamExt;
 
 use crate::services::court_filing::BoxFuture;
 use crate::services::court_filing::credentials::SecretBytes;
+use crate::services::court_filing::mni_address_book::MniAddressBook;
 use crate::services::court_filing::mni_cert::{
     CERTIFICATE_READER_BUSY, IcpBrasilA1CertificateProvider, MniCertificateProvider,
 };
-use crate::services::court_filing::mni_endpoints::{
-    MniEnvironment, is_allowlisted_endpoint, is_allowlisted_homologation_endpoint, pje_mni_homologation_enabled,
-};
+use crate::services::court_filing::mni_endpoints::MniEnvironment;
 use crate::services::court_filing::mni_gzip::{decompress_gzip_reply, gunzip_capped, is_gzip_encoded};
 use crate::services::court_filing::mni_reply::salvage_from_http_bytes_or;
 use crate::services::court_filing::mni_schema::{MNI_SOAP_ACTION, parse_entregar_manifestacao_http_reply};
-use crate::services::court_filing::pje_mni::{
-    MniClientAuth, MniResponse, MniTransport, MniTransportError, pje_mni_enabled,
+use crate::services::court_filing::mni_send::{
+    MniClientAuth, MniResponse, MniTransport, MniTransportError, PreparedMniSend,
 };
 
 pub const MAX_MNI_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
@@ -50,6 +49,7 @@ pub struct LiveMniTransport {
     cert_provider: Arc<dyn MniCertificateProvider>,
     max_response_bytes: usize,
     environment: MniEnvironment,
+    addresses: MniAddressBook,
     test_allowed_endpoint: Option<String>,
     allow_loopback_http: bool,
     extra_ca_pem: Option<Vec<u8>>,
@@ -69,6 +69,7 @@ impl LiveMniTransport {
             cert_provider,
             max_response_bytes: MAX_MNI_RESPONSE_BYTES,
             environment: MniEnvironment::Production,
+            addresses: MniAddressBook::LIVE,
             test_allowed_endpoint: None,
             allow_loopback_http: false,
             extra_ca_pem: None,
@@ -81,14 +82,24 @@ impl LiveMniTransport {
     /// Never accepts any production endpoint URL (#457).
     pub fn for_homologation(cert_provider: Arc<dyn MniCertificateProvider>) -> Self {
         Self {
-            cert_provider,
-            max_response_bytes: MAX_MNI_RESPONSE_BYTES,
             environment: MniEnvironment::Homologation,
-            test_allowed_endpoint: None,
-            allow_loopback_http: false,
-            extra_ca_pem: None,
-            connect_timeout_ms: CONNECT_TIMEOUT_MS,
-            request_timeout_ms: REQUEST_TIMEOUT_MS,
+            ..Self::new(cert_provider)
+        }
+    }
+
+    /// The product's transport of one environment with two switched-on lists of local servers (#457).
+    pub fn for_loopback_lists_test(
+        environment: MniEnvironment,
+        addresses: MniAddressBook,
+        ca_cert_pem: Vec<u8>,
+        cert_provider: Arc<dyn MniCertificateProvider>,
+    ) -> Self {
+        assert!(addresses.is_loopback_test(), "loopback test lists only");
+        Self {
+            environment,
+            addresses,
+            extra_ca_pem: Some(ca_cert_pem),
+            ..Self::new(cert_provider)
         }
     }
 
@@ -100,14 +111,9 @@ impl LiveMniTransport {
         max_response_bytes: usize,
     ) -> Self {
         Self {
-            cert_provider,
             max_response_bytes: max_response_bytes.max(1),
-            environment: MniEnvironment::Production,
             test_allowed_endpoint: Some(allowed_endpoint.into()),
-            allow_loopback_http: false,
-            extra_ca_pem: None,
-            connect_timeout_ms: CONNECT_TIMEOUT_MS,
-            request_timeout_ms: REQUEST_TIMEOUT_MS,
+            ..Self::new(cert_provider)
         }
     }
 
@@ -122,14 +128,10 @@ impl LiveMniTransport {
         let ep = allowed_endpoint.into();
         assert!(ep.starts_with("http://127.0.0.1:"), "loopback test endpoint only");
         Self {
-            cert_provider,
             max_response_bytes: max_response_bytes.max(1),
-            environment: MniEnvironment::Production,
             test_allowed_endpoint: Some(ep),
             allow_loopback_http: true,
-            extra_ca_pem: None,
-            connect_timeout_ms: CONNECT_TIMEOUT_MS,
-            request_timeout_ms: REQUEST_TIMEOUT_MS,
+            ..Self::new(cert_provider)
         }
     }
 
@@ -144,14 +146,12 @@ impl LiveMniTransport {
             "loopback HTTPS test endpoint only"
         );
         Self {
-            cert_provider,
             max_response_bytes: config.max_response_bytes.max(1),
-            environment: MniEnvironment::Production,
             test_allowed_endpoint: Some(config.allowed_endpoint),
-            allow_loopback_http: false,
             extra_ca_pem: config.ca_cert_pem,
             connect_timeout_ms: config.connect_timeout_ms.max(50),
             request_timeout_ms: config.request_timeout_ms.max(50),
+            ..Self::new(cert_provider)
         }
     }
 
@@ -167,7 +167,7 @@ impl LiveMniTransport {
         if let Some(allowed) = &self.test_allowed_endpoint {
             return check_test_endpoint(endpoint, allowed);
         }
-        check_environment_endpoint(self.environment, endpoint)
+        self.addresses.check(self.environment, endpoint)
     }
 
     async fn build_http_client(&self, client_auth: MniClientAuth) -> Result<Client, MniTransportError> {
@@ -219,35 +219,50 @@ impl LiveMniTransport {
                 retryable: code == CERTIFICATE_READER_BUSY,
             })
     }
-
-    async fn execute_request(
-        &self,
-        endpoint: &str,
-        soap_xml: &SecretBytes,
-        client_auth: MniClientAuth,
-    ) -> Result<MniResponse, MniTransportError> {
-        self.check_endpoint_allowed(endpoint)?;
-        let http = self.build_http_client(client_auth).await?;
-        let response = http
-            .post(endpoint)
-            .redact_url()
-            .header("SOAPAction", MNI_SOAP_ACTION)
-            .body(soap_xml.as_slice().to_vec(), "text/xml; charset=utf-8")
-            .stream()
-            .await
-            .map_err(map_send_http_error)?;
-        handle_streamed_response(response, self.max_response_bytes).await
-    }
 }
 
 impl MniTransport for LiveMniTransport {
-    fn send_manifestacao<'a>(
+    fn prepare<'a>(
         &'a self,
         endpoint: &'a str,
-        soap_xml: &'a SecretBytes,
         client_auth: MniClientAuth,
-    ) -> BoxFuture<'a, Result<MniResponse, MniTransportError>> {
-        Box::pin(self.execute_request(endpoint, soap_xml, client_auth))
+    ) -> BoxFuture<'a, Result<Box<dyn PreparedMniSend + 'a>, MniTransportError>> {
+        Box::pin(async move {
+            self.check_endpoint_allowed(endpoint)?;
+            let http = self.build_http_client(client_auth).await?;
+            Ok(Box::new(PreparedLiveSend {
+                http,
+                endpoint,
+                max_response_bytes: self.max_response_bytes,
+            }) as Box<dyn PreparedMniSend + 'a>)
+        })
+    }
+}
+
+/// The certificate is already open: only the network is left.
+struct PreparedLiveSend<'e> {
+    http: Client,
+    endpoint: &'e str,
+    max_response_bytes: usize,
+}
+
+impl PreparedMniSend for PreparedLiveSend<'_> {
+    fn send<'a>(self: Box<Self>, soap_xml: &'a SecretBytes) -> BoxFuture<'a, Result<MniResponse, MniTransportError>>
+    where
+        Self: 'a,
+    {
+        Box::pin(async move {
+            let response = self
+                .http
+                .post(self.endpoint)
+                .redact_url()
+                .header("SOAPAction", MNI_SOAP_ACTION)
+                .body(soap_xml.as_slice().to_vec(), "text/xml; charset=utf-8")
+                .stream()
+                .await
+                .map_err(map_send_http_error)?;
+            handle_streamed_response(response, self.max_response_bytes).await
+        })
     }
 }
 
@@ -259,24 +274,6 @@ fn check_test_endpoint(endpoint: &str, allowed: &str) -> Result<(), MniTransport
         code: "unverified_court_endpoint",
         retryable: false,
     })
-}
-
-fn check_environment_endpoint(environment: MniEnvironment, endpoint: &str) -> Result<(), MniTransportError> {
-    match environment {
-        MniEnvironment::Production if !pje_mni_enabled() => Err(MniTransportError::Disabled),
-        MniEnvironment::Production if !is_allowlisted_endpoint(endpoint) => Err(MniTransportError::PreSend {
-            code: "unverified_court_endpoint",
-            retryable: false,
-        }),
-        MniEnvironment::Homologation if !pje_mni_homologation_enabled() => Err(MniTransportError::Disabled),
-        MniEnvironment::Homologation if !is_allowlisted_homologation_endpoint(endpoint) => {
-            Err(MniTransportError::PreSend {
-                code: "unverified_homologation_endpoint",
-                retryable: false,
-            })
-        }
-        _ => Ok(()),
-    }
 }
 
 async fn handle_streamed_response(

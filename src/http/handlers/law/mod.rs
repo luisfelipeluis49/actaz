@@ -35,6 +35,7 @@ pub mod expert_examination_deadlines;
 pub mod expert_examinations;
 pub mod federal_legislation;
 pub mod filing_credentials;
+pub mod filing_member_cpfs;
 pub mod filing_packages;
 pub mod filing_proofs;
 // Deadlines counted back from a hearing (#103, F4)

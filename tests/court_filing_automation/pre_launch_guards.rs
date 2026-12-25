@@ -77,15 +77,15 @@ fn assert_petition_first_pem_and_clean_xml(xml: &str) {
         .filter(|n| n.tag_name().name() == "documento")
         .collect();
     assert_eq!(docs.len(), 3);
-    assert_eq!(docs[0].attribute("tipoDocumento"), Some("13"));
+    assert_eq!(docs[0].attribute("tipoDocumento"), Some("37"));
     assert_eq!(docs[0].attribute("idDocumento"), Some("1"));
     assert_eq!(docs[0].attribute("idDocumentoVinculado"), None);
     assert_eq!(docs[0].attribute("descricao"), Some("Petição Principal"));
-    assert_eq!(docs[1].attribute("tipoDocumento"), Some("31"));
+    assert_eq!(docs[1].attribute("tipoDocumento"), Some("99"));
     assert_eq!(docs[1].attribute("idDocumento"), Some("2"));
     assert_eq!(docs[1].attribute("idDocumentoVinculado"), Some("1"));
     assert_eq!(docs[1].attribute("descricao"), Some("Procuração Ad Judicia"));
-    assert_eq!(docs[2].attribute("tipoDocumento"), Some("63"));
+    assert_eq!(docs[2].attribute("tipoDocumento"), Some("14519"));
     assert_eq!(docs[2].attribute("idDocumento"), Some("3"));
     assert_eq!(docs[2].attribute("idDocumentoVinculado"), Some("1"));
     assert_eq!(docs[2].attribute("descricao"), Some("Comprovante"));
@@ -322,6 +322,7 @@ fn raw_target_request(
 }
 
 async fn enroll_real_ecpf(firm: &Firm, lawyer: &app::models::User) -> laravel::Result<FilingCredential> {
+    super::put_cpf_on_file(firm.id, lawyer.id, "12345678901").await?;
     let pfx = generate_pfx(TestCertSpec {
         common_name: "ADVOGADO TESTE:12345678901",
         tax_id_ext: Some(TaxIdExt::Cpf("12345678901")),

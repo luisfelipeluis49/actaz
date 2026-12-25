@@ -11,7 +11,7 @@ use app::services::court_filing::credentials::{self, MAX_PFX_BYTES};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-use super::{AutoFilingFixture, multipart_a1_body, multipart_a1_inspect_body, setup_fixture};
+use super::{AutoFilingFixture, multipart_a1_body, multipart_a1_inspect_body, put_cpf_on_file, setup_fixture};
 use crate::common::certs::{TaxIdExt, TestCertSpec, generate_pfx};
 
 const SECRET_PIN: &str = "PinSigiloso#9876";
@@ -22,6 +22,7 @@ const VALID_CPF: &str = "52998224725";
 async fn a1_inspect_reads_ecpf_without_storing_and_enrolls_verified_metadata(app: Application) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
     credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    put_cpf_on_file(fx.firm.id, fx.lawyer.id, VALID_CPF).await?;
     let pfx = gen_cert(
         "DRA ANA SOUZA:52998224725",
         Some(TaxIdExt::Cpf(VALID_CPF)),
@@ -79,6 +80,7 @@ async fn a1_inspect_refuses_ecnpj_expired_future_wrong_pin_corrupt_oversized_and
 ) -> laravel::Result<()> {
     let fx = setup_fixture(false).await?;
     credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    put_cpf_on_file(fx.firm.id, fx.lawyer.id, VALID_CPF).await?;
 
     assert_ecnpj_and_dates_refused(&app, &fx).await?;
     assert_wrong_pin_corrupt_and_oversized_refused(&app, &fx).await?;

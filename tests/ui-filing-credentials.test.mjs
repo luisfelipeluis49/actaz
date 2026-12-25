@@ -23,8 +23,8 @@ const { default: ShowPage } = await bundle(
     'ui-credentials-show',
     alias,
 );
-const { default: ProtocolNotSaved } = await bundle(
-    'resources/js/pages/Erp/Law/FilingPackages/ProtocolNotSaved.tsx',
+const { default: AnswerNotSaved } = await bundle(
+    'resources/js/pages/Erp/Law/FilingPackages/AnswerNotSaved.tsx',
     'ui-credentials-not-saved',
     alias,
 );
@@ -318,14 +318,83 @@ await test('A1 dialog: cannot be closed while the certificate is being stored', 
     }
 });
 
-await test('a protocol number that could not be saved is shown with what to do next', async () => {
+async function renderNotSaved(extra = {}) {
     await resetMount();
     installDom();
     setPage({ url: '/erp/juridico/peticionamento/7/protocolar-bot', props: { auth: AUTH } });
-    activeMount = await mount(h(ProtocolNotSaved, { package_id: 7, protocol_number: '5021234-11.2026.4.03.6100' }));
-    assert.match(text('[role="alert"]') ?? '', /5021234-11\.2026\.4\.03\.6100/);
+    const props = {
+        package_id: 7,
+        may_have_been_sent: true,
+        accepted: false,
+        protocol_number: null,
+        secondary_protocol_number: null,
+        court_message: null,
+        ...extra,
+    };
+    activeMount = await mount(h(AnswerNotSaved, props));
+    return text('[role="alert"]') ?? '';
+}
+
+await test('an answer that could not be saved is shown with its numbers and what to do next', async () => {
+    const accepted = await renderNotSaved({ accepted: true, protocol_number: '5021234-11.2026.4.03.6100' });
+    assert.match(accepted, /5021234-11\.2026\.4\.03\.6100/);
     assert.match(document.body.textContent, /Confira nos autos antes de enviar novamente/);
     assert.ok(Boolean($('a[href="/erp/juridico/peticionamento/7"]')));
+
+    await renderNotSaved({
+        protocol_number: 'P-1',
+        secondary_protocol_number: 'P-2',
+        court_message: 'Petição recebida com ressalva',
+    });
+    assert.match(document.body.textContent, /P-1/);
+    assert.match(document.body.textContent, /P-2/);
+    assert.match(document.body.textContent, /Petição recebida com ressalva/);
+});
+
+await test('an answer that could not be saved never says that nothing was sent when something may have been', async () => {
+    await renderNotSaved();
+    assert.doesNotMatch(document.body.textContent, /nada foi enviado/i);
+    assert.match(document.body.textContent, /Confira nos autos/);
+
+    await renderNotSaved({ may_have_been_sent: false });
+    assert.match(document.body.textContent, /nada foi enviado/i);
+});
+
+await test('CPF: without one on file the member cannot open the A1 form, and the administrator records it', async () => {
+    await renderCredentials({ is_admin: false, firm_a1_custody_enabled: true, own_cpf_on_file: false });
+    assert.match(text('[data-cred="a1-cpf-missing"]') ?? '', /Peça a um administrador/);
+    assert.equal(Boolean(buttonByText('Cadastrar certificado A1')), false);
+    assert.equal(Boolean($('[data-cred="member-cpf-form"]')), false);
+
+    const member_cpfs = [
+        { user_id: ME, name: 'Ana Souza', cpf_masked: '***.***.***-25' },
+        { user_id: OTHER, name: 'Bruno Lima', cpf_masked: null },
+    ];
+    await renderCredentials({ firm_a1_custody_enabled: true, member_cpfs });
+    assert.ok(Boolean(buttonByText('Cadastrar certificado A1')));
+    assert.match(text(`[data-member-cpf="${ME}"]`) ?? '', /\*\*\*\.\*\*\*\.\*\*\*-25/);
+    assert.match(text(`[data-member-cpf="${OTHER}"]`) ?? '', /Não registrado/);
+
+    const form = $('[data-cred="member-cpf-form"]');
+    await fill(form, { user_id: String(OTHER), cpf: '529.982.247-25' });
+    await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const [method, url] = calls().at(-1);
+    assert.deepEqual([method, url], ['post', '/erp/juridico/certificados/cpf']);
+});
+
+await test('package page: a second court number and the reason of a discarded send can be read', async () => {
+    await renderShow({
+        status: 'filed',
+        protocol_number: 'P-1',
+        secondary_protocol_number: 'P-2',
+        other_court_numbers: ['P-3'],
+        court_checked_at: '2026-12-19T13:00:00Z',
+        court_check_reason: 'Consultei os autos e a petição não consta.',
+    });
+    const notice = text('[data-filing="other-court-numbers"]') ?? '';
+    assert.match(notice, /P-2, P-3/);
+    assert.match(notice, /mais de uma vez/);
+    assert.match(text('[data-filing="court-check-record"]') ?? '', /a petição não consta/);
 });
 
 await test('table: metadata only, revoke dialog posts to the revoke route', async () => {

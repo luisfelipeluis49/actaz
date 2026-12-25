@@ -272,10 +272,11 @@ async fn assert_double_db_failure_returns_protocol(fx: &AutoFilingFixture) -> la
     let timeout = Duration::from_secs(5);
     let outcome =
         submit_filing_with_timeout(&pkg, &cfx.legal_case, &cfx.lawyer, pkg.revision, None, &filer, timeout).await?;
-    let SubmitOutcome::ProtocolNotSaved { protocol_number } = outcome else {
+    let SubmitOutcome::AnswerNotSaved(answer) = outcome else {
         panic!("the number must come back when it could not be saved");
     };
-    assert_eq!(protocol_number, "PROT-DOUBLE-DB-99");
+    assert_eq!(answer.protocol_number.as_deref(), Some("PROT-DOUBLE-DB-99"));
+    assert!(answer.may_have_been_sent && answer.accepted);
     Ok(())
 }
 

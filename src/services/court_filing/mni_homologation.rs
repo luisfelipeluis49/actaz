@@ -8,27 +8,30 @@
 //!   `legal_cases`.
 //! - Gated behind `PJE_MNI_HOMOLOGATION_ENABLED` (separate from `PJE_MNI_ENABLED`) and
 //!   `PJE_MNI_HOMOLOGATION_ENDPOINTS` (separate from `PJE_MNI_ENDPOINTS`, all off by default).
+//! - At most `MAX_PROBES_PER_FIRM_COURT_DAY` and `MAX_PROBES_PER_COURT_DAY` leave in one day.
 
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::models::deadline_workflow::invalid;
-use crate::models::filing_credential::{ACTION_MNI_AUTH, KIND_A1_PFX, OUTCOME_ERROR, OUTCOME_OK};
-use crate::models::{FilingCredentialPolicy, Firm, User, record_activity};
+use crate::models::filing_credential::KIND_A1_PFX;
+use crate::models::{FilingCredential, FilingCredentialPolicy, Firm, User, record_activity};
 use crate::services::court_filing::credentials::{self, SecretBytes};
+use crate::services::court_filing::mni_address_book::MniAddressBook;
 use crate::services::court_filing::mni_cert::{
     IcpBrasilA1CertificateProvider, MniCertificateProvider, a1_certificate_failure_message,
 };
-use crate::services::court_filing::mni_endpoints::{
-    CourtInstance, pje_mni_homologation_enabled, verified_homologation_endpoint_for_court_instance,
-};
+use crate::services::court_filing::mni_endpoints::CourtInstance;
+use crate::services::court_filing::mni_homologation_quota::reserve_homologation_probe;
 use crate::services::court_filing::mni_schema::{
     MniDocumentPayload, OwnedMniManifestacaoRequest, build_entregar_manifestacao_soap_async, format_mni_datetime,
     tpu_document_code,
 };
+use crate::services::court_filing::mni_send::{
+    MniClientAuth, MniResponse, MniTransport, MniTransportError, map_transport_error,
+};
 use crate::services::court_filing::mni_transport::LiveMniTransport;
-use crate::services::court_filing::pje_mni::{MniClientAuth, MniTransport, map_transport_error};
 
 const SYNTHETIC_HOMOLOGATION_PDF: &[u8] = b"%PDF-1.4\n% ActaZ Homologation Synthetic Test Document (no real case data)\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
 
@@ -56,22 +59,35 @@ pub async fn run_homologation_probe(
     actor: &User,
     input: HomologationProbeInput,
 ) -> laravel::Result<HomologationProbeOutcome> {
-    if !pje_mni_homologation_enabled() {
+    let cert_provider = IcpBrasilA1CertificateProvider;
+    let transport = LiveMniTransport::for_homologation(std::sync::Arc::new(cert_provider));
+    run_homologation_probe_on(firm, actor, input, &MniAddressBook::LIVE, &cert_provider, &transport).await
+}
+
+/// The same probe on an explicit address book. Only the test list of the book is ever asked for an address.
+pub async fn run_homologation_probe_on(
+    firm: &Firm,
+    actor: &User,
+    input: HomologationProbeInput,
+    addresses: &MniAddressBook,
+    cert_provider: &dyn MniCertificateProvider,
+    transport: &dyn MniTransport,
+) -> laravel::Result<HomologationProbeOutcome> {
+    if !addresses.homologation_enabled() {
         return Err(invalid(
             "homologation",
             "O ambiente de homologação PJe MNI está desabilitado neste servidor.",
         ));
     }
-    let endpoint =
-        verified_homologation_endpoint_for_court_instance(&input.court_code, input.instance).ok_or_else(|| {
+    let endpoint = addresses
+        .homologation_url(&input.court_code, input.instance)
+        .ok_or_else(|| {
             invalid(
                 "court_code",
                 "Este tribunal não possui endpoint de homologação verificado para a instância selecionada.",
             )
         })?;
-    let cert_provider = IcpBrasilA1CertificateProvider;
-    let transport = LiveMniTransport::for_homologation(std::sync::Arc::new(cert_provider));
-    run_homologation_probe_with_transport(firm, actor, input, endpoint, &cert_provider, &transport).await
+    run_homologation_probe_with_transport(firm, actor, input, endpoint, cert_provider, transport).await
 }
 
 /// Offline-testable homologation probe using an explicit endpoint, certificate provider, and transport.
@@ -79,27 +95,49 @@ pub async fn run_homologation_probe(
 pub async fn run_homologation_probe_with_transport(
     firm: &Firm,
     actor: &User,
-    input: HomologationProbeInput,
+    mut input: HomologationProbeInput,
     endpoint: &str,
     cert_provider: &dyn MniCertificateProvider,
     transport: &dyn MniTransport,
 ) -> laravel::Result<HomologationProbeOutcome> {
-    enforce_homologation_access(firm, actor).await?;
-    let credential = credentials::resolve_active_for_actor(firm.id, actor.id, Some(input.credential_id)).await?;
+    input.court_code = input.court_code.trim().to_string();
+    let credential = usable_probe_credential(firm.id, actor, input.credential_id).await?;
+    let (pfx, pin) = credentials::decrypt_a1_material(&credential)?;
+    let soap_xml = build_synthetic_homologation_soap(&input.court_code, &pfx, &pin, cert_provider).await?;
+    let log = ProbeLog {
+        firm_id: firm.id,
+        actor_id: actor.id,
+        credential_id: credential.id,
+        input: &input,
+    };
+    let prepared = match transport.prepare(endpoint, MniClientAuth::A1Pfx { pfx, pin }).await {
+        Ok(prepared) => prepared,
+        Err(err) => return log.outcome(Err(err)).await,
+    };
+    reserve_homologation_probe(firm.id, actor.id, credential.id, &input.court_code).await?;
+    log.started().await?;
+    // The last question before the request leaves: a revoked certificate or a withdrawn opt-in stops it.
+    if let Err(refused) = usable_probe_credential(firm.id, actor, credential.id).await {
+        log.stopped_before_send().await?;
+        return Err(refused);
+    }
+    let res = prepared.send(&soap_xml).await;
+    drop(soap_xml);
+    log.outcome(res).await
+}
+
+/// Reads the firm again, so an opt-in withdrawn after the page was opened counts.
+async fn usable_probe_credential(firm_id: i64, actor: &User, credential_id: i64) -> laravel::Result<FilingCredential> {
+    let firm = Firm::find(firm_id).await?.ok_or_else(|| laravel::abort(404))?;
+    enforce_homologation_access(&firm, actor).await?;
+    let credential = credentials::resolve_active_for_actor(firm.id, actor.id, Some(credential_id)).await?;
     if credential.kind != KIND_A1_PFX {
         return Err(invalid(
             "credential_id",
             "O teste de homologação requer um certificado A1 pessoal (e-CPF) ativo.",
         ));
     }
-    let (pfx, pin) = credentials::decrypt_a1_material(&credential)?;
-    let soap_xml = build_synthetic_homologation_soap(&input.court_code, &pfx, &pin, cert_provider).await?;
-    record_homologation_started(firm.id, actor.id, credential.id, &input).await?;
-    let res = transport
-        .send_manifestacao(endpoint, &soap_xml, MniClientAuth::A1Pfx { pfx, pin })
-        .await;
-    drop(soap_xml);
-    record_homologation_outcome(firm.id, actor.id, credential.id, &input, res).await
+    Ok(credential)
 }
 
 async fn enforce_homologation_access(firm: &Firm, actor: &User) -> laravel::Result<()> {
@@ -139,7 +177,7 @@ async fn build_synthetic_homologation_soap(
     let doc = MniDocumentPayload {
         id_documento: "1".to_string(),
         id_documento_vinculado: None,
-        tipo_documento: tpu_document_code("manifestacao"),
+        tipo_documento: tpu_document_code("petition"),
         mimetype: "application/pdf".to_string(),
         nivel_sigilo: 0,
         hash_sha256: hex::encode(Sha256::digest(SYNTHETIC_HOMOLOGATION_PDF)),
@@ -176,88 +214,79 @@ pub fn synthetic_homologation_cnj(court_code: &str) -> String {
     format!("0000000{dd:02}2026{j}{tr}0000")
 }
 
-/// Written before the send, so a closed page or a crash never hides that the certificate was used.
-async fn record_homologation_started(
+struct ProbeLog<'a> {
     firm_id: i64,
     actor_id: i64,
     credential_id: i64,
-    input: &HomologationProbeInput,
-) -> laravel::Result<()> {
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "court_filing.homologation_probe_started",
-        Some("filing_credential"),
-        Some(credential_id),
-        json!({
-            "environment": "homologation",
-            "court_code": input.court_code,
-            "instance": input.instance.as_str(),
-        }),
-    )
-    .await?;
-    Ok(())
+    input: &'a HomologationProbeInput,
 }
 
-async fn record_homologation_outcome(
-    firm_id: i64,
-    actor_id: i64,
-    credential_id: i64,
-    input: &HomologationProbeInput,
-    res: Result<crate::services::court_filing::MniResponse, crate::services::court_filing::MniTransportError>,
-) -> laravel::Result<HomologationProbeOutcome> {
-    let (outcome_str, outcome) = build_homologation_outcome(input, res);
-    credentials::append_usage_log(
-        firm_id,
-        Some(credential_id),
-        Some(actor_id),
-        None,
-        ACTION_MNI_AUTH,
-        outcome_str,
-        Some(&input.court_code),
-    )
-    .await?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_id),
-        "court_filing.homologation_probe",
-        Some("filing_credential"),
-        Some(credential_id),
-        json!({
+impl ProbeLog<'_> {
+    /// Written before the send, so a closed page or a crash never hides that the certificate was used.
+    async fn started(&self) -> laravel::Result<()> {
+        let details = json!({
+            "environment": "homologation",
+            "court_code": self.input.court_code,
+            "instance": self.input.instance.as_str(),
+        });
+        self.write("court_filing.homologation_probe_started", details).await
+    }
+
+    async fn stopped_before_send(&self) -> laravel::Result<()> {
+        let details = json!({
+            "environment": "homologation",
+            "court_code": self.input.court_code,
+            "instance": self.input.instance.as_str(),
+            "accepted": false,
+            "error_code": "stopped_before_send",
+        });
+        self.write("court_filing.homologation_probe", details).await
+    }
+
+    async fn outcome(&self, res: Result<MniResponse, MniTransportError>) -> laravel::Result<HomologationProbeOutcome> {
+        let outcome = build_homologation_outcome(self.input, res);
+        let details = json!({
             "environment": "homologation",
             "court_code": outcome.court_code,
             "instance": outcome.instance,
             "accepted": outcome.accepted,
             "error_code": outcome.error_code,
-        }),
-    )
-    .await?;
-    Ok(outcome)
+        });
+        self.write("court_filing.homologation_probe", details).await?;
+        Ok(outcome)
+    }
+
+    async fn write(&self, action: &str, details: serde_json::Value) -> laravel::Result<()> {
+        record_activity(
+            Some(self.firm_id),
+            Some(self.actor_id),
+            action,
+            Some("filing_credential"),
+            Some(self.credential_id),
+            details,
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 fn build_homologation_outcome(
     input: &HomologationProbeInput,
-    res: Result<crate::services::court_filing::MniResponse, crate::services::court_filing::MniTransportError>,
-) -> (&'static str, HomologationProbeOutcome) {
-    let (outcome_str, accepted, protocol_number, error_code) = match res {
-        Ok(resp) => (OUTCOME_OK, true, Some(resp.protocol_number), None),
+    res: Result<MniResponse, MniTransportError>,
+) -> HomologationProbeOutcome {
+    let (accepted, protocol_number, error_code) = match res {
+        Ok(resp) => (true, Some(resp.protocol_number), None),
         Err(err) => {
             let mapped = map_transport_error(err);
-            (
-                OUTCOME_ERROR,
-                false,
-                mapped.protocol_number,
-                Some(mapped.code.to_string()),
-            )
+            (false, mapped.protocol_number, Some(mapped.code.to_string()))
         }
     };
-    let outcome = HomologationProbeOutcome {
+    HomologationProbeOutcome {
         environment: "homologation",
         court_code: input.court_code.clone(),
         instance: input.instance.as_str(),
         accepted,
         protocol_number,
         error_code,
-    };
-    (outcome_str, outcome)
+    }
 }

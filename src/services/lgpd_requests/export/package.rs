@@ -6,6 +6,7 @@ use crate::models::Firm;
 use crate::services::channel_capture;
 use crate::services::whatsapp::retention::{self as whatsapp_retention};
 
+use super::filings::load_court_filings;
 use super::types::{
     ExportPackage, ExportedConsent, ExportedContact, ExportedDocumentGeneration, ExportedDocumentRequirement,
     ExportedInteraction, ExportedLegalCase, ExportedNfseDocument, ExportedObligation, ExportedOpportunity,
@@ -53,6 +54,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         load_case_and_vault_exports(firm_id, contact_id).await?;
     let (signatures, process_movements, watchlist_hits, case_act_explanations, nfse_documents) =
         load_external_law_exports(firm_id, contact_id).await?;
+    let court_filings = load_court_filings(firm_id, contact_id).await?;
     let nfse_client_details = crate::services::nfse::export_client_details(firm_id, contact_id).await?;
 
     Ok(ExportPackage {
@@ -67,6 +69,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
         watchlist_hits,
         case_act_explanations,
         nfse_documents,
+        court_filings,
         nfse_client_details,
         opportunities,
         proposals,

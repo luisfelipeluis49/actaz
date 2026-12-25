@@ -20,7 +20,6 @@ use crate::services::court_filing::credentials::SecretBytes;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DetachedDocumentSignature {
     pub signature_b64: String,
-    pub algorithm: String,
     pub signed_at_mni: String,
     pub cert_chain_pem: String,
 }
@@ -104,7 +103,6 @@ fn sign_documents_blocking(
         let cms_der = sign_cms_detached_at(&cert, doc.as_slice(), signing_time).map_err(map_certificate_error)?;
         signatures.push(DetachedDocumentSignature {
             signature_b64: base64::engine::general_purpose::STANDARD.encode(cms_der),
-            algorithm: "SHA256withRSA".to_string(),
             signed_at_mni: signed_at_mni.clone(),
             cert_chain_pem: cert_chain_pem.clone(),
         });
@@ -243,7 +241,6 @@ impl MniCertificateProvider for FakeMniCertificateProvider {
                 .iter()
                 .map(|doc| DetachedDocumentSignature {
                     signature_b64: base64::engine::general_purpose::STANDARD.encode(Sha256::digest(doc)),
-                    algorithm: "SHA256withRSA".to_string(),
                     signed_at_mni: signed_at_mni.to_string(),
                     cert_chain_pem: "-----BEGIN CERTIFICATE-----\nTESTCERT\n-----END CERTIFICATE-----\n".to_string(),
                 })

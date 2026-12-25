@@ -117,6 +117,8 @@ export interface PackageDetail {
     protocol_number: string | null;
     secondary_protocol_number?: string | null;
     protocol_unconfirmed?: boolean;
+    /** Numbers a court gave that are not the number of this package. */
+    other_court_numbers?: string[];
     filing_proof_id: number | null;
     receipt_vault_document_id: number | null;
     receipt_download_url: string | null;
@@ -124,6 +126,7 @@ export interface PackageDetail {
     court_checked_by_user_id?: number | null;
     court_checked_by_name?: string | null;
     court_checked_at?: string | null;
+    court_check_reason?: string | null;
     case_unresolved_handoff?: UnresolvedCaseHandoff | null;
     revision: number;
     created_at: string;
@@ -179,6 +182,7 @@ export interface AttemptView {
     status: string;
     error_code: string | null;
     receipt_sha256: string | null;
+    court_numbers?: string[];
     created_at: string;
 }
 

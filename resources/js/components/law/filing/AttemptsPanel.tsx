@@ -31,6 +31,7 @@ const COLUMNS = [
     t.attempts.actor,
     t.attempts.status,
     t.attempts.error,
+    t.attempts.courtNumbers,
     t.attempts.receipt,
 ];
 
@@ -48,6 +49,9 @@ function AttemptRow({ attempt }: { attempt: AttemptView }) {
             </TableCell>
             <TableCell className="text-xs" title={attempt.error_code ?? undefined}>
                 {attemptErrorLabel(attempt.error_code)}
+            </TableCell>
+            <TableCell className="font-mono text-xs tabular-nums" data-attempt="court-numbers">
+                {attempt.court_numbers?.join(', ') || t.unknown}
             </TableCell>
             <TableCell className="font-mono text-xs" title={attempt.receipt_sha256 ?? undefined}>
                 {shortSha(attempt.receipt_sha256)}

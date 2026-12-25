@@ -8,12 +8,15 @@ use app::services::court_filing::{
 use app::services::vault::{self, NewDocument};
 use laravel::model::create;
 
-use crate::common::certs::{TaxIdExt, TestCertSpec, generate_pfx};
+use crate::common::certs::{GeneratedPfx, TaxIdExt, TestCertSpec, generate_pfx};
 use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user};
 
 mod a1_enrollment_inspect;
+mod address_lists;
 mod after_second_review;
+mod departure_limits;
 mod homologation_isolation;
+mod member_cpf_rule;
 mod mni_local_tls;
 mod mni_transport;
 mod pje_filers;
@@ -29,6 +32,8 @@ mod review_round3_recovery;
 mod review_round4_parser;
 mod review_round4_workflow;
 mod revocation_and_lifecycle;
+mod told_to_the_lawyer;
+mod unsaved_answers;
 mod vault_and_opt_in;
 
 pub const VALID_PJE_CNJ: &str = "0001234-32.2023.5.02.0001";
@@ -177,26 +182,46 @@ pub async fn enroll_test_cloud_a3(firm_id: i64, user: &User) -> laravel::Result<
 
 pub const TEST_A1_PIN: &str = "PinSuperSecreto#2026";
 
+/// A new certificate authority every time, so two of these do not trust each other.
+pub fn generate_test_ecpf() -> GeneratedPfx {
+    generate_pfx(TestCertSpec {
+        common_name: "DR ADVOGADO A1:99988877766",
+        tax_id_ext: Some(TaxIdExt::Cpf(TEST_A1_CPF)),
+        not_before: (2026, 1, 1),
+        not_after: (2028, 12, 31),
+        is_ca: false,
+        digital_signature: true,
+        legacy_pbes1: false,
+        password: TEST_A1_PIN,
+    })
+}
+
+pub fn test_ecpf_pfx() -> &'static GeneratedPfx {
+    static CACHED: OnceLock<GeneratedPfx> = OnceLock::new();
+    CACHED.get_or_init(generate_test_ecpf)
+}
+
 pub fn test_ecpf_pfx_bytes() -> &'static [u8] {
-    static CACHED: OnceLock<Vec<u8>> = OnceLock::new();
-    CACHED
-        .get_or_init(|| {
-            generate_pfx(TestCertSpec {
-                common_name: "DR ADVOGADO A1:99988877766",
-                tax_id_ext: Some(TaxIdExt::Cpf("99988877766")),
-                not_before: (2026, 1, 1),
-                not_after: (2028, 12, 31),
-                is_ca: false,
-                digital_signature: true,
-                legacy_pbes1: false,
-                password: TEST_A1_PIN,
-            })
-            .pfx_bytes
-        })
-        .as_slice()
+    test_ecpf_pfx().pfx_bytes.as_slice()
+}
+
+pub const TEST_A1_CPF: &str = "99988877766";
+
+/// Puts a CPF on file without the administrator's form, for tests about something else.
+pub async fn put_cpf_on_file(firm_id: i64, user_id: i64, cpf: &str) -> laravel::Result<()> {
+    let (sealed, hint) = (laravel::crypt::encrypt_string(cpf)?, &cpf[cpf.len() - 2..]);
+    laravel::db::query!(
+        "INSERT INTO filing_member_cpfs (firm_id, user_id, cpf, cpf_hint)
+         VALUES ({firm_id}, {user_id}, {sealed}, {hint})
+         ON CONFLICT (firm_id, user_id) DO UPDATE SET cpf = EXCLUDED.cpf, cpf_hint = EXCLUDED.cpf_hint"
+    )
+    .insert()
+    .await?;
+    Ok(())
 }
 
 pub async fn enroll_test_a1(firm: &Firm, user: &User) -> laravel::Result<app::models::FilingCredential> {
+    put_cpf_on_file(firm.id, user.id, TEST_A1_CPF).await?;
     credentials::enroll_a1_certificate(
         firm,
         user,

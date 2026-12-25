@@ -10,11 +10,11 @@ use crate::models::filing_package::{
 };
 use crate::models::{FilingAttempt, FilingPackage, User};
 use crate::services::court_filing::CourtFilerError;
+use crate::services::court_filing::workflow_attempts::{NewAttempt, insert_attempt_tx};
 use crate::services::court_filing::workflow_helpers::{
     check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256, reject_terminal,
 };
 use crate::services::court_filing::workflow_outcome::SubmitOutcome;
-use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
 
 pub(super) struct ErrorAttemptCtx<'a> {
     pub claimed_revision: i64,
@@ -24,6 +24,8 @@ pub(super) struct ErrorAttemptCtx<'a> {
     pub protocol_encrypted: Option<&'a str>,
     pub protocol_unconfirmed: bool,
     pub secondary_protocol_plain: Option<&'a str>,
+    /// Set when the answer waited on the storage disk (`workflow_unsaved`).
+    pub recovery_key: Option<&'a str>,
 }
 
 pub(super) async fn revert_submitting_status(
@@ -65,11 +67,16 @@ pub(super) async fn handle_filer_error(
     }
     let error_code = err.code.to_string();
     if err.handoff_required {
+        let secondary_protocol = err.secondary_protocol.or_else(|| {
+            let answered = ctx.protocol_plain?;
+            conflicting_protocol_sha256(updated_pkg.protocol_number_encrypted.as_deref(), answered)?;
+            Some(answered.to_string())
+        });
         return Ok(SubmitOutcome::HandoffRequired {
             package: updated_pkg,
             attempt,
             error_code,
-            secondary_protocol: err.secondary_protocol,
+            secondary_protocol,
             court_message: err.court_message,
         });
     }
@@ -80,7 +87,24 @@ pub(super) async fn handle_filer_error(
     })
 }
 
-async fn record_error_attempt_tx(
+fn error_attempt<'a>(actor_id: i64, ctx: &ErrorAttemptCtx<'a>, err: &CourtFilerError) -> NewAttempt<'a> {
+    NewAttempt {
+        channel: ctx.channel,
+        actor_user_id: actor_id,
+        status: if err.handoff_required {
+            ATTEMPT_STATUS_HANDOFF_REQUIRED
+        } else {
+            ATTEMPT_STATUS_FAILED
+        },
+        error_code: Some(err.code),
+        protocol_plain: ctx.protocol_plain,
+        secondary_protocol_plain: ctx.secondary_protocol_plain,
+        recovery_key: ctx.recovery_key,
+        ..NewAttempt::default()
+    }
+}
+
+pub(super) async fn record_error_attempt_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     package_id: i64,
@@ -89,26 +113,17 @@ async fn record_error_attempt_tx(
     err: &CourtFilerError,
 ) -> laravel::Result<(FilingPackage, FilingAttempt)> {
     let locked = lock_package(tx, firm_id, package_id).await?;
-    if !err.handoff_required {
+    let owns_claim = locked.status == STATUS_SUBMITTING && locked.revision == ctx.claimed_revision;
+    if !err.handoff_required && !owns_claim && ctx.channel == "manual" {
         reject_terminal(&locked)?;
         check_revision(&locked, ctx.claimed_revision)?;
     }
-    let attempt_status = if err.handoff_required {
-        ATTEMPT_STATUS_HANDOFF_REQUIRED
-    } else {
-        ATTEMPT_STATUS_FAILED
-    };
-    let attempt = insert_attempt_returning(
-        tx,
-        locked.firm_id,
-        locked.id,
-        ctx.channel,
-        actor_id,
-        attempt_status,
-        Some(err.code),
-        None,
-    )
-    .await?;
+    let attempt = insert_attempt_tx(tx, &locked, error_attempt(actor_id, ctx, err)).await?;
+    if !err.handoff_required && !owns_claim {
+        // Nothing was sent, but someone else moved the package on in the meantime: their state stays.
+        log_error_activity_tx(tx, &locked, actor_id, attempt.id, ctx, err, None).await?;
+        return Ok((locked, attempt));
+    }
     let conflict_sha = ctx
         .protocol_plain
         .and_then(|plain| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), plain))

@@ -152,7 +152,27 @@ pub struct FilingAttempt {
     pub status: String,
     pub error_code: Option<String>,
     pub receipt_sha256: Option<String>,
+    /// The number of this answer of the court, kept whatever happens to the package afterwards (#457).
+    #[default]
+    #[serde(skip)]
+    pub protocol_number_encrypted: Option<Encrypted<String>>,
+    #[default]
+    #[serde(skip)]
+    pub secondary_protocol_encrypted: Option<Encrypted<String>>,
+    #[default]
+    #[serde(skip)]
+    pub recovery_key: Option<String>,
     pub created_at: Timestamp,
+}
+
+impl FilingAttempt {
+    pub fn court_numbers(&self) -> Vec<String> {
+        [&self.protocol_number_encrypted, &self.secondary_protocol_encrypted]
+            .into_iter()
+            .flatten()
+            .map(|n| n.as_str().to_string())
+            .collect()
+    }
 }
 
 pub struct FilingPackagePolicy;

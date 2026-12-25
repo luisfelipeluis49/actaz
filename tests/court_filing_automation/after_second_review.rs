@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use app::models::{FilingCredential, User};
+use app::models::{FilingAttempt, FilingCredential, FilingMemberCpf, User};
 use app::services::court_filing::credentials::{self, SecretBytes};
 use app::services::court_filing::{
     AutomatedFilerSource, BoxFuture, ChannelCapabilitySource, CourtFiler, CourtFilingRateLimiter,
@@ -60,8 +60,10 @@ async fn a_number_that_could_not_be_saved_reaches_the_browser(app: Application) 
         .await;
     response.assert_ok();
     let page: Value = serde_json::from_str(&response.text())?;
-    assert_eq!(page["component"], "Erp/Law/FilingPackages/ProtocolNotSaved");
+    assert_eq!(page["component"], "Erp/Law/FilingPackages/AnswerNotSaved");
     assert_eq!(page["props"]["protocol_number"], "PROT-NOT-SAVED-7");
+    assert_eq!(page["props"]["accepted"], true);
+    assert_eq!(page["props"]["may_have_been_sent"], true);
     assert_eq!(page["props"]["package_id"], pkg.id);
     Ok(())
 }
@@ -180,5 +182,40 @@ async fn the_second_number_and_the_discard_reason_are_rotated(_app: Application)
     assert!(!second.uses_previous_key() && !reason.uses_previous_key());
     assert_eq!(second.as_str(), "PROT-SECOND-1");
     assert_eq!(reason.as_str(), "Conferido no portal.");
+    Ok(())
+}
+
+#[laravel::test(app = app_with_previous_key)]
+async fn the_numbers_of_an_attempt_and_the_cpf_of_a_member_are_rotated(_app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Rotation of attempts").await?;
+    let old_key = Encrypter::new(PREVIOUS_KEY, Cipher::Aes256Cbc)?;
+    let (first, second) = (old_key.encrypt_string("PROT-A-1")?, old_key.encrypt_string("PROT-A-2")?);
+    let cpf = old_key.encrypt_string("52998224725")?;
+    db::query!(
+        "INSERT INTO filing_attempts (firm_id, filing_package_id, filer_channel, status,
+                                      protocol_number_encrypted, secondary_protocol_encrypted)
+         VALUES ({pkg.firm_id}, {pkg.id}, 'pje_mni', 'handoff_required', {first}, {second})"
+    )
+    .insert()
+    .await?;
+    db::query!(
+        "INSERT INTO filing_member_cpfs (firm_id, user_id, cpf, cpf_hint)
+         VALUES ({pkg.firm_id}, {fx.lawyer.id}, {cpf}, '25')"
+    )
+    .insert()
+    .await?;
+    assert_eq!(rotate_encrypted_fields().await?, 2);
+    assert_eq!(rotate_encrypted_fields().await?, 0, "nothing is left under the old key");
+    let attempt = FilingAttempt::query()
+        .filter(FilingAttempt::filing_package_id.eq(pkg.id))
+        .first_or_fail()
+        .await?;
+    assert_eq!(attempt.court_numbers(), ["PROT-A-1", "PROT-A-2"]);
+    let recorded = FilingMemberCpf::for_member(pkg.firm_id, fx.lawyer.id)
+        .await?
+        .expect("CPF");
+    assert!(!recorded.cpf.uses_previous_key());
+    assert_eq!(recorded.cpf.as_str(), "52998224725");
     Ok(())
 }

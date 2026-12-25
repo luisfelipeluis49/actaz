@@ -3,7 +3,7 @@
 //! Opens uploaded `.pfx`/`.p12` bytes ephemerally in memory via `src/services/certificates`
 //! (`LoadedA1Certificate::open_async`), extracts holder CN, masked CPF, issuer, serial number,
 //! validity dates, and leaf fingerprint, refuses e-CNPJ, expired/not-yet-valid, wrong PIN,
-//! unreadable/oversized archives, and CPF mismatches against the member's profile.
+//! unreadable/oversized archives, members without a recorded CPF, and any other person's certificate.
 //! Never logs or echoes passwords, raw CPFs, private keys, or uploaded file names.
 
 use std::fmt;
@@ -11,13 +11,13 @@ use std::fmt;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
-use crate::models::DomicilioRepresentative;
 use crate::models::deadline_workflow::invalid;
 use crate::services::certificates::{
     CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, MAX_PFX_BYTES,
     SecretBytes as CertSecretBytes,
 };
 use crate::services::court_filing::credentials::crypto::SecretBytes;
+use crate::services::court_filing::credentials::member_cpf::require_recorded_cpfs;
 use crate::services::court_filing::credentials::store::MAX_PIN_CHARS;
 
 /// Non-secret certificate summary returned for lawyer confirmation before storing in Vault.
@@ -46,20 +46,32 @@ impl fmt::Debug for InspectedA1Certificate {
     }
 }
 
-/// Opens and validates an uploaded A1 `.pfx`/`.p12` against ICP-Brasil e-CPF rules and the
-/// authenticated member's profile CPF (when recorded), without persisting anything.
+/// Opens and validates an uploaded A1 `.pfx`/`.p12` against ICP-Brasil e-CPF rules and the CPF an
+/// administrator recorded for the authenticated member, without persisting anything.
 pub async fn inspect_a1_for_member(
     firm_id: i64,
     user_id: i64,
     pfx_bytes: &SecretBytes,
     pin: &SecretBytes,
 ) -> laravel::Result<InspectedA1Certificate> {
+    let (inspected, _) = inspect_own_a1(firm_id, user_id, pfx_bytes, pin).await?;
+    Ok(inspected)
+}
+
+/// Also returns the CPF of the holder, so that the storing transaction can compare it once more.
+pub(super) async fn inspect_own_a1(
+    firm_id: i64,
+    user_id: i64,
+    pfx_bytes: &SecretBytes,
+    pin: &SecretBytes,
+) -> laravel::Result<(InspectedA1Certificate, String)> {
     validate_raw_a1_limits(pfx_bytes, pin)?;
+    let member_cpfs = require_recorded_cpfs(firm_id, user_id).await?;
     let cert = open_a1_ephemeral(pfx_bytes, pin).await?;
     let info = cert.info();
     let cpf_digits = require_personal_ecpf(&info.tax_id)?;
-    verify_member_profile_cpf(firm_id, user_id, cpf_digits).await?;
-    Ok(InspectedA1Certificate {
+    member_cpfs.require_match(cpf_digits)?;
+    let inspected = InspectedA1Certificate {
         holder_cn: sanitize_holder_cn(&info.holder_cn, cpf_digits),
         cpf_masked: mask_cpf(cpf_digits),
         issuer_cn: info.issuer_cn.as_deref().map(|s| truncate_chars(s.trim(), 255)),
@@ -67,7 +79,8 @@ pub async fn inspect_a1_for_member(
         not_before: info.not_before,
         not_after: info.not_after,
         fingerprint_sha256: info.leaf_fingerprint_sha256.clone(),
-    })
+    };
+    Ok((inspected, cpf_digits.to_string()))
 }
 
 fn validate_raw_a1_limits(pfx_bytes: &SecretBytes, pin: &SecretBytes) -> laravel::Result<()> {
@@ -103,25 +116,6 @@ fn require_personal_ecpf(tax_id: &IcpBrasilTaxId) -> laravel::Result<&str> {
             "Certificado de pessoa jurídica (e-CNPJ) não é aceito. Cadastre apenas o seu certificado pessoal (e-CPF).",
         )),
     }
-}
-
-/// Checks the certificate CPF against any CPF already registered for this member in the firm
-/// (currently stored encrypted on `domicilio_representatives`). Never logs or echoes either CPF.
-async fn verify_member_profile_cpf(firm_id: i64, user_id: i64, cert_cpf_digits: &str) -> laravel::Result<()> {
-    let reps = DomicilioRepresentative::query()
-        .filter(DomicilioRepresentative::firm_id.eq(firm_id) & DomicilioRepresentative::user_id.eq(user_id))
-        .get()
-        .await?;
-    for rep in reps {
-        let profile_digits: String = rep.cpf.as_str().chars().filter(|c| c.is_ascii_digit()).collect();
-        if !profile_digits.is_empty() && profile_digits != cert_cpf_digits {
-            return Err(invalid(
-                "pfx",
-                "O CPF do certificado não corresponde ao CPF cadastrado para o seu perfil neste escritório.",
-            ));
-        }
-    }
-    Ok(())
 }
 
 fn map_enrollment_cert_error(err: CertificateError) -> laravel::Error {

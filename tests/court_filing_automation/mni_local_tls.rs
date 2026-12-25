@@ -40,16 +40,16 @@ const NS_SER: &str = "http://www.cnj.jus.br/servico-intercomunicacao-2.2.2/";
 const NS_TIP: &str = "http://www.cnj.jus.br/tipos-servico-intercomunicacao-2.2.2";
 const TEST_PIN: &str = "TlsMniPin#2026";
 
-enum TlsServerAction {
+pub(super) enum TlsServerAction {
     RawBytes(Vec<u8>),
     SleepThenClose(Duration),
 }
 
-struct SpawnedTlsServer {
-    endpoint: String,
-    hits: Arc<AtomicUsize>,
-    client_cert_seen: Arc<AtomicUsize>,
-    handle: tokio::task::JoinHandle<()>,
+pub(super) struct SpawnedTlsServer {
+    pub endpoint: String,
+    pub hits: Arc<AtomicUsize>,
+    pub client_cert_seen: Arc<AtomicUsize>,
+    pub handle: tokio::task::JoinHandle<()>,
 }
 
 fn generate_ecpf_fixture() -> GeneratedPfx {
@@ -89,7 +89,11 @@ fn build_tls_acceptor(pfx: &GeneratedPfx, require_client_cert: bool) -> TlsAccep
     TlsAcceptor::from(Arc::new(config))
 }
 
-async fn spawn_tls_server(pfx: &GeneratedPfx, require_client_cert: bool, action: TlsServerAction) -> SpawnedTlsServer {
+pub(super) async fn spawn_tls_server(
+    pfx: &GeneratedPfx,
+    require_client_cert: bool,
+    action: TlsServerAction,
+) -> SpawnedTlsServer {
     let acceptor = build_tls_acceptor(pfx, require_client_cert);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
@@ -110,7 +114,7 @@ async fn spawn_tls_server(pfx: &GeneratedPfx, require_client_cert: bool, action:
     }
 }
 
-async fn serve_single_tls_conn(
+pub(super) async fn serve_single_tls_conn(
     listener: TcpListener,
     acceptor: TlsAcceptor,
     hits: Arc<AtomicUsize>,
@@ -166,7 +170,7 @@ fn client_auth(pfx: &GeneratedPfx) -> MniClientAuth {
     }
 }
 
-fn valid_soap_body(protocol: &str) -> String {
+pub(super) fn valid_soap_body(protocol: &str) -> String {
     let pdf_b64 = base64::engine::general_purpose::STANDARD.encode(minimal_pdf());
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\

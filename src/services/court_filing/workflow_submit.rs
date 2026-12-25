@@ -7,7 +7,9 @@ use laravel::db;
 use sha2::{Digest, Sha256};
 
 use crate::models::{FilingPackage, LEVEL_SIGILOSO, LegalCase, User};
-use crate::services::court_filing::workflow_claim::{ClaimedSubmission, prepare_filing_request};
+use crate::services::court_filing::departure::{Departure, send_within_limits};
+use crate::services::court_filing::workflow_claim::ClaimedSubmission;
+use crate::services::court_filing::workflow_entry::SubmitLimits;
 use crate::services::court_filing::workflow_errors::{ErrorAttemptCtx, handle_filer_error, revert_submitting_status};
 use crate::services::court_filing::workflow_outcome::SubmitOutcome;
 use crate::services::court_filing::workflow_protocol::{
@@ -17,15 +19,9 @@ use crate::services::court_filing::workflow_receipt::{
     DeadlineFilingPlan, FiledRecord, FinalizedFiling, finalize_filed_tx, prepare_deadline_precheck,
 };
 use crate::services::court_filing::workflow_recovery::{LateReplyInput, record_late_reply};
-use crate::services::court_filing::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
-use crate::services::court_filing::{CourtFiler, CourtFilerError, FilingSubmissionResult, ManualReceiptInput};
-
-/// Upper bound for `filer.submit(...)` — well below `STALE_SUBMITTING_MINUTES` (5 min = 300 s)
-/// so a stalled call transitions to `handoff_required` cleanly instead of racing the sweep.
-pub const SUBMIT_TIMEOUT_SECS: u64 = 90;
-
-/// Upper bound for uploading the court's receipt object to storage after a valid protocol is saved.
-pub const RECEIPT_STORAGE_TIMEOUT_SECS: u64 = 30;
+use crate::services::court_filing::workflow_storage::ReceiptStorage;
+use crate::services::court_filing::workflow_unsaved::{UnsavedAnswer, return_unsaved_answer};
+use crate::services::court_filing::{CourtFiler, CourtFilerError, FilingSubmissionResult};
 
 struct SubmissionCtx<'a> {
     package: &'a FilingPackage,
@@ -42,151 +38,51 @@ struct VerifiedReply<'a> {
     receipt_sha256: String,
 }
 
-pub async fn submit_filing(
-    package: &FilingPackage,
-    legal_case: &LegalCase,
-    actor: &User,
-    expected_revision: i64,
-    manual_receipt: Option<ManualReceiptInput>,
-    filer: &dyn CourtFiler,
-) -> laravel::Result<SubmitOutcome> {
-    submit_filing_with_storage(
-        package,
-        legal_case,
-        actor,
-        expected_revision,
-        manual_receipt,
-        filer,
-        Duration::from_secs(SUBMIT_TIMEOUT_SECS),
-        Duration::from_secs(RECEIPT_STORAGE_TIMEOUT_SECS),
-        &VaultReceiptStorage,
-    )
-    .await
-}
-
-pub async fn submit_filing_with_timeout(
-    package: &FilingPackage,
-    legal_case: &LegalCase,
-    actor: &User,
-    expected_revision: i64,
-    manual_receipt: Option<ManualReceiptInput>,
-    filer: &dyn CourtFiler,
-    submit_timeout: Duration,
-) -> laravel::Result<SubmitOutcome> {
-    submit_filing_with_storage(
-        package,
-        legal_case,
-        actor,
-        expected_revision,
-        manual_receipt,
-        filer,
-        submit_timeout,
-        Duration::from_secs(RECEIPT_STORAGE_TIMEOUT_SECS),
-        &VaultReceiptStorage,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn submit_filing_with_timeouts(
-    package: &FilingPackage,
-    legal_case: &LegalCase,
-    actor: &User,
-    expected_revision: i64,
-    manual_receipt: Option<ManualReceiptInput>,
-    filer: &dyn CourtFiler,
-    submit_timeout: Duration,
-    storage_timeout: Duration,
-) -> laravel::Result<SubmitOutcome> {
-    submit_filing_with_storage(
-        package,
-        legal_case,
-        actor,
-        expected_revision,
-        manual_receipt,
-        filer,
-        submit_timeout,
-        storage_timeout,
-        &VaultReceiptStorage,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub async fn submit_filing_with_storage(
-    package: &FilingPackage,
-    legal_case: &LegalCase,
-    actor: &User,
-    expected_revision: i64,
-    manual_receipt: Option<ManualReceiptInput>,
-    filer: &dyn CourtFiler,
-    submit_timeout: Duration,
-    storage_timeout: Duration,
-    storage: &dyn ReceiptStorage,
-) -> laravel::Result<SubmitOutcome> {
-    if let Some(ref receipt) = manual_receipt {
-        validate_filed_at(receipt.filed_at)?;
-    }
-    let claimed = prepare_filing_request(
-        package,
-        actor,
-        expected_revision,
-        filer.channel(),
-        filer.credential_id(),
-        manual_receipt,
-    )
-    .await?;
-    run_claimed_submission(
-        package,
-        legal_case,
-        actor,
-        claimed,
-        filer,
-        submit_timeout,
-        storage_timeout,
-        storage,
-    )
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
+/// Every way out of an automated attempt is an outcome. An error here means that the database refused the answer,
+/// and an error page would hide it, so the answer itself goes back to the lawyer and to the storage disk.
 pub(super) async fn run_claimed_submission(
     package: &FilingPackage,
     legal_case: &LegalCase,
     actor: &User,
     claimed: ClaimedSubmission,
     filer: &dyn CourtFiler,
-    submit_timeout: Duration,
-    storage_timeout: Duration,
+    limits: SubmitLimits,
     storage: &dyn ReceiptStorage,
 ) -> laravel::Result<SubmitOutcome> {
     let ctx = SubmissionCtx {
         package,
         legal_case,
         actor,
-        storage_timeout,
+        storage_timeout: limits.storage,
         storage,
     };
-    match tokio::time::timeout(submit_timeout, filer.submit(&claimed.request)).await {
-        Ok(Ok(result)) => Box::pin(complete_filed_submission(&ctx, claimed, result)).await,
-        Ok(Err(err)) => handle_filer_error_preserving_protocol(package, legal_case, actor, &claimed, err).await,
-        Err(_) => {
-            let err = CourtFilerError::handoff("submit_timeout");
-            handle_filer_error(package, actor, error_ctx(&claimed, None, None, false, None), err).await
+    let departure = Departure::for_claim(package.firm_id, package.id, claimed.claimed_revision);
+    let mut answer = send_within_limits(filer, &claimed.request, &departure, limits.preparation, limits.answer).await;
+    if let Err(err) = &mut answer
+        && (legal_case.is_sealed || legal_case.confidentiality_level == LEVEL_SIGILOSO)
+    {
+        err.court_message = None;
+    }
+    let channel = claimed.channel;
+    let unsaved = UnsavedAnswer::from_answer(&answer);
+    let recorded = match answer {
+        Ok(result) => Box::pin(complete_filed_submission(&ctx, claimed, result)).await,
+        Err(err) => handle_filer_error_preserving_protocol(package, actor, &claimed, err).await,
+    };
+    match recorded {
+        Err(_) if channel != "manual" => {
+            Ok(return_unsaved_answer(package, actor, channel, unsaved, limits.storage).await)
         }
+        done => done,
     }
 }
 
 async fn handle_filer_error_preserving_protocol(
     package: &FilingPackage,
-    legal_case: &LegalCase,
     actor: &User,
     claimed: &ClaimedSubmission,
-    mut err: CourtFilerError,
+    err: CourtFilerError,
 ) -> laravel::Result<SubmitOutcome> {
-    if legal_case.is_sealed || legal_case.confidentiality_level == LEVEL_SIGILOSO {
-        err.court_message = None;
-    }
     let raw_proto = err.protocol_number.clone();
     let secondary = err.secondary_protocol.clone();
     let unconfirmed = err.protocol_unconfirmed;
@@ -215,6 +111,7 @@ fn error_ctx<'a>(
         protocol_encrypted,
         protocol_unconfirmed,
         secondary_protocol_plain,
+        recovery_key: None,
     }
 }
 
@@ -264,26 +161,9 @@ async fn save_claimed_protocol_or_late_reply(
             claimed.claimed_revision = new_rev;
             Ok(None)
         }
-        Ok(ProtocolSaveState::ClaimLost) => Ok(Some(record_late_from_reply(ctx, claimed, reply).await?)),
-        Err(_) => Ok(Some(record_late_or_return_number(ctx, claimed, reply).await)),
+        // The second write is also the last attempt to save the number when the first one failed.
+        Ok(ProtocolSaveState::ClaimLost) | Err(_) => record_late_from_reply(ctx, claimed, reply).await.map(Some),
     }
-}
-
-/// Last attempt to save the number. When it fails too, the number goes back to the lawyer.
-async fn record_late_or_return_number(
-    ctx: &SubmissionCtx<'_>,
-    claimed: &ClaimedSubmission,
-    reply: &VerifiedReply<'_>,
-) -> SubmitOutcome {
-    record_late_from_reply(ctx, claimed, reply).await.unwrap_or_else(|_| {
-        tracing::error!(
-            package_id = ctx.package.id,
-            "both protocol persistence writes failed after court replied"
-        );
-        SubmitOutcome::ProtocolNotSaved {
-            protocol_number: reply.protocol_plain.to_owned(),
-        }
-    })
 }
 
 async fn record_late_from_reply(
@@ -298,6 +178,7 @@ async fn record_late_from_reply(
         receipt_sha256: &reply.receipt_sha256,
         result: Some(reply.result),
         storage_timeout: ctx.storage_timeout,
+        recovery_key: None,
     };
     record_late_reply(ctx.package, ctx.legal_case, ctx.actor, input, ctx.storage).await
 }
@@ -465,6 +346,7 @@ async fn recover_finalize_failure(
         receipt_sha256: record.receipt_sha256,
         result: None,
         storage_timeout: ctx.storage_timeout,
+        recovery_key: None,
     };
     record_late_reply(ctx.package, ctx.legal_case, ctx.actor, input, ctx.storage).await
 }

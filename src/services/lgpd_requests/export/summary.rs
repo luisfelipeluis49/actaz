@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use super::filings::write_court_filings;
 use super::types::ExportPackage;
 use crate::services::lgpd_requests::zip;
 
@@ -50,6 +51,7 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     if let Some(address) = pkg.nfse_client_details.as_ref().and_then(|d| d.address.as_ref()) {
         let _ = writeln!(out, "    Endereço para nota fiscal: {}", address.one_line());
     }
+    write_court_filings(&mut out, &pkg.court_filings);
     let _ = writeln!(out);
     let _ = writeln!(
         out,

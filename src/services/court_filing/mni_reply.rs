@@ -22,7 +22,7 @@ use crate::services::court_filing::mni_salvage::{
     MAX_XML_DEPTH, normalize_protocol_candidate, salvage_unconfirmed_from_xml, unconfirmed_handoff_or,
 };
 use crate::services::court_filing::mni_schema::{NS_INTER, NS_SERVICE, NS_SOAP, NS_TYPES, parse_mni_datetime};
-use crate::services::court_filing::pje_mni::{MniResponse, MniTransportError};
+use crate::services::court_filing::mni_send::{MniResponse, MniTransportError};
 use crate::services::vault;
 
 pub use crate::services::court_filing::mni_salvage::{

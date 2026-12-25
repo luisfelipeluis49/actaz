@@ -19,6 +19,7 @@ const PERSIST_CLAIMED_PROTOCOL_SQL: &str = "UPDATE filing_packages
         END,
         secondary_protocol_encrypted = CASE
             WHEN protocol_unconfirmed THEN NULL
+            WHEN $4 THEN $1
             ELSE secondary_protocol_encrypted
         END,
         protocol_unconfirmed = FALSE,
@@ -102,6 +103,7 @@ async fn persist_claimed_protocol_tx(
         .bind(protocol_encrypted)
         .bind(firm_id)
         .bind(package_id)
+        .bind(conflict_sha.is_some())
         .update()
         .await?;
     log_conflicting_protocol_tx(

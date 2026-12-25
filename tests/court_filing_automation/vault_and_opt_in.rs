@@ -89,6 +89,7 @@ async fn enable_firm_a1_opt_in(app: &Application, fx: &AutoFilingFixture) -> lar
 
 async fn upload_a1_and_assert_db_ciphertext(app: &Application, fx: &AutoFilingFixture) -> laravel::Result<String> {
     let boundary = "a1-boundary-consent";
+    super::put_cpf_on_file(fx.firm.id, fx.lawyer.id, super::TEST_A1_CPF).await?;
     let secret_pfx = test_ecpf_pfx_bytes();
     let inspect_resp = app
         .post("/erp/juridico/certificados/a1/inspecionar")
@@ -157,7 +158,7 @@ async fn assert_write_only_index_and_show_props(
     resp.assert_status(200);
     let body = resp.text();
     assert!(!body.contains(TEST_A1_PIN));
-    assert!(!body.contains("99988877766"));
+    assert!(!body.contains(super::TEST_A1_CPF));
     assert!(!body.contains("vidaas-secret-token-777"));
     assert!(!body.contains(wrapped));
 
