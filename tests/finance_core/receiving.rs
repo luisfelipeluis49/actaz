@@ -1,8 +1,9 @@
 //! Where the clients of the firm pay (#519): one bank account, chosen by an administrator.
 use super::{PATH, accounts::app_with_previous_key, setup};
 use crate::common::finance::OLD_KEY;
+use crate::common::members::member;
 use app::models::User;
-use app::services::finance;
+use app::services::{client_funds, finance};
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::query;
 use laravel::testing::prelude::*;
@@ -74,7 +75,7 @@ async fn invoices_show_the_one_account_that_an_administrator_chose(app: Applicat
     Ok(())
 }
 
-/// Rule 8: the money of clients stays apart, so its account is never the one of the invoices.
+/// Rule 6: the money of clients stays apart, so its account is never the one of the invoices.
 #[laravel::test]
 async fn an_account_with_the_money_of_others_is_never_shown(app: Application) -> laravel::Result<()> {
     let (firm, admin, _, _, _) = setup().await?;
@@ -90,6 +91,106 @@ async fn an_account_with_the_money_of_others_is_never_shown(app: Application) ->
             .await;
         assert!(forced.is_err(), "the database refuses it too");
     }
+    Ok(())
+}
+
+/// R$ 50,00 of a client in an account of the firm.
+async fn client_money(firm_id: i64, admin: &User, (contact_id, account_id): (i64, i64)) -> laravel::Result<i64> {
+    let receipt = client_funds::NewReceipt {
+        contact_id,
+        legal_case_id: None,
+        origin: "levantamento",
+        gross_cents: 5_000,
+        cleared_on: "2027-01-11",
+        description: "Crédito de valores do cliente",
+        account_id,
+        created_by: member(firm_id, admin.id).await?,
+        audit_user_id: admin.id,
+    };
+    client_funds::create_receipt(firm_id, receipt).await
+}
+
+async fn pass_on(firm_id: i64, admin: &User, receipt: i64, (from, to): (i64, i64)) -> laravel::Result<()> {
+    let statement = client_funds::NewStatement {
+        receipt_ids: &[receipt],
+        fee_cents: 0,
+        authorization_id: None,
+        expense_ids: &[],
+        tax_cents: 0,
+        tax_description: None,
+        holding_account_id: from,
+        firm_account_id: to,
+        destination_account_id: to,
+        transferred_on: "2027-01-13",
+        proof_reference: "TRF-1",
+        created_by: member(firm_id, admin.id).await?,
+        audit_user_id: admin.id,
+    };
+    client_funds::create_statement(firm_id, statement).await?;
+    Ok(())
+}
+
+/// Rule 6: money of clients can also be in an ordinary bank account until the firm passes it on.
+#[laravel::test]
+async fn an_account_that_holds_money_of_clients_is_not_shown(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
+    let client =
+        laravel::model::create!(app::models::Contact::factory() { firm_id: firm.id, contact_type: "client" }).await?;
+    let (used, free) = (
+        account(firm.id, &admin, "banco").await?,
+        account(firm.id, &admin, "banco").await?,
+    );
+    let put = async |id: i64| {
+        app.put(format!("{PATH}/contas/{id}/recebimento"))
+            .acting_as(&admin)
+            .json(details("529.982.247-25"))
+            .await
+    };
+    put(used).await.assert_redirect();
+    let receipt = client_money(firm.id, &admin, (client.id, used)).await?;
+    assert!(
+        finance::receiving_account(firm.id).await?.is_none(),
+        "the invoices stop showing it"
+    );
+    assert_eq!(
+        finance::receiving_state(firm.id).await?,
+        finance::ReceivingState::HoldsClientMoney
+    );
+    put(used).await.assert_invalid(&["shown_on_invoices"]);
+
+    pass_on(firm.id, &admin, receipt, (used, free)).await?;
+    assert_eq!(
+        finance::receiving_state(firm.id).await?,
+        finance::ReceivingState::Ready,
+        "it was passed on"
+    );
+    put(used).await.assert_redirect();
+    Ok(())
+}
+
+/// Some banks have an X as the check digit.
+#[laravel::test]
+async fn an_account_number_keeps_its_hyphen_and_its_x(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _, _) = setup().await?;
+    let id = account(firm.id, &admin, "banco").await?;
+    let save = async |number: &str| {
+        let mut form = details("");
+        form["account_number"] = json!(number);
+        app.put(format!("{PATH}/contas/{id}/recebimento"))
+            .acting_as(&admin)
+            .json(form)
+            .await
+    };
+    for wrong in ["X", "12-345-6", "12345-", "12345-XX", "12X45", "conta 12345"] {
+        save(wrong).await.assert_invalid(&["account_number"]);
+    }
+    save("123456-x").await.assert_redirect();
+    let shown = finance::receiving_account(firm.id).await?.expect("account");
+    assert_eq!(shown.account_number.as_deref(), Some("123456-X"));
+    let last = query!("SELECT account_number_last4 FROM finance_accounts WHERE id={id}")
+        .scalar::<String>()
+        .await?;
+    assert_eq!(last.as_deref(), Some("3456"), "bank files are compared by the digits");
     Ok(())
 }
 

@@ -36,8 +36,22 @@ type StoredReceiving = (
     Option<Encrypted<String>>,
 );
 
-/// The account that the firm chose for its invoices. There is at most one.
+/// Whether the chosen account can be on an invoice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceivingState {
+    Ready,
+    /// The firm did not choose an account.
+    NotChosen,
+    /// Money of clients that the firm has not passed on came into the account, so no invoice shows it.
+    HoldsClientMoney,
+}
+
+/// The account that the firm chose for its invoices. There is at most one, and none while it holds money of clients.
 pub async fn receiving_account(firm_id: i64) -> laravel::Result<Option<ReceivingAccount>> {
+    if receiving_state(firm_id).await? != ReceivingState::Ready {
+        return Ok(None);
+    }
     let stored = db::query!(
         "SELECT NULLIF(bank_code,''),NULLIF(branch,''),account_number_encrypted,pix_key_encrypted FROM finance_accounts
          WHERE firm_id={firm_id} AND shown_on_invoices"
@@ -61,11 +75,37 @@ pub async fn receiving_account(firm_id: i64) -> laravel::Result<Option<Receiving
     }))
 }
 
-pub async fn has_receiving_account(firm_id: i64) -> laravel::Result<bool> {
-    let found = db::query!("SELECT id FROM finance_accounts WHERE firm_id={firm_id} AND shown_on_invoices")
+pub async fn receiving_state(firm_id: i64) -> laravel::Result<ReceivingState> {
+    let chosen = db::query!("SELECT id FROM finance_accounts WHERE firm_id={firm_id} AND shown_on_invoices")
         .scalar::<i64>()
         .await?;
-    Ok(found.is_some())
+    let Some(account_id) = chosen else {
+        return Ok(ReceivingState::NotChosen);
+    };
+    if db::transaction(async |tx| holds_client_money_tx(tx, firm_id, account_id).await).await? {
+        return Ok(ReceivingState::HoldsClientMoney);
+    }
+    Ok(ReceivingState::Ready)
+}
+
+/// Whether an account has a receipt of clients' money that no statement has passed on in full. The amounts are those of
+/// `client_funds::client_fund_subledger`.
+async fn holds_client_money_tx(tx: &mut Transaction<'_>, firm_id: i64, account_id: i64) -> laravel::Result<bool> {
+    let held = tx
+        .query(
+            "SELECT EXISTS (SELECT 1 FROM client_fund_receipts r
+             WHERE r.firm_id=$1 AND r.account_id=$2 AND NOT EXISTS (
+                 SELECT 1 FROM client_fund_receipt_reversals rr WHERE rr.firm_id=r.firm_id AND rr.receipt_id=r.id)
+               AND r.gross_cents > COALESCE((SELECT sum(i.gross_cents) FROM client_fund_statement_items i
+                 WHERE i.firm_id=r.firm_id AND i.receipt_id=r.id AND NOT EXISTS (
+                   SELECT 1 FROM client_fund_statement_reversals sr
+                   WHERE sr.firm_id=i.firm_id AND sr.statement_id=i.statement_id)),0))",
+        )
+        .bind(firm_id)
+        .bind(account_id)
+        .scalar::<bool>()
+        .await?;
+    Ok(held == Some(true))
 }
 
 /// The PIX key of each account that has one, for who may change it.
@@ -93,6 +133,9 @@ pub async fn set_receiving(
         lock_firm_update_tx(tx, firm_id).await?;
         let has_number = bank_account_tx(tx, firm_id, account_id).await? || input.account_number.is_some();
         let has_bank = has_number && input.bank_code.is_some() && input.branch.is_some();
+        if input.shown_on_invoices {
+            ensure_no_client_money_tx(tx, firm_id, account_id).await?;
+        }
         ensure_payable(&input, pix_key.is_some() || has_bank)?;
         store_receiving_tx(tx, (firm_id, account_id), &input, pix_key.as_deref()).await?;
         audit_tx(
@@ -129,6 +172,16 @@ fn ensure_payable(input: &ReceivingInput<'_>, payable: bool) -> laravel::Result<
     Err(invalid_field(
         "shown_on_invoices",
         "Informe a chave PIX, ou o banco, a agência e a conta, para o cliente saber como pagar.",
+    ))
+}
+
+async fn ensure_no_client_money_tx(tx: &mut Transaction<'_>, firm_id: i64, account_id: i64) -> laravel::Result<()> {
+    if !holds_client_money_tx(tx, firm_id, account_id).await? {
+        return Ok(());
+    }
+    Err(invalid_field(
+        "shown_on_invoices",
+        "Há dinheiro de clientes nesta conta que ainda não foi repassado. Repasse ou escolha outra conta.",
     ))
 }
 

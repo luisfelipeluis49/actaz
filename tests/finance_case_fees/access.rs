@@ -86,26 +86,7 @@ async fn foreign_membership(own_firm_id: i64, admin_id: i64, label: &str) -> lar
 async fn foreign_fee_records(admin: &User, foreign_firm: &Firm, foreign_member: i64) -> laravel::Result<ForeignFees> {
     let foreign_client = create!(Contact::factory() { firm_id: foreign_firm.id, contact_type: "client", status: "active", name: "Cliente externo" }).await?;
     let foreign_case = create!(LegalCase::factory() { firm_id: foreign_firm.id, contact_id: Some(foreign_client.id), title: "Outro escritório" }).await?;
-    let agreement_id = case_fees::create_agreement(
-        foreign_firm.id,
-        case_fees::NewAgreement {
-            case_id: foreign_case.id,
-            client_contact_id: Some(foreign_client.id),
-            fee_kind: "contratual_fixo",
-            amount_cents: Some(10_000),
-            success_bps: None,
-            minimum_cents: None,
-            hourly_config_id: None,
-            contract_reference: None,
-            contract_reference_date: None,
-            contract_filed_on: None,
-            retention_clause: None,
-            effective_on: "2027-01-01",
-            membership_id: foreign_member,
-            actor_id: admin.id,
-        },
-    )
-    .await?;
+    let agreement_id = plain_agreement(foreign_firm, admin, foreign_case.id, foreign_client.id, foreign_member).await?;
     let event_id = foreign_fee_event(
         admin,
         foreign_firm,
@@ -140,6 +121,7 @@ async fn foreign_fee_event(
             kind: "contratual",
             amount_cents: 10_000,
             recognition_on: "2027-02-01",
+            fee_target: Some("nenhum"),
             client_contact_id: Some(client_id),
             opposing_contact_id: None,
             responsible_membership_id: Some(membership),
@@ -226,7 +208,7 @@ async fn assert_cross_firm_writes_rejected(
 async fn malformed_cross_firm_targets_and_sealed_writes_are_hidden(app: Application) -> laravel::Result<()> {
     let (firm, admin, legal_case, client_id, opposing_id) = setup().await?;
     let own_member = member(firm.id, admin.id).await?;
-    let own_agreement = own_plain_agreement(&firm, &admin, legal_case.id, client_id, own_member).await?;
+    let own_agreement = plain_agreement(&firm, &admin, legal_case.id, client_id, own_member).await?;
     let (own_event, own_title) = receivable_contract_fee(
         &firm,
         &admin,
@@ -260,7 +242,7 @@ async fn malformed_cross_firm_targets_and_sealed_writes_are_hidden(app: Applicat
     Ok(())
 }
 
-async fn own_plain_agreement(
+async fn plain_agreement(
     firm: &Firm,
     admin: &User,
     case_id: i64,
@@ -282,6 +264,7 @@ async fn own_plain_agreement(
             contract_filed_on: None,
             retention_clause: None,
             effective_on: "2027-01-01",
+            adds_to_previous: Some(false),
             membership_id: membership,
             actor_id: admin.id,
         },
@@ -340,6 +323,7 @@ async fn foreign_filed_agreement(
             contract_filed_on: Some("2027-01-02"),
             retention_clause: None,
             effective_on: "2027-01-01",
+            adds_to_previous: Some(false),
             membership_id: membership,
             actor_id: admin.id,
         },

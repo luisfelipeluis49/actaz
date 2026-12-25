@@ -50,6 +50,7 @@ async fn fee_agreement(
             contract_filed_on: Some(filed_on),
             retention_clause: Some(clause),
             effective_on: date,
+            adds_to_previous: Some(false),
             membership_id: c.member_id,
             actor_id: c.admin.id,
         },

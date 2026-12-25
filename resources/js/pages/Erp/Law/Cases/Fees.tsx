@@ -23,7 +23,7 @@ type Props = {
         contact_id: number | null;
     };
     agreements: Agreement[];
-    /** `null` when no agreement of the case is monthly or fixed. */
+    /** `null` when no fee of the case was ever monthly or fixed. */
     billing_plan: BillingPlan | null;
     events: FeeEvent[];
     reciprocal: Reciprocal[];
@@ -40,13 +40,19 @@ function FeeSections({ legal_case, agreements, events, members, can_manage, ...p
         <div className="space-y-6">
             <AgreementsSection caseId={caseId} agreements={agreements} canManage={can_manage} />
             {props.billing_plan && (
-                <BillingPlanSection caseId={caseId} plan={props.billing_plan} canManage={can_manage} />
+                <BillingPlanSection
+                    caseId={caseId}
+                    plan={props.billing_plan}
+                    agreements={agreements}
+                    canManage={can_manage}
+                />
             )}
             <EventsSection
                 caseId={caseId}
                 events={events}
                 agreements={agreements}
                 members={members}
+                sources={props.billing_plan?.open_sources ?? null}
                 canManage={can_manage}
                 canCancel={props.can_cancel}
             />

@@ -60,7 +60,7 @@ async fn add_case_expense_tx(
     super::drafts::attach_expense_to_invoice(tx, firm_id, invoice_id, expense_id).await?;
     let description = crypt::encrypt_string("Reembolso de despesas")?;
     let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,case_expense_id,description,amount_cents,legal_case_id_snapshot,case_number_snapshot)
-            SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+            SELECT $1,$2,'despesa',$3,$4::text,$5,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END
             FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
             WHERE e.firm_id=$1 AND e.id=$3 RETURNING id")
         .bind(firm_id).bind(invoice_id).bind(expense_id).bind(description).bind(amount)

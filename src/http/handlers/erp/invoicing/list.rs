@@ -27,7 +27,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let fees = agreed_fees(&ctx, can_manage).await?;
-    let (queue_visible, restricted) = time_queue_rows(&user, &ctx, can_manage, &fees.covered_cases).await?;
+    let (queue_visible, restricted) = time_queue_rows(&user, &ctx, can_manage, &fees).await?;
     let (fee_queue, restricted_fees) = fee_queue_rows(&user, &ctx, fees.due).await?;
     let (expense_queue, restricted_expenses) = expense_queue_rows(&user, &ctx, can_manage).await?;
     let blocked = blocked_rows(&user, &ctx, can_manage, fees.blocked).await?;
@@ -36,7 +36,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let invoice_page = invoicing::invoice_page(ctx.firm.id, &filters, page).await?;
     let (drafts, withholding_previews) = draft_details(&user, &ctx, &invoice_page.rows).await?;
     let pages = json!({"page":invoice_page.page,"per_page":invoice_page.per_page,"total":invoice_page.total});
-    let has_receiving_account = finance::has_receiving_account(ctx.firm.id).await?;
+    let receiving = finance::receiving_state(ctx.firm.id).await?;
     let can_add_manual = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let is_admin = FirmPolicy::manage_site_identity(&user, &ctx.firm).await;
     let categories = finance::categories(ctx.firm.id).await?;
@@ -50,7 +50,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
         "Erp/Finance/Invoicing",
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,fee_queue=>fee_queue,restricted_fees=>restricted_fees,
         blocked=>blocked.visible,restricted_blocked=>blocked.restricted,can_make_client=>can_make_client,
-        invoices=>invoice_page.rows,pages=>pages,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,has_receiving_account=>has_receiving_account,is_admin=>is_admin,month=>month,filters=>filters,
+        invoices=>invoice_page.rows,pages=>pages,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,receiving=>receiving,is_admin=>is_admin,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_settings=>iss,
         nfse_settings=>nfse_bundle.settings,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,nfse_rules_start=>nfse_bundle.rules_start,fee_tax_notice=>notice},
     )
@@ -95,7 +95,7 @@ async fn time_queue_rows(
     user: &User,
     ctx: &FirmContext,
     can_manage: bool,
-    covered_cases: &[i64],
+    fees: &invoicing::AgreedFees,
 ) -> laravel::Result<(Vec<Value>, Vec<Value>)> {
     let queue = if can_manage {
         invoicing::queue(ctx.firm.id).await?
@@ -113,7 +113,7 @@ async fn time_queue_rows(
             queue_visible.push(
                 json!({"time_entry_id":row.time_entry_id,"client_id":row.client_id,"client_name":row.client_name,
                 "case_label":row.case_label,"minutes":row.minutes,"band_code":row.band_code,
-                "amount_cents":row.amount_cents,"covered_by_fee":covered_cases.contains(&row.legal_case_id)}),
+                "amount_cents":row.amount_cents,"covered_by_fee":fees.covers(row.legal_case_id, row.worked_on)}),
             );
         } else {
             let amount = row.amount_cents.parse::<i128>().unwrap_or_default();

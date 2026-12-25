@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import { AgreedFeeInfo } from '@/components/finance/AgreedFeeInfo';
 import {
     FormField,
@@ -12,6 +14,8 @@ import {
     Textarea,
 } from '@/components/ui';
 
+import { agreedFeesText as text } from '../../../../i18n/agreed-fees';
+import { PreviousFeeField } from './PreviousFee';
 import { type Agreement, datePt, kinds } from './types';
 import { bigControl, FeeLabel, FeeSection, Money, NewRecordForm } from './ui';
 
@@ -34,7 +38,14 @@ function AgreementRow({ agreement }: { agreement: Agreement }) {
                 v{agreement.version}
             </th>
             <TableCell>{kinds[agreement.fee_kind] ?? agreement.fee_kind}</TableCell>
-            <TableCell>{agreementValue(agreement)}</TableCell>
+            <TableCell>
+                {agreementValue(agreement)}
+                {agreement.adds_to_previous !== null && (
+                    <span className="block text-foreground-muted">
+                        {agreement.adds_to_previous ? text.adds : text.replaces}
+                    </span>
+                )}
+            </TableCell>
             <TableCell>{contractReference(agreement)}</TableCell>
             <TableCell className="tabular-nums">
                 {agreement.contract_filed_on ? datePt(agreement.contract_filed_on) : 'Não informado'}
@@ -66,11 +77,19 @@ function AgreementsTable({ agreements }: { agreements: Agreement[] }) {
     );
 }
 
-function AmountFields() {
+/** `hasEarlierFee`: a monthly or fixed fee was agreed before. A success fee always comes on top of it. */
+function AmountFields({ hasEarlierFee }: { hasEarlierFee: boolean }) {
+    const [kind, setKind] = useState('contratual_fixo');
     return (
         <>
             <FeeLabel text="Tipo de honorário">
-                <Select name="fee_kind" required className={bigControl}>
+                <Select
+                    name="fee_kind"
+                    required
+                    className={bigControl}
+                    value={kind}
+                    onChange={(event) => setKind(event.target.value)}
+                >
                     <option value="contratual_fixo">Contratual fixo</option>
                     <option value="contratual_mensal">Contratual mensal</option>
                     <option value="exito">Êxito</option>
@@ -80,6 +99,7 @@ function AmountFields() {
             <FormField label="Valor em reais" aside={<AgreedFeeInfo />}>
                 <Input className={bigControl} name="amount_brl" inputMode="decimal" placeholder="0,00" />
             </FormField>
+            {hasEarlierFee && kind !== 'exito' && <PreviousFeeField wide />}
             <FormField label="Percentual de êxito (bps)" aside={<AgreedFeeInfo general />}>
                 <Input className={bigControl} name="success_bps" type="number" min="1" max="10000" />
             </FormField>
@@ -115,14 +135,17 @@ function ContractFields() {
     );
 }
 
-function NewAgreementForm({ caseId }: { caseId: number }) {
+function NewAgreementForm({ caseId, agreements }: { caseId: number; agreements: Agreement[] }) {
+    const hasEarlierFee = agreements.some(({ fee_kind: kind }) =>
+        ['contratual_mensal', 'contratual_fixo'].includes(kind),
+    );
     return (
         <NewRecordForm
             title="Nova versão do acordo"
             action={`/erp/juridico/cases/${caseId}/honorarios/acordos`}
             submit="Salvar nova versão"
         >
-            <AmountFields />
+            <AmountFields hasEarlierFee={hasEarlierFee} />
             <ContractFields />
         </NewRecordForm>
     );
@@ -151,7 +174,7 @@ export default function AgreementsSection({
                     disponível para o fluxo #134.
                 </p>
             )}
-            {canManage && <NewAgreementForm caseId={caseId} />}
+            {canManage && <NewAgreementForm caseId={caseId} agreements={agreements} />}
         </FeeSection>
     );
 }

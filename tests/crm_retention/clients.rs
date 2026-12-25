@@ -380,6 +380,7 @@ async fn opposing_debtor_fee_event_blocks_client_sweep(app: Application) -> lara
             kind: "sucumbencia",
             amount_cents: 10_000,
             recognition_on: "2027-01-01",
+            fee_target: Some("nenhum"),
             client_contact_id: None,
             opposing_contact_id: Some(opposing_id),
             responsible_membership_id: None,

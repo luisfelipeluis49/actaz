@@ -170,6 +170,10 @@ async fn title_id_for_number(firm_id: i64, number: &str) -> laravel::Result<i64>
         .ok_or_else(|| laravel::abort(500))
 }
 
+mod agreed_fee_events;
+mod agreed_fee_guards;
+mod agreed_fee_masking;
+mod agreed_fee_versions;
 mod agreed_fees;
 mod agreed_fees_rules;
 mod blocked;

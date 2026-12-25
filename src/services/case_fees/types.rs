@@ -16,6 +16,8 @@ pub struct FeeAgreement {
     pub has_retention_clause: bool,
     pub effective_on: String,
     pub supersedes_id: Option<i64>,
+    /// On top of the fee agreed before, or in its place; `None` when it was not asked.
+    pub adds_to_previous: Option<bool>,
 }
 
 #[derive(FromRow)]
@@ -34,6 +36,7 @@ pub(super) struct StoredAgreement {
     pub(super) retention_clause: Option<Encrypted<String>>,
     pub(super) effective_on: String,
     pub(super) supersedes_id: Option<i64>,
+    pub(super) adds_to_previous: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +54,8 @@ pub struct FeeEvent {
     pub responsible_membership_id: Option<i64>,
     pub receivable_title_id: Option<i64>,
     pub settlement_id: Option<i64>,
+    /// The month or instalment that the amount stands for, in words; `None` while nobody said it.
+    pub fee_target: Option<String>,
     pub titles: Vec<FeeEventTitle>,
 }
 
@@ -82,6 +87,7 @@ pub(super) struct StoredFeeEvent {
     pub(super) responsible_membership_id: Option<i64>,
     pub(super) receivable_title_id: Option<i64>,
     pub(super) settlement_id: Option<i64>,
+    pub(super) fee_target: Option<String>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -189,6 +195,8 @@ pub struct NewAgreement<'a> {
     pub contract_filed_on: Option<&'a str>,
     pub retention_clause: Option<&'a str>,
     pub effective_on: &'a str,
+    /// Asked when the case has a monthly or fixed fee already.
+    pub adds_to_previous: Option<bool>,
     pub membership_id: i64,
     pub actor_id: i64,
 }
@@ -199,6 +207,9 @@ pub struct NewFeeEvent<'a> {
     pub kind: &'a str,
     pub amount_cents: i64,
     pub recognition_on: &'a str,
+    /// [`EventTarget::code`](crate::services::fee_billing::EventTarget::code); asked for a contractual amount when the
+    /// case has a monthly or fixed fee.
+    pub fee_target: Option<&'a str>,
     pub client_contact_id: Option<i64>,
     pub opposing_contact_id: Option<i64>,
     pub responsible_membership_id: Option<i64>,

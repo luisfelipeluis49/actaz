@@ -129,6 +129,7 @@ async fn recognized_fee_title(
             kind: "contratual",
             amount_cents: 1_000,
             recognition_on: "2027-05-01",
+            fee_target: Some("nenhum"),
             client_contact_id: Some(contact),
             opposing_contact_id: None,
             responsible_membership_id: None,

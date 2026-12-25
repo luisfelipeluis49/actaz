@@ -169,7 +169,7 @@ function CaseTable({ caseRows, selection }: { caseRows: QueueItem[]; selection: 
             <h4 className="text-sm font-semibold text-foreground">
                 {text.caseSelectedTotal(label, money(caseTotal.toString()))}
             </h4>
-            {caseRows[0]?.covered_by_fee && (
+            {caseRows.some((row) => row.covered_by_fee) && (
                 <p className="text-sm text-foreground-muted">{agreedFeesText.coveredHours}</p>
             )}
             <Table caption={text.caseActivities(label)} captionHidden>

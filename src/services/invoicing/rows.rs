@@ -10,6 +10,7 @@ pub struct QueueRow {
     pub legal_case_id: i64,
     pub case_label: String,
     pub is_sealed: bool,
+    pub worked_on: laravel::time::civil::Date,
     pub minutes: i32,
     pub band_code: String,
     pub amount_cents: String,

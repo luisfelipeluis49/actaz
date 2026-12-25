@@ -1,9 +1,9 @@
 //! Agreed fees in the queue and on a draft (#519, ADR 0099). `fee_billing` says what is due.
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::BTreeMap;
 
 use laravel::crypt;
 use laravel::db::{self, Transaction};
+use laravel::time::civil::Date;
 use serde::Serialize;
 use serde_json::json;
 
@@ -66,6 +66,8 @@ pub struct FeeQueueRow {
     pub description: String,
     pub due_on: Option<String>,
     pub amount_cents: String,
+    /// Why a person must look before ticking it.
+    pub notes: Vec<String>,
 }
 
 /// What agreed fees have to bill now, and what stops the others.
@@ -73,8 +75,16 @@ pub struct FeeQueueRow {
 pub struct AgreedFees {
     pub due: Vec<FeeQueueRow>,
     pub blocked: Vec<BlockedRow>,
-    /// Cases whose fee in force is monthly or fixed, so their hours may already be paid by it.
-    pub covered_cases: Vec<i64>,
+    books: BTreeMap<i64, FeeBook>,
+}
+
+impl AgreedFees {
+    /// The fee of the case on this day may already pay for the hours worked on it.
+    pub fn covers(&self, case_id: i64, worked_on: Date) -> bool {
+        self.books
+            .get(&case_id)
+            .is_some_and(|book| book.covers_hours(worked_on))
+    }
 }
 
 #[derive(db::FromRow)]
@@ -83,83 +93,98 @@ struct CaseRow {
     label: String,
     active: bool,
     client_id: Option<i64>,
-    client_name: Option<String>,
-    contact_type: Option<String>,
 }
 
-impl CaseRow {
-    fn missing_client(&self) -> Option<&'static str> {
-        match self.contact_type.as_deref() {
-            Some("client") => None,
-            Some(_) => Some("contato_lead"),
-            None => Some("sem_contato"),
-        }
-    }
+#[derive(Clone, db::FromRow)]
+struct Client {
+    id: i64,
+    name: String,
+    contact_type: String,
+}
 
-    fn blocked(&self, missing: &str, (done_on, amount_cents): (String, i64)) -> BlockedRow {
-        BlockedRow {
-            kind: "honorario".to_owned(),
-            id: self.id,
-            legal_case_id: self.id,
-            case_label: self.label.clone(),
-            client_id: self.client_id,
-            client_name: self.client_name.clone(),
-            missing: missing.to_owned(),
-            done_on,
-            minutes: None,
-            amount_cents: amount_cents.to_string(),
-        }
+fn blocked(
+    case: &CaseRow,
+    client: Option<&Client>,
+    missing: &str,
+    (done_on, amount_cents): (String, i64),
+) -> BlockedRow {
+    BlockedRow {
+        kind: "honorario".to_owned(),
+        id: case.id,
+        legal_case_id: case.id,
+        case_label: case.label.clone(),
+        client_id: client.map(|client| client.id),
+        client_name: client.map(|client| client.name.clone()),
+        missing: missing.to_owned(),
+        done_on,
+        minutes: None,
+        amount_cents: amount_cents.to_string(),
     }
 }
 
 pub async fn agreed_fees(firm_id: i64) -> laravel::Result<AgreedFees> {
     let books = fee_billing::books(firm_id).await?;
     let cases = cases_with_fees(firm_id).await?;
+    let clients = clients_of(firm_id, &books, &cases).await?;
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     let mut fees = AgreedFees::default();
     for case in &cases {
         let Some(book) = books.get(&case.id) else { continue };
-        if book.is_kind(today, fee_billing::MONTHLY) || book.is_kind(today, fee_billing::FIXED) {
-            fees.covered_cases.push(case.id);
-        }
-        // A closed case still bills what is due, but nobody is asked to plan a fee for it.
-        if let Some(missing) = book.missing(today).filter(|_| case.active) {
-            let amount = book.current(today).map_or(0, |terms| terms.amount_cents);
-            fees.blocked.push(case.blocked(missing, (today.to_string(), amount)));
+        let own = case.client_id.and_then(|id| clients.get(&id));
+        // Nobody is asked to plan the fee of an old closed case. What somebody planned is never dropped.
+        for (missing, cents) in book
+            .missing(today)
+            .into_iter()
+            .filter(|_| case.active || book.revision > 0)
+        {
+            fees.blocked
+                .push(blocked(case, own, missing, (today.to_string(), cents)));
         }
         for due in book.due(today) {
-            place(&mut fees, case, due, &today.to_string());
+            place(&mut fees, case, (due, &clients), &today.to_string());
         }
     }
+    fees.books = books;
     Ok(fees)
 }
 
-/// Into the queue, or into what waits for a client.
-fn place(fees: &mut AgreedFees, case: &CaseRow, due: Due, today: &str) {
+/// Into the queue of whoever agreed the fee, or into what waits for a client.
+fn place(fees: &mut AgreedFees, case: &CaseRow, (due, clients): (Due, &BTreeMap<i64, Client>), today: &str) {
     let due_on = due.due_on.map(|day| day.to_string());
-    if let Some(missing) = case.missing_client() {
-        let day = due_on.unwrap_or_else(|| today.to_owned());
-        return fees.blocked.push(case.blocked(missing, (day, due.amount_cents)));
-    }
-    let (Some(client_id), Some(client_name)) = (case.client_id, case.client_name.clone()) else {
-        return;
+    let client = due.client_id.or(case.client_id).and_then(|id| clients.get(&id));
+    let missing = match client.map(|client| client.contact_type.as_str()) {
+        Some("client") => None,
+        Some(_) => Some("contato_lead"),
+        None => Some("sem_contato"),
     };
+    let (Some(client), None) = (client, missing) else {
+        let day = due_on.unwrap_or_else(|| today.to_owned());
+        let missing = missing.unwrap_or("sem_contato");
+        return fees
+            .blocked
+            .push(blocked(case, client, missing, (day, due.amount_cents)));
+    };
+    let mut notes = due.notes;
+    if case.client_id != Some(client.id) {
+        notes.push("Quem combinou este valor não é mais o cliente do processo. Confira de quem cobrar.".to_owned());
+    }
     fees.due.push(FeeQueueRow {
         fee: FeeKey::new(case.id, due.source).code(),
-        client_id,
-        client_name,
+        client_id: client.id,
+        client_name: client.name.clone(),
         legal_case_id: case.id,
         case_label: case.label.clone(),
         description: due.description,
         due_on,
         amount_cents: due.amount_cents.to_string(),
+        notes,
     });
 }
 
 async fn cases_with_fees(firm_id: i64) -> laravel::Result<Vec<CaseRow>> {
     db::query!(
         "SELECT lc.id, COALESCE(lc.case_number, lc.title) AS label, lc.status IN ('active','suspended') AS active,
-           c.id AS client_id, c.name AS client_name, c.contact_type
+           lc.contact_id AS client_id
          FROM legal_cases lc LEFT JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
          WHERE lc.firm_id={firm_id}
            AND EXISTS(SELECT 1 FROM case_fee_agreements a WHERE a.firm_id=lc.firm_id AND a.legal_case_id=lc.id)
@@ -167,6 +192,26 @@ async fn cases_with_fees(firm_id: i64) -> laravel::Result<Vec<CaseRow>> {
     )
     .select_as::<CaseRow>()
     .await
+}
+
+/// The clients of these cases, and who agreed their fees.
+async fn clients_of(
+    firm_id: i64,
+    books: &BTreeMap<i64, FeeBook>,
+    cases: &[CaseRow],
+) -> laravel::Result<BTreeMap<i64, Client>> {
+    let agreed = books
+        .values()
+        .flat_map(|book| &book.terms)
+        .filter_map(|terms| terms.client_id);
+    let ids: Vec<i64> = agreed.chain(cases.iter().filter_map(|case| case.client_id)).collect();
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let clients = db::query!("SELECT id,name,contact_type FROM contacts WHERE firm_id={firm_id} AND id IN ({...ids})")
+        .select_as::<Client>()
+        .await?;
+    Ok(clients.into_iter().map(|client| (client.id, client)).collect())
 }
 
 /// The case of a fee, for a caller that checks who may see it.
@@ -191,16 +236,7 @@ pub(super) async fn add_fee_item_tx(
     created_by: i64,
 ) -> laravel::Result<()> {
     let case_id = fee_case_tx(tx, firm_id, fee).await?;
-    let contact = tx
-        .query("SELECT contact_id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(case_id)
-        .scalar::<Option<i64>>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    if contact != Some(client_id) {
-        return Err(laravel::abort(404));
-    }
+    let contact = case_contact_tx(tx, firm_id, case_id).await?;
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     let book = fee_billing::book_tx(tx, firm_id, case_id).await?;
     let mut due = book.due(today).into_iter();
@@ -210,6 +246,9 @@ pub(super) async fn add_fee_item_tx(
             "Este honorário já está em outra fatura, ou a cobrança dele mudou. Atualize a página e confira.",
         )
     })?;
+    if due.client_id.or(contact) != Some(client_id) {
+        return Err(laravel::abort(404));
+    }
     let item_id = insert_fee_item_tx(tx, (firm_id, invoice_id, case_id), &due).await?;
     let metadata = json!({"kind":"honorario","item_id":item_id});
     audit_tx(
@@ -221,6 +260,16 @@ pub(super) async fn add_fee_item_tx(
         metadata,
     )
     .await
+}
+
+/// The client of the case, which stays the same until the end of the transaction.
+async fn case_contact_tx(tx: &mut Transaction<'_>, firm_id: i64, case_id: i64) -> laravel::Result<Option<i64>> {
+    tx.query("SELECT contact_id FROM legal_cases WHERE firm_id=$1 AND id=$2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(case_id)
+        .scalar::<Option<i64>>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
 }
 
 async fn insert_fee_item_tx(
@@ -236,7 +285,7 @@ async fn insert_fee_item_tx(
         "INSERT INTO invoice_items(firm_id,invoice_id,kind,description,amount_cents,reservation_active,
            fee_case_id,fee_month,fee_instalment_id,legal_case_id_snapshot,case_number_snapshot)
          SELECT $1,$2,'honorario',$3,$4,true,lc.id,$5,$6,lc.id,
-           CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END
+           CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END
          FROM legal_cases lc WHERE lc.firm_id=$1 AND lc.id=$7 RETURNING id",
     )
     .bind(firm_id)
@@ -251,40 +300,65 @@ async fn insert_fee_item_tx(
     .ok_or_else(|| laravel::abort(404))
 }
 
-/// Refuses to issue a fee whose agreement or client changed after the draft was made.
+type FeeItem = (i64, Option<Date>, Option<i64>, i64);
+
+/// Refuses to issue a fee that could not be put on this invoice today as it stands on the draft: another amount or
+/// kind was agreed, the plan or the client changed, or the case was closed before that month.
 pub(super) async fn ensure_fees_hold_tx(
     tx: &mut Transaction<'_>,
     (firm_id, invoice_id, client_id): (i64, i64, i64),
 ) -> laravel::Result<()> {
     let items = tx
         .query(
-            "SELECT ii.fee_case_id,ii.fee_month,ii.amount_cents,lc.contact_id FROM invoice_items ii
-             JOIN legal_cases lc ON lc.firm_id=ii.firm_id AND lc.id=ii.fee_case_id
-             WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='honorario' ORDER BY ii.id",
+            "SELECT fee_case_id,fee_month,fee_instalment_id,amount_cents FROM invoice_items
+             WHERE firm_id=$1 AND invoice_id=$2 AND kind='honorario' ORDER BY fee_case_id,id",
         )
         .bind(firm_id)
         .bind(invoice_id)
-        .select_as::<(i64, Option<laravel::time::civil::Date>, i64, Option<i64>)>()
+        .select_as::<FeeItem>()
         .await?;
-    let mut books = HashMap::<i64, FeeBook>::new();
-    for (case_id, month, amount, contact) in items {
-        if contact != Some(client_id) {
-            return Err(laravel::abort(404));
-        }
-        let book = match books.entry(case_id) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(new) => new.insert(fee_billing::book_tx(tx, firm_id, case_id).await?),
-        };
-        let agreed = |month| book.month_amount(Month::of(month));
-        // The amount of a billed instalment cannot change.
-        if month.is_some_and(|month| agreed(month) != Some(amount)) {
+    let mut cases = BTreeMap::<i64, Vec<(Source, i64)>>::new();
+    for (case_id, month, instalment, amount) in items {
+        let month = month.map(|day| Source::Month(Month::of(day)));
+        let source = month.or(instalment.map(Source::Instalment));
+        let source = source.ok_or_else(|| laravel::abort(500))?;
+        cases.entry(case_id).or_default().push((source, amount));
+    }
+    for (case_id, held) in cases {
+        if !still_due_tx(tx, (firm_id, case_id, client_id), &held).await? {
             return Err(field_error(
                 "time_entry_ids",
-                "O honorário mensal combinado mudou depois deste rascunho. Exclua o rascunho e crie outro.",
+                "O honorário combinado, a cobrança dele ou o cliente mudou depois deste rascunho. Exclua o rascunho e confira a fila.",
             ));
         }
     }
     Ok(())
+}
+
+/// The queue would offer each of these, for this client and this amount, if the draft were not there.
+async fn still_due_tx(
+    tx: &mut Transaction<'_>,
+    (firm_id, case_id, client_id): (i64, i64, i64),
+    held: &[(Source, i64)],
+) -> laravel::Result<bool> {
+    // Without a lock: sealing a case locks it before its items, and this invoice holds the items already.
+    let contact = tx
+        .query("SELECT contact_id FROM legal_cases WHERE firm_id=$1 AND id=$2")
+        .bind(firm_id)
+        .bind(case_id)
+        .scalar::<Option<i64>>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    let mut book = fee_billing::book_tx(tx, firm_id, case_id).await?;
+    let sources: Vec<Source> = held.iter().map(|(source, _)| *source).collect();
+    book.release(&sources);
+    let due = book.due(laravel::now().in_tz("America/Sao_Paulo")?.date());
+    let offers = |(source, amount): &(Source, i64)| {
+        due.iter().any(|due| {
+            due.source == *source && due.amount_cents == *amount && due.client_id.or(contact) == Some(client_id)
+        })
+    };
+    Ok(held.iter().all(offers))
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ import {
     QueueSection,
     type Selection,
 } from '../../../components/finance/part-b/InvoicingQueue';
-import { NoReceivingAccount } from '../../../components/finance/part-b/NoReceivingAccount';
+import { NoReceivingAccount, type ReceivingState } from '../../../components/finance/part-b/NoReceivingAccount';
 import { TaxSettingsLinks } from '../../../components/finance/part-b/TaxSettingsLinks';
 import type {
     BlockedItem,
@@ -51,8 +51,7 @@ type Props = {
     categories: InvoicingCategory[];
     can_manage: boolean;
     can_add_manual: boolean;
-    /** Invoices already tell the client where to pay. */
-    has_receiving_account: boolean;
+    receiving: ReceivingState;
     is_admin: boolean;
     month: string;
     today: string;
@@ -76,7 +75,10 @@ function useSelection(props: Props): Selection {
     const [selected, setSelected] = useState<number[]>(
         props.queue.filter((item) => !item.covered_by_fee).map((item) => item.time_entry_id),
     );
-    const [selectedFees, setSelectedFees] = useState<string[]>(props.fee_queue.map((item) => item.fee));
+    const [selectedFees, setSelectedFees] = useState<string[]>(
+        // One with a note waits for a person to look at it.
+        props.fee_queue.filter((item) => item.notes.length === 0).map((item) => item.fee),
+    );
     const [selectedExpenses, setSelectedExpenses] = useState<number[]>(
         props.expense_queue.map((item) => item.expense_id),
     );
@@ -180,7 +182,9 @@ function PageErrorsBanner() {
 function BeforeQueue(props: Props) {
     return (
         <>
-            {props.can_manage && !props.has_receiving_account && <NoReceivingAccount isAdmin={props.is_admin} />}
+            {props.can_manage && props.receiving !== 'ready' && (
+                <NoReceivingAccount state={props.receiving} isAdmin={props.is_admin} />
+            )}
             {props.can_manage && <TaxSettingsLinks nfse={props.is_admin ? props.nfse_settings : undefined} />}
             <BlockedWork
                 rows={props.blocked}

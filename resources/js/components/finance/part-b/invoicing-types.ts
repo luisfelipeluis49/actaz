@@ -1,5 +1,6 @@
 import { formatFinanceCents } from '../../../i18n/finance-money';
 import { invoicingText as text } from '../../../i18n/invoicing';
+import type { MissingFee } from '../../law/cases/fees/billing-plan';
 
 export type QueueItem = {
     time_entry_id: number;
@@ -22,6 +23,8 @@ export type FeeQueueItem = {
     description: string;
     due_on: string | null;
     amount_cents: string;
+    /** Why a person must look before billing it; the client never reads this. */
+    notes: string[];
 };
 export type ExpenseQueueItem = {
     expense_id: number;
@@ -39,7 +42,7 @@ export type BlockedItem = {
     case_label: string;
     client_id: number | null;
     client_name: string | null;
-    missing: 'sem_contato' | 'contato_lead' | 'sem_comprovante' | 'sem_cobranca' | 'cobranca_diferente';
+    missing: 'sem_contato' | 'contato_lead' | 'sem_comprovante' | MissingFee;
     done_on: string;
     minutes: number | null;
     amount_cents: string;

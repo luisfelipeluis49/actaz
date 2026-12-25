@@ -95,6 +95,7 @@ async fn pending_fee_event(
             kind: "contratual",
             amount_cents: 10_000,
             recognition_on: "2027-04-01",
+            fee_target: Some("nenhum"),
             client_contact_id: Some(contact_id),
             opposing_contact_id: None,
             responsible_membership_id: None,

@@ -67,6 +67,7 @@ async fn sealed_agreement(
             contract_filed_on: Some("2027-05-02"),
             retention_clause: Some("Cláusula restrita de retenção"),
             effective_on: "2027-05-01",
+            adds_to_previous: Some(false),
             membership_id: member_id,
             actor_id: admin.id,
         },

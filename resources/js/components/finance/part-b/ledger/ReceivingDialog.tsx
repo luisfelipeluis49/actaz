@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 
 import { invoiceDocumentText as text } from '../../../../i18n/invoice-document';
 import { FormField, Input } from '../../../ui';
+import { accountNumberInput } from '../account-number';
 import { bind } from '../forms/bind';
 import { FormDialog, WIDE } from '../forms/FormDialog';
 import { LEDGER_URL, type LedgerAccount } from '../ledger-types';
@@ -28,16 +29,17 @@ function NumberField({ form, account }: { form: ReceivingForm; account: LedgerAc
     return (
         <FormField
             label={text.accountNumber}
-            hint={account.account_number_present ? text.keepNumber(account.account_number_last4) : undefined}
+            hint={
+                account.account_number_present ? text.keepNumber(account.account_number_last4) : text.accountNumberHint
+            }
             error={form.errors.account_number}
             className={WIDE}
         >
             <Input
-                inputMode="numeric"
                 autoComplete="off"
                 maxLength={80}
                 value={form.data.account_number}
-                onChange={(event) => form.setData('account_number', event.target.value.replace(/\D/g, ''))}
+                onChange={(event) => form.setData('account_number', accountNumberInput(event.target.value))}
             />
         </FormField>
     );

@@ -24,6 +24,11 @@ function FeeRow({ row, selected, toggle }: { row: FeeQueueItem } & Omit<FeeTable
             <TableCell>
                 {row.description}
                 <span className="block text-foreground-muted">{row.case_label}</span>
+                {row.notes.map((note) => (
+                    <span key={note} className="block text-warning-emphasis">
+                        {note}
+                    </span>
+                ))}
             </TableCell>
             <TableCell className="tabular-nums">{row.due_on ? brDate(row.due_on) : text.noDueDate}</TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">{money(row.amount_cents)}</TableCell>

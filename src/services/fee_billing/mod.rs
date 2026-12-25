@@ -2,12 +2,18 @@
 //! instalments. A person says how in the case, and always confirms the invoice.
 
 mod book;
+mod claims;
 mod events;
 mod load;
+mod month;
 mod plan;
+mod terms;
 
-pub use book::{Due, FIXED, FeeBook, Instalment, MONTHLY, Month, Source, Terms};
-pub(crate) use events::ensure_event_is_new_tx;
+pub use book::{Due, FeeBook, Instalment, Source};
+pub use claims::{EventClaim, EventTarget};
+pub(crate) use events::{chosen_target_tx, ensure_event_is_new_tx};
 pub use load::{book, books};
 pub(crate) use load::{book_tx, instalment_case_tx};
+pub use month::Month;
 pub use plan::{Pause, PlanInput, PlannedInstalment, save_plan};
+pub use terms::{FIXED, InForce, MONTHLY, Terms};

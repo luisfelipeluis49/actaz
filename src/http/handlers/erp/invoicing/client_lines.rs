@@ -150,7 +150,8 @@ async fn time_item(
     Ok(if visible { i64::from(minutes) } else { 0 })
 }
 
-/// Returns the case label shown to the client and whether the case is visible to them.
+/// The case as it is now: its label for the client, which a sealed case does not have, and whether this person may see
+/// the case.
 async fn case_visibility(user: &User, ctx: &FirmContext, item: &ItemRow) -> laravel::Result<(Option<String>, bool)> {
     let Some(case_id) = item.4 else {
         return Ok((item.5.clone(), true));
@@ -161,6 +162,7 @@ async fn case_visibility(user: &User, ctx: &FirmContext, item: &ItemRow) -> lara
     let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     if case.is_sealed {
         SealedCaseView::record(user.id, &case, "invoice_client_view").await?;
+        return Ok((Some("Processo restrito".to_owned()), true));
     }
     Ok((item.5.clone(), true))
 }

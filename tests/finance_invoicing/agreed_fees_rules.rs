@@ -1,12 +1,10 @@
 //! Who may bill an agreed fee, and what stops it (#519, ADR 0099).
-use super::agreed_fees::{LIST, Scene, codes, scene};
+use super::agreed_fees::{LIST, scene};
 use super::*;
 use crate::common::members::member_with_permissions;
-use app::services::case_fees;
-use app::services::fee_billing::PlanInput;
 use laravel::testing::TestResponse;
 
-fn plan_path(case_id: i64) -> String {
+pub(super) fn plan_path(case_id: i64) -> String {
     format!("/erp/juridico/cases/{case_id}/honorarios/cobranca")
 }
 
@@ -17,8 +15,8 @@ async fn bill(app: &Application, user: &User, client: i64, fee: &str) -> TestRes
         .await
 }
 
-fn monthly_plan(revision: i32) -> Value {
-    json!({"revision":revision,"first_month":"2027-01","last_month":"","pauses":[],"instalments":[],"charged_before_brl":"0,00"})
+pub(super) fn monthly_plan(revision: i32) -> Value {
+    json!({"revision":revision,"first_month":"2027-01","last_month":"","pauses":[],"open_instalments":[],"instalments":[],"charged_before_brl":"0,00"})
 }
 
 #[laravel::test]
@@ -112,59 +110,6 @@ async fn a_changed_fee_stops_the_draft_that_has_the_old_amount(app: Application)
     );
     let draft = s.draft(&[&s.month("2027-03")]).await?;
     s.emit(draft).await?;
-    Ok(())
-}
-
-async fn event(s: &Scene, agreement: i64, day: &str) -> laravel::Result<i64> {
-    let event = case_fees::NewFeeEvent {
-        case_id: s.case.id,
-        agreement_id: Some(agreement),
-        kind: "contratual",
-        amount_cents: 150_000,
-        recognition_on: day,
-        client_contact_id: Some(s.client.id),
-        opposing_contact_id: None,
-        responsible_membership_id: None,
-        evidence_reference: None,
-        membership_id: s.member,
-        actor_id: s.admin.id,
-    };
-    case_fees::create_event(s.firm.id, event).await
-}
-
-async fn receivable(s: &Scene, event: i64) -> laravel::Result<()> {
-    let (firm, actor) = (s.firm.id, s.admin.id);
-    case_fees::transition_event(
-        firm,
-        event,
-        "a_receber",
-        "2027-03-01",
-        "Contrato",
-        None,
-        s.member,
-        actor,
-    )
-    .await?;
-    Ok(())
-}
-
-/// Fee events and invoices are two ways to a receivable: one amount takes only one of them.
-#[laravel::test]
-async fn a_fee_event_and_an_invoice_never_charge_the_same_month(app: Application) -> laravel::Result<()> {
-    let s = scene(&app).await?;
-    let agreement = s.agree("contratual_mensal", 150_000, "2027-01-01").await?;
-    let plan = PlanInput {
-        first_month: Some("2027-01"),
-        ..s.plan(0)
-    };
-    s.save(plan).await?;
-    let january = event(&s, agreement, "2027-01-10").await?;
-    receivable(&s, january).await?;
-    assert_eq!(codes(&s.due().await?), [s.month("2027-02"), s.month("2027-03")]);
-
-    s.draft(&[&s.month("2027-02")]).await?;
-    let february = event(&s, agreement, "2027-02-10").await?;
-    assert!(receivable(&s, february).await.is_err());
     Ok(())
 }
 

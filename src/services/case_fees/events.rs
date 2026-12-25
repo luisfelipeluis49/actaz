@@ -1,69 +1,5 @@
 use super::*;
-use crate::services::fee_billing::ensure_event_is_new_tx;
-
-pub async fn events(firm_id: i64, case_id: i64) -> laravel::Result<Vec<FeeEvent>> {
-    let rows = db::query!(
-        "SELECT e.id,e.legal_case_id,CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
-            e.agreement_id,e.event_kind,e.amount_cents::text AS amount_cents,e.stage,e.recognition_on::text AS recognition_on,
-            e.client_contact_id,e.opposing_contact_id,e.responsible_membership_id,e.receivable_title_id,e.settlement_id
-         FROM case_fee_events e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-         WHERE e.firm_id={firm_id} AND e.legal_case_id={case_id} ORDER BY e.recognition_on,e.id"
-    ).select_as::<StoredFeeEvent>().await?;
-    attach_titles(firm_id, rows).await
-}
-
-pub(super) async fn attach_titles(firm_id: i64, rows: Vec<StoredFeeEvent>) -> laravel::Result<Vec<FeeEvent>> {
-    let mut events = Vec::with_capacity(rows.len());
-    for row in rows {
-        events.push(FeeEvent {
-            id: row.id,
-            legal_case_id: row.legal_case_id,
-            case_reference: row.case_reference,
-            agreement_id: row.agreement_id,
-            event_kind: row.event_kind,
-            amount_cents: row.amount_cents,
-            stage: row.stage,
-            recognition_on: row.recognition_on,
-            client_contact_id: row.client_contact_id,
-            opposing_contact_id: row.opposing_contact_id,
-            responsible_membership_id: row.responsible_membership_id,
-            receivable_title_id: row.receivable_title_id,
-            settlement_id: row.settlement_id,
-            titles: event_titles(firm_id, row.id).await?,
-        });
-    }
-    Ok(events)
-}
-
-pub(super) async fn event_titles(firm_id: i64, event_id: i64) -> laravel::Result<Vec<FeeEventTitle>> {
-    db::query!("SELECT ft.id,ft.finance_title_id,ft.owner_kind,ft.category_code,ft.amount_cents::text AS amount_cents,
-            t.status,COALESCE(sum(s.principal_cents) FILTER (WHERE s.reversed_by_entry_id IS NULL),0)::text AS paid_cents,
-            ft.supersedes_id,(t.status<>'cancelado' AND NOT EXISTS(
-                SELECT 1 FROM case_fee_event_titles child WHERE child.firm_id=ft.firm_id AND child.supersedes_id=ft.id
-            )) AS is_current
-        FROM case_fee_event_titles ft JOIN finance_titles t ON t.firm_id=ft.firm_id AND t.id=ft.finance_title_id
-        LEFT JOIN finance_title_settlements s ON s.firm_id=t.firm_id AND s.title_id=t.id
-        WHERE ft.firm_id={firm_id} AND ft.event_id={event_id}
-        GROUP BY ft.id,t.id ORDER BY ft.id")
-        .select_as::<FeeEventTitle>().await
-}
-
-pub async fn transitions(firm_id: i64, event_id: i64) -> laravel::Result<Vec<FeeTransition>> {
-    let rows = db::query!("SELECT id,event_id,from_stage,to_stage,transitioned_on::text AS transitioned_on,evidence_reference_encrypted AS evidence_reference
-        FROM case_fee_event_transitions WHERE firm_id={firm_id} AND event_id={event_id} ORDER BY id")
-        .select_as::<StoredTransition>().await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| FeeTransition {
-            id: row.id,
-            event_id: row.event_id,
-            from_stage: row.from_stage,
-            to_stage: row.to_stage,
-            transitioned_on: row.transitioned_on,
-            evidence_reference: row.evidence_reference.map(|text| text.as_str().to_owned()),
-        })
-        .collect())
-}
+use crate::services::fee_billing::{EventTarget, chosen_target_tx, ensure_event_is_new_tx};
 
 pub async fn create_event(firm_id: i64, input: NewFeeEvent<'_>) -> laravel::Result<i64> {
     validate_new_event(&input)?;
@@ -100,7 +36,8 @@ async fn create_event_tx(
     lock_firm(tx, firm_id).await?;
     let case_contact = check_case_and_agreement(tx, firm_id, input).await?;
     check_event_parties(tx, firm_id, input, case_contact).await?;
-    let id = insert_fee_event(tx, firm_id, input, case_contact, evidence).await?;
+    let target = event_target_tx(tx, firm_id, input).await?;
+    let id = insert_fee_event(tx, firm_id, input, (case_contact, target), evidence).await?;
     record_transition(
         tx,
         firm_id,
@@ -123,6 +60,18 @@ async fn create_event_tx(
     )
     .await?;
     Ok(id)
+}
+
+/// What a contractual amount stands for, when the case has a monthly or a fixed fee.
+async fn event_target_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    input: &NewFeeEvent<'_>,
+) -> laravel::Result<Option<EventTarget>> {
+    if input.kind != "contratual" {
+        return Ok(None);
+    }
+    chosen_target_tx(tx, (firm_id, input.case_id), input.fee_target).await
 }
 
 /// Loads the case's contact, checks the acting member and any agreement's compatibility with the kind.
@@ -202,19 +151,21 @@ async fn insert_fee_event(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     input: &NewFeeEvent<'_>,
-    case_contact: Option<i64>,
+    (case_contact, target): (Option<i64>, Option<EventTarget>),
     evidence: Option<String>,
 ) -> laravel::Result<i64> {
+    let (kind, month, instalment) = stored_target(target);
     let client = if input.kind == "sucumbencia" {
         None
     } else {
         input.client_contact_id.or(case_contact)
     };
-    tx.query("INSERT INTO case_fee_events(firm_id,legal_case_id,agreement_id,event_kind,amount_cents,recognition_on,client_contact_id,opposing_contact_id,responsible_membership_id,evidence_reference_encrypted,created_by)
-            VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11) RETURNING id")
+    tx.query("INSERT INTO case_fee_events(firm_id,legal_case_id,agreement_id,event_kind,amount_cents,recognition_on,client_contact_id,opposing_contact_id,responsible_membership_id,evidence_reference_encrypted,created_by,fee_target,fee_month,fee_instalment_id)
+            VALUES($1,$2,$3,$4,$5,$6::date,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id")
         .bind(firm_id).bind(input.case_id).bind(input.agreement_id).bind(input.kind).bind(input.amount_cents).bind(input.recognition_on)
         .bind(client)
         .bind(input.opposing_contact_id).bind(input.responsible_membership_id).bind(evidence).bind(input.membership_id)
+        .bind(kind).bind(month).bind(instalment)
         .scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))
 }
 

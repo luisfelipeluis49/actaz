@@ -11,6 +11,8 @@ export type Agreement = {
     contract_filed_on: string | null;
     has_retention_clause: boolean;
     effective_on: string;
+    /** On top of the monthly or fixed fee before it, or in its place; `null` when nobody was asked. */
+    adds_to_previous: boolean | null;
     supersedes_id: number | null;
 };
 
@@ -35,6 +37,8 @@ export type FeeEventRecord = {
     case_reference: string;
     receivable_title_id: number | null;
     settlement_id: number | null;
+    /** "Mês 01/2027", "Parcela 1 de 2" or "Valor à parte". */
+    fee_target: string | null;
     titles: FeeTitle[];
 };
 

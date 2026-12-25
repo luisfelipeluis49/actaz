@@ -10,7 +10,7 @@ export function invoicingProps(overrides = {}) {
         can_make_client: true,
         can_manage: true,
         can_add_manual: true,
-        has_receiving_account: true,
+        receiving: 'ready',
         is_admin: true,
         month: '2026-12-01',
         today: '2026-12-22',

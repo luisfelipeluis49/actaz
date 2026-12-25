@@ -17,7 +17,33 @@ export const agreedFeesText = {
     noPlan: 'A cobrança ainda não foi definida, por isso nada deste honorário entra na fila.',
     different: (left: string) =>
         `As parcelas não somam o que falta cobrar (${left}). Nenhuma entra na fila até você corrigir.`,
+    replaced:
+        'Há parcelas que venceriam depois de outro honorário tomar o lugar do valor fixo, e por isso elas não entram na fila. Remova as que não são mais devidas. Para cobrar uma delas, acrescente um item manual à fatura.',
+    outOfPeriod:
+        'Há um honorário mensal em vigor depois do último mês desta cobrança. Mude o último mês para ele entrar na fila.',
     otherKind: 'O acordo em vigor não é mensal nem fixo. Aqui aparece só o que ficou de um acordo anterior.',
+    closedIn: (month: string) => `O processo foi encerrado em ${month}. Este é o último mês cobrado.`,
+
+    previousFee: 'E o valor combinado antes?',
+    previousFeeHint: 'Já há honorário mensal ou fixo neste processo. A resposta decide o que ainda falta cobrar.',
+    previousFeeRequired: 'Escolha uma opção',
+    replaces: 'Substitui o valor anterior',
+    adds: 'Soma ao anterior',
+    unanswered: (version: number, value: string) =>
+        `A versão ${version} do acordo (${value}) não diz se substitui o valor anterior ou se soma a ele. Enquanto ninguém responder, as parcelas não entram na fila.`,
+
+    eventTarget: 'A que mês ou parcela este valor se refere?',
+    eventTargetHint:
+        'O mês ou a parcela sai da fila de faturamento quando este valor cobre todo o preço dele. Se não cobrir, continua na fila com um aviso.',
+    eventTargetRequired: 'Escolha o mês ou a parcela',
+    eventApart: 'Nenhum: é um valor à parte',
+    eventTargetOption: (description: string, amount: string, due: string | null) =>
+        due ? `${description} (${amount}, vence em ${due})` : `${description} (${amount})`,
+    eventTargetIs: (target: string) => `Referente a: ${target}`,
+    eventTargetMissing: 'Este evento não diz a que mês ou parcela se refere. A cobrança pode sair em dobro.',
+    answerEvent: 'Informar mês ou parcela',
+    changeEvent: 'Alterar mês ou parcela',
+    saveEvent: 'Salvar resposta',
     monthly: (amount: string) => `${amount} por mês`,
     fixed: (amount: string) => `Valor combinado: ${amount}`,
     period: 'Período',
@@ -25,12 +51,14 @@ export const agreedFeesText = {
     pauses: 'Pausas',
     noPauses: 'Nenhuma',
     pause: (from: string, to: string | null) => (to ? `De ${from} a ${to}` : `Desde ${from}, sem data para voltar`),
-    billedMonths: 'Meses já faturados',
+    billedMonths: 'Meses já cobrados',
     noneBilled: 'Nenhum',
     instalments: 'Parcelas',
+    instalment: 'Parcela',
+    instalmentNumber: (number: number, total: number) => `${number} de ${total}`,
     amount: 'Valor',
     state: 'Situação',
-    billed: 'Já em fatura',
+    billed: 'Já cobrada',
     open: 'A faturar',
     chargedOutside: 'Já cobrado sem parcela',
 

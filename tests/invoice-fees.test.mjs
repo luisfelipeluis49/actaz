@@ -34,6 +34,7 @@ const FEE = {
     description: 'Honorários mensais — 03/2027',
     due_on: null,
     amount_cents: '150000',
+    notes: [],
 };
 const HOURS = {
     time_entry_id: 1,
@@ -60,6 +61,24 @@ await test('a due fee is ticked, and hours that it may already pay for are not',
     assert.deepEqual([data.fees, data.time_entry_ids, data.client_id], [['mensal:4:2027-03'], [2], 7]);
 });
 
+await test('a fee that an event may already charge waits for a person, with the reason', async () => {
+    const note = 'O evento de honorários de 05/02/2027, de R$ 1.500,00, não diz a que mês ou parcela se refere.';
+    const january = { ...FEE, fee: 'mensal:4:2027-01', description: 'Honorários mensais — 01/2027', notes: [note] };
+    const container = await open(Invoicing, invoicingProps({ fee_queue: [january, FEE] }));
+    assert.ok(plain(container).includes(note));
+    await press('Criar rascunho com os itens selecionados', container);
+    assert.deepEqual(takeCalls()[0][2].fees, ['mensal:4:2027-03']);
+});
+
+await test('hours are ticked by the fee of the day they were worked', async () => {
+    const before = { ...HOURS, time_entry_id: 1, covered_by_fee: false };
+    const later = { ...HOURS, time_entry_id: 2, covered_by_fee: true };
+    const container = await open(Invoicing, invoicingProps({ queue: [before, later] }));
+    assert.match(plain(container), /pode já pagar estas horas/, 'also when only a later row is covered');
+    await press('Criar rascunho com os itens selecionados', container);
+    assert.deepEqual(takeCalls()[0][2].time_entry_ids, [1]);
+});
+
 await test('a fee that nobody planned says where it is solved', async () => {
     const waiting = {
         kind: 'honorario',
@@ -82,18 +101,23 @@ await test('a fee that nobody planned says where it is solved', async () => {
 
 const PLAN = {
     revision: 0,
-    kind: 'contratual_fixo',
-    amount_cents: '1000000',
+    bills_months: false,
+    bills_instalments: true,
+    monthly_cents: null,
+    fixed_cents: '1000000',
     agreed_month: '2027-01',
     first_month: null,
     last_month: null,
+    closed_in: null,
     pauses: [],
     billed_months: [],
     instalments: [],
     charged_before_cents: '0',
-    event_cents: '0',
+    billed_cents: '0',
     left_cents: '1000000',
-    missing: 'sem_cobranca',
+    missing: ['sem_cobranca'],
+    unanswered_version: null,
+    open_sources: [],
 };
 const casePage = (plan) => ({
     legal_case: { id: 4, title: 'Consultoria', case_number: null, is_sealed: false, status: 'active', contact_id: 7 },
@@ -137,12 +161,15 @@ await test('a retainer has a start, an end and pauses, and what was billed stays
     const container = await open(
         Fees,
         casePage({
-            kind: 'contratual_mensal',
+            bills_months: true,
+            bills_instalments: false,
+            monthly_cents: '150000',
+            fixed_cents: null,
             revision: 3,
             first_month: '2027-01',
             pauses: [{ from_month: '2027-02', to_month: '2027-02' }],
             billed_months: ['2027-01'],
-            missing: null,
+            missing: [],
             left_cents: null,
         }),
     );
@@ -156,6 +183,105 @@ await test('a retainer has a start, an end and pauses, and what was billed stays
     const data = takeCalls().at(-1)[2];
     assert.deepEqual([data.revision, data.first_month, data.last_month], [3, '2027-01', '2027-12']);
     assert.deepEqual(data.pauses, []);
+});
+
+await test('the form names the open instalments that it takes over, and keeps the billed ones', async () => {
+    const part = { number: 1, total: 2, due_on: '2027-02-10', amount_cents: '600000', billed: true };
+    const instalments = [
+        { ...part, id: 7 },
+        { ...part, id: 8, number: 2, due_on: '2027-04-10', amount_cents: '400000', billed: false },
+    ];
+    const plan = { revision: 2, instalments, billed_cents: '600000', left_cents: '400000', missing: [] };
+    const container = await open(Fees, casePage(plan));
+    assert.match(plain(container), /1 de 2.*Já cobrada.*2 de 2.*A faturar/);
+    await press('Alterar cobrança', container);
+    assert.match(plain(container), /Falta cobrar: R\$ 4\.000,00 · Soma das parcelas: R\$ 4\.000,00/);
+    await send(container);
+    const data = takeCalls().at(-1)[2];
+    assert.deepEqual(data.open_instalments, [8]);
+    assert.deepEqual(data.instalments, [{ due_on: '2027-04-10', amount_brl: '4000,00' }]);
+});
+
+const JANUARY = {
+    target: 'mes:2027-01',
+    description: 'Honorários mensais — 01/2027',
+    due_on: null,
+    amount_cents: '150000',
+};
+const EVENT = {
+    id: 3,
+    event_kind: 'contratual',
+    amount_cents: '150000',
+    stage: 'a_receber',
+    recognition_on: '2027-02-05',
+    case_reference: 'CN-1',
+    receivable_title_id: 11,
+    settlement_id: null,
+    fee_target: null,
+    titles: [],
+};
+const options = (select) => [...select.options].map((option) => option.textContent.replaceAll('\u00a0', ' '));
+
+await test('a contractual event asks which month or instalment it stands for', async () => {
+    const page = { ...casePage({ open_sources: [JANUARY] }), events: [{ event: EVENT, history: [] }] };
+    const container = await open(Fees, page);
+    assert.match(plain(container), /não diz a que mês ou parcela se refere/);
+    await press('Informar mês ou parcela', container);
+    const question = field('A que mês ou parcela este valor se refere?', container);
+    assert.equal(question.required, true);
+    assert.deepEqual(options(question), [
+        'Escolha o mês ou a parcela',
+        'Honorários mensais — 01/2027 (R$ 1.500,00)',
+        'Nenhum: é um valor à parte',
+    ]);
+
+    const answered = { ...EVENT, fee_target: 'Mês 01/2027' };
+    const said = await open(Fees, { ...page, events: [{ event: answered, history: [] }] });
+    assert.match(plain(said), /Referente a: Mês 01\/2027/);
+    await press('Registrar previsão condicional', said);
+    assert.equal(isThere(field('A que mês ou parcela este valor se refere?', said)), true);
+    await fill(said.querySelector('[name="kind"]'), 'exito');
+    assert.equal(isThere(field('A que mês ou parcela este valor se refere?', said)), false, 'a success fee is apart');
+
+    const hourly = await open(Fees, { ...page, billing_plan: null });
+    assert.doesNotMatch(plain(hourly), /a que mês ou parcela se refere/, 'no fee to stand for');
+});
+
+const AGREEMENT = {
+    id: 21,
+    version: 1,
+    fee_kind: 'contratual_fixo',
+    amount_cents: '600000',
+    success_bps: null,
+    minimum_cents: null,
+    contract_reference: null,
+    contract_reference_date: null,
+    contract_filed_on: null,
+    has_retention_clause: false,
+    effective_on: '2027-01-01',
+    adds_to_previous: null,
+    supersedes_id: null,
+};
+
+await test('a new fee says whether it replaces the one before it', async () => {
+    const first = await open(Fees, { ...casePage({}), billing_plan: null });
+    await press('Nova versão do acordo', first);
+    assert.equal(isThere(field('E o valor combinado antes?', first)), false, 'there is nothing before it');
+
+    const second = { ...AGREEMENT, id: 22, version: 2, amount_cents: '400000' };
+    const plan = { missing: ['sem_resposta'], unanswered_version: 2 };
+    const container = await open(Fees, { ...casePage(plan), agreements: [second, AGREEMENT] });
+    assert.match(plain(container), /A versão 2 do acordo \(R\$ 4\.000,00\) não diz se substitui/);
+    const old = field('E o valor combinado antes?', container);
+    assert.deepEqual(options(old), ['Escolha uma opção', 'Substitui o valor anterior', 'Soma ao anterior']);
+
+    const answered = { ...second, adds_to_previous: true };
+    const done = await open(Fees, { ...casePage({}), agreements: [answered, AGREEMENT] });
+    assert.match(plain(done), /Soma ao anterior/);
+    await press('Nova versão do acordo', done);
+    assert.equal(isThere(field('E o valor combinado antes?', done)), true);
+    await fill(done.querySelector('[name="fee_kind"]'), 'exito');
+    assert.equal(isThere(field('E o valor combinado antes?', done)), false, 'a success fee comes on top');
 });
 
 const DOCUMENT = {
@@ -237,11 +363,13 @@ await test('a person writes what the client reads, and the note of the team is o
 });
 
 await test('before the first invoice, the page says that it would not tell where to pay', async () => {
-    const without = { has_receiving_account: false };
+    const without = { receiving: 'not_chosen' };
     const administrator = await open(Invoicing, invoicingProps(without));
     assert.equal(control('Abrir Financeiro', administrator).getAttribute('href'), '/erp/financeiro');
     const other = await open(Invoicing, invoicingProps({ ...without, is_admin: false }));
     assert.match(plain(other), /Peça a um administrador para escolher a conta/);
+    const held = await open(Invoicing, invoicingProps({ receiving: 'holds_client_money' }));
+    assert.match(plain(held), /guarda dinheiro de clientes que ainda não foi repassado/);
     assert.doesNotMatch(plain(await open(Invoicing, invoicingProps())), /onde pagar/);
 });
 
@@ -280,9 +408,10 @@ await test('only an administrator chooses the account of the invoices, and the n
     await press('Dados para receber');
     assert.match(plain(dialog()), /Deixe em branco para manter o número atual \(final 8877\)/);
     assert.equal(field('Chave PIX', dialog()).value, 'financeiro@exemplo.adv.br');
+    await fill(field('Número da conta', dialog()), '12345-x');
     await act(() => dialog().querySelector('input[type="checkbox"]').click());
     await submit();
     const [method, address, data] = takeCalls().at(-1);
     assert.deepEqual([method, address], ['put', '/erp/financeiro/contas/1/recebimento']);
-    assert.deepEqual([data.account_number, data.shown_on_invoices], ['', true]);
+    assert.deepEqual([data.account_number, data.shown_on_invoices], ['12345-X', true]);
 });

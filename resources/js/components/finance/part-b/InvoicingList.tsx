@@ -93,7 +93,13 @@ function RemoveDraft({ invoiceId }: { invoiceId: number }) {
             }),
         );
     return (
-        <Button variant="secondary" disabled={sending} onClick={remove}>
+        // The last column is narrow, so these words need two lines.
+        <Button
+            variant="secondary"
+            className="h-auto! min-h-11 py-2 text-left whitespace-normal!"
+            disabled={sending}
+            onClick={remove}
+        >
             {text.removeDraft}
         </Button>
     );

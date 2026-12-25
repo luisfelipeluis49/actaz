@@ -6,7 +6,7 @@ use laravel::auth::Authenticated;
 use super::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, User};
-use crate::services::{crm_funnel::field_error, finance};
+use crate::services::finance;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -48,13 +48,7 @@ pub(super) async fn set_receiving(
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
-    let number = filled(&form.account_number);
-    if number
-        .as_deref()
-        .is_some_and(|number| !number.bytes().all(|byte| byte.is_ascii_digit()))
-    {
-        return Err(field_error("account_number", "Informe só os números da conta."));
-    }
+    let number = accounts::read_account_number(form.account_number.as_deref())?;
     let (bank_code, branch, pix_key) = (filled(&form.bank_code), filled(&form.branch), filled(&form.pix_key));
     let input = finance::ReceivingInput {
         bank_code: bank_code.as_deref(),

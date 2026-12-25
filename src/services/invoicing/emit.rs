@@ -4,6 +4,7 @@ use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::public_body::PublicRule;
+use super::sealing::refresh_case_numbers_tx;
 use super::typed_withholding::TypedAmount;
 use super::{
     TaxedFee, Withholding, audit_tx, field_error, lock_firm, member_id, month_ref, payer_public_body_tx, valid_dates,
@@ -84,6 +85,7 @@ pub async fn emit_in_transaction(
     let items = emission.items_tx(tx).await?;
     let (gross, expense_total) = item_totals(&items)?;
     emission.snapshot_items_tx(tx).await?;
+    refresh_case_numbers_tx(tx, (firm_id, invoice_id)).await?;
     let amounts = emission.amounts_tx(tx, gross, expense_total, &issued_on).await?;
     let number = emission.next_number_tx(tx, &issued_on).await?;
     let dates = (number.as_str(), issued_on.as_str(), due_on);
@@ -193,7 +195,7 @@ impl Emission {
     async fn snapshot_items_tx(&self, tx: &mut Transaction<'_>) -> laravel::Result<()> {
         let (firm_id, invoice_id) = (self.firm_id, self.invoice_id);
         tx.query("UPDATE invoice_items ii SET billing_mode_snapshot=COALESCE(cfg.billing_mode,'por_hora'),mask_rates_snapshot=COALESCE(cfg.mask_rates,false),
-                legal_case_id_snapshot=te.legal_case_id,case_number_snapshot=lc.case_number,minutes_snapshot=te.minutes,
+                legal_case_id_snapshot=te.legal_case_id,case_number_snapshot=CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END,minutes_snapshot=te.minutes,
                 worked_on_snapshot=te.worked_on,rate_cents_snapshot=te.rate_cents_snapshot,band_code_snapshot=te.band_code_snapshot
                 FROM time_entries te JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
                 LEFT JOIN case_billing_configs cfg ON cfg.firm_id=te.firm_id AND cfg.legal_case_id=te.legal_case_id

@@ -107,6 +107,16 @@ struct AccountInput {
     opened_on: String,
 }
 
+/// The number typed in a form; `None` when the field is empty.
+pub(super) fn read_account_number(typed: Option<&str>) -> laravel::Result<Option<String>> {
+    let Some(typed) = typed.filter(|typed| !typed.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let message = "Informe a conta com números e, no fim, o dígito, que pode ser X. Exemplo: 12345-X.";
+    let number = finance::parse_account_number(typed).ok_or_else(|| field_error("account_number", message))?;
+    Ok(Some(number))
+}
+
 pub(super) async fn create_account(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -115,16 +125,10 @@ pub(super) async fn create_account(
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let input: AccountInput = request.validate().await?;
     let opening_balance_cents = finance::parse_brl_cents(&input.opening_balance_brl);
-    let account_number = input
-        .account_number
-        .as_deref()
-        .filter(|number| !number.trim().is_empty());
+    let account_number = read_account_number(input.account_number.as_deref())?;
     if !["banco", "caixa", "transitoria_terceiros"].contains(&input.kind.as_str())
         || opening_balance_cents.is_none()
         || !valid_date(&input.opened_on)
-        || account_number.is_some_and(|number| {
-            number.is_empty() || number.len() > 80 || !number.bytes().all(|byte| byte.is_ascii_digit())
-        })
     {
         return Err(field_error(
             "opening_balance_brl",
@@ -138,7 +142,7 @@ pub(super) async fn create_account(
             name: input.name.trim(),
             bank_code: input.bank_code.as_deref(),
             branch: input.branch.as_deref(),
-            account_number,
+            account_number: account_number.as_deref(),
             opening_balance_cents: opening_balance_cents.expect("balance validated above"),
             opened_on: &input.opened_on,
             audit_user_id: user.id,

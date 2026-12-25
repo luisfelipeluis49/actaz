@@ -13,6 +13,8 @@ pub(super) struct PlanForm {
     first_month: Option<String>,
     last_month: Option<String>,
     pauses: Vec<PauseForm>,
+    /// The open instalments that the page showed.
+    open_instalments: Vec<i64>,
     instalments: Vec<InstalmentForm>,
     charged_before_brl: Option<String>,
 }
@@ -53,6 +55,7 @@ pub(super) async fn save_plan(
         first_month: filled(form.first_month.as_ref()),
         last_month: filled(form.last_month.as_ref()),
         pauses: pauses.collect(),
+        open_instalments: &form.open_instalments,
         instalments: typed_instalments(&form.instalments)?,
         charged_before_cents: charged_before(&form)?,
         membership_id: member.id,
@@ -85,32 +88,45 @@ fn charged_before(form: &PlanForm) -> laravel::Result<i64> {
         .ok_or_else(|| field_error("charged_before_brl", "Informe um valor em reais, como 1.500,00."))
 }
 
-/// What the page shows of the plan; `None` when the fee in force is neither monthly nor fixed and nothing is left of one.
+/// What the page shows of the plan; `None` when no fee of the case was ever monthly or fixed.
 pub(super) async fn plan_view(firm_id: i64, case_id: i64) -> laravel::Result<Option<Value>> {
     let book = fee_billing::book(firm_id, case_id).await?;
-    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
-    let monthly = book.is_kind(today, fee_billing::MONTHLY);
-    let fixed = book.is_kind(today, fee_billing::FIXED);
-    let open = book.open_cents() > 0;
-    if !monthly && !fixed && book.first_month.is_none() && !open {
+    if !book.asks_events() {
         return Ok(None);
     }
-    let terms = book.current(today);
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
+    let agreed = book.agreed(today);
+    let missing = book.missing(today).into_iter().map(|(code, _)| code);
     Ok(Some(json!({
         "revision":book.revision,
-        "kind":terms.map(|terms| terms.fee_kind.clone()),
-        "amount_cents":terms.map(|terms| terms.amount_cents.to_string()),
-        "agreed_month":book.terms.iter().map(|terms| Month::of(terms.effective_on)).min().map(Month::code),
+        "bills_months":book.bills_months(),
+        "bills_instalments":book.bills_instalments(),
+        "monthly_cents":(agreed.monthly_cents > 0).then(|| agreed.monthly_cents.to_string()),
+        "fixed_cents":agreed.fixed.then(|| agreed.fixed_cents.to_string()),
+        "agreed_month":book.agreed_month().map(Month::code),
         "first_month":book.first_month.map(Month::code),
         "last_month":book.last_month.map(Month::code),
+        "closed_in":book.closed_in.map(Month::code),
         "pauses":pauses(&book),
-        "billed_months":book.billed_months.union(&book.event_months).map(|month| month.code()).collect::<Vec<_>>(),
+        "billed_months":book.charged_months().iter().map(|month| month.code()).collect::<Vec<_>>(),
         "instalments":instalments(&book),
         "charged_before_cents":book.charged_before_cents.to_string(),
-        "event_cents":book.event_fixed_cents.to_string(),
-        "left_cents":fixed.then(|| book.left_to_plan(today).to_string()),
-        "missing":book.missing(today),
+        "billed_cents":book.billed_cents(today).to_string(),
+        "left_cents":agreed.fixed.then(|| book.left_to_plan(today).to_string()),
+        "missing":missing.collect::<Vec<_>>(),
+        "unanswered_version":book.unanswered(today).map(|terms| terms.version),
+        "open_sources":open_sources(&book, today),
     })))
+}
+
+/// What a fee event can stand for.
+fn open_sources(book: &FeeBook, today: laravel::time::civil::Date) -> Vec<Value> {
+    let view = |due: fee_billing::Due| {
+        let target = fee_billing::EventTarget::Fee(due.source).code();
+        let due_on = due.due_on.map(|day| day.to_string());
+        json!({"target":target,"description":due.description,"due_on":due_on,"amount_cents":due.amount_cents.to_string()})
+    };
+    book.open_sources(today).into_iter().map(view).collect()
 }
 
 fn pauses(book: &FeeBook) -> Vec<Value> {
@@ -119,6 +135,6 @@ fn pauses(book: &FeeBook) -> Vec<Value> {
 }
 
 fn instalments(book: &FeeBook) -> Vec<Value> {
-    let view = |part: &fee_billing::Instalment| json!({"id":part.id,"due_on":part.due_on.to_string(),"amount_cents":part.amount_cents.to_string(),"billed":book.is_billed(part)});
+    let view = |part: &fee_billing::Instalment| json!({"id":part.id,"number":part.number,"total":part.total,"due_on":part.due_on.to_string(),"amount_cents":part.amount_cents.to_string(),"billed":book.is_billed(part)});
     book.instalments.iter().map(view).collect()
 }

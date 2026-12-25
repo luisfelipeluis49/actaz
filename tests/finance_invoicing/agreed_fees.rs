@@ -30,24 +30,47 @@ pub(super) async fn scene(app: &Application) -> laravel::Result<Scene> {
 }
 
 impl Scene {
+    /// A new version, in the place of the one before it.
     pub(super) async fn agree(&self, kind: &str, amount_cents: i64, from: &str) -> laravel::Result<i64> {
+        self.agree_as(kind, amount_cents, from, Some(false)).await
+    }
+
+    pub(super) async fn agree_as(
+        &self,
+        kind: &str,
+        amount_cents: i64,
+        from: &str,
+        adds_to_previous: Option<bool>,
+    ) -> laravel::Result<i64> {
+        let hourly_config_id = match kind {
+            "hora" => Some(self.hourly_config().await?),
+            _ => None,
+        };
         let agreement = case_fees::NewAgreement {
             case_id: self.case.id,
             client_contact_id: Some(self.client.id),
             fee_kind: kind,
-            amount_cents: Some(amount_cents),
-            success_bps: None,
+            amount_cents: Some(amount_cents).filter(|cents| *cents > 0),
+            success_bps: (kind == "exito").then_some(2_000),
             minimum_cents: None,
-            hourly_config_id: None,
+            hourly_config_id,
             contract_reference: Some("Contrato 1"),
             contract_reference_date: Some(from),
             contract_filed_on: None,
             retention_clause: None,
             effective_on: from,
+            adds_to_previous,
             membership_id: self.member,
             actor_id: self.admin.id,
         };
         case_fees::create_agreement(self.firm.id, agreement).await
+    }
+
+    async fn hourly_config(&self) -> laravel::Result<i64> {
+        let (firm, case) = (self.firm.id, self.case.id);
+        let config =
+            query!("INSERT INTO case_billing_configs(firm_id,legal_case_id) VALUES({firm},{case}) RETURNING id");
+        Ok(config.scalar::<i64>().await?.expect("config"))
     }
 
     pub(super) fn plan(&self, revision: i32) -> PlanInput<'static> {
@@ -57,6 +80,7 @@ impl Scene {
             first_month: None,
             last_month: None,
             pauses: Vec::new(),
+            open_instalments: &[],
             instalments: Vec::new(),
             charged_before_cents: 0,
             membership_id: self.member,
@@ -66,6 +90,30 @@ impl Scene {
 
     pub(super) async fn save(&self, plan: PlanInput<'_>) -> laravel::Result<()> {
         fee_billing::save_plan(self.firm.id, plan).await
+    }
+
+    /// The instalments that nothing charges, by due date.
+    pub(super) async fn open(&self) -> laravel::Result<Vec<i64>> {
+        let book = fee_billing::book(self.firm.id, self.case.id).await?;
+        Ok(book.open_instalments().map(|part| part.id).collect())
+    }
+
+    /// A fixed fee in instalments of (due date, cents).
+    pub(super) async fn fixed(&self, parts: &[(&str, i64)]) -> laravel::Result<()> {
+        let total = parts.iter().map(|part| part.1).sum();
+        self.agree("contratual_fixo", total, "2027-01-01").await?;
+        self.save(PlanInput {
+            instalments: planned(parts),
+            ..self.plan(0)
+        })
+        .await
+    }
+
+    /// (code, cents) of what is listed in "Falta algo para faturar".
+    pub(super) async fn missing(&self) -> laravel::Result<Vec<(String, String)>> {
+        let fees = invoicing::agreed_fees(self.firm.id).await?;
+        let own = fees.blocked.into_iter().filter(|row| row.legal_case_id == self.case.id);
+        Ok(own.map(|row| (row.missing, row.amount_cents)).collect())
     }
 
     /// A monthly fee of R$ 1.500,00, billed since January.
@@ -110,6 +158,11 @@ impl Scene {
         let category = category(self.firm.id, "honorarios_contratuais").await?;
         invoicing::emit(self.firm.id, draft, category, "2027-03-31", "2027-03-10", self.admin.id).await
     }
+}
+
+pub(super) fn planned<'a>(parts: &[(&'a str, i64)]) -> Vec<PlannedInstalment<'a>> {
+    let part = |&(due_on, amount_cents): &(&'a str, i64)| PlannedInstalment { due_on, amount_cents };
+    parts.iter().map(part).collect()
 }
 
 pub(super) fn codes(due: &[(String, String)]) -> Vec<&str> {
@@ -258,14 +311,13 @@ async fn a_fixed_fee_is_billed_by_its_instalments(app: Application) -> laravel::
     let s = scene(&app).await?;
     s.agree("contratual_fixo", 1_000_000, "2027-01-01").await?;
     assert!(s.due().await?.is_empty(), "nobody said how to bill it");
-    let part = |due_on, amount_cents| PlannedInstalment { due_on, amount_cents };
     let short = PlanInput {
-        instalments: vec![part("2027-03-20", 600_000)],
+        instalments: planned(&[("2027-03-20", 600_000)]),
         ..s.plan(0)
     };
     assert!(s.save(short).await.is_err(), "R$ 4.000,00 would be forgotten");
     let whole = PlanInput {
-        instalments: vec![part("2027-03-20", 600_000), part("2027-08-20", 400_000)],
+        instalments: planned(&[("2027-03-20", 600_000), ("2027-08-20", 400_000)]),
         ..s.plan(0)
     };
     s.save(whole).await?;
@@ -279,8 +331,10 @@ async fn a_fixed_fee_is_billed_by_its_instalments(app: Application) -> laravel::
     assert!(s.draft(&[&due[0].0]).await.is_err());
 
     // What an invoice charged stays; only the rest can be planned again.
+    let open = s.open().await?;
     let rest = PlanInput {
-        instalments: vec![part("2027-03-25", 400_000)],
+        open_instalments: &open,
+        instalments: planned(&[("2027-03-25", 400_000)]),
         ..s.plan(1)
     };
     s.save(rest).await?;

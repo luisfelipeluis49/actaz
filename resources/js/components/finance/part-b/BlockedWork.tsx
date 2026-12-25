@@ -76,6 +76,9 @@ const casePages = {
     sem_contato: { said: text.noContact, page: 'editar', open: text.openCase },
     sem_comprovante: { said: text.noReceipt, page: 'despesas', open: text.openExpenses },
     sem_cobranca: { said: text.noPlan, page: 'honorarios', open: text.openFees },
+    sem_resposta: { said: text.unanswered, page: 'honorarios', open: text.openFees },
+    fora_do_periodo: { said: text.outOfPeriod, page: 'honorarios', open: text.openFees },
+    parcelas_substituidas: { said: text.replaced, page: 'honorarios', open: text.openFees },
     cobranca_diferente: { said: text.differentPlan, page: 'honorarios', open: text.openFees },
 };
 

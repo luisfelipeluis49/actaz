@@ -8,8 +8,6 @@ import { formatFinanceCents as money } from '../../../../i18n/finance-money';
 import { FormEnd } from '../FormFromButton';
 import {
     type BillingPlan,
-    billsInstalments,
-    billsMonths,
     divide,
     type InstalmentInput,
     leftCents,
@@ -82,7 +80,7 @@ function MonthFields({ form, plan }: FieldsProps) {
                     <Input
                         className={bigControl}
                         type="month"
-                        required={plan.kind === 'contratual_mensal'}
+                        required={plan.monthly_cents !== null}
                         min={plan.agreed_month ?? undefined}
                         value={data.first_month}
                         onChange={(event) => setData('first_month', event.target.value)}
@@ -224,7 +222,7 @@ function InstalmentTotals({ form, left }: { form: PlanForm; left: bigint }) {
 }
 
 function InstalmentFields({ form, plan }: FieldsProps) {
-    const fixed = plan.kind === 'contratual_fixo';
+    const fixed = plan.fixed_cents !== null;
     const left = leftCents(plan, form.data.charged_before_brl);
     return (
         <div className="grid gap-4">
@@ -255,8 +253,8 @@ export default function BillingPlanForm({ caseId, plan, close }: FormProps) {
     };
     return (
         <form onSubmit={submit} className="grid gap-6">
-            {billsMonths(plan) && <MonthFields form={form} plan={plan} />}
-            {billsInstalments(plan) && <InstalmentFields form={form} plan={plan} />}
+            {plan.bills_months && <MonthFields form={form} plan={plan} />}
+            {plan.bills_instalments && <InstalmentFields form={form} plan={plan} />}
             <ListError>{form.errors.revision}</ListError>
             <FormEnd onCancel={close}>
                 <Button type="submit" size="sm" disabled={form.processing}>

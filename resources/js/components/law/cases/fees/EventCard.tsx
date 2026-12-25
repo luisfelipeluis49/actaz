@@ -2,7 +2,9 @@ import { Link } from '@inertiajs/react';
 
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '@/components/ui';
 
+import type { FeeSource } from './billing-plan';
 import { CancelEventForm, ReclassifyForm, TransitionForm } from './EventForms';
+import { EventTarget } from './EventTarget';
 import { datePt, type FeeEvent, type FeeEventRecord, type FeeTitle, stages } from './types';
 import { Money } from './ui';
 
@@ -133,9 +135,10 @@ function EventActions({ caseId, event, canManage, canCancel }: ActionsProps) {
 export default function EventCard({
     caseId,
     item,
+    sources,
     canManage,
     canCancel,
-}: Omit<ActionsProps, 'event'> & { item: FeeEvent }) {
+}: Omit<ActionsProps, 'event'> & { item: FeeEvent; sources: FeeSource[] | null }) {
     const { event, history } = item;
     return (
         <article className="rounded-card border border-border bg-surface p-4">
@@ -149,6 +152,7 @@ export default function EventCard({
                 Processo: {event.case_reference} · Reconhecido em {datePt(event.recognition_on)}
                 {event.receivable_title_id ? ` · Título ${event.receivable_title_id}` : ''}
             </p>
+            {sources && <EventTarget caseId={caseId} event={event} sources={sources} canManage={canManage} />}
             <StageHistory history={history} />
             {event.titles.length > 0 && <EventTitles event={event} />}
             <EventActions caseId={caseId} event={event} canManage={canManage} canCancel={canCancel} />

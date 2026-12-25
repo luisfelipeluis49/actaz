@@ -2,7 +2,7 @@ use laravel::db::Transaction;
 
 /// Monthly fees and the instalments of fixed fees on invoices (#519, ADR 0099).
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
-    for sql in PLANS.iter().chain(ITEMS).copied() {
+    for sql in PLANS.iter().chain(ANSWERS).chain(ITEMS).chain(GUARDS).copied() {
         tx.query(sql).statement().await?;
     }
     Ok(())
@@ -40,6 +40,8 @@ const PLANS: &[&str] = &[
         id BIGSERIAL PRIMARY KEY,
         firm_id BIGINT NOT NULL,
         legal_case_id BIGINT NOT NULL,
+        number INTEGER NOT NULL CHECK (number > 0),
+        total INTEGER NOT NULL CHECK (total >= number),
         due_on DATE NOT NULL,
         amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
         created_by BIGINT NOT NULL,
@@ -50,6 +52,30 @@ const PLANS: &[&str] = &[
         FOREIGN KEY (firm_id, created_by) REFERENCES firm_user(firm_id, id) ON DELETE RESTRICT
     )",
     "CREATE INDEX case_fee_instalments_case ON case_fee_instalments (firm_id, legal_case_id) WHERE removed_at IS NULL",
+];
+
+/// What a person says about an amount: whether a new fee replaces the one before it, and what a fee event stands for.
+const ANSWERS: &[&str] = &[
+    "ALTER TABLE case_fee_agreements ADD COLUMN adds_to_previous BOOLEAN",
+    // The function of 2026_12_05_000010. An old version can be answered once; nothing else of it ever changes.
+    "CREATE OR REPLACE FUNCTION case_fee_agreement_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF current_setting('actaz.case_fee_key_rotation',true)='on'
+               AND (to_jsonb(NEW)-'contract_reference_encrypted'-'retention_clause_encrypted') =
+                   (to_jsonb(OLD)-'contract_reference_encrypted'-'retention_clause_encrypted') THEN RETURN NEW; END IF;
+            IF TG_OP='UPDATE' AND OLD.adds_to_previous IS NULL
+               AND (to_jsonb(NEW)-'adds_to_previous') = (to_jsonb(OLD)-'adds_to_previous') THEN RETURN NEW; END IF;
+            RAISE EXCEPTION 'case fee agreements are append only';
+        END; $$",
+    "ALTER TABLE case_fee_events
+        ADD COLUMN fee_target TEXT CHECK (fee_target IN ('mes','parcela','nenhum')),
+        ADD COLUMN fee_month DATE CHECK (EXTRACT(DAY FROM fee_month) = 1),
+        ADD COLUMN fee_instalment_id BIGINT,
+        ADD CHECK ((fee_target IS NOT DISTINCT FROM 'mes') = (fee_month IS NOT NULL)),
+        ADD CHECK ((fee_target IS NOT DISTINCT FROM 'parcela') = (fee_instalment_id IS NOT NULL)),
+        ADD CHECK (fee_target IS NULL OR event_kind = 'contratual'),
+        ADD FOREIGN KEY (firm_id, fee_instalment_id) REFERENCES case_fee_instalments(firm_id, id) ON DELETE RESTRICT",
+    "CREATE INDEX case_fee_events_instalment ON case_fee_events (firm_id, fee_instalment_id) WHERE fee_instalment_id IS NOT NULL",
 ];
 
 const ITEMS: &[&str] = &[
@@ -106,8 +132,10 @@ const ITEMS: &[&str] = &[
             IF NEW.kind='honorario' THEN
                 IF TG_OP='UPDATE' AND (to_jsonb(NEW) - rotated) = (to_jsonb(OLD) - rotated) THEN RETURN NEW; END IF;
                 IF NOT NEW.reservation_active OR NOT EXISTS (
-                     SELECT 1 FROM legal_cases lc JOIN invoices i ON i.firm_id=lc.firm_id AND i.client_contact_id=lc.contact_id
-                     WHERE lc.firm_id=NEW.firm_id AND lc.id=NEW.fee_case_id AND i.id=NEW.invoice_id)
+                     SELECT 1 FROM legal_cases lc JOIN invoices i ON i.firm_id=lc.firm_id AND i.id=NEW.invoice_id
+                     WHERE lc.firm_id=NEW.firm_id AND lc.id=NEW.fee_case_id AND (i.client_contact_id=lc.contact_id
+                       OR EXISTS (SELECT 1 FROM case_fee_agreements a WHERE a.firm_id=lc.firm_id AND a.legal_case_id=lc.id
+                         AND a.client_contact_id=i.client_contact_id)))
                    OR (NEW.fee_instalment_id IS NOT NULL AND NOT EXISTS (
                      SELECT 1 FROM case_fee_instalments part
                      WHERE part.firm_id=NEW.firm_id AND part.id=NEW.fee_instalment_id AND part.legal_case_id=NEW.fee_case_id
@@ -126,7 +154,10 @@ const ITEMS: &[&str] = &[
             IF NEW.kind='manual' AND NEW.amount_cents<=0 THEN RAISE EXCEPTION 'manual invoice items must be positive'; END IF;
             RETURN NEW;
         END; $$",
-    // An instalment that an invoice charges stays as it was charged.
+];
+
+const GUARDS: &[&str] = &[
+    // An instalment that an invoice or an event charges stays as it was charged.
     "CREATE FUNCTION guard_case_fee_instalment() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             IF TG_OP='DELETE' OR OLD.removed_at IS NOT NULL OR NEW.removed_at IS NULL
@@ -136,8 +167,29 @@ const ITEMS: &[&str] = &[
             IF EXISTS (SELECT 1 FROM invoice_items WHERE firm_id=OLD.firm_id AND fee_instalment_id=OLD.id AND reservation_active) THEN
                 RAISE EXCEPTION 'the instalment is on an invoice';
             END IF;
+            IF (SELECT sum(amount_cents) FROM case_fee_events WHERE firm_id=OLD.firm_id AND fee_instalment_id=OLD.id
+                AND stage IN ('a_receber','receita_realizada')) >= OLD.amount_cents THEN
+                RAISE EXCEPTION 'a fee event charges the instalment';
+            END IF;
             RETURN NEW;
         END; $$",
     "CREATE TRIGGER case_fee_instalments_guard BEFORE UPDATE OR DELETE ON case_fee_instalments
         FOR EACH ROW EXECUTE FUNCTION guard_case_fee_instalment()",
+    // When a case is sealed, its number leaves the invoices too. Only then may an issued item change: the number gives
+    // way to the words for a sealed case, and nothing else.
+    "CREATE FUNCTION hides_sealed_case(old_item invoice_items, new_item invoice_items) RETURNS boolean LANGUAGE sql STABLE AS $$
+        SELECT new_item.case_number_snapshot IS NOT DISTINCT FROM 'Processo restrito'
+            AND (to_jsonb(new_item) - 'case_number_snapshot') = (to_jsonb(old_item) - 'case_number_snapshot')
+            AND EXISTS (SELECT 1 FROM legal_cases WHERE firm_id=new_item.firm_id AND id=new_item.legal_case_id_snapshot AND is_sealed)
+        $$",
+    "DROP TRIGGER invoice_items_guard ON invoice_items",
+    "CREATE TRIGGER invoice_items_guard BEFORE INSERT OR DELETE ON invoice_items
+        FOR EACH ROW EXECUTE FUNCTION guard_invoice_item()",
+    "CREATE TRIGGER invoice_items_update_guard BEFORE UPDATE ON invoice_items
+        FOR EACH ROW WHEN (NOT hides_sealed_case(OLD, NEW)) EXECUTE FUNCTION guard_invoice_item()",
+    "DROP TRIGGER invoice_expense_item_guard ON invoice_items",
+    "CREATE TRIGGER invoice_expense_item_guard BEFORE INSERT ON invoice_items
+        FOR EACH ROW EXECUTE FUNCTION guard_invoice_expense_item()",
+    "CREATE TRIGGER invoice_expense_item_update_guard BEFORE UPDATE ON invoice_items
+        FOR EACH ROW WHEN (NOT hides_sealed_case(OLD, NEW)) EXECUTE FUNCTION guard_invoice_expense_item()",
 ];

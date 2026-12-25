@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { AgreedFeeInfo } from '@/components/finance/AgreedFeeInfo';
 import { FormField, Input, Select } from '@/components/ui';
 
+import type { FeeSource } from './billing-plan';
 import EventCard from './EventCard';
+import { EventTargetField } from './EventTarget';
 import { type Agreement, type FeeEvent, kinds, type Member } from './types';
 import { bigControl, FeeLabel, FeeSection, NewRecordForm } from './ui';
 import { codeWords } from '../../../../i18n/codes';
@@ -13,10 +15,12 @@ interface FormProps {
     caseId: number;
     agreements: Agreement[];
     members: Member[];
+    /** What a contractual event can stand for; `null` when the case has no monthly or fixed fee. */
+    sources: FeeSource[] | null;
 }
 
 /** The court sets what the other party owes (sucumbência); every other amount is a price agreed with the client. */
-function EventFields({ agreements }: { agreements: Agreement[] }) {
+function EventFields({ agreements, sources }: Pick<FormProps, 'agreements' | 'sources'>) {
     const [kind, setKind] = useState('contratual');
     return (
         <>
@@ -36,6 +40,7 @@ function EventFields({ agreements }: { agreements: Agreement[] }) {
             <FormField label="Valor em reais" aside={kind !== 'sucumbencia' && <AgreedFeeInfo general />}>
                 <Input className={bigControl} name="amount_brl" inputMode="decimal" required placeholder="0,00" />
             </FormField>
+            {kind === 'contratual' && sources && <EventTargetField sources={sources} />}
             <FeeLabel text="Acordo relacionado">
                 <Select name="agreement_id" className={bigControl}>
                     <option value="">Sem acordo vinculado</option>
@@ -76,14 +81,14 @@ function ResponsibleAndEvidence({ members }: { members: Member[] }) {
     );
 }
 
-function NewEventForm({ caseId, agreements, members }: FormProps) {
+function NewEventForm({ caseId, agreements, members, sources }: FormProps) {
     return (
         <NewRecordForm
             title="Registrar previsão condicional"
             action={`/erp/juridico/cases/${caseId}/honorarios/eventos`}
             submit="Registrar previsão"
         >
-            <EventFields agreements={agreements} />
+            <EventFields agreements={agreements} sources={sources} />
             <ResponsibleAndEvidence members={members} />
         </NewRecordForm>
     );
@@ -96,7 +101,7 @@ interface Props extends FormProps {
 }
 
 /** Fee events from forecast to realised revenue (#43). */
-export default function EventsSection({ caseId, events, agreements, members, canManage, canCancel }: Props) {
+export default function EventsSection({ events, canManage, canCancel, ...form }: Props) {
     return (
         <FeeSection id="events-title" title="Eventos de honorários">
             {events.length === 0 ? (
@@ -106,15 +111,16 @@ export default function EventsSection({ caseId, events, agreements, members, can
                     {events.map((item) => (
                         <EventCard
                             key={item.event.id}
-                            caseId={caseId}
+                            caseId={form.caseId}
                             item={item}
+                            sources={form.sources}
                             canManage={canManage}
                             canCancel={canCancel}
                         />
                     ))}
                 </div>
             )}
-            {canManage && <NewEventForm caseId={caseId} agreements={agreements} members={members} />}
+            {canManage && <NewEventForm {...form} />}
         </FeeSection>
     );
 }

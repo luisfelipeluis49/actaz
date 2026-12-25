@@ -6,7 +6,9 @@ use serde::Serialize;
 use serde_json::json;
 
 mod agreements;
+mod answers;
 mod distribution;
+mod event_list;
 mod events;
 mod obligations;
 mod reclassify;
@@ -17,7 +19,9 @@ mod titles;
 mod types;
 
 pub use agreements::*;
+pub use answers::*;
 use distribution::*;
+pub use event_list::*;
 pub use events::*;
 pub use obligations::*;
 pub use reclassify::*;

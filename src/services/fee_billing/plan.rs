@@ -1,9 +1,13 @@
+use std::collections::BTreeSet;
+
 use laravel::db::{self, Transaction};
 use laravel::time::civil::Date;
 use serde_json::json;
 
-use super::book::{FIXED, FeeBook, MONTHLY, Month, Terms};
+use super::book::FeeBook;
 use super::load::book_tx;
+use super::month::Month;
+use super::terms::InForce;
 use crate::services::case_fees::lock_firm;
 use crate::services::crm_funnel::field_error;
 use crate::support::money::Money;
@@ -29,7 +33,9 @@ pub struct PlanInput<'a> {
     pub first_month: Option<&'a str>,
     pub last_month: Option<&'a str>,
     pub pauses: Vec<Pause<'a>>,
-    /// Only the ones that are on no invoice. The others stay as they are.
+    /// The instalments that the page showed as open. Another list means that one of them was billed or freed since.
+    pub open_instalments: &'a [i64],
+    /// What takes their place. The billed ones stay as they are.
     pub instalments: Vec<PlannedInstalment<'a>>,
     pub charged_before_cents: i64,
     pub membership_id: i64,
@@ -119,19 +125,22 @@ async fn save_plan_tx(
 ) -> laravel::Result<()> {
     lock_firm(tx, firm_id).await?;
     let book = book_tx(tx, firm_id, input.case_id).await?;
-    if book.revision != input.revision {
+    if book.revision != input.revision || !shows_open_instalments(&book, input.open_instalments) {
         return Err(field_error(
             "revision",
             "Outra pessoa alterou esta cobrança. Atualize a página e confira antes de salvar.",
         ));
     }
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
-    let terms = book.current(today).cloned().ok_or_else(|| laravel::abort(404))?;
-    check_months(&book, &terms, plan)?;
-    check_total(&book, &terms, input, plan)?;
+    if !book.asks_events() {
+        return Err(laravel::abort(404));
+    }
+    let agreed = book.agreed(today);
+    check_months(&book, agreed, plan)?;
+    check_total(&book, today, input, plan)?;
     store_plan_tx(tx, firm_id, input, plan).await?;
     replace_pauses_tx(tx, firm_id, input, plan).await?;
-    replace_instalments_tx(tx, firm_id, input, plan).await?;
+    replace_instalments_tx(tx, (firm_id, &book), input, plan).await?;
     tx.query(
         "INSERT INTO activity_log(firm_id,user_id,action,subject_type,subject_id,metadata,created_at)
               VALUES($1,$2,'finance.case_fee_plan.saved','LegalCase',$3,$4,now())",
@@ -139,22 +148,27 @@ async fn save_plan_tx(
     .bind(firm_id)
     .bind(input.actor_id)
     .bind(input.case_id)
-    .bind(json!({"kind":terms.fee_kind,"revision":input.revision + 1}))
+    .bind(json!({"revision":input.revision + 1}))
     .insert()
     .await?;
     Ok(())
 }
 
+fn shows_open_instalments(book: &FeeBook, shown: &[i64]) -> bool {
+    let open: BTreeSet<i64> = book.open_instalments().map(|part| part.id).collect();
+    open == shown.iter().copied().collect()
+}
+
 /// A monthly fee needs its first month, which is not before the agreement.
-fn check_months(book: &FeeBook, terms: &Terms, plan: &Checked) -> laravel::Result<()> {
-    if terms.fee_kind == MONTHLY && plan.first_month.is_none() {
+fn check_months(book: &FeeBook, agreed: InForce, plan: &Checked) -> laravel::Result<()> {
+    if agreed.monthly_cents > 0 && plan.first_month.is_none() {
         return Err(field_error("first_month", "Informe o primeiro mês a cobrar."));
     }
-    let agreed = book.terms.iter().map(|terms| Month::of(terms.effective_on)).min();
+    let begins = book.agreed_month();
     if plan
         .first_month
-        .zip(agreed)
-        .is_some_and(|(first, agreed)| first < agreed)
+        .zip(begins)
+        .is_some_and(|(first, begins)| first < begins)
     {
         return Err(field_error(
             "first_month",
@@ -166,9 +180,9 @@ fn check_months(book: &FeeBook, terms: &Terms, plan: &Checked) -> laravel::Resul
 
 /// The open instalments of a fixed fee are all that is left of it. When another fee has taken its place, they can only
 /// become less.
-fn check_total(book: &FeeBook, terms: &Terms, input: &PlanInput<'_>, plan: &Checked) -> laravel::Result<()> {
+fn check_total(book: &FeeBook, today: Date, input: &PlanInput<'_>, plan: &Checked) -> laravel::Result<()> {
     let planned: i64 = plan.instalments.iter().map(|part| part.1).sum();
-    if terms.fee_kind != FIXED {
+    if !book.agreed(today).fixed {
         let more = planned > book.open_cents();
         return if more {
             Err(field_error("instalments", "O honorário em vigor não tem parcelas."))
@@ -178,10 +192,9 @@ fn check_total(book: &FeeBook, terms: &Terms, input: &PlanInput<'_>, plan: &Chec
     }
     let with_input = FeeBook {
         charged_before_cents: input.charged_before_cents,
-        terms: vec![terms.clone()],
         ..book.clone()
     };
-    let left = with_input.left_to_plan(terms.effective_on);
+    let left = with_input.left_to_plan(today);
     if planned == left {
         return Ok(());
     }
@@ -240,35 +253,52 @@ async fn replace_pauses_tx(
     Ok(())
 }
 
-/// Takes the instalments that are on no invoice out of the plan and writes the new ones. The old rows stay, because a
-/// cancelled invoice may still name them.
+/// Takes the open instalments out of the plan and writes the new ones. The old rows stay, because a cancelled invoice
+/// may still name them.
 async fn replace_instalments_tx(
     tx: &mut Transaction<'_>,
-    firm_id: i64,
+    (firm_id, book): (i64, &FeeBook),
     input: &PlanInput<'_>,
     plan: &Checked,
 ) -> laravel::Result<()> {
-    tx.query(
-        "UPDATE case_fee_instalments part SET removed_at=now()
-         WHERE part.firm_id=$1 AND part.legal_case_id=$2 AND part.removed_at IS NULL
-           AND NOT EXISTS(SELECT 1 FROM invoice_items ii
-             WHERE ii.firm_id=part.firm_id AND ii.fee_instalment_id=part.id AND ii.reservation_active)",
-    )
-    .bind(firm_id)
-    .bind(input.case_id)
-    .update()
-    .await?;
-    for (due_on, amount_cents) in &plan.instalments {
+    for part in book.open_instalments() {
+        tx.query("UPDATE case_fee_instalments SET removed_at=now() WHERE firm_id=$1 AND id=$2 AND removed_at IS NULL")
+            .bind(firm_id)
+            .bind(part.id)
+            .update()
+            .await?;
+    }
+    let (numbers, total) = numbers(book, plan.instalments.len());
+    let mut parts = plan.instalments.clone();
+    parts.sort_by_key(|part| part.0);
+    for ((due_on, amount_cents), number) in parts.into_iter().zip(numbers) {
         tx.query(
-            "INSERT INTO case_fee_instalments(firm_id,legal_case_id,due_on,amount_cents,created_by) VALUES($1,$2,$3,$4,$5)",
+            "INSERT INTO case_fee_instalments(firm_id,legal_case_id,number,total,due_on,amount_cents,created_by)
+             VALUES($1,$2,$3,$4,$5,$6,$7)",
         )
         .bind(firm_id)
         .bind(input.case_id)
-        .bind(*due_on)
-        .bind(*amount_cents)
+        .bind(number)
+        .bind(total)
+        .bind(due_on)
+        .bind(amount_cents)
         .bind(input.membership_id)
         .insert()
         .await?;
     }
     Ok(())
+}
+
+/// The numbers of `count` new instalments, and of how many each one is. A billed one keeps its number, which the
+/// client has read, so the new ones take only what is free.
+fn numbers(book: &FeeBook, count: usize) -> (Vec<i32>, i32) {
+    let billed: BTreeSet<i32> = book
+        .instalments
+        .iter()
+        .filter(|part| book.is_billed(part))
+        .map(|part| part.number)
+        .collect();
+    let free: Vec<i32> = (1..).filter(|number| !billed.contains(number)).take(count).collect();
+    let highest = billed.iter().chain(&free).max().copied().unwrap_or(1);
+    (free, highest)
 }

@@ -21,6 +21,9 @@ export const blockedWorkText = {
     openExpenses: 'Abrir despesas do processo',
     noPlan: 'Ninguém disse ainda quando cobrar este honorário.',
     differentPlan: 'As parcelas não somam o que falta cobrar deste honorário.',
+    unanswered: 'O novo valor combinado não diz se substitui o anterior ou se soma a ele.',
+    outOfPeriod: 'O honorário mensal em vigor começou depois do último mês da cobrança.',
+    replaced: 'Outro honorário tomou o lugar do valor fixo, e ainda há parcelas dele em aberto.',
     openFees: 'Abrir honorários do processo',
     restricted: (count: number, amount: string) =>
         `Processo restrito · ${count === 1 ? '1 item' : `${count} itens`} · ${amount}. Quem tem acesso ao processo resolve o que falta.`,
