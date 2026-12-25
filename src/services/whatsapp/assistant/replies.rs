@@ -1,5 +1,5 @@
 use crate::models::{Firm, Task, WhatsappMessage, WhatsappThread};
-use crate::services::whatsapp::WhatsappClient;
+use crate::services::whatsapp::{WhatsappClient, sender};
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use std::sync::Arc;
@@ -82,12 +82,13 @@ pub(super) async fn send_assistant_reply(
     if thread.is_opted_out() || !thread.is_window_open(now) {
         return Ok(());
     }
+    let contact_id = sender::message_owner(thread).await?;
     let wamid = client.send_text(thread.phone_encrypted.as_str(), body).await?;
 
     create!(WhatsappMessage {
         firm_id: firm_id,
         thread_id: thread.id,
-        contact_id: thread.contact_id,
+        contact_id: contact_id,
         wamid: if wamid.is_empty() { None } else { Some(wamid) },
         direction: "outbound".to_string(),
         message_type: message_type.to_string(),

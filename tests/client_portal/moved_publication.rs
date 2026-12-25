@@ -4,7 +4,7 @@
 use super::visibility::enable_case_portal;
 use super::*;
 use app::models::{Deadline, Publication, PublicationDeadline};
-use app::services::agent_runtime::load_portal_visible_cases_for_contact;
+use app::services::agent_runtime::load_cases_told_on_whatsapp;
 use laravel::mail;
 use laravel::testing::prelude::*;
 use laravel::time::civil::date;
@@ -70,7 +70,7 @@ async fn portal_text(app: &Application, r: &Released, login: &TestResponse) -> S
 
 /// What the assistant may tell the client about the deadlines of the case.
 async fn assistant_titles(r: &Released) -> laravel::Result<Vec<String>> {
-    let cases = load_portal_visible_cases_for_contact(r.case.firm_id, r.contact.id).await?;
+    let cases = load_cases_told_on_whatsapp(r.case.firm_id, r.contact.id).await?;
     Ok(cases.into_iter().flat_map(|c| c.deadlines).map(|d| d.title).collect())
 }
 

@@ -18,9 +18,7 @@ use crate::services::agents::{
 };
 use crate::services::pii_redaction::factory;
 
-use super::eligibility::{
-    BackfillDecision, load_source_facts, skip_if_initial_backfill, text_may_leave, verify_case_eligibility,
-};
+use super::eligibility::{BackfillDecision, load_source_facts, skip_if_initial_backfill, verify_case_eligibility};
 use super::guard::{GuardVerdict, StructuredActFacts, static_fallback_explanation, verify_numeric_facts};
 use super::workflow::{clear_publication_portal_summary, lock_publication_in_case};
 
@@ -63,7 +61,7 @@ pub async fn generate_draft(
     .await?;
     ensure_existing_not_terminal(input.firm.id, input.source_kind, input.source_id).await?;
 
-    let ask_model = text_may_leave(&eligible.legal_case) && effective_erp_ai_enabled(gemini, Some(input.firm));
+    let ask_model = eligible.legal_case.text_may_leave() && effective_erp_ai_enabled(gemini, Some(input.firm));
     let outcome = produce_draft_text(ask_model, &loaded.facts, gemini, transport, override_provider).await;
 
     let explanation = upsert_draft_row(

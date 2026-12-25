@@ -33,6 +33,28 @@ pub async fn check_connection(
     graph_base_url: &str,
 ) -> laravel::Result<bool> {
     let report = ask_meta(conn, transport, graph_base_url).await;
+    record_and_log(conn, user_id, report).await
+}
+
+/// The same questions right after a registration that Meta `accepted`, or whose outcome is unknown.
+pub(super) async fn check_after_registration(
+    conn: &WhatsappConnection,
+    user_id: i64,
+    transport: &dyn WhatsappTransport,
+    graph_base_url: &str,
+    accepted: bool,
+) -> laravel::Result<bool> {
+    let mut report = ask_meta(conn, transport, graph_base_url).await;
+    report.failure = report.failure.map(|failure| match failure {
+        CheckFailure::NumberNotRegistered if accepted => CheckFailure::RegistrationPending,
+        // Nothing new is known, and the page has to keep the field for the same PIN.
+        failure if !accepted && failure.is_transient() => CheckFailure::NumberNotRegistered,
+        failure => failure,
+    });
+    record_and_log(conn, user_id, report).await
+}
+
+async fn record_and_log(conn: &WhatsappConnection, user_id: i64, report: CheckReport) -> laravel::Result<bool> {
     let report = without_claimed_number(conn, report).await?;
     let (report, connected) = match record(conn, &report).await {
         Err(error) if is_unique_violation(&error) => {
@@ -46,13 +68,17 @@ pub async fn check_connection(
     Ok(connected)
 }
 
-async fn ask_meta(conn: &WhatsappConnection, transport: &dyn WhatsappTransport, graph_base_url: &str) -> CheckReport {
-    let target = CheckTarget {
+pub(super) fn target<'a>(conn: &'a WhatsappConnection, graph_base_url: &'a str) -> CheckTarget<'a> {
+    CheckTarget {
         graph_base_url,
         waba_id: &conn.waba_id,
         phone_number_id: &conn.phone_number_id,
         access_token: conn.access_token_encrypted.as_str(),
-    };
+    }
+}
+
+async fn ask_meta(conn: &WhatsappConnection, transport: &dyn WhatsappTransport, graph_base_url: &str) -> CheckReport {
+    let target = target(conn, graph_base_url);
     tokio::time::timeout(CHECK_TIMEOUT, check_at_meta(transport, &target))
         .await
         .unwrap_or_else(|_| CheckReport {

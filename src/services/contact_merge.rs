@@ -3,6 +3,7 @@ use laravel::db::{self, Transaction};
 use serde_json::{Map, Value, json};
 
 use crate::models::{Contact, ContactPolicy, User, record_activity};
+use crate::services::whatsapp::sender;
 use crate::services::{crm_conflicts, crm_funnel, crm_retention, follow_ups, portal};
 
 mod fund_bank_details;
@@ -38,6 +39,8 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
         // Before the requests move: a waiting e-mail goes to the address of the contact that ends. Its requests count as
         // unannounced again, so the remaining contact hears of them.
         portal::cancel_waiting_mails(firm_id, source_id).await?;
+        // Staff say that both are one person, so the numbers of the source count for the target (`whatsapp::sender`).
+        let confirmed_threads = sender::confirmed_by_merging(firm_id, source_id, target_id).await?;
         let mut moved = Map::new();
         move_crm_records(tx, ids, &mut moved).await?;
         move_watchlist_records(tx, ids, &mut moved).await?;
@@ -51,7 +54,7 @@ pub async fn merge(user: &User, firm_id: i64, source_id: i64, target_id: i64) ->
 
         absorb_source(tx, ids).await?;
         cancel_extra_follow_ups(tx, user, ids).await?;
-        record_merge(user, ids, moved).await
+        record_merge(user, ids, moved, &confirmed_threads).await
     })
     .await
 }
@@ -459,14 +462,18 @@ async fn cancel_extra_follow_ups(tx: &mut Transaction<'_>, user: &User, ids: Ids
     Ok(())
 }
 
-async fn record_merge(user: &User, ids: Ids, moved: Moved) -> laravel::Result<()> {
+async fn record_merge(user: &User, ids: Ids, moved: Moved, threads: &[i64]) -> laravel::Result<()> {
+    let mut details = json!({ "source_contact_id": ids.source_id, "target_contact_id": ids.target_id, "moved": moved });
+    if !threads.is_empty() {
+        details["confirmed_whatsapp_threads"] = json!(threads);
+    }
     record_activity(
         Some(ids.firm_id),
         Some(user.id),
         "crm.contact.merged",
         Some("contact"),
         Some(ids.target_id),
-        json!({ "source_contact_id": ids.source_id, "target_contact_id": ids.target_id, "moved": moved }),
+        details,
     )
     .await?;
     Ok(())

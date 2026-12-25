@@ -19,7 +19,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{Contact, FirmPolicy, User, WhatsappConnection, WhatsappMessage, WhatsappPolicy, WhatsappThread};
 use crate::services::whatsapp::{
     FakeWhatsappClient, MetaWhatsappClient, WhatsappClient, WhatsappClientOverride, WhatsappTransport, opt_in,
-    retention, templates,
+    retention, sender, templates,
 };
 
 #[laravel::input]
@@ -131,7 +131,7 @@ async fn render_inbox(user: &User, selected_thread_id: Option<i64>) -> laravel::
     let active_thread = select_active_thread(threads, selected_thread_id)?;
     let (active_thread_view, messages_view) = match active_thread {
         Some(t) => (
-            Some(thread_json(&t, &contact_names, &opted_out_contacts, now)),
+            Some(active_thread_json(&t, &contact_names, &opted_out_contacts, now).await?),
             thread_messages_json(ctx.firm.id, t.id).await?,
         ),
         None => (None, Vec::new()),
@@ -271,6 +271,18 @@ fn thread_json(
         "opted_out_at": t.opted_out_at.as_ref().map(|ts| ts.as_second()),
         "needs_human_attention": t.needs_human_attention,
     })
+}
+
+/// The open conversation also says when its number is no longer the one of the contact.
+async fn active_thread_json(
+    t: &WhatsappThread,
+    contact_names: &HashMap<i64, String>,
+    opted_out_contacts: &HashSet<i64>,
+    now: Timestamp,
+) -> laravel::Result<serde_json::Value> {
+    let mut view = thread_json(t, contact_names, opted_out_contacts, now);
+    view["number_left"] = json!(matches!(sender::link(t).await?, sender::Link::Left(_)));
+    Ok(view)
 }
 
 async fn thread_messages_json(firm_id: i64, thread_id: i64) -> laravel::Result<Vec<serde_json::Value>> {

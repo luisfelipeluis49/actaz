@@ -2,7 +2,7 @@
 
 use app::models::case_act_explanation::CaseActExplanation;
 use app::models::{Contact, DocumentRequirement, LegalCase, Publication};
-use app::services::agent_runtime::load_portal_visible_cases_for_contact;
+use app::services::agent_runtime::load_cases_told_on_whatsapp;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::queue;
@@ -77,7 +77,7 @@ async fn assert_nothing_released(publication_id: i64) -> laravel::Result<()> {
 
 /// What the assistant may tell the client about the publications of the case.
 async fn told_by_the_assistant(fix: &CaseFixture) -> laravel::Result<usize> {
-    let cases = load_portal_visible_cases_for_contact(fix.firm.id, fix.contact.id).await?;
+    let cases = load_cases_told_on_whatsapp(fix.firm.id, fix.contact.id).await?;
     Ok(cases.iter().map(|case| case.movements.len()).sum())
 }
 
