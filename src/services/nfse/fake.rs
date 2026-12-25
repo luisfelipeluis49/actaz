@@ -10,18 +10,20 @@ use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, 
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, SplitAuthor,
-    StateText,
+    ClientQuestions, ComparedAmounts, EmissionCheck, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
+    SettingsIssue, SplitAuthor, StateText,
 };
 use super::danfse::build_danfse_pdf_document;
 use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
 use super::fee_split::FeeSplit;
+use super::fixed_iss::{FixedIssLesson, LotAnswer};
 use super::issuance::brt_datetime_parts;
 use super::national_fields::{national_questions, national_split};
 use super::national_lines::national_preview_lines;
 use super::national_rules::{NATIONAL_NOT_FOUND, NATIONAL_TEXTS, national_emission_issues, national_settings_issues};
+use super::note_answers::NoteQuestions;
 use super::note_verify::{
-    ExpectedNoteIdentity, extract_iso_date_prefix, extract_issued_on_date_from_xml, national_note_total,
+    ExpectedNoteIdentity, extract_iso_date_prefix, extract_issued_on_date_from_xml, national_compared_amounts,
     parse_danfse_from_authorized_xml, parse_decimal_cents, tag_text_under, verify_authorized_note_matches_doc,
 };
 use super::provider::{
@@ -341,6 +343,14 @@ impl NfseProvider for FakeNfseProvider {
         national_questions(check)
     }
 
+    fn note_questions(&self, _check: &EmissionCheck<'_>) -> NoteQuestions {
+        NoteQuestions::default()
+    }
+
+    fn fixed_iss_lesson(&self, _: &str, _: &FirmNfseSettings, _: &LotAnswer) -> Option<FixedIssLesson> {
+        None
+    }
+
     fn is_duplicate_rejection_code(&self, code: &str) -> bool {
         is_duplicate_rejection_code(code)
     }
@@ -361,8 +371,8 @@ impl NfseProvider for FakeNfseProvider {
         extract_issued_on_date_from_xml(xml)
     }
 
-    fn note_total_cents(&self, xml: &str) -> Option<i64> {
-        national_note_total(xml)
+    fn compared_amounts(&self, xml: &str) -> ComparedAmounts {
+        national_compared_amounts(xml)
     }
 
     fn printable_document(&self, source: &PrintableSource<'_>) -> Result<Document, String> {

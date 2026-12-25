@@ -409,6 +409,10 @@ await test('show: cancel dialog posts the revision; linked deadline is display-o
     assert.match(box, /22\/12\/2026/);
     assert.match(box, /20\/12\/2026/);
     assert.match(box, /motor determinístico/);
+    assert.match(box, /\(Art\. 219 CPC\)/, 'the package is in the TJSP');
+    await renderShow({ deadline_id: 21, court_code: '5.02' }, { linked_deadline: deadline });
+    assert.match($('[data-filing="deadline"]').textContent, /\(Art\. 775 CLT\)/);
+    await renderShow({ deadline_id: 21, revision: 2 }, { linked_deadline: deadline });
     await act(() => buttonByText('Cancelar pacote').click());
     assert.ok(dialog().open);
     await act(() => dialog().querySelector('[data-filing="cancel-confirm"]').click());

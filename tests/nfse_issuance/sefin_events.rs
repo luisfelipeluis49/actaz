@@ -21,7 +21,7 @@ const DPS_ID: &str = "DPS355030821122233300018100001000000000000001";
 
 /// A provider that talks to a server on this machine, which gives these answers in order.
 async fn scripted(replies: Vec<(u16, String)>) -> (SefinNacionalProvider, LoadedA1Certificate) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireEv#459");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),

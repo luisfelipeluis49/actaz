@@ -14,8 +14,9 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, User};
 use crate::services::certificates::SecretBytes;
 use crate::services::nfse::{
-    self, ClientAddress, ClientDetails, EnrollFirmCertInput, GovernmentPurchase, MAX_FIRM_PFX_BYTES, NfseProvider,
-    PreviewConfirmation, ProviderRoute, SAO_PAULO_PROVIDER_AVAILABLE, resolve_provider_instance,
+    self, ClientAddress, ClientDetails, EnrollFirmCertInput, FixedIssForm, GovernmentPurchase, MAX_FIRM_PFX_BYTES,
+    NfseProvider, NoteAnswers, PreviewConfirmation, ProviderRoute, SAO_PAULO_PROVIDER_AVAILABLE,
+    resolve_provider_instance,
 };
 use crate::services::payments;
 use crate::services::pdf::{self, PdfRenderer};
@@ -70,6 +71,17 @@ pub(super) struct IssueNfseInput {
     pub taker_digest: String,
     pub purchase_kind: Option<String>,
     pub purchase_reference: Option<String>,
+    /// The answers the confirmed preview was calculated for.
+    pub service_date: Option<String>,
+    pub fixed_iss_form: Option<String>,
+    pub late_notice_seen: Option<bool>,
+}
+
+/// See `NoteAnswers`.
+#[laravel::query]
+pub(super) struct PreviewQuery {
+    service_date: Option<String>,
+    fixed_iss_form: Option<String>,
 }
 
 #[laravel::input]
@@ -256,10 +268,12 @@ pub(super) async fn save_client_details(
 pub(super) async fn preview_nfse(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
+    Query(query): Query<PreviewQuery>,
 ) -> laravel::Result<Response> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let preview = nfse::preview_for_invoice(ctx.firm.id, id).await?;
+    let answers = note_answers(query.service_date.as_deref(), query.fixed_iss_form.as_deref())?;
+    let preview = nfse::preview_with_answers(ctx.firm.id, id, &answers).await?;
     Ok(Json(preview)
         .with_header("cache-control", "private, no-store")
         .into_response())
@@ -297,6 +311,23 @@ fn parse_preview_confirmation(input: &IssueNfseInput) -> laravel::Result<Preview
         csrf_cents: parse(&input.csrf_cents)?,
         taker_digest: input.taker_digest.trim().to_owned(),
         purchase: GovernmentPurchase::parse(input.purchase_kind.as_deref(), input.purchase_reference.as_deref())?,
+        answers: note_answers(input.service_date.as_deref(), input.fixed_iss_form.as_deref())?,
+        late_notice_seen: input.late_notice_seen.unwrap_or(false),
+    })
+}
+
+/// A blank field is no answer. The rules of the provider judge the day.
+fn note_answers(service_date: Option<&str>, fixed_iss_form: Option<&str>) -> laravel::Result<NoteAnswers> {
+    let filled = |raw: Option<&str>| raw.map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+    let form = filled(fixed_iss_form)
+        .map(|raw| {
+            FixedIssForm::parse(&raw)
+                .ok_or_else(|| field_error("preview", "Escolha uma das formas de enviar a alíquota."))
+        })
+        .transpose()?;
+    Ok(NoteAnswers {
+        service_date: filled(service_date),
+        fixed_iss_form: form,
     })
 }
 
