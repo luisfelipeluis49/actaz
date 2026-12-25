@@ -2,6 +2,7 @@ use crate::http::handlers::law::secure_upload;
 use crate::models::{DocumentRequirement, LegalCase};
 use crate::services::crm_funnel::field_error;
 use crate::services::document_validation;
+use crate::services::notifications::client_activity::notify_client_upload;
 use crate::services::portal::{self, AuthenticatedPortalClient};
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
 use laravel::prelude::*;
@@ -35,19 +36,9 @@ async fn find_open_requirement(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
-    let legal_case = LegalCase::query()
-        .filter(
-            LegalCase::firm_id.eq(client.firm.id)
-                & LegalCase::id.eq(req.legal_case_id)
-                & LegalCase::contact_id.eq(Some(client.contact.id))
-                & LegalCase::portal_enabled.eq(true)
-                & LegalCase::is_sealed.eq(false),
-        )
-        .first()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let legal_case = LegalCase::find_released_to_client(client.firm.id, client.contact.id, req.legal_case_id).await?;
 
-    if !matches!(req.status.as_str(), "pendente" | "requer_atencao" | "recusado") {
+    if !portal::OPEN_REQUEST_STATUSES.contains(&req.status.as_str()) {
         return Err(field_error("file", "Esta solicitação já foi recebida ou validada."));
     }
     Ok((req, legal_case))
@@ -86,7 +77,8 @@ async fn store_upload(
     let (mut req, legal_case) = find_open_requirement(client, req_id).await?;
 
     let input = secure_upload::parse(request, "file", MAX_DOCUMENT_BYTES).await?;
-    let doc = store_requirement_document(client, &legal_case, &req, input.bytes).await?;
+    let mut doc = store_requirement_document(client, &legal_case, &req, input.bytes).await?;
+    vault::mark_sent_by_client(&mut doc, req.id).await?;
 
     Box::pin(document_validation::validate_from_portal(&mut req, &doc)).await?;
     record_portal_upload_capture(
@@ -110,6 +102,7 @@ async fn store_upload(
         json!({ "requirement_id": req.id, "vault_document_id": doc.id }),
     ))
     .await?;
+    notify_client_upload(&legal_case, doc.id).await;
 
     Ok(Redirect::to(format!("/portal/processos/{}", legal_case.id)).with("status", "Documento enviado com sucesso."))
 }

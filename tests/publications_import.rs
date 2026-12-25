@@ -7,7 +7,7 @@ use app::models::{
 };
 use app::services::publications::import::{ImportPlan, import_for_firm};
 use app::services::publications::{FakePublicationSource, SourceQuery};
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::civil::date;
 use serde_json::Value;
@@ -254,6 +254,34 @@ async fn each_firm_keeps_its_own_copy(_: Application) -> laravel::Result<()> {
     // Firm B has no OAB registration, so the OAB-only item is not kept for it.
     assert!(publication(w.firm_b.id, "900000002").await?.is_none());
 
+    Ok(())
+}
+
+/// A publication whose case was deleted has no link, but may still hold what its client could read.
+#[laravel::test]
+async fn a_late_match_brings_no_summary_of_a_former_case(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let source = FakePublicationSource::new(items());
+    import_for_firm(&source, w.firm_a.id, &plan(false)).await?;
+    let mut left_over = publication(w.firm_a.id, "900000002").await?.expect("stored");
+    update!(left_over {
+        portal_visible: true,
+        portal_summary_encrypted: Some("Resumo para outra cliente.".to_string()),
+        portal_summary_approved_by_id: Some(w.admin_a.id),
+    })
+    .await?;
+    create!(LegalCase::factory() {
+        firm_id: w.firm_a.id,
+        title: "Reclamação trabalhista",
+        case_number: Some("0001234-32.2023.5.02.0001".to_string()),
+    })
+    .await?;
+    import_for_firm(&source, w.firm_a.id, &plan(false)).await?;
+
+    let linked = publication(w.firm_a.id, "900000002").await?.expect("stored");
+    assert!(linked.legal_case_id.is_some());
+    assert!(!linked.portal_visible && linked.portal_summary_encrypted.is_none());
+    assert!(linked.portal_summary_approved_by_id.is_none());
     Ok(())
 }
 

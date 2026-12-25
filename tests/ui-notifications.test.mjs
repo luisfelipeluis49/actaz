@@ -146,6 +146,7 @@ const PREFERENCES = {
     notify_deadline_reminders: true,
     notify_calendar_proposals: false,
     notify_hearings: true,
+    notify_client_activity: true,
 };
 
 function inboxProps(extra = {}) {
@@ -232,7 +233,7 @@ await test('inbox: preferences form sends numbers and booleans with PUT', async 
         radios.map((r) => r.closest('label').textContent.split('Avisos')[0].split('Cada')[0].split('Um único')[0]),
         ['Somente no aplicativo', 'E-mail imediato', 'Resumo diário por e-mail'],
     );
-    assert.equal(form.querySelectorAll('input[type="checkbox"]').length, 6);
+    assert.equal(form.querySelectorAll('input[type="checkbox"]').length, 7);
     assert.equal(form.querySelector('legend').textContent, 'Como receber');
     const soft = form.querySelector('input[name="deadline_soft_lead_days"]');
     assert.equal(form.querySelector(`label[for="${soft.id}"]`).textContent.includes('prazo interno'), true);

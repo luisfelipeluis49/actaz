@@ -289,14 +289,18 @@ async fn archive_revision(
 }
 
 async fn link_late_case(publication: &mut Publication, case_id: i64, now: Timestamp) -> laravel::Result<()> {
-    update!(publication {
-        legal_case_id: Some(case_id),
-        match_reason: Some(MATCH_CNJ_NUMBER.to_string()),
-        status: STATUS_MATCHED,
-        last_seen_at: now,
+    db::transaction(async |_| {
+        withdraw_moved_publication(publication.firm_id, publication.id, case_id).await?;
+        update!(publication {
+            legal_case_id: Some(case_id),
+            match_reason: Some(MATCH_CNJ_NUMBER.to_string()),
+            status: STATUS_MATCHED,
+            last_seen_at: now,
+        })
+        .await?;
+        publication.sync_sealing().await
     })
     .await?;
-    publication.sync_sealing().await?;
     record_activity(
         Some(publication.firm_id),
         None,

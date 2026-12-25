@@ -49,6 +49,8 @@ fn ensure_not_sealed(legal_case: &LegalCase) -> laravel::Result<()> {
     Ok(())
 }
 
+/// Stores `normal` or `confidencial`. Neither touches the release to the client portal: the level limits who inside the
+/// firm sees the case (`LegalCase::released_to_client`). Secrecy goes through `LegalCase::write_text`.
 async fn save_confidentiality(
     user: &User,
     firm_id: i64,
@@ -61,14 +63,6 @@ async fn save_confidentiality(
             confidentiality_level: target.to_string(),
         })
         .await?;
-        if target != LEVEL_NORMAL {
-            Box::pin(crate::services::case_act_explanations::revoke_for_sealed_case(
-                firm_id,
-                legal_case.id,
-            ))
-            .await?;
-            Box::pin(crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id)).await?;
-        }
         let activity = "legal_case.confidentiality_changed";
         record_activity(
             Some(firm_id),

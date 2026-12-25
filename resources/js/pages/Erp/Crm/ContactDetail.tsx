@@ -9,6 +9,7 @@ import {
     ContactPortal,
     ContactPrivacy,
     type Identity,
+    type InvitationMail,
     type PortalAccess,
     type RetentionDue,
 } from '../../../components/crm/contact/ContactAside';
@@ -60,6 +61,7 @@ interface Props extends Identity {
     checklists: IntakeChecklist[];
     checklist_templates: ChecklistTemplateOption[];
     portal_access: PortalAccess;
+    portal_invitation_mail?: InvitationMail;
     can_manage_portal: boolean;
 }
 
@@ -162,7 +164,9 @@ function Aside({ props, log }: { props: Props; log: InteractionLog }) {
                 canRevoke={props.can_revoke}
                 retentionDue={props.retention_due}
             />
-            {props.can_manage_portal && <ContactPortal contact={contact} access={props.portal_access} />}
+            {props.can_manage_portal && (
+                <ContactPortal contact={contact} access={props.portal_access} mail={props.portal_invitation_mail} />
+            )}
         </div>
     );
 }
