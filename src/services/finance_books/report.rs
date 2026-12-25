@@ -214,10 +214,11 @@ async fn autonomo_sections(
 }
 
 async fn personal_expenses_total(firm_id: i64, from: &str, until: &str) -> laravel::Result<String> {
+    let today = crate::services::finance::today()?;
     db::query!(
         "SELECT COALESCE(sum(CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END),0)::text FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal' AND e.occurred_on >= ({from}||'-01')::date
-          AND e.occurred_on < (({until}||'-01')::date + interval '1 month')"
+          AND e.occurred_on < (({until}||'-01')::date + interval '1 month') AND e.occurred_on<={today}::date"
     ).scalar::<String>().await.map(|value| value.unwrap_or_else(|| "0".to_owned()))
 }
 
@@ -261,10 +262,11 @@ pub(super) async fn visible_client_fund_subledger(
 
 async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> laravel::Result<Vec<BasisRow>> {
     if basis == "cash" {
+        let today = crate::services::finance::today()?;
         db::query!(
             "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,e.direction,sum(e.amount_cents)::text AS total_cents
              FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
-             WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
+             WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month') AND e.occurred_on<={today}::date
               AND c.nature NOT IN ('transferencia','passivo_terceiros','despesa_pessoal') GROUP BY 1,2 ORDER BY 1,2"
         ).select_as::<BasisRow>().await
     } else {
@@ -278,6 +280,7 @@ async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> larav
 }
 
 async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<AutonomoRow>> {
+    let today = crate::services::finance::today()?;
     db::query!(
         "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,
           CASE WHEN fc.nature='receita' THEN CASE WHEN c.id IS NULL OR c.tax_document_encrypted IS NULL THEN 'Não classificado'
@@ -290,7 +293,7 @@ async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result
          FROM finance_entries e JOIN finance_categories fc ON fc.firm_id=e.firm_id AND fc.id=e.category_id
          LEFT JOIN finance_entry_links l ON l.firm_id=e.firm_id AND l.entry_id=COALESCE(e.reverses_entry_id,e.id)
          LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
-         WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
+         WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month') AND e.occurred_on<={today}::date
            AND ((e.direction='entrada' AND fc.nature='receita') OR (e.direction='saida' AND fc.nature='despesa')
              OR (e.direction='saida' AND fc.nature='receita') OR (e.direction='entrada' AND fc.nature='despesa'))
          GROUP BY 1,2,3 ORDER BY 1,2,3"

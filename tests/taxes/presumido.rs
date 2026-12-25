@@ -129,6 +129,14 @@ async fn a_fixed_iss_leaves_the_fee_to_the_service_cbs_and_ibs(app: Application)
     assert_eq!((iss.base_cents, iss.rate_ppm, iss.estimated_cents), (0, 0, 54_000));
     let (cbs, ibs) = (line(&june, "cbs"), line(&june, "ibs"));
     assert_eq!(cbs.base_cents + cbs.estimated_cents + ibs.estimated_cents, 1_000_000);
+
+    set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    let cash = taxes::compute(f.firm.id, month).await?;
+    let basis = |tribute| cash.basis_of(line(&cash, tribute));
+    assert_eq!(
+        [basis("irpj"), basis("cbs"), basis("iss")],
+        ["caixa", "competencia", "valor_fixo"]
+    );
     Ok(())
 }
 

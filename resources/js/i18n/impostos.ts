@@ -1,6 +1,6 @@
 // pt-BR strings for the taxes module ("Impostos", #72, ADR 0072). Estimates only.
 
-/** The one page with every tax setting. `#regime`, `#iss`, `#perfil`, `#nfse` or the id of a field leads to its place. */
+/** The one page with every tax setting. `#regime`, `#iss`, `#perfil`, `#nfse`, `#nfse-ibscbs` or `#perfil/<field>` leads to its place. */
 export const TAX_SETTINGS = '/erp/adm/impostos/config';
 
 export const impostosPtBR = {
@@ -24,11 +24,16 @@ export const impostosPtBR = {
     } as Record<string, string>,
     summary: {
         revenue: 'Receita bruta do mês',
+        /** On the cash basis the month that has not ended counts up to today. */
+        revenueUntilToday: 'Receita bruta do mês até hoje',
         /** In a firm on the cash basis two amounts count: what came in and what was done. */
-        received: 'Recebido no mês',
+        received: 'Recebido no mês, com os impostos retidos',
+        receivedUntilToday: 'Recebido no mês até hoje, com os impostos retidos',
         services: 'Serviços do mês',
         twoBases:
             'No regime de caixa, IRPJ e CSLL são calculados sobre o que o escritório recebeu no mês. CBS, IBS e ISS são calculados sobre os serviços prestados no mês, mesmo que ainda não pagos.',
+        twoBasesFixedIss:
+            'No regime de caixa, IRPJ e CSLL são calculados sobre o que o escritório recebeu no mês. CBS e IBS são calculados sobre os serviços prestados no mês, mesmo que ainda não pagos. O ISS é um valor fixo por profissional.',
         estimated: 'Tributos estimados',
         credits: 'Retenções creditadas',
         net: 'Líquido a pagar',
@@ -85,6 +90,7 @@ export const impostosPtBR = {
     lineBasis: {
         received: 'sobre o recebido no mês',
         services: 'sobre os serviços do mês',
+        fixed: 'valor fixo por profissional',
     },
     /** Why a month has no estimate. */
     notCalculated: {

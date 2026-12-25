@@ -81,6 +81,8 @@ struct StoredAgingRow {
     legal_case_id: Option<i64>,
 }
 
+/// The rows of `from` to `until`. The running balance starts from what the accounts hold today; when the period starts
+/// later, it starts from what they are expected to hold by then.
 pub async fn cash_flow(
     firm_id: i64,
     from: &str,
@@ -94,14 +96,51 @@ pub async fn cash_flow(
         .unwrap_or(false);
     let today = finance::today()?;
     let entries = load_flow_entries(firm_id, from, until, account_id, personal_allowed).await?;
-    let booked_ahead = load_entries_ahead(firm_id, today, from, until, account_id).await?;
-    let titles = load_flow_titles(firm_id, from, until, account_id).await?;
-    let current = current_account_balance(firm_id, account_id, today).await?;
+    let mut start = current_account_balance(firm_id, account_id, today).await?;
+    let first = Date::from_str(from).map_err(|_| laravel::abort(500))?;
+    if first > today {
+        let eve = first.yesterday().map_err(|_| laravel::abort(500))?.to_string();
+        let forecast = Forecast::load(firm_id, today, &today.to_string(), &eve, account_id).await?;
+        start += forecast.net(personal_allowed)?;
+    }
     let mut grouped = GroupedFlows::new();
     add_realized_entries(&mut grouped, entries, personal_allowed, grouping)?;
-    add_entries_ahead(&mut grouped, booked_ahead, grouping)?;
-    add_projected_titles(&mut grouped, titles, personal_allowed, grouping)?;
-    Ok(cash_flow_rows(grouped, current))
+    let forecast = Forecast::load(firm_id, today, from, until, account_id).await?;
+    forecast.add_to(&mut grouped, personal_allowed, grouping)?;
+    Ok(cash_flow_rows(grouped, start))
+}
+
+/// What is expected between two days: entries booked ahead and open titles.
+struct Forecast {
+    booked_ahead: Vec<FlowEntry>,
+    titles: Vec<FlowTitle>,
+}
+
+impl Forecast {
+    async fn load(
+        firm_id: i64,
+        today: Date,
+        from: &str,
+        until: &str,
+        account_id: Option<i64>,
+    ) -> laravel::Result<Self> {
+        Ok(Self {
+            booked_ahead: load_entries_ahead(firm_id, today, from, until, account_id).await?,
+            titles: load_flow_titles(firm_id, from, until, account_id).await?,
+        })
+    }
+
+    fn add_to(self, grouped: &mut GroupedFlows, personal_allowed: bool, grouping: &str) -> laravel::Result<()> {
+        add_entries_ahead(grouped, self.booked_ahead, grouping)?;
+        add_projected_titles(grouped, self.titles, personal_allowed, grouping)
+    }
+
+    /// What it adds to the balance, by the same rules as the rows.
+    fn net(self, personal_allowed: bool) -> laravel::Result<i128> {
+        let mut grouped = GroupedFlows::new();
+        self.add_to(&mut grouped, personal_allowed, "month")?;
+        Ok(grouped.values().map(|row| row.projected_in - row.projected_out).sum())
+    }
 }
 
 /// Entries that have happened, up to today.

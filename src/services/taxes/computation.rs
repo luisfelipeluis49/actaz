@@ -103,13 +103,13 @@ pub struct TaxComputation {
 }
 
 impl TaxComputation {
-    /// What a line follows: CBS, IBS and a rate-based ISS follow the services, whatever the basis of the income taxes.
+    /// What a line follows: CBS, IBS and an ISS with a rate follow the services, whatever the basis of the income taxes
+    /// is. An ISS without a rate is a fixed amount per professional and follows neither.
     pub fn basis_of(&self, line: &TaxLine) -> &str {
-        let on_services = matches!(line.tribute.as_str(), "cbs" | "ibs" | "iss");
-        if self.services_cents.is_some() && on_services {
-            "competencia"
-        } else {
-            &self.basis
+        match line.tribute.as_str() {
+            "iss" if line.rate_ppm == 0 => "valor_fixo",
+            "cbs" | "ibs" | "iss" if self.services_cents.is_some() => "competencia",
+            _ => &self.basis,
         }
     }
 

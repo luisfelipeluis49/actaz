@@ -43,8 +43,9 @@ export type Flow = {
     periods: Period[];
     /** The period today is in; -1 when it is out of the range. */
     current: number;
-    /** What the accounts hold now. */
-    balanceToday: string | null;
+    /** What the accounts hold now, or are expected to hold when the range starts after today. */
+    startingBalance: string | null;
+    startsLater: boolean;
     /** Late titles: no day of the calendar has them, but the expected balance counts them. */
     overdue: (Amounts & { balance: string }) | null;
 };
@@ -76,8 +77,8 @@ function amountsOf(rows: FlowRow[]): Amounts {
     };
 }
 
-/** The server adds each row to the balance of the moment, so the first one tells where it started. */
-function startingBalance([first]: FlowRow[]): string | null {
+/** The server adds each row to the balance it starts from, so the first one tells where it started. */
+function balanceBefore([first]: FlowRow[]): string | null {
     if (!first) return null;
     const { running_balance_cents: after, projected_in_cents: income, projected_out_cents: expense } = first;
     return (BigInt(after) - BigInt(income) + BigInt(expense)).toString();
@@ -97,9 +98,9 @@ export function flowOf({ rows, filters }: Pick<FlowPage, 'rows' | 'filters'>, no
     const { from, until, grouping } = filters;
     const groups = group(rows);
     const late = groups.get(OVERDUE);
-    const balanceToday = startingBalance(rows);
+    const startingBalance = balanceBefore(rows);
     const [currentKey, lastKey] = [keyOf(now, grouping), keyOf(until, grouping)];
-    let balance = late?.at(-1)?.running_balance_cents ?? balanceToday;
+    let balance = late?.at(-1)?.running_balance_cents ?? startingBalance;
     const periods: Period[] = [];
     for (let key = keyOf(from, grouping); key <= lastKey; key = nextKey(key, grouping)) {
         const own = groups.get(key) ?? [];
@@ -116,7 +117,8 @@ export function flowOf({ rows, filters }: Pick<FlowPage, 'rows' | 'filters'>, no
     return {
         periods,
         current: periods.findIndex(({ key }) => key === currentKey),
-        balanceToday,
+        startingBalance,
+        startsLater: from > now,
         overdue: late ? { ...amountsOf(late), balance: late[late.length - 1].running_balance_cents } : null,
     };
 }

@@ -60,10 +60,10 @@ function Lines({ title, lines, personal }: LinesProps) {
     );
 }
 
-type FlowTableProps = { page: FlowPage; balanceToday: string; now: string };
+type FlowTableProps = { page: FlowPage; startingBalance: string; now: string };
 
 /** The chart in numbers, as a statement that goes on into the future: only the periods that move. */
-export function FlowTable({ page, balanceToday, now }: FlowTableProps) {
+export function FlowTable({ page, startingBalance, now }: FlowTableProps) {
     const { done, expected } = linesOf(page);
     const personal = [...done, ...expected].some((line) => !isZero(line.personal));
     const { from, until, grouping } = page.filters;
@@ -89,10 +89,10 @@ export function FlowTable({ page, balanceToday, now }: FlowTableProps) {
             <tbody className="border-y border-border bg-surface-subtle font-semibold">
                 <tr>
                     <th scope="row" colSpan={personal ? 4 : 3} className="px-4 py-3 text-left">
-                        Em caixa hoje, {shortDate(now)}
+                        {from > now ? `Previsto no início de ${shortDate(from)}` : `Em caixa hoje, ${shortDate(now)}`}
                     </th>
-                    <td className={cn(NUMBER, 'px-4 py-3', balanceToday.startsWith('-') && 'text-danger')}>
-                        {money(balanceToday)}
+                    <td className={cn(NUMBER, 'px-4 py-3', startingBalance.startsWith('-') && 'text-danger')}>
+                        {money(startingBalance)}
                     </td>
                 </tr>
             </tbody>

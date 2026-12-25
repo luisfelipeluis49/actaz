@@ -50,6 +50,21 @@ const draft = (preview, errors) =>
 
 const box = (view) => view.container.querySelector('[aria-label^="Prévia das retenções"]').textContent;
 
+await test('a refusal about the certificate shows at the top of the invoicing page', async () => {
+    const errors = {
+        certificate: 'O certificado e-CNPJ A1 do escritório expirou.',
+        cert_custody: 'Custódia desligada.',
+    };
+    installDom();
+    const user = { id: 1, name: 'Ana' };
+    setPage({ url: '/erp', props: { errors, auth: { user, permissions: ['finance.manage'] } } });
+    const props = { firm: { name: 'Escritório' }, ...invoicingProps() };
+    const view = await mount(React.createElement(Invoicing, props));
+    const said = view.container.querySelector('[role="alert"]').textContent;
+    for (const message of Object.values(errors)) assert.ok(said.includes(message), said);
+    await view.unmount();
+});
+
 await test('a draft shows the CSLL alone, and says when it is not calculated yet', async () => {
     const now = await draft({});
     assert.match(box(now), /CSLLR\$\s100,00/);
