@@ -82,8 +82,17 @@ install_server_files() {
   ln -sfn "$SERVER_DIR/actaz" /usr/local/sbin/actaz
 }
 
-# Changes one empty NAME= line; a value that is there stays.
-fill() { sed -i "s|^$1=\$|$1=$2|" "$3"; }
+# Changes one empty NAME= line; a value that is there stays. Only Bash itself sees the value: every user of the server
+# can read the arguments of a program such as sed.
+fill() {
+  local line text=""
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line != "$1=" ]] || line="$1=$2"
+    text+=$line$'\n'
+  done < "$3"
+  (umask 077 && printf '%s' "$text" > "$3.new")
+  mv "$3.new" "$3"
+}
 
 make_environment() {
   if [[ ! -e $ENV_FILE ]]; then
@@ -152,7 +161,8 @@ set_up_services() {
   done <<< $'web 1100 1280\nworker 800 960\nscheduler 224 256'
   systemctl daemon-reload
   systemctl enable --quiet actaz.target actaz-web actaz-worker actaz-scheduler actaz-ssr
-  systemctl enable --quiet --now actaz-backup.timer actaz-drill.timer
+  # The timers of the backup start with `actaz backup-init` or `actaz restore`; here only a changed plan is read again.
+  systemctl try-restart actaz-backup.timer actaz-drill.timer
 }
 
 set_up_caddy() {
@@ -165,9 +175,14 @@ set_up_caddy() {
     mv /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.before-actaz"
   fi
   install -m 0644 "$SERVER_DIR/Caddyfile" /etc/caddy/Caddyfile
+  install -d /etc/systemd/system/caddy.service.d
+  printf '[Service]\nRuntimeDirectory=caddy-admin\nRuntimeDirectoryMode=0700\nMemoryHigh=160M\nMemoryMax=256M\n%s' \
+    $'Restart=always\nRestartSec=2\n' > /etc/systemd/system/caddy.service.d/actaz.conf
+  systemctl daemon-reload
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile > /dev/null 2>&1 || die "Caddy refuses its settings"
   systemctl enable --quiet caddy
-  systemctl reload-or-restart caddy
+  # A Caddy that was started before with other settings does not listen on this socket, so it cannot be reloaded.
+  if [[ -S /run/caddy-admin/admin.sock ]]; then systemctl reload caddy; else systemctl restart caddy; fi
 }
 
 # Only adds rules, so a rule of yours stays. The port of SSH is opened before the firewall starts.
@@ -191,7 +206,8 @@ ssh_ports() {
   } | sort -un
 }
 
-# Every night after the backup (04:00 UTC) and before the import of publications (06:15 UTC).
+# Every night after a backup (04:00 UTC) and before the import of publications (06:15 UTC). Both steps wait for the lock,
+# because an update can restart PostgreSQL in the middle of a deploy or a backup.
 set_up_updates() {
   say "automatic security updates"
   timedatectl set-timezone UTC || warn "the time zone could not be set to UTC"
@@ -204,17 +220,21 @@ Unattended-Upgrade::Origins-Pattern {
   "origin=cloudsmith/caddy/stable";
 };
 Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
-Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
-Unattended-Upgrade::Automatic-Reboot-Time "05:30";
+// actaz-reboot.timer does this instead, because it waits for a deploy or a backup.
+Unattended-Upgrade::Automatic-Reboot "false";
 CONF
-  install -d /etc/systemd/system/apt-daily.timer.d /etc/systemd/system/apt-daily-upgrade.timer.d
+  install -d /etc/systemd/system/apt-daily{,-upgrade}.timer.d /etc/systemd/system/apt-daily-upgrade.service.d
+  cat > /etc/systemd/system/apt-daily-upgrade.service.d/actaz.conf <<'CONF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/flock -w 10800 /run/actaz.lock /usr/lib/apt/apt.systemd.daily install
+CONF
   printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 03:00 UTC\nRandomizedDelaySec=20m\n' \
     > /etc/systemd/system/apt-daily.timer.d/actaz.conf
   printf '[Timer]\nOnCalendar=\nOnCalendar=*-*-* 04:45 UTC\nRandomizedDelaySec=10m\n' \
     > /etc/systemd/system/apt-daily-upgrade.timer.d/actaz.conf
   systemctl daemon-reload
-  systemctl enable --quiet --now apt-daily.timer apt-daily-upgrade.timer
+  systemctl enable --quiet --now apt-daily.timer apt-daily-upgrade.timer actaz-reboot.timer
 }
 
 # Two gigabytes to fall back on; without them, a short peak would stop a process.
@@ -245,6 +265,7 @@ TEXT
 }
 
 check_system
+take_lock 600
 install_packages
 make_folders
 install_server_files

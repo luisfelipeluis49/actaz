@@ -65,3 +65,6 @@ Dated log of product decisions made by the owner that the ADRs don't fully captu
 
 ## 2026-12-24 — Withheld tax typed by hand
 - **The 4.65% rule does not come back.** When ActaZ does not calculate a federal withholding, or a public body pays, a person types the amount on the draft invoice. ActaZ never suggests it and never shows it as calculated ([#485](https://github.com/luisfelipeluis49/actaz/issues/485), ADR [0039](adr/0039-consolidated-invoicing.md)).
+
+## 2026-12-25 — One small server at Google Cloud
+- Production runs on **one small server at Google Cloud in São Paulo** (2 GB of memory), with everything on it, instead of Laravel Cloud, which has no region in Brazil. The managed setup (Cloud Run and Cloud SQL) was rejected because of its price. Decisions and limits: ADR [0094](adr/0094-one-server.md).

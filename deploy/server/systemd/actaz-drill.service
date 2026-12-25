@@ -11,5 +11,6 @@ Environment=RESTIC_CACHE_DIR=/var/cache/actaz-restic
 ExecStart=/opt/actaz/server/backup.sh drill
 Nice=10
 IOSchedulingClass=idle
+MemoryMax=600M
 TimeoutStartSec=6h
 UMask=0077

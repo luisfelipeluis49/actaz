@@ -77,7 +77,7 @@ docs/
   adr/                  # Architecture Decision Records
   domain/               # Module map, glossary, legal references
   design/               # Figma design notes & screenshots
-  deploy.md             # Laravel Cloud deployment guide
+  deploy.md             # Deployment on one Linux server
   roadmap.md            # Milestones M0–M11 (live source: issue #77)
   owner-decisions.md    # Dated log of owner product decisions
 ```

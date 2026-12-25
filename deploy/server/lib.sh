@@ -10,16 +10,18 @@ ENV_FILE=/etc/actaz/actaz.env
 BACKUP_ENV=/etc/actaz/backup.env
 DATA=/var/lib/actaz
 STORAGE=$DATA/storage
-CLOSED=$DATA/public/closed          # while this file exists, Caddy shows the maintenance page
-HOLD=$DATA/hold                     # while this file exists, the worker and the scheduler do not start
-DEPLOY_STATE=$DATA/deploy.state     # exists only while a deploy is not finished
+# Exists while a deploy, a rollback or a restore is not finished. This one file closes the site (Caddyfile), keeps the
+# worker and the scheduler off (systemd), makes backup, deploy and restart refuse, and holds what `actaz recover` needs.
+# So they can never disagree, also after a power cut.
+STATE=$DATA/public/closed
 LAST_DEPLOY=$DATA/last-deploy
 DB=actaz
 WEB_URL=http://127.0.0.1:8000
 
-say() { echo "== $*"; }
-warn() { echo "warning: $*" >&2; }
-die() { echo "error: $*" >&2; exit 1; }
+# A message that nobody can receive must not stop the work.
+say() { echo "== $*" || true; }
+warn() { echo "warning: $*" >&2 || true; }
+die() { echo "error: $*" >&2 || true; exit 1; }
 need_root() { [[ $EUID == 0 ]] || die "run this as root (sudo)"; }
 
 # Argument: MB that must be free.
@@ -32,7 +34,35 @@ need_disk() {
 # One deploy, backup, restore or drill at a time.
 take_lock() {
   exec 9> /run/actaz.lock
-  flock -w "${1:?seconds}" 9 || die "another ActaZ deploy, backup or restore is running"
+  flock -w "${1:?seconds}" 9 || die "another deploy, backup, restore or system update is running; try again later"
+}
+
+# Writes the lines NAME=value as the new state. After a power cut the file is the old one or the new one, never half.
+write_state() {
+  printf '%s\n' "$@" > "$STATE.new"
+  chmod 0644 "$STATE.new"
+  sync "$STATE.new"
+  mv -f "$STATE.new" "$STATE"
+  sync "${STATE%/*}"
+}
+
+state() { env_value "$1" "$STATE"; }
+
+# Changes one line of the state.
+set_state() {
+  local lines
+  mapfile -t lines < <(grep -v "^${1%%=*}=" "$STATE")
+  write_state "${lines[@]}" "$1"
+}
+
+# Opens the site: nothing is put back after this moment.
+clear_state() {
+  rm -f "${STATE:?}"
+  sync "${STATE%/*}"
+}
+
+no_state() {
+  [[ ! -e $STATE ]] || die "a $(state KIND) was interrupted; run: actaz recover"
 }
 
 # The value of a variable in a file with NAME=value lines, without surrounding quotes.
@@ -52,8 +82,15 @@ run_app() {
   systemd-run --quiet --collect --wait --pipe --unit="actaz-run-$$-$RANDOM" --description="ActaZ command ${1:-serve}" \
     --uid=actaz --gid=actaz -p "EnvironmentFile=$ENV_FILE" -p "WorkingDirectory=$release" -p UMask=0027 \
     -p NoNewPrivileges=yes -p ProtectSystem=strict -p "ReadWritePaths=$STORAGE" -p PrivateTmp=yes \
+    -p MemoryHigh=440M -p MemoryMax=512M \
     -- "$release/bin/app" "$@"
 }
+
+# A step of a deploy or a restore. Through cat, or the journal files the lines under another service.
+app_step() { run_app "$@" 2>&1 | cat; }
+
+# The names of the migrations that a release knows, whether they ran or not.
+known_migrations() { run_app "$1" migrate:status | awk '$1 ~ /^[a-z0-9]+(_[a-z0-9]+)+$/ { print $1 }' | LC_ALL=C sort; }
 
 as_postgres() { (cd / && runuser -u postgres -- "$@"); }
 as_actaz() { (cd / && runuser -u actaz -- "$@"); }
@@ -83,35 +120,87 @@ load_dump() {
   return "$code"
 }
 
-# Replaces the database by a dump. The one in use is touched only after the dump was read completely, and it stays under
-# the name that is left in REPLACED_DB. Bash ignores `set -e` in a function that is called with `||`, so every step
-# here has its own check.
+# Replaces the database by a dump and keeps the one in use under the name $2. The database in use is touched only after
+# the dump was read completely. Can run again after an interruption at any point, with the same name. Bash ignores
+# `set -e` in a function that is called with `||`, so every step here has its own check.
 restore_db() {
-  local dump=$1 fresh=${DB}_incoming
-  REPLACED_DB=""
+  local dump=$1 keep=$2 fresh=${DB}_incoming
+  if db_exists "$keep"; then
+    ! db_exists "$DB" || return 0
+    # Interrupted between the two renames at the end.
+    rename_db "$keep" "$DB" || return 1
+  fi
   drop_db "$fresh" || return 1
   if ! create_db "$fresh" || ! load_dump "$dump" "$fresh"; then
     drop_db "$fresh"
     return 1
   fi
-  if db_exists "$DB"; then
-    REPLACED_DB=${DB}_replaced_$(date -u +%Y%m%d%H%M%S)
-    sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB'" > /dev/null || return 1
-    sql postgres "ALTER DATABASE $DB RENAME TO $REPLACED_DB" || return 1
-  fi
-  sql postgres "ALTER DATABASE $fresh RENAME TO $DB" && return 0
-  [[ -z $REPLACED_DB ]] || sql postgres "ALTER DATABASE $REPLACED_DB RENAME TO $DB"
+  if db_exists "$DB"; then rename_db "$DB" "$keep" || return 1; fi
+  rename_db "$fresh" "$DB" && return 0
+  ! db_exists "$keep" || rename_db "$keep" "$DB"
   return 1
 }
 
-close_site() { install -m 0644 /dev/null "$CLOSED"; }
-open_site() { rm -f "${CLOSED:?}"; }
+rename_db() {
+  sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$1'" > /dev/null &&
+    sql postgres "ALTER DATABASE $1 RENAME TO $2"
+}
 
-# Jobs may need time to finish, so the worker stops while visitors can still work.
-stop_app() {
-  touch "$HOLD"
-  systemctl stop actaz-scheduler.service actaz-worker.service
-  close_site
+# After a restore or a rollback that could not read its dump: the old data is still in use.
+nothing_changed() {
+  if ! db_exists "$DB" || db_exists "$(state OLD_DB)" || ! start_web; then
+    die "$1. ActaZ stays closed; run again: actaz recover"
+  fi
+  clear_state
+  start_rest || true
+  die "$1. Nothing was changed"
+}
+
+# Puts the database and the files from before an unfinished restore or rollback back into their place.
+put_back_data() {
+  local db files
+  db=$(state OLD_DB) files=$(state OLD_FILES)
+  # From here on, `actaz recover` goes backwards too.
+  set_state UNDO=1
+  if [[ -n $db ]] && db_exists "$db"; then
+    drop_db "$DB"
+    rename_db "$db" "$DB"
+  fi
+  if [[ -n $files && -e $files ]]; then
+    [[ ! -e $STORAGE/app ]] || mv "$STORAGE/app" "$(mktemp -d "$DATA/discarded-XXXXXX")"
+    mv "$files" "$STORAGE/app"
+  fi
+  rm -rf "${DATA:?}"/discarded-*
+}
+
+# `actaz recover --undo`: everything as it was before the restore or the rollback.
+undo_change() {
+  local kind
+  kind=$(state KIND)
+  stop_workers
+  stop_web
+  put_back_data
+  [[ -z $(state OLD_RELEASE) ]] || use_release "$(state OLD_RELEASE)"
+  start_web || die "ActaZ does not start and stays closed; look at: journalctl -u 'actaz-*'"
+  clear_state
+  say "the $kind is undone; the data from before is in use again"
+  start_rest
+}
+
+# The end of a rollback or a restore. The worker may send messages, so it starts only when nothing can be undone.
+finish_change() {
+  start_web ||
+    die "ActaZ does not start and stays closed; look at: journalctl -u 'actaz-*'. Then finish with \`actaz recover\`,
+or go back to the data from before with \`actaz recover --undo\`"
+  rm -f "${LAST_DEPLOY:?}"
+  clear_state
+  start_rest
+}
+
+# Jobs may need time to finish, so these stop while visitors can still work.
+stop_workers() { systemctl stop actaz-scheduler.service actaz-worker.service; }
+
+stop_web() {
   systemctl stop actaz-web.service actaz-ssr.service
   # A command of an interrupted deploy, such as `migrate`, must not go on beside its undoing.
   systemctl stop 'actaz-run-*.service' 2> /dev/null || true
@@ -136,23 +225,29 @@ start_web() {
   [[ $code == 200 ]] || { warn "the login page of $host answered ${code:-nothing}, not 200"; return 1; }
 }
 
-# Starts the worker and the scheduler and looks whether every process stays up.
+# Starts the worker and the scheduler and looks whether they stay up. They may have sent messages by then, so a failure
+# is a matter for a person: putting back the database would send them again.
 start_rest() {
-  local unit since=$SECONDS
-  local units=(actaz-web.service actaz-worker.service actaz-scheduler.service)
-  rm -f "${HOLD:?}"
-  systemctl start actaz-worker.service actaz-scheduler.service || return 1
+  local unit failed="" since=$SECONDS
+  systemctl start actaz-worker.service actaz-scheduler.service || true
   while ((SECONDS - since < 8)); do sleep 1; done
-  for unit in "${units[@]}"; do
-    systemctl is-active --quiet "$unit" || { warn "$unit does not run"; return 1; }
-    [[ $(systemctl show -P NRestarts "$unit") == 0 ]] || { warn "$unit started again by itself"; return 1; }
+  for unit in actaz-worker.service actaz-scheduler.service; do
+    if ! systemctl is-active --quiet "$unit" || [[ $(systemctl show -P NRestarts "$unit") != 0 ]]; then
+      failed+=" $unit"
+    fi
   done
   systemctl is-active --quiet actaz-ssr.service || warn "actaz-ssr does not run: pages work, but search engines see less"
+  [[ -n $failed ]] || return 0
+  warn "ATTENTION: ActaZ is open for visitors, but this does not stay up:$failed"
+  warn "E-mails, reminders and imports wait until it runs. Nothing was put back, because messages may have been sent."
+  warn "Look at: journalctl -u actaz-worker -u actaz-scheduler. Then deploy a corrected release, or: actaz rollback"
+  return 1
 }
 
 use_release() {
   ln -sfn "$1" "$CURRENT.new"
   mv -T "$CURRENT.new" "$CURRENT"
+  sync "${CURRENT%/*}"
 }
 
 current_release() { if [[ -L $CURRENT ]]; then readlink -f "$CURRENT"; fi; }

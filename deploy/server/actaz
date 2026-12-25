@@ -8,14 +8,14 @@ usage() {
   cat <<'TEXT'
 actaz deploy <archive.tar.zst>        put a release into use; undoes itself when a check fails
 actaz rollback [--lose-data]          go back to the release before
-actaz recover                         undo a deploy that was interrupted
+actaz recover [--undo]                after an interruption: undo a deploy; finish a rollback or a restore (or undo it)
 actaz status                          release, services, last backup, disk
 actaz check-env                       check /etc/actaz/actaz.env
 actaz restart                         check the environment, then restart ActaZ
 actaz add-host <host> [--www]         serve a host name, with a certificate
 actaz remove-host <host>
 actaz hosts
-actaz backup-init                     prepare the empty bucket (once)
+actaz backup-init                     prepare the empty bucket and turn on the backups (once)
 actaz backup                          make a backup now
 actaz backups                         list the backups
 actaz drill                           prove that the newest backup can be used
@@ -36,7 +36,7 @@ backup() {
     -- "$SERVER_DIR/backup.sh" "$@"
 }
 
-# The same service as every night, so its result and its notice are the same too.
+# The same service as the timer starts, so its result and its notice are the same too.
 start_and_show() {
   local since code=0
   since=$(date '+%Y-%m-%d %H:%M:%S')
@@ -45,14 +45,46 @@ start_and_show() {
   return "$code"
 }
 
+# Deploy, rollback, restore and recover run as a service of their own, so a lost connection does not cut them. This
+# shows what the service writes, and ends with its result.
+TASK=actaz-task.service
+run_task() {
+  local cursor follower code=0
+  # A killed step must not take the script with it: the script has to undo the deploy.
+  local settings=(-p TimeoutStopSec=1h -p OOMPolicy=continue -p MemoryMax=600M)
+  ! systemctl is-active --quiet "$TASK" || die "something is running already; follow it with: journalctl -fu actaz-task"
+  # The backup has its own settings, which a deploy does not need.
+  [[ $1 != backup.sh ]] || settings+=(-p "EnvironmentFile=$BACKUP_ENV")
+  cursor=$(journalctl -n 1 -o cat --show-cursor | sed -n 's/^-- cursor: //p')
+  journalctl -f --no-tail -o cat --after-cursor="$cursor" -u "$TASK" -t "$1" &
+  follower=$!
+  trap 'kill "$follower" 2> /dev/null; echo "It goes on without you; follow it with: journalctl -fu actaz-task"; exit 130' INT
+  systemd-run --quiet --collect --wait --unit="$TASK" --description="ActaZ ${*:2:1}" "${settings[@]}" \
+    -- "$SERVER_DIR/$1" "${@:2}" || code=$?
+  journalctl --sync
+  sleep 1
+  kill "$follower"
+  return "$code"
+}
+
+recover() {
+  [[ -e $STATE ]] || die "nothing was interrupted"
+  [[ $# == 0 || $1 == --undo ]] || die "usage: actaz recover [--undo]"
+  case $(state KIND) in
+    restore) run_task backup.sh recover "$@" ;;
+    *) run_task deploy.sh recover "$@" ;;
+  esac
+}
+
 restart() {
-  [[ ! -e $DEPLOY_STATE ]] || die "a deploy was interrupted; run: actaz recover"
+  no_state
   check_env
-  stop_app
-  if ! start_web || ! start_rest; then
-    die "ActaZ does not start and stays closed; look at: journalctl -u 'actaz-*'"
-  fi
-  open_site
+  # A lost connection must not leave the half of it stopped.
+  trap '' HUP PIPE
+  stop_workers
+  stop_web
+  start_web || die "ActaZ does not start; look at: journalctl -u 'actaz-*'"
+  start_rest || exit 1
   say "restarted"
 }
 
@@ -72,15 +104,22 @@ status() {
     echo "backup:    none since the server started; see: actaz backups"
   fi
   echo "disk:      $(df -Ph "$DATA" | awk 'NR == 2 { print $5 " used, " $4 " free" }')"
-  [[ ! -e $CLOSED ]] || warn "visitors see the maintenance page"
-  [[ ! -e $DEPLOY_STATE ]] || warn "a deploy was interrupted; run: actaz recover"
+  systemctl is-enabled --quiet actaz-backup.timer || warn "the backups are off; see: actaz backup-init, actaz restore"
+  if systemctl is-active --quiet "$TASK"; then
+    warn "a deploy, rollback or restore is running; follow it with: journalctl -fu actaz-task"
+  elif [[ -e $STATE ]]; then
+    warn "visitors see the maintenance page, because a $(state KIND) was interrupted; run: actaz recover"
+  fi
 }
 
 [[ ${1:-help} != help && ${1:-} != --help ]] || { usage; exit 0; }
 need_root
 command=$1; shift
 case $command in
-  deploy | rollback | recover) exec "$SERVER_DIR/deploy.sh" "$command" "$@" ;;
+  # The path of the archive counts from the folder of the caller.
+  deploy) run_task deploy.sh deploy "$(readlink -m "${1:?usage: actaz deploy <archive.tar.zst>}")" ;;
+  rollback) run_task deploy.sh rollback "$@" ;;
+  recover) recover "$@" ;;
   status) status ;;
   check-env) check_env ;;
   restart) take_lock 10; restart ;;
@@ -91,7 +130,7 @@ case $command in
   backup) start_and_show actaz-backup.service ;;
   backups) backup list ;;
   drill) start_and_show actaz-drill.service ;;
-  restore) backup restore "$@" ;;
+  restore) run_task backup.sh restore "$@" ;;
   run)
     [[ -n $(current_release) ]] || die "deploy a release first"
     [[ ${1:-serve} != serve ]] || die "the web server is actaz-web.service"

@@ -5,7 +5,7 @@ Wants=network-online.target
 PartOf=actaz.target
 ConditionPathExists=/opt/actaz/current/bin/app
 # Stays off while a deploy or a restore is not finished, also after a restart of the server in the middle of one.
-ConditionPathExists=!/var/lib/actaz/hold
+ConditionPathExists=!/var/lib/actaz/public/closed
 # Never give up: a database that is away for an hour must not leave ActaZ stopped.
 StartLimitIntervalSec=0
 

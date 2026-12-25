@@ -4,13 +4,13 @@ One page to tick off. Details are in the [deploy guide](../deploy.md). Allow two
 
 ## 1. Before the day (owner)
 
-- [ ] The server is approved ([ADR 0094](../adr/0094-one-server.md)): Debian or Ubuntu, São Paulo, 2 to 4 GB, 20 GB of disk or more, a fixed address, SSH only with a key
-- [ ] The provider's firewall lets in 22, 80 and 443 (TCP)
+- [ ] The server exists ([ADR 0094](../adr/0094-one-server.md)): Debian or Ubuntu, São Paulo, 2 to 4 GB, 20 GB of disk or more, a fixed address, SSH only with a key
+- [ ] The provider's firewall lets in 80 and 443 (TCP). SSH only from the provider's sign-in tunnel or from your own address
 - [ ] A host name for ActaZ points to the server (`APP_URL`), and the firm's domain is ready to be pointed there
 - [ ] Resend: account, verified sender domain, API key
 - [ ] A private bucket for the backup in another project or at another provider, with versions or soft delete, and a key for this bucket only
 - [ ] The PDF service and its token ([PDF files](../deploy.md#pdf-files-440-467))
-- [ ] A person and an e-mail for failure notices, and a monitor for `https://<host>/up` and for the daily backup call
+- [ ] A person and an e-mail for failure notices, and a monitor for `https://<host>/up` and for the call after each backup
 - [ ] Data processing contract with the firm; its name, domain, and the name and e-mail of its administrator
 
 ## 2. The server
@@ -36,7 +36,7 @@ One page to tick off. Details are in the [deploy guide](../deploy.md). Allow two
 
 ## 4. The next morning
 
-- [ ] `sudo actaz status`: the backup of the night says "success"
+- [ ] `sudo actaz status`: the last backup says "success"
 - [ ] `sudo actaz drill` again, now with the firm's first document: it must not say "NOT CHECKED"; add a row to [restore-drills.md](restore-drills.md)
 - [ ] `sudo journalctl -p warning -u 'actaz-*' --since yesterday` shows nothing new
 - [ ] The import of publications ran (03:15), if the firm uses it

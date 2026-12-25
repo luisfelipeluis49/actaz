@@ -2,12 +2,13 @@
 # The encrypted backup in a bucket (docs/deploy.md, "Backups and restore"). Its settings come from /etc/actaz/backup.env
 # through systemd, so start it with `actaz backup`, `actaz drill`, `actaz backups` or `actaz restore`.
 #
-# backup.sh init                    make the encrypted store in an empty bucket (once)
+# backup.sh init                    make the encrypted store in an empty bucket and turn on the timers (once)
 # backup.sh run                     save the database and the files, then delete backups that are too old
 # backup.sh list                    show the backups
 # backup.sh drill                   read the newest backup into a scratch database and check it
 # backup.sh restore <id|latest> --replace-everything
 #                                   put a backup in place of the database and the files of this server
+# backup.sh recover [--undo]        finish an interrupted restore, or go back to the data from before it
 set -euo pipefail
 # shellcheck source=deploy/server/lib.sh
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
@@ -31,8 +32,12 @@ check_settings() {
   [[ -n ${AWS_DEFAULT_REGION:-} ]] || unset AWS_DEFAULT_REGION
 }
 
+# Only now do the timers start: a new server must not add its empty database to the backups of the one before it.
+turn_on_timers() { systemctl enable --quiet --now actaz-backup.timer actaz-drill.timer; }
+
 init() {
-  restic init
+  restic init || die "the bucket was not prepared. When it holds the backups of a lost server: actaz backups, actaz restore"
+  turn_on_timers
   say "copy RESTIC_PASSWORD of $BACKUP_ENV to a safe place away from this server and from the bucket"
 }
 
@@ -48,6 +53,8 @@ SELECT pg_export_snapshot() AS snapshot \gset
 \endif
 \pset format unaligned
 \pset tuples_only on
+\o $WORK/dump/migrations
+SELECT migration FROM migrations ORDER BY 1;
 \o $WORK/dump/row-counts
 \i $SERVER_DIR/row-counts.sql
 \o
@@ -57,8 +64,21 @@ SQL
   [[ -s $WORK/dump/row-counts ]]
 }
 
+# Deletes the data that no backup needs any more. It reads and writes much of the store, so not at every backup.
+prune_once_a_day() {
+  local stamp=$DATA/last-prune
+  [[ -z $(find "$stamp" -mmin -1200 2> /dev/null) ]] || return 0
+  restic prune --quiet
+  touch "$stamp"
+}
+
 run() {
   local used need
+  # Half of a restore must never become the newest backup, nor the empty database of a new server.
+  no_state
+  [[ -n $(current_release) ]] || die "deploy a release first"
+  systemctl is-enabled --quiet actaz-backup.timer ||
+    die "the backups are off. For an empty bucket: actaz backup-init. When it holds the backups of a lost server: actaz restore"
   rm -rf "${WORK:?}"
   # The dump is not compressed, so that restic sends only what changed. A full disk would stop PostgreSQL.
   need=$(($(sql postgres "SELECT pg_database_size('$DB')") * 2 / 1048576 + 512))
@@ -73,8 +93,9 @@ run() {
   say "send the database and the files"
   restic unlock --quiet
   restic backup --quiet --host actaz --tag daily "$WORK/dump" "$STORAGE/app"
-  restic forget --quiet --host actaz --tag daily --prune \
+  restic forget --quiet --host actaz --tag daily --keep-within 2d \
     --keep-daily "${BACKUP_KEEP_DAILY:-30}" --keep-monthly "${BACKUP_KEEP_MONTHLY:-6}"
+  prune_once_a_day
   find "$DATA/predeploy" -type f -mtime +30 -delete
   used=$(df -P "$DATA" | awk 'NR == 2 { print int($5) }')
   say "backup finished; ${used}% of the disk is used"
@@ -95,10 +116,20 @@ fetch() {
   [[ -s $target$WORK/dump/database.dump ]] || die "the backup holds no database"
 }
 
+# The migrations in the first list that the second one does not have.
+missing_from() { LC_ALL=C comm -23 <(LC_ALL=C sort <<< "$1") <(LC_ALL=C sort <<< "$2"); }
+
 drill() {
-  local release code=0
+  local release known code=0
   release=$(current_release)
   [[ -n $release ]] || die "there is no release in use"
+  known=$(known_migrations "$release")
+  [[ -n $known ]] || die "the release does not name its migrations"
+  # Not a fault of the backup: it is only older than the last deploy.
+  if [[ -n $(missing_from "$known" "$(restic dump latest "$WORK/dump/migrations")") ]]; then
+    say "the newest backup is older than the last deploy; make a new one first"
+    (run)
+  fi
   trap 'rm -rf "${DRILL:?}"; drop_db "$DRILL_DB"' EXIT
   say "check the store, then read the newest backup"
   restic check --quiet --read-data-subset=10%
@@ -108,7 +139,7 @@ drill() {
   chown -R actaz:actaz "$DRILL"
   # Through cat, or the journal files these lines under the other service and nobody finds the reason of a failure.
   systemd-run --quiet --collect --wait --pipe --uid=actaz --gid=actaz -p "EnvironmentFile=$ENV_FILE" \
-    -p "WorkingDirectory=$release" --description="ActaZ restore drill" \
+    -p "WorkingDirectory=$release" -p MemoryMax=400M --description="ActaZ restore drill" \
     -E "DUMP_FILE=$DRILL$WORK/dump/database.dump" -E "COUNTS_FILE=$DRILL$WORK/dump/row-counts" \
     -E "VAULT_DIR=$DRILL$STORAGE/app/private/vault" -E "APP_BIN=$release/bin/app" \
     -E TARGET_READY=1 -E ALLOW_EMPTY_VAULT=1 \
@@ -118,35 +149,86 @@ drill() {
   say "write this result into docs/ops/restore-drills.md"
 }
 
+# Everything that can be checked while ActaZ still runs.
+check_backup() {
+  local release=$1 unknown
+  unknown=$(missing_from "$(cat "$INCOMING$WORK/dump/migrations")" "$(known_migrations "$release")")
+  [[ -z $unknown ]] ||
+    die "the release on this server is older than the backup, which was made with $(cat "$INCOMING$WORK/dump/release").
+Deploy that release or a newer one first. It does not know: $(head -3 <<< "$unknown" | tr '\n' ' ')"
+}
+
 restore() {
-  local id=${1:?usage: actaz restore <id|latest> --replace-everything} release old
+  local id=${1:?usage: actaz restore <id|latest> --replace-everything} release stamp full
   [[ ${2:-} == --replace-everything ]] ||
     die "this replaces the database and the files of this server. If you are sure: actaz restore $id --replace-everything"
   release=$(current_release)
   [[ -n $release ]] || die "deploy a release first, the one of the backup or a newer one"
-  [[ ! -e $DEPLOY_STATE ]] || die "the last deploy was interrupted; run: actaz recover"
-  trap 'rm -rf "${INCOMING:?}"' EXIT
-  say "read the backup"
-  fetch "$id" "$INCOMING"
-  say "the backup was made with $(cat "$INCOMING$WORK/dump/release"); this server runs $(basename "$release")"
-  stop_app
-  restore_db "$INCOMING$WORK/dump/database.dump" ||
-    die "the dump could not be read; the old data is unchanged. ActaZ is stopped: actaz restart"
-  # The old files are kept, not deleted.
-  old=$DATA/replaced-files-$(date -u +%Y%m%d%H%M%S)
-  # Missing only when an earlier restore was interrupted just here.
-  [[ ! -e $STORAGE/app ]] || mv "$STORAGE/app" "$old"
-  mv "$INCOMING$STORAGE/app" "$STORAGE/app"
-  chown -R actaz:actaz "$STORAGE/app"
-  run_app "$release" migrate --force
-  run_app "$release" db:seed --force
-  if ! start_web || ! start_rest; then
-    die "ActaZ does not start and stays closed; look at: journalctl -u 'actaz-*'"
+  if [[ -e $STATE ]]; then
+    [[ $(state KIND) == restore && -z $(state UNDO) ]] || no_state
+    # `latest` means the one that was interrupted: the same command again finishes it.
+    if [[ $id == latest || $(state ID) == "$id"* ]]; then
+      finish_restore
+      return
+    fi
   fi
-  open_site
-  rm -f "${LAST_DEPLOY:?}"
-  say "restored. The data that was here before is kept in the database $REPLACED_DB and in $old; delete both when nobody"
-  say "needs them (docs/deploy.md, \"Restore\")"
+  full=$(restic snapshots "$id" --json | jq -r '.[0].id // empty')
+  [[ -n $full ]] || die "there is no backup $id; see: actaz backups"
+  trap 'rm -rf "${INCOMING:?}"' EXIT
+  say "read the backup ${full:0:8}"
+  fetch "$full" "$INCOMING"
+  check_backup "$release"
+  say "it was made with $(cat "$INCOMING$WORK/dump/release"); this server runs $(basename "$release")"
+  stop_workers
+  if [[ -e $STATE ]]; then
+    # Another backup instead of the interrupted one. The data from before the first try is the one to keep.
+    stop_web
+    put_back_data
+  fi
+  stamp=$(date -u +%Y%m%d%H%M%S)
+  write_state KIND=restore "ID=$full" "OLD_DB=${DB}_replaced_$stamp" "OLD_FILES=$DATA/replaced-files-$stamp"
+  finish_restore
+}
+
+# Can run again after an interruption at any point: what is done already stays done.
+finish_restore() {
+  local release old_db old_files code=0
+  release=$(current_release) old_db=$(state OLD_DB) old_files=$(state OLD_FILES)
+  stop_workers
+  stop_web
+  if [[ $(state LOADED) != 1 ]]; then
+    if [[ ! -s $INCOMING$WORK/dump/database.dump || $(state ID) != "${full:-}" ]]; then
+      trap 'rm -rf "${INCOMING:?}"' EXIT
+      say "read the backup $(state ID)"
+      fetch "$(state ID)" "$INCOMING"
+    fi
+    restore_db "$INCOMING$WORK/dump/database.dump" "$old_db" || nothing_changed "the dump could not be read"
+    swap_files "$old_files"
+    set_state LOADED=1
+  fi
+  app_step "$release" migrate --force
+  app_step "$release" db:seed --force
+  finish_change || code=1
+  turn_on_timers
+  say "restored. The data from before is kept in the database $old_db"
+  say "and in $old_files. Delete both when nobody needs them (docs/deploy.md, \"Restore\")"
+  return "$code"
+}
+
+# The old files are kept, not deleted. The new ones are complete and on the disk before they get their place.
+swap_files() {
+  local old=${1:?}
+  if [[ ! -e $old && -e $STORAGE/app ]]; then mv "$STORAGE/app" "$old"; fi
+  if [[ ! -e $STORAGE/app ]]; then
+    chown -R actaz:actaz "$INCOMING$STORAGE/app"
+    sync -f "$INCOMING"
+    mv "$INCOMING$STORAGE/app" "$STORAGE/app"
+  fi
+  sync "$STORAGE" "$DATA"
+}
+
+recover() {
+  if [[ ${1:-} == --undo || -n $(state UNDO) ]]; then undo_change; else finish_restore; fi
 }
 
 need_root
@@ -157,6 +239,7 @@ case ${1:-} in
   list) restic snapshots --compact ;;
   run) take_lock 3600; run ;;
   drill) take_lock 3600; drill ;;
-  restore) take_lock 10; restore "${@:2}" ;;
+  restore) take_lock 600; restore "${@:2}" ;;
+  recover) take_lock 600; recover "${2:-}" ;;
   *) die "usage: backup.sh init | run | list | drill | restore <id|latest> --replace-everything" ;;
 esac

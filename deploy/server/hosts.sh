@@ -34,8 +34,15 @@ add() {
   for name in "${names[@]}"; do
     getent hosts "$name" > /dev/null || warn "$name has no DNS address yet; the certificate comes only after it points here"
   done
+  rm -f "${file:?}.old"
+  [[ ! -e $file ]] || cp -p "$file" "$file.old"
   mv "$file.new" "$file"
-  reload || { rm -f "${SITES:?}/${host:?}.caddy"; die "Caddy refuses this host"; }
+  if ! reload; then
+    rm -f "${SITES:?}/${host:?}.caddy"
+    [[ ! -e $file.old ]] || mv "$file.old" "$file"
+    die "Caddy refuses this host; nothing was changed. Look at: caddy validate --config /etc/caddy/Caddyfile"
+  fi
+  rm -f "${file:?}.old"
   say "Caddy serves ${names[*]} and gets the certificate by itself, usually within a minute"
 }
 

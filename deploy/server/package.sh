@@ -17,6 +17,10 @@ if grep -rqE "^import .* from ['\"](react|@inertiajs/)" bootstrap/ssr --include=
   echo "error: bootstrap/ssr needs node_modules; build it with deploy/server/ssr.vite.config.ts" >&2
   exit 1
 fi
+if ! grep -qF 'host = "127.0.0.1"' bootstrap/ssr/app.js || grep -rqF '"0.0.0.0"' bootstrap/ssr --include='*.js'; then
+  echo "error: bootstrap/ssr would listen on every address; look at deploy/server/ssr.vite.config.ts" >&2
+  exit 1
+fi
 
 commit=$(git rev-parse HEAD)
 version=${RELEASE_VERSION:-$(date -u +%Y%m%d.%H%M%S)-${commit:0:7}}

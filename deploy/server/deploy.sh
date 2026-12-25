@@ -3,21 +3,17 @@
 #
 # deploy.sh deploy <archive.tar.zst>    needs <archive.tar.zst>.sha256 beside it
 # deploy.sh rollback [--lose-data]      back to the release before the last deploy
-# deploy.sh recover                     undo a deploy that was interrupted, for example by a power cut
+# deploy.sh recover [--undo]            undo an interrupted deploy, or finish an interrupted rollback (or undo it)
 #
 # Migrations only go forward and may drop columns that the old release reads. So a failed deploy puts back the database
-# too. No visitor can write anything before the new release has passed its checks, so nothing is lost.
+# too. No visitor can write anything before the new release has passed its checks, so nothing is lost. The worker starts
+# only after that moment: once it has sent a message, going back would send it again.
 set -euo pipefail
 # shellcheck source=deploy/server/lib.sh
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 
 DUMPS=$DATA/predeploy
-incoming=""
-
-save_state() {
-  printf 'PREVIOUS=%s\nNEW=%s\nDUMP=%s\n' "$1" "$2" "$3" > "$DEPLOY_STATE.tmp"
-  mv "$DEPLOY_STATE.tmp" "$DEPLOY_STATE"
-}
+incoming="" workers_stopped=""
 
 migration_count() {
   [[ $(sql "$DB" "SELECT to_regclass('public.migrations') IS NOT NULL") == t ]] || { echo 0; return; }
@@ -61,6 +57,7 @@ unpack() {
   # Left from an earlier try of the same release.
   [[ ! -e $NEW ]] || mv "$NEW" "$incoming/earlier"
   mv "$dir" "$NEW"
+  sync -f "$NEW"
   rm -rf "${incoming:?}"
   incoming=""
 }
@@ -71,40 +68,46 @@ check_disk() {
   need_disk "$need"
 }
 
-# Runs only while a deploy is not finished: puts back the database and the release from before.
+# Runs only while a deploy is not accepted: puts back the database and the release from before.
 undo() {
   local previous dump
-  trap '' INT TERM HUP
-  previous=$(env_value PREVIOUS "$DEPLOY_STATE") dump=$(env_value DUMP "$DEPLOY_STATE")
+  previous=$(state PREVIOUS) dump=$(state DUMP)
   say "undo: back to ${previous:-the state before the first release}"
-  stop_app
+  stop_workers
+  stop_web
   if [[ -n $dump ]]; then
-    restore_db "$dump" ||
+    [[ -n $(state OLD_DB) ]] || set_state "OLD_DB=${DB}_failed_$(date -u +%Y%m%d%H%M%S)"
+    restore_db "$dump" "$(state OLD_DB)" ||
       die "the database could not be put back. ActaZ stays closed. The dump is $dump; run: actaz recover"
-    [[ -z $REPLACED_DB ]] || drop_db "$REPLACED_DB"
+    drop_db "$(state OLD_DB)"
   fi
   if [[ -z $previous ]]; then
-    rm -f "${CURRENT:?}" "${DEPLOY_STATE:?}"
+    rm -f "${CURRENT:?}"
+    clear_state
     say "undone; there was no release before, so ActaZ stays off"
     return
   fi
   use_release "$previous"
-  if ! start_web || ! start_rest; then
-    die "the release before does not start either. ActaZ stays closed; look at: journalctl -u 'actaz-*'"
-  fi
-  open_site
-  rm -f "${DEPLOY_STATE:?}"
+  start_web ||
+    die "the release before does not start either. ActaZ stays closed; look at: journalctl -u 'actaz-*', then: actaz recover"
+  clear_state
   say "undone; ${previous##*/} is in use again with the data from before the deploy"
+  start_rest
 }
 
 on_exit() {
   local code=$?
   trap - EXIT
   [[ -z $incoming ]] || rm -rf "${incoming:?}"
-  if [[ -e $DEPLOY_STATE ]]; then
+  if [[ $(systemctl is-system-running || true) == stopping ]]; then
+    warn "the server is shutting down. If ActaZ is closed afterwards, run: actaz recover"
+    code=1
+  elif [[ -e $STATE ]]; then
     warn "the deploy failed"
     undo
     code=1
+  elif [[ -n $workers_stopped ]]; then
+    systemctl start actaz-worker.service actaz-scheduler.service
   fi
   exit "$code"
 }
@@ -118,52 +121,68 @@ keep_newest() {
   done < <(find "$folder" -mindepth 1 -maxdepth 1 -printf '%T@ %f\n' | sort -rn | tail -n "+$((count + 1))" | cut -d' ' -f2-)
 }
 
+save_database() {
+  local dump
+  dump=$DUMPS/$(date -u +%Y%m%d%H%M%S)-before-$VERSION.dump
+  say "save the database to $dump"
+  as_postgres pg_dump -Fc "$DB" > "$dump"
+  pg_restore -l "$dump" > /dev/null
+  # From the next line on, undoing depends on this file.
+  sync "$dump" "$DUMPS"
+  set_state "DUMP=$dump"
+}
+
 deploy() {
-  local archive=${1:?usage: actaz deploy <archive.tar.zst>} previous before dump
-  [[ ! -e $DEPLOY_STATE ]] || die "the last deploy was interrupted; run: actaz recover"
+  local archive=${1:?usage: actaz deploy <archive.tar.zst>} previous before after code=0
+  no_state
   trap on_exit EXIT
-  trap 'exit 1' INT TERM HUP
   say "check $archive"
   check_archive "$archive"
   check_disk
   unpack "$archive"
   # The old release still serves: a wrong environment or a program that cannot run here stops the deploy without harm.
-  "$SERVER_DIR/actaz" check-env
+  "$SERVER_DIR/actaz" check-env 2>&1 | cat
   run_app "$NEW" route:list > /dev/null || die "the program of the new release does not run on this server"
   previous=$(current_release)
 
   say "stop ActaZ (a job that runs may need up to 5 minutes)"
-  save_state "$previous" "$NEW" ""
-  stop_app
+  workers_stopped=1
+  stop_workers
+  write_state KIND=deploy "PREVIOUS=$previous" "NEW=$NEW"
+  stop_web
   before=$(migration_count)
-  dump=$DUMPS/$(date -u +%Y%m%d%H%M%S)-before-$VERSION.dump
-  say "save the database to $dump"
-  as_postgres pg_dump -Fc "$DB" > "$dump"
-  pg_restore -l "$dump" > /dev/null
-  save_state "$previous" "$NEW" "$dump"
+  save_database
 
   say "migrate and seed"
-  run_app "$NEW" migrate --force
-  run_app "$NEW" db:seed --force
+  app_step "$NEW" migrate --force
+  app_step "$NEW" db:seed --force
   use_release "$NEW"
   say "start $VERSION and check it"
   start_web
-  start_rest
 
-  printf 'PREVIOUS=%s\nDUMP=%s\nMIGRATED=%s\n' "$previous" "$dump" "$(($(migration_count) - before))" > "$LAST_DEPLOY"
-  rm -f "${DEPLOY_STATE:?}"
-  open_site
+  after=$(migration_count)
+  set_state "MIGRATED=$((after - before))"
+  # The acceptance: this one step opens the site, ends the state, and keeps its content for a rollback.
+  mv "$STATE" "$LAST_DEPLOY"
+  sync "${STATE%/*}" "$DATA"
+  workers_stopped=""
   say "release $VERSION is in use"
+  start_rest || code=1
   keep_newest "$RELEASES" 3
   keep_newest "$DUMPS" 3
   diff -rq "$NEW/deploy/server" "$SERVER_DIR" > /dev/null ||
     say "this release has other server files; run: sudo $NEW/deploy/server/install.sh"
+  return "$code"
 }
 
 # After visitors have worked with the new release. Without new migrations only the program changes back.
 rollback() {
-  local previous migrated dump
-  [[ ! -e $DEPLOY_STATE ]] || die "the last deploy was interrupted; run: actaz recover"
+  local previous migrated dump old_db=""
+  if [[ -e $STATE && $(state KIND) == rollback && -z $(state UNDO) ]]; then
+    finish_rollback
+    return
+  fi
+  no_state
   [[ -f $LAST_DEPLOY ]] || die "there is no earlier deploy"
   previous=$(env_value PREVIOUS "$LAST_DEPLOY") dump=$(env_value DUMP "$LAST_DEPLOY")
   migrated=$(env_value MIGRATED "$LAST_DEPLOY")
@@ -172,34 +191,52 @@ rollback() {
   [[ $migrated == 0 || -s $dump ]] || die "the dump of the last deploy is gone, so there is no way back; nothing was changed"
   if [[ $migrated != 0 && ${1:-} != --lose-data ]]; then
     die "the last deploy changed the database, and ${previous##*/} cannot use it. \`actaz rollback --lose-data\` puts back
-the database of $(date -u -r "$dump" '+%d/%m/%Y %H:%M UTC'): everything entered since then disappears from ActaZ. A new
-release that corrects the error is almost always better."
+the database of $(date -u -r "$dump" '+%d/%m/%Y %H:%M UTC'): everything entered since then disappears from ActaZ, and
+messages that waited at that time can be sent again. A new release that corrects the error is almost always better."
   fi
-  stop_app
   if [[ $migrated != 0 ]]; then
-    restore_db "$dump" || die "the dump could not be read; the database is unchanged. ActaZ is stopped: actaz restart"
-    say "the database that was in use is kept as $REPLACED_DB. When nobody needs it: sudo -u postgres dropdb $REPLACED_DB"
+    check_disk
+    old_db=${DB}_replaced_$(date -u +%Y%m%d%H%M%S)
   fi
-  rm -f "${LAST_DEPLOY:?}"
+  stop_workers
+  write_state KIND=rollback "PREVIOUS=$previous" "DUMP=$dump" "OLD_DB=$old_db" "OLD_RELEASE=$(current_release)"
+  finish_rollback
+}
+
+# Can run again after an interruption at any point.
+finish_rollback() {
+  local previous old_db code=0
+  previous=$(state PREVIOUS) old_db=$(state OLD_DB)
+  stop_workers
+  stop_web
+  if [[ -n $old_db ]]; then
+    restore_db "$(state DUMP)" "$old_db" || nothing_changed "the dump could not be read"
+  fi
   use_release "$previous"
-  if ! start_web || ! start_rest; then
-    die "${previous##*/} does not start. ActaZ stays closed; look at: journalctl -u 'actaz-*'"
-  fi
-  open_site
+  finish_change || code=1
   say "${previous##*/} is in use again"
+  [[ -z $old_db ]] ||
+    say "the database that was in use is kept as $old_db. When nobody needs it: sudo -u postgres dropdb $old_db"
+  return "$code"
+}
+
+recover() {
+  [[ -e $STATE ]] || die "nothing was interrupted"
+  if [[ $(state KIND) == deploy ]]; then
+    undo
+  elif [[ ${1:-} == --undo || -n $(state UNDO) ]]; then
+    undo_change
+  else
+    finish_rollback
+  fi
 }
 
 need_root
-# The path of the archive counts from the folder of the caller.
-[[ ${1:-} != deploy || -z ${2:-} ]] || set -- deploy "$(readlink -m "$2")"
 cd /
 take_lock 600
 case ${1:-} in
   deploy) deploy "${2:-}" ;;
-  rollback) shift; rollback "$@" ;;
-  recover)
-    [[ -e $DEPLOY_STATE ]] || die "no deploy was interrupted"
-    undo
-    ;;
-  *) die "usage: deploy.sh deploy <archive> | rollback [--lose-data] | recover" ;;
+  rollback) rollback "${2:-}" ;;
+  recover) recover "${2:-}" ;;
+  *) die "usage: deploy.sh deploy <archive> | rollback [--lose-data] | recover [--undo]" ;;
 esac

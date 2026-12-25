@@ -1,5 +1,8 @@
 # Managed by install.sh of ActaZ, which overwrites it. Hosts: `actaz add-host`. Own global options: actaz-options.d/.
 {
+	# In a folder that only root and Caddy can open: whoever reaches this interface can rewrite the proxy.
+	admin unix//run/caddy-admin/admin.sock
+
 	# Addresses of pages hold secret links (invitations, client portal), so they are never written to the log.
 	log {
 		format filter {
@@ -27,7 +30,7 @@
 (actaz) {
 	header Strict-Transport-Security max-age=31536000
 
-	# A deploy closes ActaZ with this file until the new release has passed its checks.
+	# A deploy closes ActaZ with this file until the new release has passed its checks. Nobody can read it from outside.
 	@closed file {
 		root /var/lib/actaz/public
 		try_files /closed

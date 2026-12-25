@@ -1,11 +1,11 @@
 # Deploying ActaZ on a server of your own
 
-ActaZ runs on **one Linux server** with Debian 12 or 13, or Ubuntu 24.04, 2 to 4 GB of memory and an x86_64 processor. The scripts are in [`deploy/server/`](../deploy/server) and need nothing from a cloud provider. The decisions are in [ADR 0094](adr/0094-one-server.md), which **waits for the owner's approval of the server**. For the first firm, follow the [checklist of the first day](ops/first-day.md).
+ActaZ runs on **one Linux server** with Debian 12 or 13, or Ubuntu 24.04, 2 to 4 GB of memory and an x86_64 processor. The scripts are in [`deploy/server/`](../deploy/server) and need nothing from a cloud provider. The decisions are in [ADR 0094](adr/0094-one-server.md). For the first firm, follow the [checklist of the first day](ops/first-day.md).
 
 ```text
 visitors ──https──> Caddy ──> actaz-web ───────> PostgreSQL 18 + pgvector
                       │         │  └─ actaz-ssr (public websites, Node.js)      │
-                      │         └──> files in /var/lib/actaz/storage            ├── every night, encrypted ──> bucket
+                      │         └──> files in /var/lib/actaz/storage            ├── every 4 hours, encrypted ─> bucket
            maintenance page     actaz-worker, actaz-scheduler ──────────────────┘
 ```
 
@@ -213,9 +213,9 @@ Set nothing: sessions live in the `sessions` table, with their content encrypted
 
 ## Object storage
 
-**The files are on the disk of the server** (`DURABLE_FILES_ON_LOCAL_DISK=accepted`) and in its daily backup. Without that value the web server refuses to start while a disk is local. Every production process logs a warning with the names of the disks; on this server it is expected.
+**The files are on the disk of the server** (`DURABLE_FILES_ON_LOCAL_DISK=accepted`) and in its backup. Without that value the web server refuses to start while a disk is local. Every production process logs a warning with the names of the disks; on this server it is expected.
 
-Object storage is possible instead, for each disk. **Those files are then not in the daily backup:** turn on versions in the bucket. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
+Object storage is possible instead, for each disk. **Those files are then not in the backup:** turn on versions in the bucket. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
 
 | Disk | Folder on the server | Driver variable | Bucket variable |
 | --- | --- | --- | --- |
@@ -228,7 +228,7 @@ All four share `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY
 
 ## Backups and restore
 
-Every night at 01:00 in São Paulo, [restic](https://restic.net) sends an encrypted copy to a private S3-compatible bucket:
+Every four hours (01:00, 05:00, 09:00 and so on in São Paulo), [restic](https://restic.net) sends an encrypted copy to a private S3-compatible bucket:
 
 | What | Notes |
 | --- | --- |
@@ -238,9 +238,9 @@ Every night at 01:00 in São Paulo, [restic](https://restic.net) sends an encryp
 
 **Keys are stored apart from the backups.** Keep `APP_KEY`, `APP_PREVIOUS_KEYS` and `RESTIC_PASSWORD` in a password manager of the owner, never in the bucket, its account, or git. A backup is only useful together with them.
 
-**How long:** the last 30 days and one backup of each of the last 6 months (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_MONTHLY`). Data that ActaZ erased for the LGPD stays in the backups for that long.
+**How long:** all backups of the last two days, then one of each of the last 30 days and of each of the last 6 months (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_MONTHLY`). Data that ActaZ erased for the LGPD stays in the backups for that long.
 
-**When it fails,** `ALERT_EMAIL` gets a message through Resend. A dead server cannot write, so also set `HEARTBEAT_URL` to a monitoring service that complains when the daily call is missing, and let a second one ask `https://<host>/up`. The backup also fails, after it was made, when the disk is 85% full.
+**When it fails,** `ALERT_EMAIL` gets a message through Resend. A dead server cannot write, so also set `HEARTBEAT_URL` to a monitoring service that complains when no call came for six hours, and let a second one ask `https://<host>/up`. The backup also fails, after it was made, when the disk is 85% full.
 
 **The bucket:** private, in Brazil, in another account or project than the server, with a key that may use only this bucket. The server must be able to delete old backups, so somebody who takes over the server could delete all: turn on versions or soft delete in the bucket, which keep deleted objects for some weeks.
 
@@ -250,7 +250,7 @@ Every night at 01:00 in São Paulo, [restic](https://restic.net) sends an encryp
 
 | Target | Value | Basis |
 | --- | --- | --- |
-| RPO (maximum data loss) | 24 hours | One backup a night. For less, start `actaz backup` more often with a second timer, or add a snapshot of the disk at the provider. |
+| RPO (maximum data loss) | 4 hours | One backup every four hours. restic sends only what changed. |
 | RTO (time to serve again) | 4 hours | New server, `install.sh`, the keys, a deploy, `actaz restore`, and the DNS names. |
 
 ### Restore
