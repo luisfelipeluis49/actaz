@@ -6,6 +6,7 @@ use laravel::model::create;
 mod access;
 mod content;
 mod erasure;
+mod file_names;
 mod filing_proofs;
 mod uploads;
 
