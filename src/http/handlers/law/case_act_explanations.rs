@@ -21,7 +21,6 @@ use crate::services::agent_runtime::RuntimeLlmOverride;
 use crate::services::agents::gemini::GeminiTransport;
 use crate::services::case_act_explanations::{
     ApproveExplanationInput, GenerateDraftInput, approve_explanation, generate_draft, reject_explanation,
-    text_may_leave,
 };
 use crate::services::whatsapp::{
     FakeWhatsappClient, MetaWhatsappClient, WhatsappClient, WhatsappClientOverride, WhatsappTransport,
@@ -100,7 +99,7 @@ async fn load_case_explanations(legal_case: &LegalCase) -> laravel::Result<Vec<C
         .limit(50)
         .get()
         .await?;
-    let can_send_whatsapp = text_may_leave(legal_case);
+    let can_send_whatsapp = legal_case.text_may_leave();
     Ok(rows
         .into_iter()
         .map(|row| explanation_view(row, can_send_whatsapp))

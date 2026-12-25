@@ -2,7 +2,7 @@
 
 use app::mail::OutboxPlainMail;
 use app::models::{Contact, DocumentRequirement, Firm, LegalCase, User};
-use app::services::agent_runtime::{CaseAccess, load_portal_visible_cases_for_contact, resolve_case_for_portal};
+use app::services::agent_runtime::{CaseAccess, load_cases_told_on_whatsapp, resolve_case_for_portal};
 use laravel::db;
 use laravel::mail::{self, MailFake};
 use laravel::model::{create, update};
@@ -52,8 +52,8 @@ async fn a_new_case_is_confidencial_and_its_client_sees_it_once_released(app: Ap
 
     release_case(&app, &admin, case_id, true).await.assert_redirect();
     assert_eq!(sees_case(&app, &login, case_id).await, (true, true));
-    let for_assistant = load_portal_visible_cases_for_contact(firm.id, contact.id).await?;
-    assert_eq!(for_assistant.len(), 1);
+    let for_assistant = load_cases_told_on_whatsapp(firm.id, contact.id).await?;
+    assert!(for_assistant.is_empty(), "only cases of the level normal (ADR 0060)");
 
     let requirement_id = Box::pin(request_document(&app, &admin, &legal_case)).await?;
     upload_file(&app, &login, requirement_id)
@@ -163,7 +163,7 @@ async fn a_case_in_secrecy_cannot_be_released_and_secrecy_ends_a_release(app: Ap
         .await
         .assert_invalid(&["portal_enabled"]);
 
-    let for_assistant = load_portal_visible_cases_for_contact(firm.id, contact.id).await?;
+    let for_assistant = load_cases_told_on_whatsapp(firm.id, contact.id).await?;
     assert!(for_assistant.is_empty());
     Ok(())
 }

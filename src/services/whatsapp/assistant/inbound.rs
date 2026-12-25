@@ -1,7 +1,7 @@
 use crate::config::services::Gemini;
 use crate::models::{Contact, Firm, WhatsappThread};
 use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
-use crate::services::agent_runtime::{effective_erp_ai_enabled, load_portal_visible_cases_for_contact};
+use crate::services::agent_runtime::{effective_erp_ai_enabled, load_cases_told_on_whatsapp};
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmProvider, MessageRole, ModelTier,
 };
@@ -16,6 +16,7 @@ use super::intake::{
     build_portal_context_prompt, ensure_intake_lead, intake_response_schema, known_client_response_schema,
     record_known_contact_capture,
 };
+use super::kept_apart::{Scope, asks_for_a_person, portal_note};
 use super::replies::{
     claim_hourly_assistant_turn, create_handover_task, deterministic_fallback_message, deterministic_privacy_notice,
     send_assistant_reply,
@@ -279,7 +280,7 @@ impl Inbound<'_> {
         provider: &Arc<dyn LlmProvider>,
         tier: ModelTier,
     ) -> laravel::Result<()> {
-        let cases = load_portal_visible_cases_for_contact(self.firm.id, contact.id).await?;
+        let cases = load_cases_told_on_whatsapp(self.firm.id, contact.id).await?;
         let prompt = known_client_system_prompt(&self.firm.name, &build_portal_context_prompt(&cases));
         let schema = known_client_response_schema();
         let Some(content) = self.complete(provider, tier, prompt, schema).await? else {
@@ -293,12 +294,34 @@ impl Inbound<'_> {
             handover: true,
             confidence: "low".to_string(),
         });
-        let needs_human = parsed.handover || parsed.confidence == "low";
+        // Read after the answer is there: a case may have changed its level while the model was writing.
+        let scope = Scope::read(self.firm.id, contact.id).await?;
+        let by_keyword = scope.keeps_cases_apart && asks_for_a_person(self.text);
+        let needs_human = parsed.handover || parsed.confidence == "low" || by_keyword;
         record_known_contact_capture(self.firm.id, thread, contact, self.wamid, self.text, needs_human).await?;
         if needs_human {
             create_handover_task(self.firm.id, thread, KNOWN_CLIENT_HANDOVER).await?;
         }
-        self.send_ai_reply(thread, parsed.reply).await
+        let reply = scope.allowed(&cases, parsed.reply);
+        if !scope.keeps_cases_apart {
+            return self.send_ai_reply(thread, reply).await;
+        }
+        self.send_with_portal_note(thread, &reply, needs_human).await
+    }
+
+    /// The answer about the cases that may be told, if there is one, and the way to all others.
+    async fn send_with_portal_note(
+        &self,
+        thread: &mut WhatsappThread,
+        reply: &str,
+        needs_human: bool,
+    ) -> laravel::Result<()> {
+        let note = portal_note(self.firm, needs_human);
+        let body = match reply.trim() {
+            "" => note,
+            answer => format!("{answer}\n\n{note}"),
+        };
+        self.reply(thread, &body).await
     }
 
     async fn intake_turn(

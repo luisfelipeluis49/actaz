@@ -16,7 +16,7 @@ use crate::services::whatsapp::WhatsappClient;
 use crate::services::whatsapp::retention::{send_manual_reply, send_template_message};
 use crate::services::whatsapp::templates::TEMPLATE_LANGUAGE_PT_BR;
 
-use super::eligibility::{EligibleCase, text_may_leave, verify_case_eligibility};
+use super::eligibility::{EligibleCase, verify_case_eligibility};
 
 const PORTAL_UPDATE_TEMPLATE: &str = "atualizacao_portal";
 const PORTAL_UPDATE_SUBJECT: &str = "andamento processual";
@@ -77,7 +77,7 @@ async fn resolve_optional_whatsapp<'a>(
     if !input.send_whatsapp {
         return Ok(None);
     }
-    if !text_may_leave(&eligible.legal_case) {
+    if !eligible.legal_case.text_may_leave() {
         return Err(laravel::abort_with(
             422,
             "Explicações de processos confidenciais não são enviadas por WhatsApp. Publique no Portal do Cliente.",

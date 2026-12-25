@@ -306,23 +306,20 @@ pub struct PortalVisibleCase {
     pub open_document_requests: Vec<PortalVisibleDocumentRequest>,
 }
 
-/// Loads ONLY the cases released to `contact_id` (`LegalCase::released_to_client`) and their curated portal-visible
-/// items (#61, ADR 0058).
-pub async fn load_portal_visible_cases_for_contact(
-    firm_id: i64,
-    contact_id: i64,
-) -> laravel::Result<Vec<PortalVisibleCase>> {
+/// Loads ONLY the cases that WhatsApp may tell `contact_id` about (`LegalCase::told_on_whatsapp`: released and `normal`)
+/// and their curated portal-visible items (#61, ADR 0060). For the WhatsApp assistant; the portal has its own reads.
+pub async fn load_cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<PortalVisibleCase>> {
     Box::pin(async move {
         let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
         if !access.is_some_and(|a| a.is_login_allowed()) {
             return Ok(Vec::new());
         }
 
-        let cases = released_cases(firm_id, contact_id).await?;
+        let cases = cases_told_on_whatsapp(firm_id, contact_id).await?;
         let mut out = Vec::with_capacity(cases.len());
         for legal_case in cases {
-            // Defense in depth: never read text if sealed or portal disabled.
-            if !legal_case.is_released_to_client() {
+            // Defense in depth: never read the text of a case that may not leave.
+            if !legal_case.may_be_told_on_whatsapp() {
                 continue;
             }
             out.push(portal_visible_case(firm_id, contact_id, legal_case).await?);
@@ -332,9 +329,9 @@ pub async fn load_portal_visible_cases_for_contact(
     .await
 }
 
-async fn released_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
+async fn cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
     LegalCase::query()
-        .filter(LegalCase::released_to_client(firm_id, contact_id))
+        .filter(LegalCase::told_on_whatsapp(firm_id, contact_id))
         .order_by(LegalCase::updated_at.desc())
         .order_by(LegalCase::id.desc())
         .limit(20)

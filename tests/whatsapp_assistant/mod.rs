@@ -3,6 +3,7 @@ mod connection;
 mod foreign_numbers;
 mod gateway;
 mod intake;
+mod kept_apart;
 mod known_clients;
 mod operations;
 mod portal_access;

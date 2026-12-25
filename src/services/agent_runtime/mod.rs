@@ -17,7 +17,7 @@ pub use crate::services::erp_ai_availability::{
 };
 pub use case_context::{
     CaseAccess, CasePickerItem, PortalVisibleCase, PortalVisibleDeadline, PortalVisibleDocumentRequest,
-    PortalVisibleMovement, SEALED_PLACEHOLDER, list_visible_cases_for_picker, load_portal_visible_cases_for_contact,
+    PortalVisibleMovement, SEALED_PLACEHOLDER, list_visible_cases_for_picker, load_cases_told_on_whatsapp,
     resolve_case, resolve_case_for_portal,
 };
 pub use registry::SubagentType;
