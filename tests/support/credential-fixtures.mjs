@@ -52,6 +52,8 @@ export const credentialsProps = (extra = {}) => ({
     cloud_a3_available: false,
     pje_mni_enabled: false,
     pje_rpa_enabled: false,
+    own_cpf_on_file: true,
+    member_cpfs: [],
     ...extra,
 });
 

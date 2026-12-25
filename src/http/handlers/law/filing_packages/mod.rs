@@ -12,6 +12,7 @@ use crate::models::{FilingPackage, Firm, LegalCase, User};
 use crate::services::court_filing::checklist::profile_for_code;
 use crate::services::court_filing::{ChannelCapabilitySource, FilingTarget, runnable_channels_for_package};
 
+mod attempts;
 mod read;
 mod submit_response;
 mod write;
