@@ -8,8 +8,6 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, User};
 use crate::services::nfse::{self, AttemptRef, ClosedAttempt};
 
-use super::PATH;
-
 #[laravel::input]
 #[validate(authenticated)]
 pub(super) struct DiscardAttemptInput {
@@ -55,7 +53,7 @@ pub(super) async fn discard_attempt(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     nfse::discard_prepared(attempt(&ctx, id, input.document_id), &user).await?;
-    Ok(Redirect::to(PATH).with(
+    Ok(Redirect::back().with(
         "status",
         "Tentativa descartada. Nada tinha sido enviado à autoridade fiscal.",
     ))
@@ -75,7 +73,7 @@ pub(super) async fn close_attempt(
             "Tentativa encerrada sem nota. Em Produção, o ActaZ não emite outra NFS-e para esta fatura."
         }
     };
-    Ok(Redirect::to(PATH).with("status", msg))
+    Ok(Redirect::back().with("status", msg))
 }
 
 pub(super) async fn record_issue_date(
@@ -85,5 +83,5 @@ pub(super) async fn record_issue_date(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     nfse::record_issue_date(&ctx.firm, attempt(&ctx, id, input.document_id), &input.issued_on, &user).await?;
-    Ok(Redirect::to(PATH).with("status", "Data de emissão salva. A fatura foi atualizada com a NFS-e."))
+    Ok(Redirect::back().with("status", "Data de emissão salva. A fatura foi atualizada com a NFS-e."))
 }

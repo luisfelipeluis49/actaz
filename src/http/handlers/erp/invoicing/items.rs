@@ -6,7 +6,7 @@ use laravel::db;
 use laravel::prelude::*;
 use serde_json::Value;
 
-use super::{PATH, field_error, value_i64};
+use super::{field_error, value_i64};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -56,7 +56,7 @@ pub(super) async fn add_time_item(
         SealedCaseView::record(user.id, &case, "invoice_draft_item").await?;
     }
     invoicing::add_time_entry(ctx.firm.id, id, entry_id, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 pub(super) async fn add_expense_item(
@@ -88,7 +88,7 @@ pub(super) async fn add_expense_item(
         SealedCaseView::record(user.id, &case, "invoice_draft_item").await?;
     }
     invoicing::add_case_expense(ctx.firm.id, id, expense_id, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 pub(super) async fn add_manual_item(
@@ -108,7 +108,7 @@ pub(super) async fn add_manual_item(
     }
     let input: ManualItemInput = request.parse()?;
     invoicing::add_manual_item(ctx.firm.id, id, &input.description, &input.amount_brl, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 pub(super) async fn remove_draft_item(
@@ -135,7 +135,7 @@ pub(super) async fn remove_draft_item(
         user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     }
     invoicing::remove_draft_item(ctx.firm.id, id, item_id, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 pub(super) async fn refresh_expense_item(
@@ -145,5 +145,5 @@ pub(super) async fn refresh_expense_item(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     invoicing::refresh_case_expense_item(ctx.firm.id, id, item_id, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }

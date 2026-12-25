@@ -132,11 +132,11 @@ async fn assert_list_and_books(app: &Application, s: &Scene) -> laravel::Result<
         .text();
     let lines: Vec<_> = csv.trim_end().lines().collect();
     assert!(
-        lines[0].ends_with(",nsfe,tributos_federais_retidos_digitados_centavos"),
+        lines[0].contains(",nsfe,tributos_federais_retidos_digitados_centavos,pagamento,"),
         "{csv}"
     );
     assert!(
-        lines[1].contains(",1000000,0,15000,,0,0,938500,") && lines[1].ends_with(",46500"),
+        lines[1].contains(",1000000,0,15000,,0,0,938500,") && lines[1].ends_with(",46500,aberta,938500"),
         "{csv}"
     );
 

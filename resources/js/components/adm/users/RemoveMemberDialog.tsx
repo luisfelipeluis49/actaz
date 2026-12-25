@@ -65,18 +65,22 @@ function Waiting({ state }: { state: OpenWorkState }) {
     );
 }
 
-function useRemoval(member: MemberRow, onClose: () => void) {
+function useHandOver(member: MemberRow, leaving: boolean, onClose: () => void) {
     const state = useOpenWork(member.id, true);
     const form = useForm<Answers & { member?: string }>(unanswered);
     const submit = (event: FormEvent) => {
         event.preventDefault();
         // New work may have come in meanwhile: the server refuses, and the numbers are read again.
-        form.delete(`/adm/users/${member.id}`, { preserveScroll: true, onSuccess: onClose, onError: state.reload });
+        const options = { preserveScroll: true, onSuccess: onClose, onError: state.reload };
+        if (leaving) form.delete(`/adm/users/${member.id}`, options);
+        else form.post(`/adm/users/${member.id}/trabalho`, options);
     };
     return { state, form, submit };
 }
 
-function Questions({ work, form }: { work: OpenWork; form: ReturnType<typeof useRemoval>['form'] }) {
+type HandOverForm = ReturnType<typeof useHandOver>['form'];
+
+function Questions({ work, form }: { work: OpenWork; form: HandOverForm }) {
     const kinds = KINDS.filter((kind) => work.counts[kind]);
     if (kinds.length === 0) return <p className="text-sm text-foreground">{text.nothingOpen}</p>;
     return (
@@ -97,33 +101,60 @@ function Questions({ work, form }: { work: OpenWork; form: ReturnType<typeof use
     );
 }
 
-/** Removes a member after somebody was chosen for every kind of their open work. */
-export function RemoveMemberDialog({ member, onClose }: { member: MemberRow; onClose: () => void }) {
-    const { state, form, submit } = useRemoval(member, onClose);
-    const { work } = state;
-    const footer = (
+type FooterProps = { confirm: string; ready: boolean; form: HandOverForm; gone: boolean; onClose: () => void };
+
+function Footer({ confirm, ready, form, gone, onClose }: FooterProps) {
+    return (
         <>
             <Button variant="secondary" onClick={onClose} disabled={form.processing}>
                 {teamText.cancel}
             </Button>
-            <Button type="submit" form={FORM_ID} variant="danger" disabled={!work} loading={form.processing}>
-                {text.confirm}
+            <Button
+                type="submit"
+                form={FORM_ID}
+                variant={gone ? 'primary' : 'danger'}
+                disabled={!ready}
+                loading={form.processing}
+            >
+                {confirm}
             </Button>
         </>
     );
+}
+
+type Props = {
+    member: MemberRow;
+    onClose: () => void;
+    /** The person left before and only their work is handed over now. */
+    alreadyGone?: boolean;
+};
+
+/** Removes a member after somebody was chosen for every kind of their open work. */
+export function RemoveMemberDialog({ member, onClose, alreadyGone = false }: Props) {
+    const { state, form, submit } = useHandOver(member, !alreadyGone, onClose);
+    const { work } = state;
+    const words = alreadyGone ? teamText.leftWork : text;
     return (
         <Dialog
             open
             onClose={onClose}
             busy={form.processing}
             closeOnBackdrop={false}
-            title={text.title(member.name)}
-            description={text.description}
-            footer={footer}
+            title={words.title(member.name)}
+            description={words.description}
+            footer={
+                <Footer
+                    confirm={words.confirm}
+                    ready={Boolean(work)}
+                    form={form}
+                    gone={alreadyGone}
+                    onClose={onClose}
+                />
+            }
         >
             <form id={FORM_ID} onSubmit={submit} className="flex flex-col gap-4">
                 {work ? <Questions work={work} form={form} /> : <Waiting state={state} />}
-                <p className={mutedText}>{text.alsoEnds}</p>
+                {!alreadyGone && <p className={mutedText}>{text.alsoEnds}</p>}
                 {work && !work.sees_all_cases && <p className={mutedText}>{teamText.partial}</p>}
                 {form.errors.member && (
                     <p role="alert" className={errorText}>

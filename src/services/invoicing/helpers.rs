@@ -1,4 +1,5 @@
 use laravel::db::Transaction;
+use laravel::time::civil::Date;
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
@@ -17,17 +18,28 @@ pub(super) fn valid_date(value: &str) -> bool {
             .enumerate()
             .all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
 }
-/// The due date and the issue date (today in Sao Paulo by default); both must be valid.
+/// The due date and the issue date (today in Sao Paulo by default). Both must be real days, and the invoice cannot
+/// be due before it is issued.
 pub(super) fn valid_dates<'a>(due_on: Option<&'a str>, issued_on: Option<&str>) -> laravel::Result<(&'a str, String)> {
     let due_on = due_on.ok_or_else(|| field_error("due_on", "Informe uma data de vencimento válida."))?;
     let issued_on = match issued_on {
         Some(date) => date.to_string(),
         None => laravel::now().in_tz("America/Sao_Paulo")?.date().to_string(),
     };
-    if !valid_date(due_on) || !valid_date(&issued_on) {
-        return Err(field_error("due_on", "Informe datas válidas."));
+    let due = real_day(due_on, "due_on", "Informe uma data de vencimento válida.")?;
+    let issued = real_day(&issued_on, "issued_on", "Informe uma data de emissão válida.")?;
+    if due < issued {
+        return Err(field_error(
+            "due_on",
+            "O vencimento não pode ser antes da data de emissão.",
+        ));
     }
     Ok((due_on, issued_on))
+}
+
+fn real_day(value: &str, field: &str, message: &str) -> laravel::Result<Date> {
+    let day = value.parse::<Date>().ok().filter(|_| valid_date(value));
+    day.ok_or_else(|| field_error(field, message))
 }
 pub(super) fn month_ref(value: &str) -> String {
     let mut parts = value.split('-');

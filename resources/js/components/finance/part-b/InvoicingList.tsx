@@ -20,7 +20,7 @@ import {
     TableRow,
 } from '../../ui';
 import { DraftEditor } from './DraftEditor';
-import { InvoiceFilterBar, isFiltered } from './InvoiceFilterBar';
+import { InvoiceFilterBar, isFiltered, pageAddress } from './InvoiceFilterBar';
 import {
     ClientSimplesForm,
     EmitForm,
@@ -30,25 +30,30 @@ import {
     WithholdingPreviewBox,
 } from './InvoicingForms';
 import {
+    brDate,
     type DraftItem,
     type ExpenseQueueItem,
     type Invoice,
+    type InvoicePages,
     type InvoicingCategory,
     type InvoicingFilters,
     money,
     type NfseDocumentSummary,
     type QueueItem,
     shortMonth,
+    stateOf,
     statusLabel,
     type WithholdingPreview,
 } from './invoicing-types';
 import { NfseInvoicePanel } from './NfseInvoicePanel';
+import { Pager } from './Pager';
 import { PayerForm } from './PayerForm';
 import { TypedWithholdingForm } from './TypedWithholdingForm';
 import { useFocusFallback } from './useFocusFallback';
 
 export type InvoiceListProps = {
     invoices: Invoice[];
+    pages: InvoicePages;
     drafts: Record<number, DraftItem[]>;
     withholdingPreviews?: Record<number, WithholdingPreview>;
     queue: QueueItem[];
@@ -67,7 +72,15 @@ export type InvoiceListProps = {
     isAdmin: boolean;
 };
 
-const statusTone: Record<string, BadgeTone> = { rascunho: 'neutral', emitida: 'success', cancelada: 'danger' };
+const statusTone: Record<string, BadgeTone> = {
+    rascunho: 'neutral',
+    emitida: 'info',
+    aberta: 'info',
+    parcial: 'warning',
+    vencida: 'danger',
+    paga: 'success',
+    cancelada: 'neutral',
+};
 
 function RemoveDraft({ invoiceId }: { invoiceId: number }) {
     const { run, sending } = useSingleFlight();
@@ -263,6 +276,28 @@ function FederalNote({ invoice }: { invoice: Invoice }) {
     );
 }
 
+/** The state of the invoice, when it is due and what is missing of a payment that began or is late. */
+function StatusCell({ invoice }: { invoice: Invoice }) {
+    const state = stateOf(invoice);
+    const { due_on: due, outstanding_cents: outstanding } = invoice;
+    const isMissing = (state === 'parcial' || state === 'vencida') && outstanding !== undefined;
+    return (
+        <TableCell>
+            <Badge tone={statusTone[state] ?? 'neutral'}>{statusLabel(state)}</Badge>
+            {due && state !== 'paga' && state !== 'cancelada' && (
+                <p className="mt-1 whitespace-nowrap text-xs text-foreground-muted">
+                    {state === 'vencida' ? text.wasDueOn(brDate(due)) : text.dueOn(brDate(due))}
+                </p>
+            )}
+            {isMissing && (
+                <p className="mt-0.5 whitespace-nowrap text-xs text-foreground-muted">
+                    {text.stillToReceive(money(outstanding))}
+                </p>
+            )}
+        </TableCell>
+    );
+}
+
 function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
     return (
         <TableRow>
@@ -271,9 +306,7 @@ function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListPr
             </TableCell>
             <TableCell className="whitespace-nowrap">{invoice.client_name}</TableCell>
             <TableCell className="tabular-nums">{shortMonth(invoice.competence_month)}</TableCell>
-            <TableCell>
-                <Badge tone={statusTone[invoice.status] ?? 'neutral'}>{statusLabel(invoice.status)}</Badge>
-            </TableCell>
+            <StatusCell invoice={invoice} />
             <TableCell className="whitespace-nowrap tabular-nums">{money(invoice.gross_cents)}</TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">{money(invoice.expense_cents)}</TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">
@@ -316,6 +349,19 @@ function InvoiceTable(props: InvoiceListProps) {
     );
 }
 
+function InvoicePager({ pages, filters }: Pick<InvoiceListProps, 'pages' | 'filters'>) {
+    const { page, per_page: size, total } = pages;
+    return (
+        <Pager
+            label={text.invoicePages}
+            page={page}
+            lastPage={Math.ceil(total / size)}
+            href={(to) => pageAddress(filters, to)}
+            summary={text.pageSummary((page - 1) * size + 1, Math.min(page * size, total), total)}
+        />
+    );
+}
+
 export function InvoiceListSection(props: InvoiceListProps) {
     return (
         <Card as="section" className="grid gap-4 p-4 sm:p-6" aria-labelledby="invoice-list-title">
@@ -335,6 +381,7 @@ export function InvoiceListSection(props: InvoiceListProps) {
             ) : (
                 <InvoiceTable {...props} />
             )}
+            <InvoicePager pages={props.pages} filters={props.filters} />
         </Card>
     );
 }

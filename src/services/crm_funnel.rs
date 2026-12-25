@@ -23,7 +23,7 @@ pub async fn lock_funnel(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Res
 }
 
 /// Locks the firm no more than an insert of its data does. For transactions that lock other rows before they insert:
-/// finance and member removal take the firm first, and exclusively.
+/// finance takes the firm first, and exclusively. The removal of a member takes it first too, but lets an insert pass.
 pub async fn hold_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id = $1 FOR KEY SHARE")
         .bind(firm_id)

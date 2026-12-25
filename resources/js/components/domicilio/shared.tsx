@@ -50,7 +50,7 @@ export const ALERT: Record<string, string> = {
     citation_not_confirmed:
         'Citação não confirmada em 3 dias úteis: risco de multa de até 5% do valor da causa (art. 246, § 1º-C, CPC). Documente a justa causa.',
     needs_case: 'Ciência ocorrida, mas a comunicação não está vinculada a um processo: vincule para criar o prazo.',
-    deadline_failed: 'Ciência ocorrida, mas o prazo não pôde ser calculado: crie-o manualmente.',
+    deadline_failed: 'Ciência ocorrida, mas o prazo não foi criado: crie-o manualmente.',
 };
 
 export const NATURE: Record<string, string> = {

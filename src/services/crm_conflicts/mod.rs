@@ -52,7 +52,7 @@ const HIT_LABEL: &[u8] = b"actaz.crm.conflict-hit.v1";
 const SNAPSHOT_LABEL: &[u8] = b"actaz.crm.conflict-snapshot.v1";
 const BLOCK_MESSAGE: &str = "Conversão bloqueada por possível conflito de interesses.";
 const UNREADABLE_MESSAGE: &str = "Um registro do escritório não pôde ser lido e ficou fora da verificação de conflitos. \
-     Avise o suporte. Depois da correção, marque a oportunidade como ganha.";
+     Avise o suporte e tente de novo depois da correção.";
 pub const STALE_MESSAGE: &str = "Os resultados mudaram. Verifique os conflitos novamente antes de liberar.";
 
 #[derive(db::FromRow, Serialize)]
@@ -184,7 +184,7 @@ pub async fn record_clearance(
 }
 
 impl Report {
-    /// Why the opportunity may not be won yet: a match that nobody cleared, a check that found nothing out, or a record
+    /// Why the opportunity may not be won yet, and its contact not become a client: a match that nobody cleared, a check that found nothing out, or a record
     /// that was not compared.
     pub fn win_refusal(&self) -> Option<&'static str> {
         if self.unresolved {

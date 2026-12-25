@@ -2,6 +2,8 @@ use laravel::auth::Authenticated;
 use laravel::db::query;
 use laravel::inertia::{Page, props};
 use laravel::prelude::*;
+use laravel::time::ToSpan;
+use laravel::time::civil::Date;
 use laravel::{db, inertia};
 use serde_json::{Value, json};
 
@@ -17,9 +19,20 @@ use crate::services::timesheets::entries::{
     parse_description, parse_minutes, require_entry_access,
 };
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+#[laravel::query]
+pub struct WeekFilters {
+    /// Any day of the week to show. What is not a day shows the current week.
+    pub semana: Option<String>,
+}
+
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<WeekFilters>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     require_entry_access(&user, ctx.firm.id).await?;
+    let week = shown_week(filters.semana.as_deref())?;
+    let next = week.checked_add(7.days())?;
     let member_id = membership_id(&user, ctx.firm.id).await?;
     let is_admin = is_admin(&user, ctx.firm.id).await?;
     let rows = query!(
@@ -31,21 +44,55 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
          JOIN users u ON u.id = fu.user_id
          JOIN legal_cases lc ON lc.firm_id = te.firm_id AND lc.id = te.legal_case_id
          WHERE te.firm_id = {ctx.firm.id} AND te.membership_id = {member_id}
-           AND te.worked_on >= date_trunc('week', now() AT TIME ZONE 'America/Sao_Paulo')::date
-           AND te.worked_on < date_trunc('week', now() AT TIME ZONE 'America/Sao_Paulo')::date + 7
+           AND te.worked_on >= {week} AND te.worked_on < {next}
          ORDER BY te.worked_on DESC, te.id DESC"
     )
     .select_as::<EntryRow>()
     .await?;
     let entries = visible_entries(&user, ctx.firm.id, rows, is_admin).await?;
     let visible_cases = visible_case_options(&user, ctx.firm.id).await?;
+    let waiting = older_drafts(&user, ctx.firm.id, member_id, week).await?;
     Ok(inertia::render(
         "Erp/Timesheets/Index",
-        props! { firm => ctx.firm, entries => entries, cases => visible_cases, is_admin => is_admin },
+        props! { firm => ctx.firm, entries => entries, cases => visible_cases, is_admin => is_admin,
+        week => week, older_drafts => waiting },
     )
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// The Monday of the week that is asked for, or of the current one.
+fn shown_week(asked: Option<&str>) -> laravel::Result<Date> {
+    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
+    // Far from the limits of a date, so that no neighbouring week falls outside them.
+    let day = asked
+        .and_then(|day| day.parse::<Date>().ok())
+        .filter(|day| (2000..=2100).contains(&day.year()))
+        .unwrap_or(today);
+    Ok(day.checked_sub(i64::from(day.weekday().to_monday_zero_offset()).days())?)
+}
+
+/// The drafts of the person before this week: they are neither approved nor billed until somebody sends them. Only on
+/// cases the person still sees, because the others cannot be sent from this screen either.
+async fn older_drafts(user: &User, firm_id: i64, member_id: i64, week: Date) -> laravel::Result<Option<Value>> {
+    let rows = query!(
+        "SELECT legal_case_id, worked_on, minutes FROM time_entries
+         WHERE firm_id = {firm_id} AND membership_id = {member_id} AND status = 'rascunho' AND worked_on < {week}
+         ORDER BY worked_on DESC, id DESC"
+    )
+    .select_as::<(i64, Date, i32)>()
+    .await?;
+    let mut waiting = Vec::new();
+    for (case_id, day, minutes) in rows {
+        if LegalCase::can_view_id(user.id, firm_id, Some(case_id)).await? {
+            waiting.push((day, i64::from(minutes)));
+        }
+    }
+    let minutes: i64 = waiting.iter().map(|(_, minutes)| minutes).sum();
+    Ok(waiting
+        .first()
+        .map(|(latest, _)| json!({ "count": waiting.len(), "minutes": minutes, "latest_on": latest })))
 }
 
 /// Entries whose case the user may see; each visible case is recorded once as viewed.
