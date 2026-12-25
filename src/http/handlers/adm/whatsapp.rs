@@ -1,5 +1,6 @@
 use laravel::auth::Authenticated;
 use laravel::config::Section;
+use laravel::config::app::App as AppConfig;
 use laravel::inertia::{self, Page, props};
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -7,6 +8,7 @@ use laravel::time::Timestamp;
 use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde_json::json;
 
+use crate::config::public_address::firm_origin;
 use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FirmPolicy, User, WhatsappConnection, record_activity};
@@ -57,6 +59,7 @@ impl ValidatesRequest for WhatsappConnectionInput {
 pub async fn show(
     Authenticated(user): Authenticated<User>,
     whatsapp_config: Section<WhatsappConfig>,
+    app: Section<AppConfig>,
 ) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
@@ -78,6 +81,9 @@ pub async fn show(
             firm => ctx.firm,
             connection => connection_props(conn, configured_by_name),
             provider_configured => whatsapp_config.is_meta_provider(),
+            // One Meta app serves the whole installation (ADR 0057): the address is not the firm's domain.
+            webhook_url => format!("{}/webhooks/whatsapp", firm_origin(&app, None)),
+            app_secret_configured => whatsapp_config.app_secret.as_deref().is_some_and(|secret| !secret.is_empty()),
         },
     )
     .without_ssr()

@@ -61,7 +61,7 @@ async fn assert_gate_off_fallback_created_one_lead(
     assert!(
         fake_wa.sent.lock().unwrap()[0]
             .body
-            .contains("atendimento automático está indisponível")
+            .contains("Uma pessoa da nossa equipe vai responder")
     );
 
     let leads = Contact::query()

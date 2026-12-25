@@ -16,7 +16,7 @@ use serde_json::json;
 
 use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::{Contact, User, WhatsappConnection, WhatsappMessage, WhatsappPolicy, WhatsappThread};
+use crate::models::{Contact, FirmPolicy, User, WhatsappConnection, WhatsappMessage, WhatsappPolicy, WhatsappThread};
 use crate::services::whatsapp::{
     FakeWhatsappClient, MetaWhatsappClient, WhatsappClient, WhatsappClientOverride, WhatsappTransport, opt_in,
     retention, templates,
@@ -137,6 +137,9 @@ async fn render_inbox(user: &User, selected_thread_id: Option<i64>) -> laravel::
         None => (None, Vec::new()),
     };
 
+    let can_configure = user.can(FirmPolicy::manage_site_identity, &ctx.firm).await?;
+    let connected = is_connected(ctx.firm.id).await?;
+
     Ok(inertia::render(
         "Erp/Crm/Whatsapp",
         props! {
@@ -145,11 +148,21 @@ async fn render_inbox(user: &User, selected_thread_id: Option<i64>) -> laravel::
             active_thread => active_thread_view,
             messages => messages_view,
             templates => templates::catalog_json(),
+            connected,
+            can_configure,
         },
     )
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+async fn is_connected(firm_id: i64) -> laravel::Result<bool> {
+    let connection = WhatsappConnection::query()
+        .filter(WhatsappConnection::firm_id.eq(firm_id))
+        .first()
+        .await?;
+    Ok(connection.is_some_and(|connection| connection.status == "connected"))
 }
 
 fn select_active_thread(
