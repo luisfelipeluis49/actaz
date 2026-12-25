@@ -176,7 +176,8 @@ because everybody who sees cases sees it. A sealed case doesn't have this panel;
 
 An appeal or an incident can share the number of the main case, so ActaZ warns and lets the person confirm. The form asks
 `mesmo-numero` when a number was typed. It is a POST, so the number doesn't appear in addresses or server logs. Saving
-without the confirmation fails on `confirm_same_number`. An edit that keeps the number asks nothing.
+without the confirmation fails on `confirm_same_number`, after all other fields are right. An edit that keeps the number
+asks nothing, and neither does saving a sealed case, which keeps its own flow: the form only shows the warning.
 
 | The other case | What the person reads |
 | --- | --- |

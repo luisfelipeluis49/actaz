@@ -88,28 +88,32 @@ pub async fn same_number(
     Ok(Json(json!(found)).with_header("cache-control", "private, no-store"))
 }
 
-/// Refuses a number that another case has until the person confirms it. Saving a case without a change of its number
-/// asks nothing.
-pub(super) async fn ensure_confirmed(
-    user: &User,
-    firm_id: i64,
-    current: Option<&LegalCase>,
-    input: &CaseInput,
-) -> laravel::Result<()> {
-    if input.confirm_same_number || input.case_type != CASE_TYPE_JUDICIAL {
-        return Ok(());
+/// The number of the form that nobody has confirmed yet.
+pub(super) struct UnconfirmedNumber(Option<CnjNumber>);
+
+impl UnconfirmedNumber {
+    /// A sealed case keeps its own flow: the form tells the person about the other case, but saving asks nothing.
+    pub(super) fn of(input: &CaseInput, sealed: bool) -> Self {
+        let asks = !sealed && !input.confirm_same_number && input.case_type == CASE_TYPE_JUDICIAL;
+        let typed = input.case_number.as_deref().filter(|_| asks);
+        Self(typed.and_then(|number| CnjNumber::parse(number).ok()))
     }
-    let Some(number) = input.case_number.as_deref().and_then(|n| CnjNumber::parse(n).ok()) else {
-        return Ok(());
-    };
-    if current.and_then(|c| c.text().case_number) == Some(number.to_string()) {
-        return Ok(());
+
+    /// Refuses a number that another case has until the person confirms it. Saving a case without a change of its number
+    /// asks nothing.
+    pub(super) async fn check(&self, user: &User, firm_id: i64, current: Option<&LegalCase>) -> laravel::Result<()> {
+        let Some(number) = &self.0 else {
+            return Ok(());
+        };
+        if current.and_then(|c| c.text().case_number) == Some(number.to_string()) {
+            return Ok(());
+        }
+        let found = SameNumber::find(user, firm_id, current.map(|c| c.id), number).await?;
+        let Some(message) = found.message() else {
+            return Ok(());
+        };
+        let mut errors = InvalidInput::new();
+        errors.add("confirm_same_number", message);
+        Err(errors.into())
     }
-    let found = SameNumber::find(user, firm_id, current.map(|c| c.id), &number).await?;
-    let Some(message) = found.message() else {
-        return Ok(());
-    };
-    let mut errors = InvalidInput::new();
-    errors.add("confirm_same_number", message);
-    Err(errors.into())
 }
