@@ -9,6 +9,7 @@
 
 mod assign;
 mod history;
+mod left_behind;
 mod sight;
 mod successors;
 mod transfer;
@@ -17,6 +18,7 @@ mod work;
 use std::collections::{BTreeMap, HashMap};
 
 pub use history::{HANDED_OVER, RESPONSIBLE_CHANGED};
+pub use left_behind::{hand_left_work_over, left_work_behind};
 pub use successors::{Successor, successors};
 pub use transfer::hand_over;
 pub use work::{OpenWork, WorkKind, open_work, visible_counts};

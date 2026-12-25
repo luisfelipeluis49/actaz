@@ -129,6 +129,10 @@ Until now a removed member stayed responsible for their cases, deadlines and tas
 2. **One transaction** (`services::member_handover`, called by `member_removal::remove`) locks the firm and the membership, hands over and removes. Two
    removals at the same time run one after the other, so work never goes to somebody who is being removed. A trigger on `deadlines` refuses an
    assignee whose membership was removed; it covers a request that assigns a deadline during the removal.
+   The order of the locks is firm, membership, then the work. The first two are `FOR NO KEY UPDATE`. That is enough to make a second removal and the trigger
+   wait, but not the foreign key check of a colleague who holds one of the deadlines and then writes another row of the firm. With `FOR UPDATE` the
+   two waited for each other, and PostgreSQL stopped the removal with "deadlock detected" (tried with two sessions on one database). Locking the deadlines
+   before the firm would only cover one table, and only the deadlines that exist at that moment.
 3. **What the administrator may not see is not counted.** For each kind the dialog counts only visible cases, and says that the numbers cover only those when the
    administrator does not see every case. The hidden work goes to somebody who may already see the case: its responsible lawyer, then the allow-list, then others. If a
    hidden deadline has no such person, the removal stops with a text that names no case and no number. A hand-over never puts a person on an allow-list; the
@@ -149,9 +153,16 @@ Until now a removed member stayed responsible for their cases, deadlines and tas
 9. **Hidden work that ends without a person** is reported to those who manage the team, without a case and without a number. Nobody else would look for it.
 10. **A deadline always comes into being.** A closed case keeps the lawyer who left, and the Domicílio took this person for its deadlines. It now asks
     `deadline_assignees::can_take`; without a person the deadline waits in triage, and whoever may see the case is told, also by the reminders. An error in one
-    client or in one communication is recorded there and the others go on.
+    client or in one communication is recorded there and the others go on. A communication that fails is undone with its deadline, so the next run does not
+    make a second one. The task about a citation that was not confirmed goes to the lawyer of the case if they are active and may see it, otherwise to
+    whoever created it.
 11. **A scheduled report about the work of the removed member is paused** and keeps its filter. Without the filter it would send the work of the whole firm
     to its recipients.
+12. **Members removed before this change** may still hold open work. Their row on the page of the team says so, for work that the administrator may see, and hands it
+    over with the same questions and rules (`member_handover::hand_left_work_over`).
+13. **Only deadlines have the trigger.** A task, a hearing or an appointment that a colleague gives to the person at the moment of the removal is still saved. A
+    refusal by the database would lose the whole item for whoever creates it, and every way to create one would have to ask first. The row of point 12
+    shows this work and hands it over instead.
 
-*Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. *Still open:* one place
-that shows such work and hands it over. (Won and lost opportunities used to lose their person here; since migration `2026_12_25_005600` they keep it, see ADR 0023.)
+*Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. (Won and lost
+opportunities used to lose their person here; since migration `2026_12_25_005600` they keep it, see ADR 0023.)

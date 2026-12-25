@@ -59,14 +59,14 @@ pub async fn sync_all(api: &dyn DomicilioApi, today: Date) -> laravel::Result<Sy
             tracing::error!(domicilio_client_id = client.id, %error, "the Domicílio sync of a client failed");
             Err(INTERNAL_ERROR.to_string())
         });
-        if let Err(reason) = result {
-            summary.failed_clients += 1;
-            let mut client = client;
-            update!(client {
-                last_list_error: Some(reason.chars().take(120).collect::<String>()),
-            })
-            .await?;
-        }
+        summary.failed_clients += u32::from(result.is_err());
+        // The only place that writes the error: `client` still holds what the row says, so the same error of two runs in
+        // a row stays there.
+        let mut client = client;
+        update!(client {
+            last_list_error: result.err().map(|reason| reason.chars().take(120).collect::<String>()),
+        })
+        .await?;
     }
     Ok(summary)
 }
@@ -77,7 +77,6 @@ async fn finish_listing(client: &DomicilioClient, today: Date, summary: &mut Syn
     update!(client {
         listed_through: Some(today),
         last_listed_at: Some(laravel::now().timestamp()),
-        last_list_error: None::<String>,
     })
     .await?;
     let all_applied = apply_pending(&client, summary).await?;
@@ -167,8 +166,8 @@ async fn list_and_store(
     Ok(Ok(()))
 }
 
-/// J4/J5 on every pending communication of the client. One that fails stays pending for the next run and does not stop
-/// the others; `false` when there was such a one.
+/// J4/J5 on every pending communication of the client. One that fails is undone as a whole, so the next run does not
+/// create its deadline twice; it stays pending and does not stop the others; `false` when there was such a one.
 async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> laravel::Result<bool> {
     let pending = DomicilioCommunication::query()
         .filter(
@@ -181,7 +180,7 @@ async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> l
     let mut all_applied = true;
     for communication in pending {
         let id = communication.id;
-        let applied = match outcomes::apply(client, communication, None).await {
+        let applied = match outcomes::apply(client, &communication, None).await {
             Ok(applied) => applied,
             Err(error) => {
                 tracing::error!(communication_id = id, %error, "a Domicílio communication could not be applied");
@@ -337,7 +336,7 @@ async fn refresh(
 ) -> laravel::Result<()> {
     let legal_case_id = communication.legal_case_id.or(case_id);
     // A citation confirmed late in the portal: ciência happened, so the term runs and the deadline must exist
-    // (the J4 alert and its task stay; see `outcomes::create_deadline`).
+    // (the J4 alert and its task stay; see `outcomes::kept_alert`).
     let aware_now = [STATUS_AWARE, STATUS_CONTENT_OBTAINED].contains(&item.status.as_str()) && aware_on.is_some();
     let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED && aware_now {
         OUTCOME_PENDING.to_string()
