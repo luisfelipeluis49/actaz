@@ -169,6 +169,7 @@ export const filingText = {
         targetInstance: 'Instância',
         courtCheckedBy: 'Conferência no tribunal por',
         courtCheckedAt: 'Conferido em',
+        courtCheckReason: 'Justificativa do descarte',
         caseUnresolvedHandoff:
             'Este processo possui outro pacote com envio inconclusivo ainda sem conferência no tribunal. Confira no tribunal antes de protocolar de novo e regularize o pacote anterior antes de confirmar.',
         openUnresolvedPackage: 'Abrir pacote pendente',
@@ -208,6 +209,10 @@ export const filingText = {
                 ? `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos: se houve protocolo, informe o número efetivo encontrado no tribunal e anexe o comprovante abaixo; se não constar, registre a conferência no tribunal com justificativa.`
                 : `A resposta do tribunal foi inconclusiva e citou ${label} (não confirmado). Confira nos autos antes de protocolar de novo.`;
         },
+        otherNumbersNotice: (numbers: string[]) =>
+            numbers.length === 1
+                ? `O tribunal também respondeu com o número ${numbers[0]}, diferente do registrado neste pacote. Confira nos autos se a petição foi protocolada mais de uma vez.`
+                : `O tribunal também respondeu com os números ${numbers.join(', ')}, diferentes do registrado neste pacote. Confira nos autos se a petição foi protocolada mais de uma vez.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
         filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',
@@ -228,6 +233,7 @@ export const filingText = {
         actor: 'Responsável',
         status: 'Resultado',
         error: 'Código de erro',
+        courtNumbers: 'Número dado pelo tribunal',
         receipt: 'Comprovante (SHA-256)',
         empty: 'Nenhuma tentativa de protocolo registrada.',
         manual: 'Manual (portal do tribunal)',
@@ -334,6 +340,10 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     receipt_storage_failed_after_submit: 'Protocolo recebido, mas falhou ao salvar o comprovante',
     finalize_filed_failed_after_submit: 'Protocolo recebido, mas falhou ao concluir o registro',
     late_reply_after_sweep: 'Resposta tardia do tribunal registrada para conferência',
+    answer_recorded_late: 'Resposta do tribunal registrada com atraso, após falha no banco de dados',
+    preparation_timeout: 'Preparação do envio demorou demais; nada foi enviado',
+    claim_lost_before_send: 'Pacote alterado durante a preparação; nada foi enviado',
+    claim_check_failed: 'Estado do pacote não confirmado; nada foi enviado',
     late_reply_on_filed_package: 'Resposta tardia com outro protocolo em pacote já protocolado',
     late_reply_confirmed_filed_protocol: 'Tribunal confirmou tardiamente o protocolo já registrado',
     captcha_or_block: 'Bloqueio ou CAPTCHA no portal do tribunal',
@@ -396,11 +406,28 @@ export function channelLabel(channel: string): string {
     return channel;
 }
 
-/** Shown when the court answered and the number could not be saved (#457). */
-export const protocolNotSavedText = {
-    title: 'Anote o número do protocolo',
-    lead: 'O tribunal respondeu com este número, mas o ActaZ não conseguiu salvá-lo. Ele aparece só nesta página.',
-    numberLabel: 'Número informado pelo tribunal',
-    next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente; se ela constar, registre este número e o comprovante no pacote.',
-    open: 'Já anotei, abrir o pacote',
+/** Shown when an attempt ended and the database refused to record how (#457). */
+export const answerNotSavedText = {
+    withNumber: {
+        title: 'Anote o número do protocolo',
+        lead: 'O tribunal respondeu com um número, mas o ActaZ não conseguiu salvá-lo agora. Anote-o antes de sair desta página.',
+        next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente. O ActaZ tenta registrar o número no pacote nos próximos minutos; se ele não aparecer lá, registre o número e o comprovante manualmente.',
+        open: 'Já anotei, abrir o pacote',
+    },
+    withoutNumber: {
+        title: 'Confira o envio no tribunal',
+        lead: 'O envio terminou sem um número de protocolo, e o ActaZ não conseguiu registrar o resultado.',
+        next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente.',
+        open: 'Abrir o pacote',
+    },
+    notSent: {
+        title: 'Nada foi enviado ao tribunal',
+        lead: 'O envio parou antes de sair do ActaZ, e o resultado não pôde ser registrado.',
+        next: 'O pacote pode aparecer como envio em andamento por alguns minutos e depois pedir conferência no tribunal. Nesta tentativa, nada foi enviado.',
+        open: 'Abrir o pacote',
+    },
+    acceptedLabel: 'Protocolo informado pelo tribunal',
+    numberLabel: 'Número citado pelo tribunal em uma resposta inconclusiva',
+    secondLabel: 'Outro número citado na mesma resposta',
+    courtMessage: (message: string) => `Mensagem do tribunal: “${message}”`,
 } as const;
