@@ -650,7 +650,8 @@ order: warning). NULL means nobody answered, and then the earlier date is used.
 **Open questions, `TODO(legal)`.** Each one keeps the earlier date and shows a warning:
 
 1. `criminal_end_meets_suspension`: the last day is a day without court work just before 20/12 (such as Saturday 19/12), and
-   the time is suspended. Does it end on the next working day inside the suspension, or after 20/01?
+   the time is suspended. Does it end on the next working day inside the suspension, or after 20/01? Until this is clear it ends on
+   the next weekday that is no holiday, Mon 21/12, also when the calendar of the court has a recess from 20/12 to 06/01.
 2. `criminal_end_not_moved`: the last day falls in the recess of the court while the time runs (an exception applies), or on a
    day with reduced hours. Does CPC art. 224 §1 apply through CPP art. 3?
 3. `criminal_court_suspension`: does an act of the court that suspends deadlines reach the criminal ones?

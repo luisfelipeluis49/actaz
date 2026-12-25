@@ -191,6 +191,22 @@ fn a_last_day_just_before_the_suspension_keeps_the_earlier_date() {
     let result = count(&answered(RecessRule::Suspended, published("2026-12-14", 5)));
     assert_eq!(result.fatal_date, d("2026-12-21"));
     assert!(result.has_warning("criminal_end_meets_suspension"));
+    // The recess of the court, 20/12 to 06/01, does not take the end to 07/01: neither one that the calendar of the
+    // tribunal has, nor the one of the Justiça Federal (Lei 5.010, 62 I).
+    let request = answered(RecessRule::Suspended, published("2026-12-14", 5));
+    let recess = FixtureCalendar::national().with_range(
+        d("2026-12-20"),
+        d("2027-01-06"),
+        NonWorkingKind::CourtHoliday,
+        "recesso do tribunal",
+    );
+    let result = calculate(&request, &recess).expect("calculation");
+    assert_eq!(result.fatal_date, d("2026-12-21"));
+    let federal = DeadlineRequest {
+        court: CourtRef::new(4, 3),
+        ..request
+    };
+    assert_eq!(count(&federal).fatal_date, d("2026-12-21"));
 }
 
 #[test]

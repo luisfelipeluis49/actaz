@@ -260,14 +260,14 @@ impl<'a> Count<'a> {
     /// Art. 798 §3º; Lei 1.408/1951 art. 3º for a Saturday; Lei 11.419/2006 art. 10 §2º for an unavailable system.
     fn end_day(&mut self, last: Date) -> Result<Date, DeadlineError> {
         let outage = |reason: &NonWorkingReason| reason.kind == NonWorkingKind::SystemUnavailable;
-        let Some(reason) = self.closed(last).or_else(|| self.reason(last).filter(outage)) else {
+        let Some(reason) = self.holds_the_end(last).or_else(|| self.reason(last).filter(outage)) else {
             self.warn_end_kept(last);
             return Ok(last);
         };
         let mut end = last;
         for _ in 0..MAX_WALK_DAYS {
             end = next_day(end)?;
-            if self.closed(end).is_none() && !self.reason(end).is_some_and(|r| outage(&r)) {
+            if self.holds_the_end(end).is_none() && !self.reason(end).is_some_and(|r| outage(&r)) {
                 self.step_moved(last, end, &reason);
                 self.warn_moved_into_recess(last, end);
                 return Ok(end);
@@ -353,9 +353,18 @@ impl<'a> Count<'a> {
     /// Why nothing can be filed or published that day, or `None`. While the time runs between 20/12 and 20/01, a
     /// court's recess is not a reason: the law keeps these deadlines going then. Weekends and holidays still are.
     fn closed(&self, date: Date) -> Option<NonWorkingReason> {
+        if self.suspends {
+            return self.reason(date).filter(|r| r.kind.excludes_day());
+        }
+        self.holds_the_end(date)
+    }
+
+    /// Why the last day moves on. The recess of a court never does it, also when the time is suspended: a last day just
+    /// before 20/12 would jump over the whole recess, and the law does not say so. Weekends and holidays move it.
+    fn holds_the_end(&self, date: Date) -> Option<NonWorkingReason> {
         let reason = self.reason(date).filter(|r| r.kind.excludes_day())?;
         let civil = reason.kind.is_civil_non_working() || is_weekend(date);
-        (self.suspends || !is_in_recess(date) || civil).then_some(reason)
+        (!is_in_recess(date) || civil).then_some(reason)
     }
 
     fn step(&mut self, date: Date, kind: StepKind, description: String, legal_basis: Option<&str>) {

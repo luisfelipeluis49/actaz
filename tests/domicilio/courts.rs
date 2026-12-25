@@ -82,7 +82,7 @@ async fn an_act_of_the_stj_counts_at_the_stj(app: Application) -> laravel::Resul
         sent("1ª Vara Criminal", "TJSP", "2027-06-27", 2),
         sent("5ª Turma", "STJ", "2027-06-27", 2),
     ];
-    let found = deadlines_of(&app, &w, &all, date(2027, 7, 7)).await?;
+    let found = deadlines_of(&app, &w, &all, date(2027, 7, 8)).await?;
     assert_eq!(
         found.iter().map(|deadline| deadline.fatal_deadline).collect::<Vec<_>>(),
         [date(2027, 7, 12), date(2027, 7, 9)]

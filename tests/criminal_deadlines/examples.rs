@@ -122,7 +122,7 @@ const PLAIN: [Example; 11] = [
 ];
 
 /// CPP art. 798-A: no day counts from 20/12 to 20/01, unless an exception applies.
-const YEAR_END: [Example; 6] = [
+const YEAR_END: [Example; 7] = [
     example(
         ("publication", "2026-12-29"),
         "5",
@@ -158,6 +158,8 @@ const YEAR_END: [Example; 6] = [
         "2026-12-24",
         "ten days: 15 to 24/12",
     ),
+    // On appeal, the seat of the tribunal: 26/01 is a holiday only in Santos (`courts.rs` moves a case there).
+    example(("publication", "2027-01-21"), "5", "", "2027-01-26", "22 to Tue 26/01"),
     in_comarca(
         SANTOS,
         example(
@@ -165,7 +167,7 @@ const YEAR_END: [Example; 6] = [
             "5",
             "",
             "2027-01-27",
-            "22 to 26/01, holiday of Santos; Wed 27/01",
+            "the same days, first instance; Wed 27/01",
         ),
     ),
 ];

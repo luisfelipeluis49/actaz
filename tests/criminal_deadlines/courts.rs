@@ -18,12 +18,16 @@ async fn five_days(app: &Application, w: &World) -> Value {
     preview(app, &w.admin, &form).await["fatal_date"].clone()
 }
 
+/// In the first instance in Santos, whatever the test did to the case before.
 async fn answered_santos(w: &World) -> laravel::Result<()> {
     let mut case = w.criminal.clone();
     update!(case {
         district: Some("Santos".to_string()),
         state: Some("SP".to_string()),
         court: Some("TJSP".to_string()),
+        instance: Some("first".to_string()),
+        phase: Some("knowledge".to_string()),
+        court_unit: Some("1ª Vara Criminal".to_string()),
         calendar_ref: Some(unit_code("tjsp-santos").await?)
     })
     .await
@@ -43,6 +47,9 @@ async fn save_case(app: &Application, w: &World, change: Change) {
         ("district", "Santos"),
         ("state", "SP"),
         ("court", "TJSP"),
+        ("instance", "first"),
+        ("phase", "knowledge"),
+        ("court_unit", "1ª Vara Criminal"),
     ];
     let mut form: Form = fields.map(|(name, value)| (name, value.to_string())).to_vec();
     form = and(form, change.0, change.1);
@@ -74,7 +81,7 @@ async fn every_move_forgets_the_answer(app: Application) -> laravel::Result<()> 
     let w = world(&app).await?;
     for still_there in [
         ("title", "Outro título"),
-        ("phase", "knowledge"),
+        ("phase", "enforcement"),
         ("court_unit", "2ª Vara Criminal"),
     ] {
         answered_santos(&w).await?;
@@ -88,7 +95,7 @@ async fn every_move_forgets_the_answer(app: Application) -> laravel::Result<()> 
         ("district", "Campinas"),
         ("state", "RJ"),
         ("court", "STJ"),
-        ("case_number", "0004321-87.2026.8.19.0001"),
+        ("case_number", "0004321-65.2026.8.19.0001"),
     ] {
         answered_santos(&w).await?;
         save_case(&app, &w, moved).await;
@@ -277,7 +284,7 @@ async fn only_who_edits_the_case_changes_its_calendar(app: Application) -> larav
     app.put(&url).acting_as(&reader).form(form).await.assert_forbidden();
 
     let elsewhere = Firm::factory().create().await?;
-    let stranger = member_with_permissions(&elsewhere, &["law.cases.view", "law.cases.update"]).await?;
+    let stranger = member_with_permissions(&elsewhere, &["law.cases.view", "law.cases.manage"]).await?;
     app.put(&url).acting_as(&stranger).form(form).await.assert_not_found();
 
     choose(&app, &w, "5.02").await.assert_invalid(&["case_place"]);

@@ -59,7 +59,7 @@ async fn the_warning_is_true_for_each_case(app: Application) -> laravel::Result<
 async fn civil_counts_without_an_area_have_their_own_list(app: Application) -> laravel::Result<()> {
     let w = world(&app).await?;
     let unknown = no_area(&w, NUMBER).await?;
-    let labour = no_area(&w, "0001234-41.2026.5.02.0001").await?;
+    let labour = no_area(&w, "0001234-27.2026.5.02.0001").await?;
     let civil = save(&app, &w.admin, facts(&unknown, "2027-02-01", CIVIL)).await?;
     save(&app, &w.admin, facts(&labour, "2027-02-01", CIVIL)).await?;
     save(&app, &w.admin, facts(&unknown, "2027-02-01", CRIMINAL)).await?;

@@ -334,11 +334,7 @@ pub async fn publication_date(firm_id: i64, item: &RawPublication) -> (Option<Da
         unit: LengthUnit::BusinessDays,
         doubled_reason: None,
         substantive_nature: None,
-        court: item
-            .case_number
-            .as_deref()
-            .and_then(CourtRef::parse)
-            .unwrap_or_default(),
+        court: publishing_court(&item.tribunal, item.case_number.as_deref()),
         soft_offset_days: 0,
         alternate_trigger: None,
         recess: None,

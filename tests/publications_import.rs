@@ -110,6 +110,32 @@ async fn matches_by_cnj_number_first_then_by_oab_pair(_: Application) -> laravel
     Ok(())
 }
 
+/// Available Thu 08/07/2027. Fri 09/07 is a holiday of the state of São Paulo, so the TJSP publishes on Mon 12/07 and the
+/// STJ on Friday, also in a case with a number of the TJSP (#519).
+#[laravel::test]
+async fn an_act_of_the_stj_is_published_by_the_calendar_of_the_stj(_: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let act = |id: i64, tribunal: &str| {
+        let mut item = items()[0].clone();
+        item["id"] = id.into();
+        item["siglaTribunal"] = tribunal.into();
+        item["data_disponibilizacao"] = "2027-07-08".into();
+        item
+    };
+    let source = FakePublicationSource::new(vec![act(900_000_091, "TJSP"), act(900_000_092, "STJ")]);
+    let days = ImportPlan {
+        from: date(2027, 7, 5),
+        to: date(2027, 7, 8),
+        case_from: None,
+    };
+    import_for_firm(&source, w.firm_a.id, &days).await?;
+    for (id, published) in [("900000091", date(2027, 7, 12)), ("900000092", date(2027, 7, 9))] {
+        let stored = publication(w.firm_a.id, id).await?.expect("stored");
+        assert_eq!(stored.publication_date, Some(published), "{id}");
+    }
+    Ok(())
+}
+
 #[laravel::test]
 async fn publication_date_is_the_first_business_day_after_availability(_: Application) -> laravel::Result<()> {
     let w = world().await?;
