@@ -233,7 +233,7 @@ async fn member_removal_pseudonymizes_firm_certificate_usage_logs(app: Applicati
         "ok",
     )
     .await?;
-    let report = member_removal::remove(&extra_member).await?;
+    let report = member_removal::remove(extra_member.user_id, &extra_member, &Default::default()).await?;
     let pseudo = db::query!(
         "SELECT actor_pseudonym FROM firm_certificate_usage_logs
          WHERE firm_id = {fx.firm.id} AND actor_pseudonym = {report.pseudonym}"

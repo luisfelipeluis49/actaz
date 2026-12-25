@@ -27,7 +27,7 @@ export function BudgetActualSection({ lines }: { lines: BudgetLine[] }) {
             <SectionTitle id="budget-actual-heading">Orçado × realizado</SectionTitle>
             <FinanceTable
                 label="Relatório de orçamento e realizado"
-                caption="Variação = realizado menos planejado. Valores inteiros em centavos."
+                caption="Variação = realizado menos planejado. Valores em reais."
                 captionHidden={false}
                 minWidth="min-w-[720px]"
             >
@@ -68,7 +68,7 @@ export function BudgetSummarySection({ label, summary }: { label: 'trimestres' |
             </SectionTitle>
             <FinanceTable
                 label={`Resumo anual e trimestral ${label}`}
-                caption="Totais derivados das linhas mensais; variação em centavos e pontos-base."
+                caption="Totais derivados das linhas mensais; variação em reais e em pontos-base."
                 captionHidden={false}
                 minWidth="min-w-[700px]"
             >

@@ -171,7 +171,7 @@ When a release has other server files, the deploy says so: run its `install.sh` 
 [`actaz.env.template`](../deploy/server/actaz.env.template) lists every variable, with what it does. `check-env.sh` runs before each start of the web server, the worker and the scheduler, and at every deploy. ActaZ does not start with a missing or unsafe value. The message names the variable and never shows its value. `sudo actaz check-env` also finds misspelled names. After a change: `sudo actaz restart`.
 
 - `APP_ENV=production`, `APP_DEBUG=false`, a random `APP_KEY`, `APP_URL` with `https`.
-- `CACHE_STORE=database`: the default, `memory`, gives each process its own locks and limits. Redis and SQS are not needed.
+- `CACHE_STORE=database`: the default, `memory`, gives each process its own locks and limits, and loses the links of "Esqueci minha senha" at a restart. Redis and SQS are not needed.
 - `INERTIA_SSR=true`: `actaz-ssr` renders the public websites for search engines. If it stops, the pages still work in the browser.
 - **ActaZ marketing host (#210):** set `ACTAZ_MARKETING_HOST` (`actaz.com.br`) and, if it differs from `https://<ACTAZ_MARKETING_HOST>`, `ACTAZ_MARKETING_ORIGIN` without a trailing slash. Search engines may index it unless `ACTAZ_MARKETING_ALLOW_INDEXING=false`. The app itself answers `www.actaz.com.br` with a redirect; `add-host actaz.com.br --www` does the same.
 - **Google Search Console:** use a Domain property with a DNS TXT record, then submit `https://actaz.com.br/sitemap.xml`. Only for a verification by HTML tag, set `ACTAZ_GOOGLE_SITE_VERIFICATION`.
@@ -208,6 +208,21 @@ WHERE user_id IN (SELECT id FROM users WHERE lower(email) IN (
 ```
 
 This keeps the firm and its records, but it also closes an account whose password was changed: take such an address out of the list first. If you updated too early, start the old version again to do the first two steps.
+
+## A locked-out administrator (#519)
+
+A member who lost the phone and the recovery codes asks another administrator, who resets the second factor under
+"Usuários & Perfis". For a firm with only one administrator, and for a person who belongs to several firms, run this on the server:
+
+```bash
+sudo actaz run user:reset-2fa --email maria@example.com --reason "Lost phone. Confirmed by a call to the number in the contract."
+```
+
+1. **First check who is asking.** Call a number that you already know from the contract. An e-mail alone is not enough: whoever reads the mailbox could
+   also ask for a new password, and the second factor would be the only thing that still keeps them out.
+2. Write in the reason how you checked. It stays in the activity log of the firm, so put no document number in it.
+3. The command deletes the key and the recovery codes, ends every session and sends an e-mail to the person. The password does not change.
+4. Ask the person to turn the two-step login on again at once, and to keep the recovery codes away from the phone.
 
 ## E-mail delivery
 
@@ -379,6 +394,7 @@ It refuses the `actaz` database as a target, refuses a target that exists, and d
 A new server needs none of this. For a database from before December 2026, after the deploy:
 
 - `sudo actaz run contacts:backfill-match-keys` (#174) and `sudo actaz run whatsapp:recompute-phone-hashes` (#228), once. Both can run again without harm. Capture, WhatsApp and the client portal find people only through these values.
+- `sudo actaz run contacts:backfill-match-keys` once more after the first deploy with #519, also when it ran before: a mobile number with and without the ninth digit now has one key. Until then, a contact stored without the digit is not found by its phone. A foreign WhatsApp number of 10 or 11 digits that an older release took for a Brazilian one cannot be recognized afterwards: the next message of that person opens a new thread, and staff put the right number, with `+`, in the contact.
 - Each existing firm must complete [the website intake](#required-setup-for-website-intake-115).
 
 Migrations that need downtime, such as the consents of #112 and the 2027 tax rules (#473), need no special care: every deploy stops the old release before it migrates.

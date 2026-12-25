@@ -119,3 +119,39 @@ The guard was one statement trigger, where `OLD` and `NEW` are empty, so it coul
 contact-merge branch accept any `UPDATE`). `UPDATE` now has a row trigger, with the name that `sealed:rotate-keys`
 disables; `DELETE` and `TRUNCATE` keep a statement trigger. Migration `2026_12_25_005040`.
 
+## Amendment (2026-12-25, #519): the work of a removed member goes to somebody else
+
+Until now a removed member stayed responsible for their cases, deadlines and tasks, and the pages showed `usuario_removido_…` as the name.
+
+1. **The administrator says who takes the open work over**, for each kind that exists: cases, deadlines, tasks, agenda (appointments, hearings, expert examinations),
+   obligations, opportunities, received messages. Everything except a deadline may stay "Sem responsável". A deadline needs an active member with
+   `law.cases.manage`. Without an answer for each kind the server refuses the removal, also if the work came in after the dialog was opened.
+2. **One transaction** (`services::member_handover`, called by `member_removal::remove`) locks the firm and the membership, hands over and removes. Two
+   removals at the same time run one after the other, so work never goes to somebody who is being removed. A trigger on `deadlines` refuses an
+   assignee whose membership was removed; it covers a request that assigns a deadline during the removal.
+3. **What the administrator may not see is not counted.** For each kind the dialog counts only visible cases, and says that the numbers cover only those when the
+   administrator does not see every case. The hidden work goes to somebody who may already see the case: its responsible lawyer, then the allow-list, then others. If a
+   hidden deadline has no such person, the removal stops with a text that names no case and no number. A hand-over never puts a person on an allow-list; the
+   dialog refuses a successor who may not see one of the visible sealed cases.
+4. **The history of the case** gets `legal_case.responsible_changed`, as from the form of the case, and one `legal_case.handed_over` for each person who receives its other work, with ids and numbers. The receiver gets one notification, not one for each item.
+   A hand-over is not a movement of the case: stagnation alerts ignore it.
+5. **Closed work keeps its person.** The name on the `users` row is now the readable "Usuário removido (3f2a)". The full pseudonym stays in
+   the e-mail address of the row and in the view log, whose trigger still demands the `usuario_removido_` prefix.
+6. **A suspension hands nothing over**, because it can be lifted. The page only shows the same numbers. (The database already empties the responsible person of opportunities on
+   a suspension; the page says so.)
+7. **A confidential case opens for the person who takes it over.** Being responsible means seeing the case, so this is allowed. The dialog says it before the
+   choice is sent, and the entry in the history carries `gives_access`. A sealed case is refused, because access to it is a decision of its own. Other
+   work, such as a deadline in a confidential case, needs somebody who may see the case already. Emergency access (break-glass) does not count,
+   because it ends after some hours. An obligation about a confidential document needs somebody who may see the document. "Sem responsável" is refused
+   for a confidential case when nobody active is left on its team, the rule of the form of the case.
+8. **Nothing is taken from a colleague.** Every statement of the hand-over repeats the old person and the open state, so an item that somebody finished or
+   reassigned in between stays as it is. The removal clears each reference on an obligation on its own, because the others may name a colleague.
+9. **Hidden work that ends without a person** is reported to those who manage the team, without a case and without a number. Nobody else would look for it.
+10. **A deadline always comes into being.** A closed case keeps the lawyer who left, and the Domicílio took this person for its deadlines. It now asks
+    `deadline_assignees::can_take`; without a person the deadline waits in triage, and whoever may see the case is told, also by the reminders. An error in one
+    client or in one communication is recorded there and the others go on.
+11. **A scheduled report about the work of the removed member is paused** and keeps its filter. Without the filter it would send the work of the whole firm
+    to its recipients.
+
+*Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. *Still open:* one place
+that shows such work and hands it over, and won or lost opportunities, which still lose their person by the trigger `clear_ineligible_opportunity_assignments`.

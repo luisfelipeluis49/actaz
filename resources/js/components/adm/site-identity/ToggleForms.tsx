@@ -1,6 +1,7 @@
-import { Form } from '@inertiajs/react';
+import { Form, usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
+import { type AiOff, aiOffSentence } from '../../../i18n/ai-off';
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
 import { Button, Section } from '../../ui';
@@ -103,8 +104,16 @@ export function ErpAiToggle({ base, identity }: ToggleProps) {
                 {identity.erp_ai_confirmed_on ? confirmedOn(s.confirmed, identity.erp_ai_confirmed_on) : s.notConfirmed}
             </p>
             <p className={status}>{on ? s.enabledStatus : s.disabledStatus}</p>
+            <ServerAiOff />
         </ToggleCard>
     );
+}
+
+/** Switching the AI on here is not enough while the server lacks its part. */
+function ServerAiOff() {
+    const reason = usePage<{ ai_server_off?: AiOff['reason'] | null }>().props.ai_server_off;
+    if (!reason) return null;
+    return <p className={`mb-2 ${mutedText}`}>{aiOffSentence({ reason, href: null })}</p>;
 }
 
 function AutoRunConfirm({ disabled }: { disabled: boolean }) {

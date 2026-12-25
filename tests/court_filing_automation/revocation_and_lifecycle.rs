@@ -119,7 +119,7 @@ async fn member_removal_purges_credentials_and_pseudonymizes_usage_logs(_app: Ap
     let a1 = enroll_test_a1(&firm, &departing).await?;
     let a3 = enroll_test_cloud_a3(firm.id, &departing).await?;
 
-    let report = member_removal::remove(&membership).await?;
+    let report = member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     assert!(!FirmUser::find_or_fail(membership.id).await?.active);
     assert_credential_purged(a1.id).await?;
     assert_credential_purged(a3.id).await?;

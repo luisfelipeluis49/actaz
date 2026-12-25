@@ -1,5 +1,6 @@
 // One bundle for the assistant's tests: a second bundle would have its own context, and its parts would
 // not see the provider.
+export { NotConfigured } from '../../resources/js/components/assistant/AiOffNotice.tsx';
 export { ActionList } from '../../resources/js/components/assistant/ActionCard.tsx';
 export { Answer } from '../../resources/js/components/assistant/Answer.tsx';
 export { AssistantDock } from '../../resources/js/components/assistant/AssistantDock.tsx';

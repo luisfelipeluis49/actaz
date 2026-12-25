@@ -126,7 +126,7 @@ async fn assert_member_removal_deletes_tokens(fx: &Fixture) -> laravel::Result<(
         .first()
         .await?
         .expect("membership");
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     assert_eq!(
         ConnectorConnection::query()
             .filter(ConnectorConnection::firm_id.eq(fx.firm_a.id) & ConnectorConnection::user_id.eq(fx.lawyer_a.id))

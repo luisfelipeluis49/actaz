@@ -143,27 +143,43 @@ fn age_in_days(from: Date, to: Date) -> i64 {
 
 /// CSV body for a tab: pt-BR headers, text cells neutralised against formula injection, numbers unquoted.
 pub fn to_csv(report: &TabReport) -> String {
-    let mut lines = vec![
-        report
-            .columns
-            .iter()
-            .map(|column| crate::services::export_guard::csv_cell(column.label))
-            .collect::<Vec<_>>()
-            .join(","),
-    ];
+    let header = report
+        .columns
+        .iter()
+        .map(|column| match column.format {
+            "brl" => format!("{} (R$)", column.label),
+            _ => column.label.to_string(),
+        })
+        .map(|label| crate::services::export_guard::csv_cell(&label))
+        .collect::<Vec<_>>();
+    let mut lines = vec![header.join(",")];
     for row in &report.rows {
+        let cells = row.iter().zip(&report.columns);
         lines.push(
-            row.iter()
-                .map(|cell| match cell {
-                    Value::String(text) => crate::services::export_guard::csv_cell(text),
-                    Value::Null => String::new(),
-                    other => other.to_string(),
-                })
+            cells
+                .map(|(cell, column)| csv_value(cell, column.format))
                 .collect::<Vec<_>>()
                 .join(","),
         );
     }
     lines.join("\r\n") + "\r\n"
+}
+
+/// One cell of a report. Money is kept in cents and written in reais, as the screen shows it.
+fn csv_value(cell: &Value, format: &str) -> String {
+    let cents = cell.as_i64().filter(|_| format == "brl");
+    match cell {
+        Value::String(text) => crate::services::export_guard::csv_cell(text),
+        Value::Null => String::new(),
+        _ => cents.map_or_else(|| cell.to_string(), csv_reais),
+    }
+}
+
+/// `-12345` becomes `"-123,45"`, quoted because of the comma.
+fn csv_reais(cents: i64) -> String {
+    let sign = if cents < 0 { "-" } else { "" };
+    let cents = cents.unsigned_abs();
+    format!("\"{sign}{},{:02}\"", cents / 100, cents % 100)
 }
 
 #[derive(db::FromRow)]

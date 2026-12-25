@@ -5,7 +5,7 @@ use laravel::validation::{InvalidInput, ValidRequest};
 use serde_json::json;
 
 use crate::models::{User, record_activity};
-use crate::services::security_hardening::validate_password_for_user_firms;
+use crate::services::security_hardening::{end_reset_link, validate_password_for_user_firms};
 
 mod policy;
 mod two_factor;
@@ -42,6 +42,8 @@ pub async fn change_password(
         return Err(errors.into());
     }
 
+    // First, so that no link can replace the new password.
+    end_reset_link(user.id).await?;
     // Ends the other sessions and remember cookies, and gives this device a new session for the new password.
     auth.update_password(&input.new_password).await?;
 

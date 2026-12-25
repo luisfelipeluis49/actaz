@@ -23,20 +23,31 @@ type FieldsProps = { form: TriageForm };
 
 const areas = Object.entries(practiceAreas).filter(([area]) => area !== 'outro');
 
-export function PersonFields({ form }: FieldsProps) {
+function NameField({ form: { data, errors, setData } }: FieldsProps) {
+    return (
+        <FormField id="name" label={crm.name} error={errors.name} required className="sm:col-span-2">
+            <Input
+                name="name"
+                autoComplete="off"
+                maxLength={255}
+                value={data.name}
+                onChange={(event) => setData('name', event.target.value)}
+            />
+        </FormField>
+    );
+}
+
+/** `onIdentityChange`: the e-mail or the phone changed, by which the server looks for a known person. */
+export function PersonFields({ form, onIdentityChange }: FieldsProps & { onIdentityChange: () => void }) {
     const { data, errors, setData } = form;
+    function setIdentity(field: 'email' | 'phone', value: string) {
+        setData(field, value);
+        onIdentityChange();
+    }
     return (
         <Section title={triageText.person}>
             <div className="grid gap-4 sm:grid-cols-2">
-                <FormField id="name" label={crm.name} error={errors.name} required className="sm:col-span-2">
-                    <Input
-                        name="name"
-                        autoComplete="off"
-                        maxLength={255}
-                        value={data.name}
-                        onChange={(event) => setData('name', event.target.value)}
-                    />
-                </FormField>
+                <NameField form={form} />
                 <FormField id="email" label={crm.email} error={errors.email} required={data.newsletter}>
                     <Input
                         name="email"
@@ -44,7 +55,7 @@ export function PersonFields({ form }: FieldsProps) {
                         autoComplete="off"
                         maxLength={255}
                         value={data.email}
-                        onChange={(event) => setData('email', event.target.value)}
+                        onChange={(event) => setIdentity('email', event.target.value)}
                     />
                 </FormField>
                 <FormField id="phone" label={crm.phone} error={errors.phone}>
@@ -54,7 +65,7 @@ export function PersonFields({ form }: FieldsProps) {
                         autoComplete="off"
                         maxLength={50}
                         value={data.phone}
-                        onChange={(event) => setData('phone', event.target.value)}
+                        onChange={(event) => setIdentity('phone', event.target.value)}
                     />
                 </FormField>
             </div>

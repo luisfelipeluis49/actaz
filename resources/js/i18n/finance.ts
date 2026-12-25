@@ -179,7 +179,7 @@ export const financeTitleText = {
         'Parcelas mensais seguem o art. 132, § 3º, do Código Civil; eventual centavo restante fica na primeira parcela. Acréscimos e descontos são informados na baixa, sem cálculo automático.',
     titles: 'Títulos',
     titlesTable: 'Tabela de títulos financeiros',
-    titlesCaption: 'Títulos, valores em centavos e histórico de baixas',
+    titlesCaption: 'Títulos, valores e histórico de baixas',
     title: 'Título',
     dueDate: 'Vencimento',
     categoryContact: 'Categoria / contato',

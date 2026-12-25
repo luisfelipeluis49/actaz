@@ -84,7 +84,7 @@ async fn assert_key_rotation_keeps_secret(
 async fn assert_member_removal_clears_two_factor(firm_id: i64, user: &User) -> laravel::Result<()> {
     // Member removal deletes the user's 2FA secret.
     let membership = find_membership(firm_id, user).await?;
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     let after_removal = UserTwoFactor::query()
         .filter(UserTwoFactor::user_id.eq(user.id))
         .first()

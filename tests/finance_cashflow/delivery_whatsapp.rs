@@ -207,6 +207,33 @@ async fn whatsapp_sends_approved_utility_template_with_opt_in_and_connected_meta
     Ok(())
 }
 
+/// The contact has the number people dial, the thread the one Meta sent (#519). A foreign thread is another person.
+#[laravel::test]
+async fn the_ninth_digit_does_not_stop_a_collection_message(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = setup().await?;
+    app.travel_to("2027-03-10T15:00:00Z".parse::<Timestamp>()?);
+    finance_collection::set_auto_send(firm.id, true, admin.id).await?;
+    connect_firm_whatsapp(firm.id, "connected").await?;
+    let mut titles = Vec::new();
+    for (thread_phone, contact_phone) in [("553177770011", "(31) 97777-0011"), ("6591234567", "(65) 99123-4567")] {
+        let cid = contact(firm.id, "Cliente Nono Dígito", false, true).await?;
+        create_thread_with_opt_in(firm.id, cid, admin.id, thread_phone, true).await?;
+        query!("UPDATE contacts SET phone = {contact_phone} WHERE id = {cid}")
+            .update()
+            .await?;
+        titles.push(seed_whatsapp_title(firm.id, &admin, "2027-03-10", cid, &[0]).await?);
+    }
+    app.job(SweepCollectionReminders).await.assert_succeeded();
+
+    let transport = Arc::new(StubWhatsappTransport::new(vec![meta_ok("wamid.nine")]));
+    finance_collection::deliver_batch(50, &meta_config(), transport.clone()).await?;
+
+    assert_eq!(transport.calls().len(), 1);
+    assert_eq!(transport.calls()[0]["to"], "553177770011");
+    assert_wa_outbox(firm.id, titles[0], "enviado", None).await?;
+    assert_wa_outbox(firm.id, titles[1], "falhou", Some("destinatario_alterado")).await
+}
+
 #[laravel::test]
 async fn whatsapp_fake_provider_never_marks_sent_and_opt_in_opt_out_gates_apply(
     app: Application,
