@@ -10,6 +10,8 @@ import {
     TAX_PAGE,
     TaxLines,
     TaxSummary,
+    type Unreceived2026,
+    UnreceivedNotice,
     ViewingNotice,
 } from '../../../../components/adm/impostos/TaxReport';
 import { buttonClasses, EmptyState } from '../../../../components/ui';
@@ -29,6 +31,7 @@ interface Props {
     can_manage: boolean;
     can_export: boolean;
     can_confirm: boolean;
+    unreceived_2026?: Unreceived2026 | null;
     /** First day of the rules that ActaZ calculates. */
     rules_start: string;
     disclaimer: string;
@@ -62,6 +65,7 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
                     {t.notCalculated[shown.not_calculated]?.(shortDate(props.rules_start)) ?? shown.not_calculated}
                 </Notice>
             )}
+            <UnreceivedNotice unreceived={props.unreceived_2026} />
             {shown.warnings.map((warning) => (
                 <Notice key={warning} tone="warning">
                     {t.warnings[warning] ?? warning}

@@ -53,6 +53,12 @@ export interface Computation {
         nominal_ppm: number;
         effective_ppm: number;
     } | null;
+    /** Revenue of the month above the limit of the Lucro Presumido. Absent when there is none. */
+    presumption_increase?: {
+        excess_cents: string;
+        irpj_percent: number;
+        csll_percent: number;
+    };
     lines: TaxLine[];
     credits?: TaxCredits;
     estimated_cents: string;
@@ -62,6 +68,13 @@ export interface Computation {
     warnings: string[];
     /** Why there is no estimate. Absent when there is one. */
     not_calculated?: string;
+}
+
+/** What a Simples Nacional firm had not received by the end of 2026. */
+export interface Unreceived2026 {
+    cents: string;
+    cash_basis: boolean;
+    das_due_on: string | null;
 }
 
 export interface Confirmation {
@@ -148,6 +161,23 @@ function CreditsBreakdown({
     );
 }
 
+function increaseText(increase: NonNullable<Computation['presumption_increase']>) {
+    return t.summary.presumptionIncrease
+        .replace('{excess}', money(increase.excess_cents))
+        .replace('{irpj}', String(increase.irpj_percent))
+        .replace('{csll}', String(increase.csll_percent));
+}
+
+export function UnreceivedNotice({ unreceived }: { unreceived?: Unreceived2026 | null }) {
+    if (!unreceived) return null;
+    const total = unreceived.cents === '0' ? null : money(unreceived.cents);
+    return (
+        <Notice tone="warning">
+            {t.unreceived2026(total, unreceived.cash_basis, shortDate(unreceived.das_due_on))}
+        </Notice>
+    );
+}
+
 export function TaxSummary({ shown }: { shown: Computation }) {
     const notCalculated = Boolean(shown.not_calculated);
     const total = (cents: string) =>
@@ -171,6 +201,11 @@ export function TaxSummary({ shown }: { shown: Computation }) {
                 </p>
             )}
             {shown.simples && <p className="mt-1 text-sm text-foreground-muted">{simplesText(shown.simples)}</p>}
+            {shown.presumption_increase && (
+                <p className="mt-1 text-sm text-foreground-muted tabular-nums">
+                    {increaseText(shown.presumption_increase)}
+                </p>
+            )}
             {shown.excess_credit_cents !== '0' && (
                 <p className="mt-1 text-sm text-foreground-muted">
                     {t.summary.excess}: {money(shown.excess_credit_cents)}

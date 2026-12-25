@@ -175,6 +175,7 @@ await test('lucro presumido 2027 shows CBS, IBS, CSLL credit separate from IRRF,
         assert.ok(text.includes(expected), `${expected}: ${text}`);
     }
     assert.doesNotMatch(text, /PIS|COFINS|4,65%|CSRF/);
+    assert.match(text, /sobre toda a receita, com a CBS e o IBS incluídos.*consulta formal.*Cosit.*Justiça.*abril de 2027/);
     await view.unmount();
 });
 
@@ -215,6 +216,49 @@ await test('lucro real displays revenue and withheld credits summary cleanly, an
     const earlyText = spaces(early.container.textContent);
     assert.doesNotMatch(earlyText, /Retenções no período|IRRF: R\$ 0,00/);
     await early.unmount();
+});
+
+await test('a Simples firm is told what it had not received by the end of 2026', async () => {
+    const cases = [
+        [{ cents: '700000', cash_basis: true }, /está no regime de caixa.*O ActaZ registra R\$ 7\.000,00/],
+        [{ cents: '700000', cash_basis: false }, /Se em 2026 o escritório apurava.*R\$ 7\.000,00/],
+        [{ cents: '0', cash_basis: true }, /O ActaZ não encontra valores nessa situação/],
+    ];
+    for (const [unreceived, expected] of cases) {
+        const view = await render(
+            ImpostosIndex,
+            indexProps({
+                month: '2026-12',
+                can_confirm: false,
+                fiscal: { regime: 'simples_nacional', reg_ap_ibscbs_sn: '1' },
+                computation: { ...BASE_COMPUTATION, regime: 'simples_nacional', not_calculated: 'antes_do_inicio' },
+                unreceived_2026: { ...unreceived, das_due_on: '2027-01-20' },
+            }),
+        );
+        const text = spaces(view.container.textContent);
+        assert.match(text, expected);
+        assert.match(text, /vencimento em 20\/01\/2027 \(Resolução CGSN 140\/2018, art\. 144-C\)/);
+        await view.unmount();
+    }
+});
+
+await test('lucro presumido says what part of the month has a higher presumption', async () => {
+    const view = await render(
+        ImpostosIndex,
+        indexProps({
+            computation: {
+                ...BASE_COMPUTATION,
+                presumption_increase: { excess_cents: '25000000', irpj_percent: 20, csll_percent: 10 },
+                warnings: ['presuncao_majorada', 'presuncao_ajuste_anual'],
+            },
+        }),
+    );
+    const text = spaces(view.container.textContent);
+    assert.match(text, /acima do limite: R\$ 250\.000,00.*aumenta 20% no IRPJ e 10% na CSLL/);
+    assert.match(text, /já inclui o aumento/);
+    assert.match(text, /art\. 15, § 5º/);
+    assert.doesNotMatch(text, /não inclui esse aumento/);
+    await view.unmount();
 });
 
 await test('config displays the 30% CBS/IBS reduction status read-only with link to invoicing', async () => {

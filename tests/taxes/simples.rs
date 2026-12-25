@@ -1,4 +1,4 @@
-use super::{date, fixture, issue_invoice, line, profile_update, set_regime};
+use super::{account, date, fixture, issue_invoice, line, profile_update, set_regime, settle};
 use app::services::taxes::{self};
 use laravel::db::query;
 use laravel::testing::prelude::*;
@@ -104,8 +104,17 @@ async fn assert_simples_http_and_csv(
 async fn cash_basis_in_simples_warns_that_2027_requires_accrual(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
     set_regime(f.firm.id, "simples_nacional", "caixa").await?;
-    // Unpaid June invoice (no cash settlement): RBT12 for August still reads accrual (`competencia`) revenue.
+    // Unpaid June invoice (no cash settlement): from 2027 June is taxed by accrual, whatever the firm is set to
+    // (Resolução CGSN 190/2026), and RBT12 for August reads accrual (`competencia`) revenue too.
     issue_invoice(&f, 1_000_000, "2027-06-01").await?;
+    let june = taxes::compute(f.firm.id, date(2027, 6, 1)).await?;
+    assert_eq!(
+        (june.basis.as_str(), june.gross_revenue_cents),
+        ("competencia", 1_000_000)
+    );
+    assert!(june.warnings.contains(&"simples_regime_caixa".to_owned()));
+    let december = taxes::compute(f.firm.id, date(2026, 12, 1)).await?;
+    assert_eq!((december.basis.as_str(), december.gross_revenue_cents), ("caixa", 0));
     let august = taxes::compute(f.firm.id, date(2027, 8, 1)).await?;
     assert!(august.warnings.contains(&"simples_regime_caixa".to_owned()));
     assert_eq!(august.rbt12.as_ref().map(|r| r.cents), Some(1_000_000));
@@ -115,6 +124,47 @@ async fn cash_basis_in_simples_warns_that_2027_requires_accrual(app: Application
     let accrual = taxes::compute(f.firm.id, date(2027, 8, 1)).await?;
     assert!(!accrual.warnings.contains(&"simples_regime_caixa".to_owned()));
     Ok(())
+}
+
+/// Resolução CGSN 140/2018, art. 144-C: what was not received by 2026-12-31 is taxed in December 2026, so receiving it
+/// in 2027 adds nothing. One invoice of R$ 10.000,00 kept IRRF of R$ 150,00 and had half of the rest paid in 2026; one of
+/// R$ 2.000,00 was not paid.
+#[laravel::test]
+async fn what_was_not_received_in_2026_is_told_and_not_taxed_again(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    let (_, title) = issue_invoice(&f, 1_000_000, "2026-12-01").await?;
+    set_regime(f.firm.id, "simples_nacional", "caixa").await?;
+    issue_invoice(&f, 200_000, "2026-11-01").await?;
+    let bank = account(&f).await?;
+    settle(&f, bank, title, 492_500, "2026-12-20").await?;
+    settle(&f, bank, title, 100_000, "2027-04-15").await?;
+
+    let april = taxes::compute(f.firm.id, date(2027, 4, 1)).await?;
+    assert_eq!((april.gross_revenue_cents, april.not_calculated), (0, None));
+    assert_notice(&app, &f, "2026-12", Some(("700000", true))).await;
+    assert_notice(&app, &f, "2027-04", Some(("700000", true))).await;
+    assert_notice(&app, &f, "2028-01", None).await;
+    // The firm that already moved to accrual is still told: ActaZ does not keep the old setting.
+    set_regime(f.firm.id, "simples_nacional", "competencia").await?;
+    assert_notice(&app, &f, "2027-04", Some(("700000", false))).await;
+    set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    assert_notice(&app, &f, "2027-04", None).await;
+    Ok(())
+}
+
+async fn assert_notice(app: &Application, f: &super::Fixture, month: &str, expected: Option<(&str, bool)>) {
+    let page = app
+        .get(&format!("/erp/adm/impostos?month={month}"))
+        .acting_as(&f.admin)
+        .await
+        .assert_ok()
+        .assert_inertia();
+    let cents = page.prop("unreceived_2026.cents").and_then(|v| v.as_str());
+    let cash = page.prop("unreceived_2026.cash_basis").and_then(|v| v.as_bool());
+    let due = page.prop("unreceived_2026.das_due_on").and_then(|v| v.as_str());
+    assert_eq!(cents.zip(cash), expected, "{month}");
+    assert_eq!(due, expected.map(|_| "2027-01-20"), "{month}");
 }
 
 #[laravel::test]
