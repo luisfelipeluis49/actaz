@@ -74,12 +74,17 @@ await test('a receipt with an unclear amount or zero stays on the page', async (
     const page = await render(ClientFunds, funds);
     const form = page.querySelector('section[aria-labelledby="receipt-heading"] form');
     const amount = field(form, 'Valor recebido');
-    for (const unclear of ['500.00', 'abc', '0,00', '']) {
+    for (const unclear of ['500.00', 'abc', '']) {
         await change(amount, unclear);
         await send(form);
         assert.equal(errorOf(amount), UNCLEAR, unclear);
+        assert.equal(document.activeElement, amount, unclear);
         assert.equal(calls().length, 0, unclear);
     }
+    await change(amount, '0,00');
+    await send(form);
+    assert.equal(errorOf(amount), 'Informe um valor maior que zero.');
+    assert.equal(calls().length, 0);
     await change(amount, '500,00');
     await send(form);
     const [[method, url, data]] = calls();
@@ -93,7 +98,11 @@ await test('an unclear fee or tax of a statement is never sent as zero', async (
     const form = section.querySelector('form');
     const fee = field(form, 'Honorários retidos');
     const tax = field(form, 'Tributo retido');
+    await act(() => section.querySelector('fieldset input[type="checkbox"]').click());
+    const totals = () => section.querySelector('[aria-live="polite"]').textContent.replaceAll('\u00a0', ' ');
+    assert.match(totals(), /Líquido a repassar: R\$ 10\.000,00/);
     await change(fee, '500.00');
+    assert.match(totals(), /Honorários: — .*Líquido a repassar: —/, 'no total looks final while the fee is unclear');
     await leave(fee);
     assert.equal(errorOf(fee), UNCLEAR, 'said when the person leaves the field');
     await change(tax, 'x');
@@ -101,8 +110,10 @@ await test('an unclear fee or tax of a statement is never sent as zero', async (
     assert.equal(errorOf(tax), UNCLEAR);
     assert.equal(calls().length, 0);
 
+    assert.equal(document.activeElement, fee);
     await change(fee, '1.500,00');
     await change(tax, '');
+    assert.match(totals(), /Líquido a repassar: R\$ 8\.500,00/);
     await send(form);
     const [[, url, data]] = calls();
     assert.deepEqual([url, data.fee_cents, data.tax_cents], [`${FUNDS}/prestacoes`, '150000', '0']);
@@ -132,6 +143,8 @@ await test('the budget marks the unclear cells and saves nothing until they are 
 
     await change(january, '500,00');
     assert.equal(page.querySelector('#budget-unclear'), null);
+    await change(february, '1.');
+    assert.equal(february.getAttribute('aria-invalid'), null, 'a cell is marked only after a try to save');
     await change(february, '');
     await send(form);
     assert.equal(calls().length, 1);
@@ -140,4 +153,16 @@ await test('the budget marks the unclear cells and saves nothing until they are 
         lines.slice(0, 3).map((line) => line.planned_cents),
         ['50000', '0', '0'],
     );
+});
+
+/** An answer of the server to the cents, for example an amount beyond the limit, shows at the same field. */
+await test('the answer of the server shows at the field', async () => {
+    const page = await render(ClientFunds, funds);
+    const form = page.querySelector('section[aria-labelledby="receipt-heading"] form');
+    const amount = field(form, 'Valor recebido');
+    globalThis.__INERTIA_ERRORS__ = { gross_cents: 'Valor alto demais.' };
+    await change(amount, '99999999999999999999');
+    await send(form);
+    assert.equal(calls().length, 1);
+    assert.equal(errorOf(amount), 'Valor alto demais.');
 });

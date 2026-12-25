@@ -73,17 +73,24 @@ function postBudget({ budgets, year, lines }: Props, rows: Category[], values: R
     });
 }
 
+/** Moves to a cell, out from under the category column that stays at the left. */
+function showCell(key: string) {
+    const cell = document.getElementById(cellId(key));
+    cell?.focus({ preventScroll: true });
+    cell?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+}
+
 /** Year choices and the grid. Keyed by year, so typed values never move from one year to another. */
 function BudgetWorkspace(props: Props) {
     const { year, lines, budgets, categories, can_manage } = props;
     const rows = categories.filter(eligible);
     const [values, setValues] = useState(() => initialValues(lines));
-    const [tried, setTried] = useState(false);
+    const [marked, setMarked] = useState<string[]>([]);
     const unclear = unclearCells(rows, values);
     const save = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        setTried(unclear.length > 0);
-        if (unclear.length > 0) document.getElementById(cellId(unclear[0]))?.focus();
+        setMarked(unclear);
+        if (unclear.length > 0) showCell(unclear[0]);
         else postBudget(props, rows, values);
     };
     return (
@@ -103,7 +110,7 @@ function BudgetWorkspace(props: Props) {
                 values={values}
                 setValues={setValues}
                 canManage={can_manage}
-                unclear={tried ? unclear : []}
+                unclear={marked.filter((key) => unclear.includes(key))}
                 onSubmit={save}
             />
             <BudgetActualSection lines={lines} />

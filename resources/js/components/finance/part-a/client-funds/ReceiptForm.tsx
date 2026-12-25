@@ -45,7 +45,7 @@ function FreeStandingConfirm({ builder }: { builder: StatementBuilder }) {
  */
 function FeeRetentionOptions({ builder }: { builder: StatementBuilder }) {
     const { fees, feeTitlesForSelection, statementForm } = builder;
-    if (fees <= 0n) return null;
+    if (fees === 0n) return null;
     if (feeTitlesForSelection.length === 0) return <FreeStandingConfirm builder={builder} />;
     const toggle = (id: number, checked: boolean) => {
         const next = checked
@@ -84,10 +84,17 @@ function OriginSelect({ form }: { form: ReceiptFormState }) {
     );
 }
 
+const AMOUNT_ID = 'receipt-gross_brl';
+
 function AmountDateFields({ form }: { form: ReceiptFormState }) {
+    const serverErrors: Record<string, string | undefined> = form.errors;
     return (
         <>
-            <FormField label={text.receivedAmount} error={form.errors.gross_brl}>
+            <FormField
+                id={AMOUNT_ID}
+                label={text.receivedAmount}
+                error={form.errors.gross_brl ?? serverErrors.gross_cents}
+            >
                 <Input
                     inputMode="decimal"
                     placeholder="0,00"
@@ -139,7 +146,8 @@ function useReceiptForm(props: ClientFundsProps) {
         event.preventDefault();
         const gross = parseBrlCents(receiptForm.data.gross_brl);
         if (gross === null || isZero(gross)) {
-            receiptForm.setError('gross_brl', UNCLEAR_AMOUNT);
+            receiptForm.setError('gross_brl', gross === null ? UNCLEAR_AMOUNT : text.amountAboveZero);
+            document.getElementById(AMOUNT_ID)?.focus();
             return;
         }
         receiptForm.clearErrors('gross_brl');

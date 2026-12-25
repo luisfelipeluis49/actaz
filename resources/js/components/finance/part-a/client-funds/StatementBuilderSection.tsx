@@ -4,10 +4,12 @@ import { Button, Card, cn, FormField, Input, Select } from '../../../ui';
 import { checkboxClass, MutedText, SectionTitle } from '../shared';
 import { AccountSelect, SelectField } from './FundsFields';
 import { authorizationKindLabel, type ClientFundsProps } from './funds-types';
-import type { StatementBuilder } from './useStatementBuilder';
+import { amountId, type StatementBuilder } from './useStatementBuilder';
 
 type Props = { props: ClientFundsProps; builder: StatementBuilder };
 const money = formatFinanceCents;
+/** An amount of the preview; a dash while the typed text is unclear, so that no total looks final. */
+const known = (cents: bigint | null) => (cents === null ? '—' : money(cents.toString()));
 const optionClass = 'flex min-h-11 items-center gap-3 rounded-control border border-border bg-surface p-3 text-sm';
 
 function ReceiptSelection({ props, builder }: Props) {
@@ -108,28 +110,33 @@ function CaseFeeAgreementField({ builder }: { builder: StatementBuilder }) {
     );
 }
 
+type RetainedAmountProps = { builder: StatementBuilder; field: 'fee_brl' | 'tax_brl'; label: string };
+
+/** The fee or the tax. The server answers on the cents, which the person never sees, so both answers show here. */
+function RetainedAmount({ builder, field, label }: RetainedAmountProps) {
+    const { statementForm: form } = builder;
+    const serverErrors: Record<string, string | undefined> = form.errors;
+    const error = form.errors[field] ?? serverErrors[field.replace('_brl', '_cents')];
+    return (
+        <FormField id={amountId(field)} label={label} error={error}>
+            <Input
+                inputMode="decimal"
+                value={form.data[field]}
+                onChange={(event) => form.setData(field, event.target.value)}
+                onBlur={builder.checkAmounts}
+            />
+        </FormField>
+    );
+}
+
 function MoneyFields({ builder }: { builder: StatementBuilder }) {
     const { statementForm: form } = builder;
     return (
         <>
-            <FormField label={text.feeRetained} error={form.errors.fee_brl}>
-                <Input
-                    inputMode="decimal"
-                    value={form.data.fee_brl}
-                    onChange={(event) => form.setData('fee_brl', event.target.value)}
-                    onBlur={builder.checkAmounts}
-                />
-            </FormField>
+            <RetainedAmount builder={builder} field="fee_brl" label={text.feeRetained} />
             <AuthorizationUsedField builder={builder} />
             {builder.retentionAgreementsForSelection.length > 0 && <CaseFeeAgreementField builder={builder} />}
-            <FormField label={text.taxRetained} error={form.errors.tax_brl}>
-                <Input
-                    inputMode="decimal"
-                    value={form.data.tax_brl}
-                    onChange={(event) => form.setData('tax_brl', event.target.value)}
-                    onBlur={builder.checkAmounts}
-                />
-            </FormField>
+            <RetainedAmount builder={builder} field="tax_brl" label={text.taxRetained} />
             <FormField label={text.taxDescription}>
                 <Input
                     maxLength={160}
@@ -201,20 +208,23 @@ function TransferFields({ props, builder }: Props) {
 /** Live totals of the statement being built; the net amount can never be negative. */
 function StatementSummary({ builder }: { builder: StatementBuilder }) {
     const { gross, fees, expenses, tax, net } = builder;
+    const negative = net !== null && net < 0n;
+    const tone = negative ? 'text-danger' : 'text-success';
     return (
         <div
             className="rounded-card border border-border bg-surface-subtle p-4 text-sm tabular-nums sm:col-span-2 lg:col-span-4"
             aria-live="polite"
         >
             <p>
-                {text.gross}: <strong>{money(gross.toString())}</strong> · {text.fees}:{' '}
-                <strong>{money(fees.toString())}</strong> · {text.expenses}:{' '}
-                <strong>{money(expenses.toString())}</strong> · {text.taxes}: <strong>{money(tax.toString())}</strong>
+                {text.gross}: <strong>{money(gross.toString())}</strong> · {text.fees}: <strong>{known(fees)}</strong> ·{' '}
+                {text.expenses}: <strong>{money(expenses.toString())}</strong> · {text.taxes}:{' '}
+                <strong>{known(tax)}</strong>
             </p>
-            <p className={cn('mt-1 font-serif text-xl', net < 0n ? 'text-danger' : 'text-success')}>
-                {text.netToPassOn}: {money(net.toString())}
+            <p className={cn('mt-1 font-serif text-xl', net === null ? 'text-foreground' : tone)}>
+                {text.netToPassOn}: {known(net)}
             </p>
-            {net < 0n && (
+            {net === null && <p className="mt-1 font-medium text-foreground">{text.checkAmounts}</p>}
+            {negative && (
                 <p role="alert" className="mt-1 font-medium text-danger">
                     {text.netCannotBeNegative}
                 </p>
@@ -240,7 +250,9 @@ export function StatementBuilderSection({ props, builder }: Props) {
                 <StatementSummary builder={builder} />
                 <Button
                     type="submit"
-                    disabled={statementForm.processing || builder.sending || !picked.length || net < 0n}
+                    disabled={
+                        statementForm.processing || builder.sending || !picked.length || (net !== null && net < 0n)
+                    }
                 >
                     {text.generateStatement}
                 </Button>

@@ -66,7 +66,12 @@ function usePicked(props: ClientFundsProps, selectedReceipts: number[]) {
     return { picked, pickedClient, pickedCaseId, pickedSameCase };
 }
 
-/** BigInt money totals of the statement being built (i64 cents, never floats). */
+const optionalAmount = (typed: string) => {
+    const cents = optionalCents(typed);
+    return cents === null ? null : BigInt(cents);
+};
+
+/** BigInt money totals of the statement being built (i64 cents, never floats); null while an amount is unclear. */
 function useStatementMoney(
     props: ClientFundsProps,
     form: StatementForm,
@@ -78,11 +83,10 @@ function useStatementMoney(
     const expenses = eligibleExpenses
         .filter((expense) => selectedExpenses.includes(expense.id))
         .reduce((sum, expense) => sum + BigInt(expense.amount_cents), 0n);
-    // An unreadable amount counts as zero only here, in the preview: its field says so, and nothing is sent.
-    const fees = BigInt(optionalCents(form.data.fee_brl) ?? '0');
-    const tax = BigInt(optionalCents(form.data.tax_brl) ?? '0');
-    const net = gross - fees - expenses - tax;
-    const retentionBasisMissing = fees > 0n && !form.data.authorization_id && !form.data.case_fee_agreement_id;
+    const fees = optionalAmount(form.data.fee_brl);
+    const tax = optionalAmount(form.data.tax_brl);
+    const net = fees === null || tax === null ? null : gross - fees - expenses - tax;
+    const retentionBasisMissing = fees !== 0n && !form.data.authorization_id && !form.data.case_fee_agreement_id;
     return { eligibleExpenses, gross, expenses, fees, tax, net, retentionBasisMissing };
 }
 
@@ -113,12 +117,14 @@ type Selection = {
 
 const AMOUNTS = ['fee_brl', 'tax_brl'] as const;
 
-/** Marks the fee and the tax that cannot be read; false when one of them is unclear. */
-function checkAmounts(form: StatementForm): boolean {
+export const amountId = (field: (typeof AMOUNTS)[number]) => `statement-${field}`;
+
+/** Marks the fee and the tax that cannot be read, and returns them. */
+function checkAmounts(form: StatementForm) {
     const unclear = AMOUNTS.filter((field) => optionalCents(form.data[field]) === null);
     form.clearErrors(...AMOUNTS);
     for (const field of unclear) form.setError(field, UNCLEAR_AMOUNT);
-    return unclear.length === 0;
+    return unclear;
 }
 
 function postStatement(form: StatementForm, selection: Selection, onFinish: () => void) {
@@ -148,12 +154,16 @@ function useStatementSubmit(props: ClientFundsProps, form: StatementForm, select
         });
     const submitStatement = (event: FormEvent) => {
         event.preventDefault();
-        if (!checkAmounts(form)) return;
+        const [unclear] = checkAmounts(form);
+        if (unclear) {
+            document.getElementById(amountId(unclear))?.focus();
+            return;
+        }
         const account = props.accounts.find((item) => item.id === Number(form.data.holding_account_id));
         const needsConfirmation = account && requiresClientFundAccountConfirmation(account.kind);
         void run((done) => postStatement(form, selection, done), needsConfirmation ? askAccount : undefined);
     };
-    return { submitStatement, sending, checkAmounts: () => checkAmounts(form) };
+    return { submitStatement, sending, checkAmounts: () => void checkAmounts(form) };
 }
 
 function useStatementActions(props: ClientFundsProps, form: StatementForm, selection: Selection) {
