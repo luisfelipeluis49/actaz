@@ -104,6 +104,12 @@ async fn media_without_a_name_is_called_after_its_type_and_its_day(app: Applicat
         .await
         .assert_ok()
         .assert_download("Arquivo do WhatsApp 24-12-2026 22h30.pdf");
+    let typed = new_document("Anexo WhatsApp do contrato", fixture.admin.id);
+    let typed = vault::store_bytes(fixture.firm.id, typed, PDF.to_vec()).await?.id;
+    app.get(format!("/erp/juridico/documentos/arquivos/{typed}"))
+        .acting_as(&fixture.admin)
+        .await
+        .assert_download("Anexo WhatsApp do contrato.pdf");
 
     let mut document = VaultDocument::find_or_fail(id).await?;
     update!(document {

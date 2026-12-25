@@ -113,8 +113,9 @@ fn classify_download_error(err: &laravel::Error) -> &'static str {
     }
 }
 
-/// How the title of media without a file name begins; the ID of the message follows.
-pub const UNNAMED_MEDIA_TITLE: &str = "Anexo WhatsApp";
+/// How the title of media without a file name begins; the ID of the message and a closing bracket follow. With the
+/// bracket, because a person may well name a file "Anexo WhatsApp do contrato".
+pub const UNNAMED_MEDIA_TITLE: &str = "Anexo WhatsApp (";
 
 fn media_document_title(parsed: &NormalizedWebhookMessage) -> String {
     if let Some(name) = parsed
@@ -129,7 +130,7 @@ fn media_document_title(parsed: &NormalizedWebhookMessage) -> String {
         }
     }
     let suffix: String = parsed.wamid.chars().take(48).collect();
-    format!("{UNNAMED_MEDIA_TITLE} ({suffix})")
+    format!("{UNNAMED_MEDIA_TITLE}{suffix})")
 }
 
 async fn mark_media_status(
