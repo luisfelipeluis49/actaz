@@ -469,7 +469,7 @@ async fn an_old_number_to_check_keeps_the_classification(_: Application) -> lara
     let row = async || {
         let rows = finance_books::retention_clients(firm.id).await?;
         let row = rows.into_iter().find(|row| row.contact_id == company).unwrap();
-        laravel::Result::Ok((row.tax_document_masked, row.tax_document_to_review))
+        Ok::<_, laravel::Error>((row.tax_document_masked, row.tax_document_to_review))
     };
     assert_eq!(row().await?, (None, Some("••••0100".to_owned())));
     finance_books::update_client_retention(firm.id, company, None, Some("11.222.333/0001-81"), admin.id).await?;

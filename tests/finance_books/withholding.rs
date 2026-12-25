@@ -79,7 +79,7 @@ async fn the_document_of_the_client_wins_over_the_one_of_the_domicilio(_: Applic
         let report = finance_books::books_report(firm.id, admin.id, "2027-06", "2027-06").await?;
         let row = report.withholding[0].payer_document_masked.clone();
         assert_eq!(report.withholding_totals[0].payer_document_masked, row);
-        laravel::Result::Ok(row)
+        Ok::<_, laravel::Error>(row)
     };
     assert_eq!(shown().await?, "••••0195");
     let member = member_id(firm.id, admin.id).await?;
