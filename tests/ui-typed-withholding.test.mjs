@@ -49,13 +49,15 @@ const draft = (preview, errors) => show(Invoicing, draftProps(preview), errors);
 const formOf = (view) => view.container.querySelector('form[aria-label="Valor retido digitado"]');
 const box = (view) => view.container.querySelector('[aria-label^="Prévia das retenções"]').textContent;
 
-await test('the field starts empty, suggests nothing and sends the text as typed', async () => {
+await test('the field starts empty, fills in nothing and sends the text as typed', async () => {
     const view = await draft(BEFORE);
     const input = formOf(view).querySelector('input');
     assert.equal(input.value, '');
     assert.equal(input.placeholder, '');
     assert.match(formOf(view).textContent, /PIS, COFINS e CSLL que o cliente vai reter/);
-    assert.doesNotMatch(formOf(view).textContent, /%|4,65|R\$\s*\d/);
+    // The hint says what a company still withholds, and never an amount.
+    assert.match(formOf(view).textContent, /4,65% \(CSLL 1%, COFINS 3% e PIS 0,65%\)/);
+    assert.doesNotMatch(formOf(view).textContent, /R\$\s*\d/);
     await act(() => {
         Reflect.set(window.HTMLInputElement.prototype, 'value', '1.465,00', input);
         input.dispatchEvent(new window.Event('input', { bubbles: true }));
