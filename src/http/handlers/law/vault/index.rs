@@ -19,6 +19,8 @@ use crate::support::pseudonym::readable_name;
 #[laravel::query]
 pub struct VaultFilterQuery {
     pub lifecycle_state: Option<String>,
+    /// One document alone, as the search opens it.
+    pub documento: Option<i64>,
 }
 
 impl VaultFilterQuery {
@@ -154,20 +156,14 @@ pub(super) async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(VaultDocumentPolicy::view, &ctx.firm.id).await?;
     let selected_lifecycle_state = filters.selected_state();
-    let documents = visible_documents(&user, ctx.firm.id, selected_lifecycle_state.as_deref()).await?;
-    let can_manage_lifecycle = VaultDocumentPolicy::manage_lifecycle(&user, &ctx.firm.id).await;
-    let can_dispose = VaultDocumentPolicy::dispose(&user, &ctx.firm.id).await;
-    let rows_ctx = RowContext {
-        user: &user,
-        firm_id: ctx.firm.id,
-        can_manage_lifecycle,
-        firm_requires_review: FirmSecurityPolicy::require_document_review_for_firm(ctx.firm.id).await?,
-    };
+    let documents = visible_documents(&user, ctx.firm.id, &filters).await?;
+    let rows_ctx = row_context(&user, ctx.firm.id).await?;
     let (rows, disclosures) = visible_rows(&rows_ctx, documents).await?;
     let cases = case_options(&user, ctx.firm.id).await?;
     let contacts = contact_options(&user, ctx.firm.id).await?;
     disclosures.record(ctx.firm.id, user.id).await?;
     let can_manage = VaultDocumentPolicy::upload(&user, &ctx.firm.id).await;
+    let can_dispose = VaultDocumentPolicy::dispose(&user, &ctx.firm.id).await;
     Ok(inertia::render(
         "Erp/Law/Vault",
         props! {
@@ -178,8 +174,9 @@ pub(super) async fn index(
             kinds => DOCUMENT_KINDS,
             lifecycle_states => LIFECYCLE_STATES,
             selected_lifecycle_state => selected_lifecycle_state,
+            selected_document => filters.documento,
             can_manage => can_manage,
-            can_manage_lifecycle => can_manage_lifecycle,
+            can_manage_lifecycle => rows_ctx.can_manage_lifecycle,
             can_dispose => can_dispose,
         },
     )
@@ -188,7 +185,20 @@ pub(super) async fn index(
     .with_header("cache-control", "private, no-store"))
 }
 
-async fn visible_documents(user: &User, firm_id: i64, state: Option<&str>) -> laravel::Result<Vec<VaultDocument>> {
+async fn row_context(user: &User, firm_id: i64) -> laravel::Result<RowContext<'_>> {
+    Ok(RowContext {
+        user,
+        firm_id,
+        can_manage_lifecycle: VaultDocumentPolicy::manage_lifecycle(user, &firm_id).await,
+        firm_requires_review: FirmSecurityPolicy::require_document_review_for_firm(firm_id).await?,
+    })
+}
+
+async fn visible_documents(
+    user: &User,
+    firm_id: i64,
+    filters: &VaultFilterQuery,
+) -> laravel::Result<Vec<VaultDocument>> {
     let mut query = VaultDocument::query().filter(
         VaultDocument::firm_id.eq(firm_id)
             & VaultDocument::deleted_at.is_null()
@@ -199,13 +209,20 @@ async fn visible_documents(user: &User, firm_id: i64, state: Option<&str>) -> la
                         .select_column(LegalCase::id),
                 )),
     );
-    if let Some(state) = state {
-        query = query.filter(VaultDocument::lifecycle_state.eq(state.to_string()));
+    if let Some(state) = filters.selected_state() {
+        query = query.filter(VaultDocument::lifecycle_state.eq(state));
+    }
+    if let Some(id) = filters.documento {
+        query = query.filter(VaultDocument::id.eq(id));
     }
     query.order_by(VaultDocument::id.desc()).limit(100).get().await
 }
 
-async fn load_viewable_case(user: &User, firm_id: i64, case_id: Option<i64>) -> laravel::Result<Option<LegalCase>> {
+pub(super) async fn load_viewable_case(
+    user: &User,
+    firm_id: i64,
+    case_id: Option<i64>,
+) -> laravel::Result<Option<LegalCase>> {
     let Some(case_id) = case_id else {
         return Ok(None);
     };
@@ -227,13 +244,21 @@ struct RowContext<'a> {
 }
 
 #[derive(Default)]
-struct Disclosures {
+pub(super) struct Disclosures {
     documents: Vec<i64>,
     sealed_cases: HashSet<i64>,
 }
 
 impl Disclosures {
-    async fn record(self, firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    /// Notes that the document, and the sealed case it belongs to, was shown.
+    pub(super) fn add(&mut self, document_id: i64, legal_case: Option<&LegalCase>) {
+        self.documents.push(document_id);
+        if let Some(legal_case) = legal_case.filter(|c| c.is_sealed) {
+            self.sealed_cases.insert(legal_case.id);
+        }
+    }
+
+    pub(super) async fn record(self, firm_id: i64, user_id: i64) -> laravel::Result<()> {
         for document_id in self.documents {
             VaultAccessLog::record(firm_id, document_id, user_id, "view").await?;
         }
@@ -257,10 +282,7 @@ async fn visible_rows(
         {
             continue;
         }
-        disclosures.documents.push(document.id);
-        if let Some(legal_case) = legal_case.as_ref().filter(|c| c.is_sealed) {
-            disclosures.sealed_cases.insert(legal_case.id);
-        }
+        disclosures.add(document.id, legal_case.as_ref());
         rows.push(document_row(rc, document, legal_case.as_ref()).await?);
     }
     Ok((rows, disclosures))

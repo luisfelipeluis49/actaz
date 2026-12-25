@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="color-scheme" content="light dark">
+        <title>Erro {{ status }} · ActaZ</title>
+        <style>
+            body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 32rem; margin: 15vh auto; padding: 0 1.5rem; }
+        </style>
+    </head>
+    <body>
+        <main>
+            <p>Erro {{ status }}</p>
+            {% if status == 403 %}
+            <h1>Você não tem acesso a esta página</h1>
+            <p>Se precisar dela, peça a um administrador do escritório para liberar a permissão.</p>
+            {% elif status == 404 %}
+            <h1>Página não encontrada</h1>
+            <p>O endereço pode estar errado ou o registro pode ter sido apagado.</p>
+            {% elif status == 413 %}
+            <h1>Arquivo grande demais</h1>
+            <p>Volte e escolha um arquivo menor.</p>
+            {% elif status == 419 %}
+            <h1>Sessão expirada</h1>
+            <p>Volte, recarregue a página e tente de novo.</p>
+            {% elif status == 429 %}
+            <h1>Muitas tentativas</h1>
+            <p>Aguarde um minuto e tente de novo.</p>
+            {% else %}
+            <h1>Não foi possível concluir</h1>
+            <p>Volte, confira os dados e tente de novo.</p>
+            {% endif %}
+            <p><a href="javascript:history.back()">Voltar</a> · <a href="/">Ir para a página inicial</a></p>
+        </main>
+    </body>
+</html>

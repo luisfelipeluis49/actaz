@@ -4,7 +4,13 @@ export { Badge, type BadgeProps, type BadgeTone } from './Badge';
 export { Button, type ButtonProps, type ButtonSize, type ButtonVariant, buttonClasses, Spinner } from './Button';
 export { Card, CardContent, CardDescription, CardFooter, CardHeader, type CardProps, CardTitle } from './Card';
 export { cn, focusFirst, focusableIn } from './cn';
-export { type CommandGroup, type CommandItem, filterCommandGroups, normalizeSearch } from './command-filter';
+export {
+    type CommandGroup,
+    type CommandItem,
+    filterCommandGroups,
+    normalizeSearch,
+    type RemoteResults,
+} from './command-filter';
 export { CommandMenu, type CommandMenuProps } from './CommandMenu';
 export { type ConfirmOptions, ConfirmProvider, useConfirm } from './Confirm';
 export { DateBlock } from './DateBlock';

@@ -190,17 +190,14 @@ async fn assert_reset_clears_theme_and_logo(app: &Application, firm: &Firm, admi
     Ok(())
 }
 
-/// Drift guard: `resources/js/lib/error-message.js` (used by `resources/js/pages/Error.tsx`) matches a 403 on this exact
+/// Drift guard: `resources/js/lib/error-page.ts` (used by `resources/js/pages/Error.tsx`) matches a 403 on this exact
 /// framework message to show the session-expired text. Update both together.
 #[test]
 fn csrf_token_mismatch_message_matches_the_frontend_error_page() {
     let message = laravel::http::middleware::TokenMismatch.to_string();
     assert_eq!(message, "CSRF token mismatch.");
 
-    let frontend = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/resources/js/lib/error-message.js"
-    ))
-    .expect("error-message.js is readable");
+    let frontend = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/resources/js/lib/error-page.ts"))
+        .expect("error-page.ts is readable");
     assert!(frontend.contains(&format!("CSRF_MISMATCH_MESSAGE = '{message}'")));
 }
