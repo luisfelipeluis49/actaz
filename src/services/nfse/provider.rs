@@ -11,8 +11,8 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
-    SplitAuthor, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
+    SettingsIssue, SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
@@ -286,7 +286,11 @@ pub trait NfseProvider: Send + Sync {
     fn explain_rejection(&self, code: &str, raw_message: &str) -> PlainRejection;
 
     /// Accepts a note only when its XML matches our own request.
-    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String>;
+    fn verify_authorized_note(
+        &self,
+        note: &AuthorizedNote,
+        expected: &ExpectedNoteIdentity<'_>,
+    ) -> Result<(), NoteDoubt>;
 
     /// Fiscal issue date (`YYYY-MM-DD`) as written in the note, never invented.
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String>;

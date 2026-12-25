@@ -106,8 +106,12 @@ function cancelledNote(doc: NfseDocumentSummary): Note | undefined {
 }
 
 /** The answer to a validation may name a note, although a validation must not create one. */
+export function testNamesNote(doc: NfseDocumentSummary) {
+    return doc.status === 'validada_teste' && doc.rejection_code === 'TESTE_COM_NOTA';
+}
+
 function validatedNote(doc: NfseDocumentSummary): Note {
-    if (doc.rejection_code === 'TESTE_COM_NOTA') {
+    if (testNamesNote(doc)) {
         return explained(t.validatedWithNoteLine, t.statuses.validada_teste, [
             doc.rejection_message,
             doc.rejection_guidance,

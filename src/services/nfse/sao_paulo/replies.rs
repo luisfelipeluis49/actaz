@@ -70,7 +70,10 @@ impl LotReply {
     /// Result of the test operation: the alerts when the lot is valid, or the refusal.
     pub(super) fn settle_validation(&self) -> Result<Result<Vec<CityEvent>, CityEvent>, NfseTransportError> {
         if let Some(refusal) = self.header.refusal(is_issue_refusal) {
-            return Ok(Err(refusal));
+            if self.issued.is_empty() {
+                return Ok(Err(refusal));
+            }
+            return Err(self.named_note("A prefeitura recusou o lote de teste, mas a resposta cita uma nota."));
         }
         if self.header.success && self.header.errors.is_empty() {
             return Ok(Ok(self.header.alerts.clone()));

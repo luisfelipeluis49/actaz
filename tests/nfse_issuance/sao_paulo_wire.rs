@@ -12,7 +12,7 @@ use app::services::nfse::sao_paulo::SaoPauloNfseProvider;
 
 use super::lifecycle_and_http::TEST_CNPJ;
 use super::sao_paulo_city::{
-    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, cancel_refused, found, issued_key,
+    CANCEL, LOOKUP, MockCity, Note, Reply, SEND, TEST_SEND, cancel_accepted, cancel_refused, event, found, issued_key,
     lookup_refused, lot_accepted, lot_alert, lot_refused, lot_reply, not_found, not_found_beside, signed_lot,
     test_certificate,
 };
@@ -211,10 +211,6 @@ async fn an_existing_note_is_returned_instead_of_sending_the_rps_again() {
 
     // An unclear lookup proves nothing, so nothing is sent either. When the city does have a note, the
     // result does not say "not sent": that would let the attempt be closed as harmless.
-    let undated = Note {
-        issued_at: "",
-        ..Note::default()
-    };
     let foreign = Note {
         rps_number: 2,
         ..Note::default()
@@ -222,7 +218,6 @@ async fn an_existing_note_is_returned_instead_of_sending_the_rps_again() {
     for (reply, expected) in [
         (lookup_refused(&["9999"]), "not sent, unclear:9999"),
         (Reply::Http(503), "not sent, ambiguous"),
-        (found(&[undated]), SEEN_321),
         (found(&[note(1, "N"), note(2, "N")]), SEEN),
         (found(&[note(1, "X")]), SEEN),
         (found(&[foreign]), SEEN),
@@ -243,25 +238,7 @@ fn note(number: u64, status: &'static str) -> Note {
     }
 }
 
-fn dated(rps_date: &'static str) -> Note {
-    Note {
-        rps_date,
-        ..Note::default()
-    }
-}
-
-fn priced(amount: &'static str) -> Note {
-    Note {
-        amount,
-        ..Note::default()
-    }
-}
-
 fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
-    let undated = Note {
-        issued_at: "",
-        ..Note::default()
-    };
     let foreign = Note {
         rps_number: 2,
         ..Note::default()
@@ -272,14 +249,6 @@ fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
         ("not found", not_found(), "none"),
         ("empty success", found(&[]), UNCLEAR),
         ("not found beside another code", mixed, "unclear:1106"),
-        ("note without a date", found(&[undated]), SEEN_321),
-        (
-            "note with an unreadable RPS date",
-            found(&[dated("05/03/2027")]),
-            SEEN_321,
-        ),
-        ("note without an RPS date", found(&[dated("")]), SEEN_321),
-        ("note with an unreadable amount", found(&[priced("1.000,00")]), SEEN_321),
         ("note of another RPS", found(&[foreign]), SEEN),
         ("two valid notes", found(&[note(1, "N"), note(2, "N")]), SEEN),
         ("cancelled and valid", found(&[note(5, "C"), note(4, "N")]), "note:4"),
@@ -356,6 +325,7 @@ async fn test_mode_reaches_only_the_validation_operation() {
             lot_reply(true, &lot_alert("208")),
             lot_refused(&["1206"]),
             lot_refused(&["9999"]),
+            lot_reply(false, &(event("Erro", "1206", "Texto inventado") + &issued_key(1, 321))),
         ];
         let city = MockCity::start(&pfx, replies).await;
         let provider = if released { city.released() } else { city.unreleased() };
@@ -366,13 +336,14 @@ async fn test_mode_reaches_only_the_validation_operation() {
         assert!(summary.contains("Nenhuma nota foi criada") && summary.contains("Alerta 208"));
         assert_eq!(emit_name(&emit(&provider, TEST, &cert).await), "refused:1206");
         assert_eq!(emit_name(&emit(&provider, TEST, &cert).await), "unclear:9999");
+        assert_eq!(emit_name(&emit(&provider, TEST, &cert).await), SEEN_321);
         let lookup = look_up(&provider, TEST, &cert).await;
         assert!(matches!(lookup, Ok(QueryDpsOutcome::NotFound)));
         let cancelled = cancel(&provider, TEST, &cert).await;
         assert!(matches!(cancelled, Err(NfseTransportError::Config(_))));
         let event = look_up_cancellation(&provider, TEST, &cert).await;
         assert!(matches!(event, Err(NfseTransportError::Config(_))));
-        assert_eq!(city.actions(), [TEST_SEND; 3]);
+        assert_eq!(city.actions(), [TEST_SEND; 4]);
     }
 }
 

@@ -22,6 +22,7 @@ mod routing_and_xsd;
 mod sao_paulo_city;
 mod sao_paulo_client;
 mod sao_paulo_flow;
+mod sao_paulo_identity;
 mod sao_paulo_settings;
 mod sao_paulo_tax;
 mod sao_paulo_wire;

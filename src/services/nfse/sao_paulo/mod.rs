@@ -29,8 +29,8 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
-    SplitAuthor, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
+    SettingsIssue, SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
@@ -125,8 +125,7 @@ impl SaoPauloNfseProvider {
         let cnpj = certificate_cnpj(request.cert)?;
         let earlier = find_by_rps(&channel, cnpj, &key, request.cert).await;
         if let Some(note) = earlier.map_err(before_sending)? {
-            let authorized = note.into_authorized().map_err(before_sending)?;
-            return Ok(EmitDpsOutcome::Authorized(authorized));
+            return Ok(EmitDpsOutcome::Authorized(note.into_authorized()));
         }
         let reply = channel.issue_lot(&permit, request.cert, request.signed_xml).await?;
         let number = match reply.settle_issue(&key)? {
@@ -134,7 +133,7 @@ impl SaoPauloNfseProvider {
             LotOutcome::Issued(number) => number,
         };
         let confirmed = match find_by_rps(&channel, cnpj, &key, request.cert).await {
-            Ok(Some(note)) if note.number == number => note.into_authorized(),
+            Ok(Some(note)) if note.number == number => Ok(note.into_authorized()),
             Ok(_) => Err(unclear("A consulta não devolveu esta nota.")),
             Err(error) => Err(error),
         };
@@ -316,7 +315,11 @@ impl NfseProvider for SaoPauloNfseProvider {
         refusals::explain(code, raw_message)
     }
 
-    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String> {
+    fn verify_authorized_note(
+        &self,
+        note: &AuthorizedNote,
+        expected: &ExpectedNoteIdentity<'_>,
+    ) -> Result<(), NoteDoubt> {
         note::verify(&note.xml, expected)
     }
 
@@ -368,10 +371,10 @@ impl NfseProvider for SaoPauloNfseProvider {
                 return Ok(QueryDpsOutcome::NotFound);
             };
             let key = RpsKey::from_document_id(request.dps_id)?;
-            match find_by_rps(&channel, request.issuer_cnpj, &key, request.cert).await? {
-                Some(note) => note.into_authorized().map(QueryDpsOutcome::Found),
-                None => Ok(QueryDpsOutcome::NotFound),
-            }
+            let note = find_by_rps(&channel, request.issuer_cnpj, &key, request.cert).await?;
+            Ok(note.map_or(QueryDpsOutcome::NotFound, |note| {
+                QueryDpsOutcome::Found(note.into_authorized())
+            }))
         })
     }
 

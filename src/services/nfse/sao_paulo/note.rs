@@ -3,12 +3,12 @@
 use laravel::time::Timestamp;
 use roxmltree::{Document, Node};
 
-use crate::services::nfse::contract::ExpectedNoteIdentity;
+use crate::services::nfse::contract::{ExpectedNoteIdentity, NoteDoubt};
 use crate::services::nfse::note_verify::{extract_iso_date_prefix, parse_decimal_cents};
-use crate::services::nfse::provider::{AuthorizedNote, NfseTransportError};
+use crate::services::nfse::provider::AuthorizedNote;
 
 use super::note_xml::standalone_xml;
-use super::replies::{child_text, children, note_seen, read_rps_key};
+use super::replies::{child_text, children, read_rps_key};
 use super::rps_key::{RpsKey, parse_registration};
 
 /// The city writes dates without a time zone, in local time. Brazil has had no daylight saving time since 2019.
@@ -32,7 +32,6 @@ pub(super) struct CityNote {
     pub rps: Option<RpsKey>,
     national_key: Option<String>,
     issued_at: String,
-    charged_cents: Option<i64>,
     rps_date: Option<String>,
 }
 
@@ -50,40 +49,23 @@ impl CityNote {
                 .filter(|value| value.len() == NATIONAL_KEY_LEN && value.is_ascii())
                 .map(str::to_owned),
             issued_at: child_text(node, "DataEmissaoNFe").unwrap_or_default().to_owned(),
-            charged_cents: charged_cents(node),
             rps_date: child_text(node, "DataEmissaoRPS").and_then(city_date),
         })
     }
 
-    /// A note without a value that `verify` compares, or without its own date, is unclear: it can be looked up again.
-    /// Calling it another note would let an administrator confirm "not ours" and issue a second one.
-    pub(super) fn into_authorized(self) -> Result<AuthorizedNote, NfseTransportError> {
-        let unreadable = |what: &str| {
-            let message = format!(
-                "A prefeitura localizou a nota nº {}, mas {what} veio ausente ou ilegível.",
-                self.number
-            );
-            Err(note_seen(Some(self.number), &message))
-        };
-        let (Some(issued_at), Some(issued_on)) = (
-            parse_city_datetime(&self.issued_at),
-            extract_iso_date_prefix(&self.issued_at),
-        ) else {
-            return unreadable("a data de emissão");
-        };
-        if self.charged_cents.is_none() {
-            return unreadable("o valor");
-        }
-        if self.rps_date.is_none() {
-            return unreadable("a data do RPS");
-        }
-        Ok(AuthorizedNote {
+    /// `verify` decides whether it is ours. A date that ActaZ cannot read stays empty and is never invented.
+    pub(super) fn into_authorized(self) -> AuthorizedNote {
+        AuthorizedNote {
             access_key: self.national_key,
             nfse_number: Some(self.number.to_string()),
-            issued_at: Some(issued_at),
-            issued_on_date: Some(issued_on),
+            issued_at: parse_city_datetime(&self.issued_at),
+            issued_on_date: extract_iso_date_prefix(&self.issued_at),
             xml: self.xml,
-        })
+        }
+    }
+
+    fn has_its_own_date(&self) -> bool {
+        parse_city_datetime(&self.issued_at).is_some() && extract_iso_date_prefix(&self.issued_at).is_some()
     }
 }
 
@@ -116,32 +98,76 @@ pub(super) fn issued_on_date(xml: &str) -> Option<String> {
 /// Accepts a note only when it is valid at the city and matches our stored request: RPS key, provider,
 /// client, amount, and RPS date. The date matters because the same client often has the same monthly fee,
 /// and another system may have used the same series.
-pub(super) fn verify(note_xml: &str, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String> {
-    let doc = Document::parse(note_xml).map_err(|_| mismatch("o XML da nota está ilegível"))?;
+///
+/// One value that differs is enough to call the note another one. An absent or unreadable value never is: that would let
+/// an administrator confirm "not ours" and issue a second note.
+pub(super) fn verify(note_xml: &str, expected: &ExpectedNoteIdentity<'_>) -> Result<(), NoteDoubt> {
+    let doc = Document::parse(note_xml).map_err(|_| unclear("o XML da nota está ilegível"))?;
     let root = doc.root_element();
-    let note = CityNote::from_node(root, note_xml).ok_or_else(|| mismatch("a nota veio sem identificação"))?;
-    let key = RpsKey::from_document_id(expected.dps_id).map_err(|_| mismatch("o RPS desta fatura é inválido"))?;
-    if note.rps.as_ref() != Some(&key) || note.registration != key.registration() {
-        return Err(mismatch("o RPS é outro"));
-    }
-    if party_document(root, "CPFCNPJPrestador") != Some(expected.issuer_cnpj) {
-        return Err(mismatch("o prestador é outro"));
-    }
-    let taker = party_document(root, "CPFCNPJTomador");
-    if taker.is_none() || taker != expected.taker_document_digits {
-        return Err(mismatch("o CPF ou CNPJ do cliente é outro"));
-    }
-    if note.charged_cents != Some(expected.service_gross_cents) {
-        return Err(mismatch("o valor é outro"));
-    }
-    let requested_on = expected.signed_request_xml.and_then(request_issue_date);
-    if requested_on.is_none() || note.rps_date != requested_on {
-        return Err(mismatch("a data do RPS é outra"));
+    let note = CityNote::from_node(root, note_xml).ok_or_else(|| unclear("a nota veio sem identificação"))?;
+    let key = RpsKey::from_document_id(expected.dps_id).map_err(|_| unclear("o RPS desta fatura é inválido"))?;
+    let compared = compare(root, &note, &key, expected);
+    if let Some(value) = compared.iter().find(|value| value.same == Some(false)) {
+        return Err(mismatch(value.another));
     }
     match note.status {
-        NoteStatus::Normal => Ok(()),
-        NoteStatus::Cancelled => Err(not_valid(note.number, "cancelada")),
-        NoteStatus::Lost => Err(not_valid(note.number, "extraviada")),
+        NoteStatus::Normal => {}
+        NoteStatus::Cancelled => return Err(not_valid(note.number, "cancelada")),
+        NoteStatus::Lost => return Err(not_valid(note.number, "extraviada")),
+    }
+    if let Some(value) = compared.iter().find(|value| value.same.is_none()) {
+        return Err(not_comparable(note.number, value.name));
+    }
+    if !note.has_its_own_date() {
+        return Err(not_comparable(note.number, "a data de emissão"));
+    }
+    Ok(())
+}
+
+/// One value of the note beside the one of our request.
+struct Compared {
+    /// `None` when one of the two is absent or unreadable.
+    same: Option<bool>,
+    name: &'static str,
+    another: &'static str,
+}
+
+fn compare(root: Node<'_, '_>, note: &CityNote, key: &RpsKey, expected: &ExpectedNoteIdentity<'_>) -> [Compared; 6] {
+    let value = |same, name, another| Compared { same, name, another };
+    let issuer = party_document(root, "CPFCNPJPrestador");
+    let taker = party_document(root, "CPFCNPJTomador");
+    let taker_is = same(taker, expected.taker_document_digits);
+    let requested_on = expected.signed_request_xml.and_then(request_issue_date);
+    let day_is = same(note.rps_date.as_ref(), requested_on.as_ref());
+    let amount_is = same_amount(root, expected.service_gross_cents);
+    [
+        value(same(note.rps.as_ref(), Some(key)), "o RPS", "o RPS é outro"),
+        value(Some(note.registration == key.registration()), "o RPS", "o RPS é outro"),
+        value(
+            same(issuer, Some(expected.issuer_cnpj)),
+            "o CNPJ do prestador",
+            "o prestador é outro",
+        ),
+        value(taker_is, "o CPF ou CNPJ do cliente", "o CPF ou CNPJ do cliente é outro"),
+        value(amount_is, "o valor cobrado", "o valor é outro"),
+        value(day_is, "a data do RPS", "a data do RPS é outra"),
+    ]
+}
+
+/// `None` when one of the two is absent or unreadable.
+fn same<T: PartialEq>(found: Option<T>, expected: Option<T>) -> Option<bool> {
+    Some(found? == expected?)
+}
+
+/// Whether the note charges the fee. `ValorServicos` can be the value without CBS and IBS, so without the final amount
+/// it can confirm the fee but not contradict it.
+fn same_amount(note: Node<'_, '_>, fee_cents: i64) -> Option<bool> {
+    let is_fee = |raw: &str| parse_decimal_cents(raw).map(|cents| cents == fee_cents);
+    match child_text(note, "ValorFinalCobrado") {
+        Some(raw) => is_fee(raw),
+        None => child_text(note, "ValorServicos")
+            .and_then(is_fee)
+            .filter(|is_fee| *is_fee),
     }
 }
 
@@ -166,12 +192,26 @@ fn request_issue_date(signed_request: &str) -> Option<String> {
     child_text(rps, "DataEmissao").and_then(city_date)
 }
 
-fn mismatch(detail: &str) -> String {
-    format!(
+fn mismatch(detail: &str) -> NoteDoubt {
+    NoteDoubt::NotOurs(format!(
         "A nota encontrada na prefeitura não corresponde a esta fatura ({detail}). Outro sistema pode ter usado a mesma série e o mesmo número de RPS."
-    )
+    ))
 }
 
-fn not_valid(number: u64, status: &str) -> String {
-    format!("A nota nº {number} deste RPS está {status} na prefeitura, portanto não vale para esta fatura.")
+fn not_valid(number: u64, status: &str) -> NoteDoubt {
+    NoteDoubt::NotOurs(format!(
+        "A nota nº {number} deste RPS está {status} na prefeitura, portanto não vale para esta fatura."
+    ))
+}
+
+fn unclear(detail: &str) -> NoteDoubt {
+    NoteDoubt::Unclear(format!(
+        "A prefeitura localizou uma nota, mas o ActaZ não conseguiu compará-la com esta fatura ({detail})."
+    ))
+}
+
+fn not_comparable(number: u64, what: &str) -> NoteDoubt {
+    NoteDoubt::Unclear(format!(
+        "A prefeitura localizou a nota nº {number}, mas {what} veio ausente ou ilegível."
+    ))
 }

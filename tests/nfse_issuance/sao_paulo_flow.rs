@@ -74,22 +74,22 @@ pub(super) async fn city_firm(app: &Application, environment: &str) -> laravel::
     Ok(fx)
 }
 
-async fn issue(fx: &NfseFixture, provider: &dyn NfseProvider) -> laravel::Result<NfseDocumentSummary> {
+pub(super) async fn issue(fx: &NfseFixture, provider: &dyn NfseProvider) -> laravel::Result<NfseDocumentSummary> {
     let preview = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
     assert_eq!(preview.blocking_issues, Vec::<String>::new());
     let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
     nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, provider).await
 }
 
-async fn city(replies: Vec<Reply>) -> (GeneratedPfx, MockCity) {
+pub(super) async fn city(replies: Vec<Reply>) -> (GeneratedPfx, MockCity) {
     let (pfx, _) = test_certificate().await;
     let city = MockCity::start(&pfx, replies).await;
     (pfx, city)
 }
 
-type InvoiceMirror = (Option<String>, Option<String>);
+pub(super) type InvoiceMirror = (Option<String>, Option<String>);
 
-async fn invoice_mirror(fx: &NfseFixture) -> laravel::Result<InvoiceMirror> {
+pub(super) async fn invoice_mirror(fx: &NfseFixture) -> laravel::Result<InvoiceMirror> {
     Ok(
         db::query!("SELECT nsfe_number, nsfe_issued_on::text FROM invoices WHERE id = {fx.invoice_id}")
             .select_one_as::<InvoiceMirror>()
@@ -159,69 +159,6 @@ async fn assert_printable(app: &Application, fx: &NfseFixture) {
         assert!(html.contains(text), "{text}");
     }
     assert!(!html.contains("DANFSe"));
-}
-
-/// Another system may have used the same series: its note is never taken for ours.
-#[laravel::test]
-async fn a_note_that_is_not_ours_becomes_a_conflict_and_nothing_is_sent(app: Application) -> laravel::Result<()> {
-    let foreign = [
-        Note {
-            taker: "88888888000191",
-            ..Note::default()
-        },
-        Note {
-            amount: "999.99",
-            ..Note::default()
-        },
-        Note {
-            issuer: "88888888000191",
-            ..Note::default()
-        },
-        Note {
-            rps_date: "2027-03-01",
-            ..Note::default()
-        },
-        Note {
-            status: "C",
-            ..Note::default()
-        },
-    ];
-    for note in foreign {
-        let fx = city_firm(&app, "producao").await?;
-        let (_pfx, city) = city(vec![found(&[note])]).await;
-        let doc = issue(&fx, &city.released()).await?;
-        assert_eq!(doc.status, "incerta");
-        assert_eq!(doc.rejection_code.as_deref(), Some("CONFLITO_NOTA"));
-        assert_eq!(city.actions(), [LOOKUP]);
-        assert_eq!(invoice_mirror(&fx).await?, (None, None));
-    }
-    Ok(())
-}
-
-/// The same day and the same amount in another notation are not another note. As a conflict, an administrator could
-/// answer "not ours", and a second note would follow.
-#[laravel::test]
-async fn our_note_in_another_notation_is_still_ours(app: Application) -> laravel::Result<()> {
-    for (rps_date, amount) in [
-        ("2027-03-05T00:00:00", "1000.0"),
-        ("2027-03-05-03:00", "1000.00"),
-        ("2027-03-05Z", "01000"),
-    ] {
-        let fx = city_firm(&app, "producao").await?;
-        let note = Note {
-            rps_date,
-            amount,
-            ..Note::default()
-        };
-        let (_pfx, city) = city(vec![found(&[note])]).await;
-        let doc = issue(&fx, &city.released()).await?;
-        assert_eq!(
-            doc.status, "autorizada",
-            "{rps_date} {amount}: {:?}",
-            doc.rejection_message
-        );
-    }
-    Ok(())
 }
 
 #[laravel::test]

@@ -3,7 +3,7 @@
 use crate::models::User;
 use crate::models::deadline_workflow::invalid;
 
-use super::contract::{EmissionCheck, ExpectedNoteIdentity};
+use super::contract::{EmissionCheck, ExpectedNoteIdentity, NoteDoubt};
 use super::custody::{ACTION_NFSE_ISSUE, append_usage_log, load_active_firm_certificate};
 use super::issuance_close::AttemptRef;
 use super::issuance_finalize::{finalize_rejected, finalize_validated_only, store_refused_resend};
@@ -261,10 +261,14 @@ pub(super) async fn store_returned_note(
     note: &AuthorizedNote,
     provider: &dyn NfseProvider,
 ) -> laravel::Result<()> {
-    let mismatch = provider.verify_authorized_note(note, expected).err();
-    let finding = match mismatch.as_deref() {
-        Some(detail) => Finding::Foreign { note, detail },
-        None => Finding::Ours(note),
+    let verified = provider.verify_authorized_note(note, expected);
+    let finding = match &verified {
+        Ok(()) => Finding::Ours(note),
+        Err(NoteDoubt::NotOurs(detail)) => Finding::Foreign { note, detail },
+        Err(NoteDoubt::Unclear(message)) => Finding::Seen {
+            number: note.nfse_number.as_deref(),
+            message,
+        },
     };
     let found = FoundNote {
         attempt,
