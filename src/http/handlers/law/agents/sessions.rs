@@ -8,7 +8,7 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(AgentSessionPolicy::view_any, ctx.firm.id).await?;
 
-    let ai_enabled = effective_erp_ai_enabled(&gemini, Some(&ctx.firm));
+    let ai_off = erp_ai_off_notice(&user, &gemini, &ctx.firm).await;
     let session_items = owned_session_items(ctx.firm.id, user.id).await?;
     let cases = list_visible_cases_for_picker(&user, ctx.firm.id).await?;
     let (can_audit, audit_sessions) = load_audit_sessions(user.id, ctx.firm.id).await?;
@@ -17,7 +17,8 @@ pub async fn index(
         "Erp/Law/Assistente",
         props! {
             firm_name => ctx.firm.name,
-            ai_enabled => ai_enabled,
+            ai_enabled => ai_off.is_none(),
+            ai_off => ai_off,
             legal_workflows_enabled => legal_workflows_cfg.enabled,
             legal_workflows => legal_workflow_catalog(),
             sessions => session_items,
@@ -63,11 +64,8 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(AgentSessionPolicy::create, ctx.firm.id).await?;
 
-    if !effective_erp_ai_enabled(&gemini, Some(&ctx.firm)) {
-        return Err(invalid_field(
-            "prompt",
-            "A IA no ERP não está configurada para este escritório.",
-        ));
+    if let Some(off) = erp_ai_off(&gemini, Some(&ctx.firm)) {
+        return Err(invalid_field("prompt", off.refusal()));
     }
 
     let firm_id = ctx.firm.id;

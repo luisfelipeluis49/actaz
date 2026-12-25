@@ -10,14 +10,15 @@ pub async fn show(
     let session = AgentSession::find_owned(user.id, ctx.firm.id, session_id).await?;
     user.authorize(AgentSessionPolicy::view, &session).await?;
 
-    let ai_enabled = effective_erp_ai_enabled(&gemini, Some(&ctx.firm));
+    let ai_off = erp_ai_off_notice(&user, &gemini, &ctx.firm).await;
     let run_items = recent_run_items(&user, ctx.firm.id, &session).await?;
     let session_case_is_sealed = session_case_is_sealed(&user, ctx.firm.id, &session).await;
     Ok(inertia::render(
         "Erp/Law/AssistenteSession",
         props! {
             firm_name => ctx.firm.name,
-            ai_enabled => ai_enabled,
+            ai_enabled => ai_off.is_none(),
+            ai_off => ai_off,
             agent_types => agent_types(),
             session => json!({
                 "id": session.id,
@@ -69,11 +70,8 @@ pub async fn store_run(
     request: SecureMultipartRequest,
 ) -> laravel::Result<Response> {
     let (ctx, mut session) = owned_session(&user, session_id).await?;
-    if !effective_erp_ai_enabled(&gemini, Some(&ctx.firm)) {
-        return Err(invalid_field(
-            "prompt",
-            "A IA no ERP não está configurada para este escritório.",
-        ));
+    if let Some(off) = erp_ai_off(&gemini, Some(&ctx.firm)) {
+        return Err(invalid_field("prompt", off.refusal()));
     }
 
     let created = Box::pin(prepare_and_create_followup_run(&user, &ctx.firm, &mut session, request)).await?;

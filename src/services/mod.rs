@@ -58,6 +58,7 @@ pub mod document_templates;
 pub mod document_validation;
 pub mod domicilio;
 pub mod draft_lint;
+pub mod erp_ai_availability;
 pub mod export_guard;
 pub mod federal_legislation;
 pub mod filing_proofs;
