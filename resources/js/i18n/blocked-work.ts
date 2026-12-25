@@ -7,7 +7,7 @@ export const blockedWorkText = {
     notClient: 'Este contato ainda não é cliente.',
     askForClient: 'Peça a quem cuida dos contatos para torná-lo cliente.',
     makeClient: 'Tornar cliente',
-    makeClientOf: (name: string) => `Tornar ${name} cliente`,
+    makeClientOf: (name: string) => `Tornar cliente: ${name}`,
     makeClientTitle: (name: string) => `Tornar ${name} cliente?`,
     makeClientDescription:
         'O contato passa de interessado a cliente, e o trabalho aprovado dos processos dele entra na fila de faturamento. Nada é enviado a ele.',
