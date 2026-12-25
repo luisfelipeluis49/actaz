@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 
 import { formatIsoDateBR, formatTimestampBR } from '../../i18n/cases';
 import { portalStrings } from '../../i18n/portal';
+import { useUploadCheck } from '../../lib/useUploadCheck';
 import { Badge, Button } from '../ui';
 
 export interface OwnFileView {
@@ -30,12 +31,15 @@ const FILE_INPUT =
 
 function UploadForm({ req }: { req: DocumentRequestView }) {
     const form = useForm<{ file: File | null }>({ file: null });
+    const check = useUploadCheck('document');
+    const error = check.problem ?? form.errors.file;
 
     const submit = (e: FormEvent) => {
         e.preventDefault();
         form.post(`/portal/solicitacoes/${req.id}/upload`, {
             forceFormData: true,
             preserveScroll: true,
+            onHttpException: check.onHttpException,
             onSuccess: () => form.reset(),
         });
     };
@@ -50,16 +54,16 @@ function UploadForm({ req }: { req: DocumentRequestView }) {
                     id={`portal-upload-${req.id}`}
                     type="file"
                     accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                    onChange={(e) => form.setData('file', e.target.files?.[0] ?? null)}
+                    onChange={(e) => form.setData('file', check.take(e.target))}
                     className={FILE_INPUT}
                 />
                 <Button type="submit" size="sm" disabled={form.processing || !form.data.file}>
                     {form.processing ? portalStrings.cases.uploadSubmitting : portalStrings.cases.uploadSubmit}
                 </Button>
             </div>
-            {form.errors.file && (
+            {error && (
                 <p className="text-xs font-medium text-danger" role="alert">
-                    {form.errors.file}
+                    {error}
                 </p>
             )}
         </form>

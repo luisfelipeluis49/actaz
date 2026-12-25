@@ -16,7 +16,7 @@ pub use disposal::{
 };
 pub use external::{import_external_bytes, insert_external_prepared};
 pub use mime::{sniff_mime, sniff_multimodal_mime};
-pub use read::{contents, record_download, record_view, rewrap_title_for_new_data_key, title};
+pub use read::{contents, record_download, record_view, rewrap_title_for_new_data_key, title, title_of};
 pub use rotate::rotate_encrypted_fields;
 pub use store::{
     dispatch_rag_index, prepare_attachment_bytes, prepare_document, prepare_text_document, reserve_document_id,

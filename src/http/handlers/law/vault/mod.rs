@@ -9,12 +9,14 @@ mod download;
 mod index;
 mod lifecycle;
 mod manage;
+mod search;
 mod upload;
 mod versions;
 
 pub use index::VaultFilterQuery;
 pub use lifecycle::{LegalHoldInput, LifecycleTransitionInput, ReopenDocumentInput};
 pub use manage::UpdateVaultConfidentialityInput;
+pub(crate) use search::{DocumentHit, find_by_title};
 pub use versions::RestoreVersionInput;
 
 use download::{download, download_version};

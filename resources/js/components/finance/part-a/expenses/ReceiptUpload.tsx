@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
 
+import { useUploadCheck } from '../../../../lib/useUploadCheck';
 import { Button, useToast } from '../../../ui';
 import { FileDrop } from '../../part-b/forms/FileDrop';
 import { staying } from '../../part-b/forms/staying';
@@ -16,13 +17,19 @@ function useReceipt(expense: Expense) {
         form.reset();
         notify({ tone: 'success', title: 'Comprovante anexado' });
     };
-    const send = () => form.post(`${EXPENSES_URL}/${expense.id}/comprovantes`, staying(saved));
-    return { form, choose, send };
+    const check = useUploadCheck('expense_receipt');
+    const send = () =>
+        form.post(`${EXPENSES_URL}/${expense.id}/comprovantes`, {
+            ...staying(saved),
+            onHttpException: check.onHttpException,
+        });
+    return { form, check, choose, send };
 }
 
 /** A receipt cannot be taken back once sent, so choosing the file and sending it are two steps. */
 export function ReceiptUpload({ expense }: { expense: Expense }) {
-    const { form, choose, send } = useReceipt(expense);
+    const { form, check, choose, send } = useReceipt(expense);
+    const error = check.problem ?? form.errors.receipt;
     return (
         <form
             className="mt-2 grid gap-1.5"
@@ -36,7 +43,7 @@ export function ReceiptUpload({ expense }: { expense: Expense }) {
                 name="receipt"
                 aria-label={`Comprovante de ${expense.description}`}
                 accept="application/pdf,image/jpeg,image/png"
-                maxMegabytes={10}
+                maxBytes={check.max}
                 file={form.data.receipt}
                 onFile={choose}
                 invitation="Arraste o comprovante ou escolha o arquivo"
@@ -46,9 +53,9 @@ export function ReceiptUpload({ expense }: { expense: Expense }) {
                     Anexar
                 </Button>
             </FileDrop>
-            {form.errors.receipt && (
+            {error && (
                 <p role="alert" className="text-sm font-medium text-danger">
-                    {form.errors.receipt}
+                    {error}
                 </p>
             )}
         </form>

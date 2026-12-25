@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { FormDialog, WIDE } from '../../deadlines/FormDialog';
 import { Button, buttonClasses, FormField, Input, Notice } from '../../ui';
 import type { Invoice } from './invoicing-types';
@@ -17,7 +18,9 @@ function useNsfeForm({ invoice, seenNumber, onClose }: DialogProps & SeenNumber)
         nsfe_issued_on: invoice.nsfe_issued_on ?? '',
         nsfe_xml: null as File | null,
     });
+    const check = useUploadCheck('invoice_xml');
     function send() {
+        const failure = formFailure(form, text.recordFailed);
         form.transform((data) => ({
             nsfe_number: data.nsfe_number || null,
             nsfe_issued_on: data.nsfe_issued_on || null,
@@ -27,15 +30,16 @@ function useNsfeForm({ invoice, seenNumber, onClose }: DialogProps & SeenNumber)
             preserveScroll: true,
             preserveState: true,
             onSuccess: onClose,
-            ...formFailure(form, text.recordFailed),
+            ...failure,
+            onHttpException: (response) => check.onHttpException(response) ?? failure.onHttpException(),
         });
     }
-    return { form, send };
+    return { form, check, send };
 }
 
 type NsfeFormState = ReturnType<typeof useNsfeForm>['form'];
 
-function NsfeFields({ form }: { form: NsfeFormState }) {
+function NsfeFields({ form, check }: { form: NsfeFormState; check: ReturnType<typeof useUploadCheck> }) {
     return (
         <>
             <FormField label={text.nsfeNumber} error={form.errors.nsfe_number}>
@@ -48,12 +52,12 @@ function NsfeFields({ form }: { form: NsfeFormState }) {
                     onChange={(e) => form.setData('nsfe_issued_on', e.target.value)}
                 />
             </FormField>
-            <FormField label={text.nsfeXml} error={form.errors.nsfe_xml} className={WIDE}>
+            <FormField label={text.nsfeXml} error={check.problem ?? form.errors.nsfe_xml} className={WIDE}>
                 <Input
                     className="py-1.5"
                     type="file"
                     accept=".xml,application/xml,text/xml"
-                    onChange={(e) => form.setData('nsfe_xml', e.target.files?.[0] ?? null)}
+                    onChange={(e) => form.setData('nsfe_xml', check.take(e.target))}
                 />
             </FormField>
         </>
@@ -61,7 +65,7 @@ function NsfeFields({ form }: { form: NsfeFormState }) {
 }
 
 function NsfeDialog({ invoice, seenNumber, onClose }: DialogProps & SeenNumber) {
-    const { form, send } = useNsfeForm({ invoice, seenNumber, onClose });
+    const { form, check, send } = useNsfeForm({ invoice, seenNumber, onClose });
     return (
         <FormDialog
             title={text.recordNsfe}
@@ -72,7 +76,7 @@ function NsfeDialog({ invoice, seenNumber, onClose }: DialogProps & SeenNumber) 
             onClose={() => !form.processing && onClose()}
             submitLabel={text.recordNsfe}
         >
-            <NsfeFields form={form} />
+            <NsfeFields form={form} check={check} />
         </FormDialog>
     );
 }
