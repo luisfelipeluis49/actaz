@@ -8,17 +8,18 @@ interface Props {
     valid: boolean;
     firm_name: string | null;
     masked_email: string | null;
+    invitee_name: string | null;
     is_existing_user: boolean;
     logged_in_as_invitee: boolean;
 }
 
 type Errors = Record<string, string | undefined>;
 
-function NewAccountFields({ errors }: { errors: Errors }) {
+function NewAccountFields({ errors, name }: { errors: Errors; name: string | null }) {
     return (
         <>
             <FormField id="invite-name" label="Nome completo" error={errors.name}>
-                <Input name="name" type="text" />
+                <Input name="name" type="text" autoComplete="name" defaultValue={name ?? ''} />
             </FormField>
             <FormField id="invite-password" label="Defina sua senha" error={errors.password}>
                 <Input name="password" type="password" required />
@@ -45,7 +46,7 @@ function ExistingAccountFields({ errors, loggedIn }: { errors: Errors; loggedIn:
     );
 }
 
-function InviteForm({ token, is_existing_user, logged_in_as_invitee }: Props) {
+function InviteForm({ token, is_existing_user, logged_in_as_invitee, invitee_name }: Props) {
     return (
         <Form method="post" action={`/convites/${token}`} className="mt-6 grid gap-4">
             {({ processing, errors }) => (
@@ -53,7 +54,7 @@ function InviteForm({ token, is_existing_user, logged_in_as_invitee }: Props) {
                     {is_existing_user ? (
                         <ExistingAccountFields errors={errors} loggedIn={logged_in_as_invitee} />
                     ) : (
-                        <NewAccountFields errors={errors} />
+                        <NewAccountFields errors={errors} name={invitee_name} />
                     )}
                     {errors.token && <FormAlert>{errors.token}</FormAlert>}
                     <Button type="submit" disabled={processing}>

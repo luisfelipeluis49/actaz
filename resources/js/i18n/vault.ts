@@ -14,6 +14,7 @@ export const vaultPtBR = {
     uploading: 'Enviando…',
     storedDocuments: 'Documentos armazenados',
     empty: 'Nenhum documento armazenado.',
+    emptyHint: 'Envie o primeiro arquivo (PDF, JPEG ou PNG) e ligue-o ao processo ou ao cliente.',
     download: 'Baixar',
     remove: 'Remover',
     removeConfirmation: (title: string) => `Remover “${title}” do Cofre?`,
