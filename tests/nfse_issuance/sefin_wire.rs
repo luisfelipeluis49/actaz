@@ -102,7 +102,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
 
 #[tokio::test]
 async fn sefin_provider_round_trips_emit_query_and_cancel_over_loopback_mtls() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WirePass#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -197,7 +197,7 @@ async fn assert_cancel_and_event_query_round_trip(provider: &SefinNacionalProvid
 
 #[tokio::test]
 async fn sefin_wire_keeps_what_e0014_and_a_missing_document_prove_and_omits_missing_nfse_number() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireEdge#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -303,13 +303,16 @@ pub(super) async fn spawn_scripted_sefin_server(
 }
 
 pub(super) fn build_tls_acceptor(ca_der: &[u8], ca_key_pem: &str) -> TlsAcceptor {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(ca_der.to_vec())).expect("add root");
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
         .build()
         .expect("verifier");
     let (server_cert, server_key) = generate_localhost_server_cert(ca_key_pem);
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![CertificateDer::from(server_cert)],

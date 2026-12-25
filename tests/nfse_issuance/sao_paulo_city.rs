@@ -56,7 +56,7 @@ pub(super) struct MockCity {
 impl MockCity {
     /// Answers one reply per request, in order, and stops listening after the last one.
     pub(super) async fn start(pfx: &GeneratedPfx, replies: Vec<Reply>) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let acceptor = build_tls_acceptor(&pfx.ca_der, &pfx.ca_key_pem);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
