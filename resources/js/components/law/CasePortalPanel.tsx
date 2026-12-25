@@ -26,6 +26,8 @@ export interface PortalDeadlineRow {
     title: string;
     fatal_deadline: string;
     portal_visible: boolean;
+    /** Its publication was moved and nobody checked it yet: the portal does not show it (#519). */
+    portal_held: boolean;
 }
 
 export interface PortalRequirementRow {
@@ -84,14 +86,19 @@ function CasePortalForm({
     portalEnabled,
     portalStatusSummary,
     onDone,
-}: Pick<Props, 'caseId' | 'portalEnabled' | 'portalStatusSummary'> & { onDone: () => void }) {
+}: Pick<Props, 'caseId' | 'portalEnabled' | 'portalStatusSummary'> & {
+    onDone: () => void;
+}) {
     const form = useForm<PortalData>({
         portal_enabled: portalEnabled,
         portal_status_summary: portalStatusSummary ?? '',
     });
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        form.put(`/erp/juridico/cases/${caseId}/portal`, { preserveScroll: true, onSuccess: onDone });
+        form.put(`/erp/juridico/cases/${caseId}/portal`, {
+            preserveScroll: true,
+            onSuccess: onDone,
+        });
     };
     return (
         <form onSubmit={submit} className="space-y-4">
@@ -147,8 +154,12 @@ const howMany = (count: number, total: number, none: string) => (count === 0 ? n
 
 /** What the client can see of the case, one by one. */
 function PortalLists({ caseId, deadlines, publications, requirements }: Props) {
-    const visible = (rows: { portal_visible: boolean }[]) =>
-        howMany(rows.filter(({ portal_visible }) => portal_visible).length, rows.length, 'nenhum visível');
+    const visible = (rows: { portal_visible: boolean; portal_held?: boolean }[]) =>
+        howMany(
+            rows.filter(({ portal_visible, portal_held }) => portal_visible && !portal_held).length,
+            rows.length,
+            'nenhum visível',
+        );
     const asked = requirements.filter(({ portal_requested }) => portal_requested).length;
     return (
         <div className="grid items-start gap-6 @4xl:grid-cols-2">

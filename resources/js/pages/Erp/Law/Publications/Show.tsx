@@ -19,6 +19,7 @@ import {
     type GeneratedDeadline,
     TriageCard,
 } from '../../../../components/publications/PublicationSidePanels';
+import type { OpenDeadline } from '../../../../components/publications/StayingDeadlines';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -28,6 +29,7 @@ interface Props {
     cases: CaseSummary[];
     suggested_user: { id: number; name: string } | null;
     deadlines: GeneratedDeadline[];
+    open_deadlines: OpenDeadline[];
     can_manage: boolean;
     can_create_deadline: boolean;
     court_units: PublicationCourt;
@@ -79,6 +81,7 @@ function SideColumn(props: Props) {
                 cases={cases}
                 suggestedUser={suggested_user}
                 canManage={can_manage}
+                openDeadlines={props.open_deadlines}
             />
             <DeadlinesCard deadlines={deadlines} askToLink={can_create_deadline && !linked_case} />
             {can_manage && <TriageCard base={base} publication={publication} />}

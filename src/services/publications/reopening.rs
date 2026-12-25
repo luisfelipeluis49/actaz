@@ -46,10 +46,12 @@ async fn has_live_deadline(publication: &Publication) -> laravel::Result<bool> {
                 & PublicationDeadline::publication_id.eq(publication.id),
         )
         .select_column(PublicationDeadline::deadline_id);
-    Deadline::query()
-        .filter(
-            Deadline::firm_id.eq(publication.firm_id) & Deadline::id.is_in(linked) & Deadline::cancelled_at.is_null(),
-        )
-        .exists()
-        .await
+    let mut live = Deadline::query().filter(
+        Deadline::firm_id.eq(publication.firm_id) & Deadline::id.is_in(linked) & Deadline::cancelled_at.is_null(),
+    );
+    // A deadline left on a former case does not answer the act on this one (#519).
+    if let Some(case_id) = publication.legal_case_id {
+        live = live.filter(Deadline::legal_case_id.eq(case_id));
+    }
+    live.exists().await
 }

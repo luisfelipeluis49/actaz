@@ -9,6 +9,7 @@ pub mod fake;
 pub mod freshness;
 pub mod import;
 pub mod inbox;
+pub mod moved_deadlines;
 pub mod rate_limiter;
 pub mod reconciliation;
 pub mod reopening;

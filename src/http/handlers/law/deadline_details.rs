@@ -7,6 +7,7 @@ use laravel::time::civil;
 use serde::Serialize;
 
 use super::deadline_history::change_rows;
+use super::deadline_move_checks::moved_publication;
 use crate::http::handlers::deadlines::{MemberOption, firm_members};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline::kind_of;
@@ -90,7 +91,6 @@ pub async fn show(
     };
     let needs_assignee = needs_new_assignee(&deadline).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
-    let warning = flashed_warning(&request);
 
     Ok(inertia::render(
         "Erp/Law/Deadlines/Show",
@@ -100,11 +100,12 @@ pub async fn show(
             proofs => proof_rows,
             changes => change_rows(&deadline, &members).await?,
             pending => pending_decisions(&deadline).await?,
+            moved_publication => moved_publication(&user, &deadline).await?,
             hand_bases => hand_bases(&deadline),
             assignable => assignable,
             abilities => abilities,
             today => today,
-            warning => warning,
+            warning => flashed_warning(&request),
             max_proof_kilobytes => MAX_PROOF_KILOBYTES,
         },
     )
