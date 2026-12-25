@@ -2,9 +2,11 @@ use laravel::db;
 
 use crate::models::deadline_workflow::DOUBLE_CHECK_PERMISSION;
 use crate::models::legal_case::SEALED_TITLE;
+use crate::models::profile::MANAGE_TEAM_PERMISSION;
 use crate::models::{
     Deadline, DeadlineReview, LEVEL_SIGILOSO, LegalCase, Publication, PublicationReview, StagnationAlert,
 };
+use crate::services::deadline_assignees::who_hears;
 use crate::support::deadlines::format_date_br;
 
 use super::{NotificationCategory, NotifyPayload, notify_users};
@@ -190,6 +192,43 @@ pub async fn notify_deadline_assigned(
         },
     )
     .await
+}
+
+/// (c1b) A deadline came into being without a person, because the lawyer of its case can't do the work, for example
+/// after leaving the firm. When nobody may see the case, those who manage the team hear it without the case.
+pub async fn notify_deadline_without_person(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<u64> {
+    let fatal = format_date_br(deadline.fatal_deadline);
+    let mut payload = NotifyPayload {
+        firm_id: deadline.firm_id,
+        legal_case_id: Some(legal_case.id),
+        category: NotificationCategory::DeadlineWorkflow,
+        kind: "deadline_without_person".to_string(),
+        title: "Prazo sem responsável".to_string(),
+        body: format!("Um prazo com data fatal em {fatal} foi criado sem responsável. Abra o prazo e escolha alguém."),
+        link_url: Some(format!("/erp/juridico/prazos/{}", deadline.id)),
+        dedupe_key: Some(format!("deadline_without_person:{}", deadline.id)),
+    };
+    let people = who_hears(None, legal_case).await?;
+    if !people.is_empty() {
+        return notify_users(&people, &payload).await;
+    }
+    payload.legal_case_id = None;
+    payload.link_url = None;
+    payload.body = format!(
+        "Um prazo com data fatal em {fatal}, em um processo de acesso restrito, está sem responsável. Peça a quem vê \
+         todos os processos que escolha alguém."
+    );
+    let managers = team_managers(deadline.firm_id).await?;
+    notify_users(&managers, &payload).await
+}
+
+/// The active members who may manage the team; the page of the team opens with either permission.
+pub async fn team_managers(firm_id: i64) -> laravel::Result<Vec<i64>> {
+    let mut managers = active_users_with_permission(firm_id, "adm.users.manage").await?;
+    managers.extend(active_users_with_permission(firm_id, MANAGE_TEAM_PERMISSION).await?);
+    managers.sort_unstable();
+    managers.dedup();
+    Ok(managers)
 }
 
 fn deadline_assigned_copy(deadline: &Deadline, legal_case: &LegalCase) -> (String, String) {

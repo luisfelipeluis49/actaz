@@ -51,6 +51,19 @@ export const triageText = {
     readAloud: 'Leia ou apresente cada autorização à pessoa e registre somente as que ela conceder.',
     channel: 'Canal da autorização',
     cancel: 'Cancelar',
+    known: {
+        title: 'Este contato já existe?',
+        saved: 'Nada foi salvo ainda, e o que você digitou continua aqui.',
+        hidden: 'Você não tem acesso aos contatos. Peça a quem tem que confira antes de salvar.',
+        email: 'mesmo e-mail',
+        phone: 'mesmo telefone',
+        document: 'mesmo CPF ou CNPJ',
+        open: 'Abrir em nova aba',
+        openLabel: (name: string) => `Abrir em nova aba: ${name}`,
+        add: 'Adicionar assunto',
+        addLabel: (name: string) => `Adicionar assunto a ${name}`,
+        another: 'É outra pessoa: salvar novo lead',
+    },
 };
 
 export const contactTypes: Record<string, string> = {

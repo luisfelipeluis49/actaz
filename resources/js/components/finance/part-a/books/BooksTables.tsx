@@ -33,7 +33,7 @@ export function PeriodTable({ title, rows }: { title: string; rows: BasisRow[] }
             <SectionTitle id={headingId}>{title}</SectionTitle>
             <FinanceTable
                 label={title}
-                caption="Valores consolidados por mês e direção, em centavos de BRL."
+                caption="Valores consolidados por mês e direção, em reais."
                 captionHidden={false}
                 minWidth={minWidth}
             >

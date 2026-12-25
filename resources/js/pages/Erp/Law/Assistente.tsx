@@ -11,12 +11,14 @@ import {
     PastSessions,
 } from '../../../components/assistente/SessionLists';
 import { Card, cn } from '../../../components/ui';
+import type { AiOff } from '../../../i18n/ai-off';
 import { assistantText, assistenteText as text } from '../../../i18n/assistente';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
     firm_name: string;
     ai_enabled: boolean;
+    ai_off?: AiOff | null;
     sessions: PastSession[];
     cases: LinkedCase[];
     can_audit?: boolean;
@@ -45,6 +47,7 @@ function Records({ sessions, cases, audited }: RecordsProps) {
 export default function Assistente({
     firm_name,
     ai_enabled,
+    ai_off,
     sessions,
     cases,
     can_audit = false,
@@ -64,7 +67,7 @@ export default function Assistente({
                     />
                 ) : (
                     <Card className="p-5">
-                        <NotConfigured as="h2" />
+                        <NotConfigured as="h2" off={ai_off} />
                     </Card>
                 )}
                 <PageTasks asking={ai_enabled} />

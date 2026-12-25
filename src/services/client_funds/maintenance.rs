@@ -137,7 +137,7 @@ async fn create_critical_task_tx(
     Ok(true)
 }
 
-/// The case's responsible user, else the firm's first active administrator.
+/// The case's responsible user if still active, else the firm's first active administrator.
 async fn critical_task_assignee_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -145,7 +145,11 @@ async fn critical_task_assignee_tx(
 ) -> laravel::Result<Option<i64>> {
     let responsible = match case_id {
         Some(case_id) => tx
-            .query("SELECT responsible_user_id FROM legal_cases WHERE firm_id=$1 AND id=$2")
+            .query(
+                "SELECT lc.responsible_user_id FROM legal_cases lc
+                JOIN firm_user fu ON fu.firm_id=lc.firm_id AND fu.user_id=lc.responsible_user_id
+                WHERE lc.firm_id=$1 AND lc.id=$2 AND fu.active AND fu.status='ativo' AND fu.removed_at IS NULL",
+            )
             .bind(firm_id)
             .bind(case_id)
             .scalar::<Option<i64>>()

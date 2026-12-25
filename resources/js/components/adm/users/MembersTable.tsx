@@ -17,6 +17,8 @@ type TableContext = {
     oabSections: string[];
     canManageDistribution: boolean;
     currentUserId: number;
+    /** Whether the administrator uses the second factor, and so must give a code to reset another one. */
+    askCode: boolean;
 };
 
 function ProfileCell({ member, ctx }: { member: MemberRow; ctx: TableContext }) {
@@ -74,7 +76,7 @@ function MemberTableRow({ member, ctx, suspension }: { member: MemberRow; ctx: T
             </TableCell>
             <TableCell className="text-right">
                 {!member.removed && member.user_id !== ctx.currentUserId && (
-                    <MemberActions member={member} suspension={suspension} />
+                    <MemberActions member={member} suspension={suspension} askCode={ctx.askCode} />
                 )}
             </TableCell>
         </TableRow>

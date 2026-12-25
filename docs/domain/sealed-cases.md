@@ -232,6 +232,8 @@ relaxes it.
   pseudonymization of a removed member (`user_id` → `NULL`, `user_pseudonym` → `usuario_removido_<uuid>`, nothing
   else changes) and the deletion of an expired row (the trigger re-checks the period). `legal_case_id` and `user_id`
   are plain ids, not foreign keys, so the log never blocks deleting a user or a case.
+- **Removing a member (#519, ADR 0019):** the dialog counts the open work of visible cases only. Work in hidden cases goes
+  to somebody who may already see the case, and nobody joins an allow-list by a hand-over.
 
 ## Allow-list
 

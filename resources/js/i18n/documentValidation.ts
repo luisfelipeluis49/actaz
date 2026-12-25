@@ -1,7 +1,7 @@
 export const documentValidationPtBR = {
     sectionTitle: 'Documentos exigidos',
     empty: 'Nenhum documento exigido cadastrado neste processo.',
-    aiDisabledNotice: 'IA no ERP desabilitada: novos envios seguem para validação manual.',
+    aiDisabledNotice: 'Novos envios seguem para validação manual.',
     manualBadge: 'Validação manual',
     addTitle: 'Adicionar documento exigido',
     editTitle: 'Editar documento exigido',

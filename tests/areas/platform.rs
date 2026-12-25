@@ -26,6 +26,8 @@ mod ged_lifecycle;
 mod global_search;
 #[path = "../lgpd_requests/mod.rs"]
 mod lgpd_requests;
+#[path = "../member_handover/mod.rs"]
+mod member_handover;
 #[path = "../nav_access.rs"]
 mod nav_access;
 #[path = "../notifications/mod.rs"]
@@ -34,6 +36,8 @@ mod notifications;
 mod oab_registrations;
 #[path = "../outbound_webhooks.rs"]
 mod outbound_webhooks;
+#[path = "../password_recovery/mod.rs"]
+mod password_recovery;
 #[path = "../portuguese_messages.rs"]
 mod portuguese_messages;
 #[path = "../production_start/mod.rs"]
@@ -56,6 +60,8 @@ mod session_ending;
 mod signatures;
 #[path = "../tenancy_and_rbac/mod.rs"]
 mod tenancy_and_rbac;
+#[path = "../two_factor_reset.rs"]
+mod two_factor_reset;
 #[path = "../user_lifecycle/mod.rs"]
 mod user_lifecycle;
 #[path = "../vault/mod.rs"]

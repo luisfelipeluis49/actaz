@@ -141,7 +141,7 @@ async fn member_removal_clears_mcp_enabled_by_and_revokes_mcp_token(app: Applica
 
     enable_mcp(firm.id, second_admin.id).await?;
     let (_, bearer) = issue_mcp_bearer(firm.id, &second_admin).await?;
-    app::services::member_removal::remove(&membership).await?;
+    app::services::member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
 
     let refreshed = Firm::find_or_fail(firm.id).await?;
     assert_eq!(refreshed.mcp_enabled_by, None);

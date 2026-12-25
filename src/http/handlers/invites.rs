@@ -87,7 +87,7 @@ async fn accept_as_existing_user(
     let verified = verify_invitee_password(auth, request, invitee).await?;
     user_lifecycle::accept_existing_user_invite(token, verified.id).await?;
     if user_has_enabled_2fa(verified.id).await? {
-        auth_handlers::start_two_factor_challenge(request, &verified, membership, false)?;
+        auth_handlers::start_two_factor_challenge(request, &verified, Some(membership), false)?;
         return Ok(Redirect::to("/login/2fa"));
     }
     auth_handlers::complete_login(auth, request, verified, membership.firm_id, membership.id, false).await

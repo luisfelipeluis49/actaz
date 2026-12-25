@@ -1,36 +1,70 @@
-use std::collections::HashMap;
-
-use sha2::{Digest, Sha256};
-use unicode_normalization::UnicodeNormalization;
-
+use super::csv_layout::{CsvFaults, parse_csv};
 use super::ofx::{
     count_aggregate_tags, decode_entities, decode_windows_1252, extract_blocks, find_block, has_aggregate_close,
-    parse_ofx_date, parse_pt_date, tag_value,
+    parse_ofx_date, tag_value,
 };
-use super::{MAX_FILE_BYTES, MAX_STATEMENT_LINES, ParsedStatement, StatementLine, StatementParseError};
-use crate::services::finance;
+use super::{MAX_FILE_BYTES, MAX_STATEMENT_LINES, ParsedStatement, StatementError, StatementLine, StatementParseError};
 
 /// Accepts strict OFX 1.x SGML / 2.x XML or the documented three-column pt-BR CSV layout.
-pub fn parse_statement(bytes: &[u8]) -> Result<ParsedStatement, StatementParseError> {
-    if bytes.is_empty() || bytes.len() > MAX_FILE_BYTES {
-        return Err(StatementParseError);
+pub fn parse_statement(bytes: &[u8]) -> Result<ParsedStatement, StatementError> {
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(StatementError::Ofx);
+    }
+    if bytes.is_empty() {
+        return Err(CsvFaults::at(1, "o arquivo está vazio").into());
     }
     let header = String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).to_ascii_uppercase();
-    let text =
-        if header.starts_with("OFXHEADER:") && (header.contains("CHARSET:1252") || header.contains("CHARSET=1252")) {
-            decode_windows_1252(bytes)
-        } else {
-            std::str::from_utf8(bytes).map_err(|_| StatementParseError)?.to_owned()
-        };
-    if text.lines().count() > MAX_STATEMENT_LINES + 2 {
-        return Err(StatementParseError);
-    }
-    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
-    if trimmed.starts_with("OFXHEADER:") || trimmed.starts_with("<?xml") || trimmed.starts_with("<OFX") {
-        parse_ofx(trimmed)
+    let windows_1252 =
+        header.starts_with("OFXHEADER:") && (header.contains("CHARSET:1252") || header.contains("CHARSET=1252"));
+    let text = if windows_1252 {
+        decode_windows_1252(bytes)
     } else {
-        parse_csv(trimmed)
+        decode_utf8(bytes, &header)?
+    };
+    let text = text.trim_start_matches('\u{feff}');
+    let trimmed = text.trim_start();
+    if !is_ofx(trimmed) {
+        let first_line = 1 + text[..text.len() - trimmed.len()].matches('\n').count();
+        return Ok(csv_statement(parse_csv(trimmed, first_line)?)?);
     }
+    if text.lines().count() > MAX_STATEMENT_LINES + 2 {
+        return Err(StatementError::Ofx);
+    }
+    Ok(parse_ofx(trimmed)?)
+}
+
+fn is_ofx(text: &str) -> bool {
+    text.starts_with("OFXHEADER:") || text.starts_with("<?xml") || text.starts_with("<OFX")
+}
+
+/// A CSV in another encoding, often a spreadsheet saved as "CSV", gets the line of the first byte that does not fit.
+fn decode_utf8(bytes: &[u8], header: &str) -> Result<String, StatementError> {
+    let error = match std::str::from_utf8(bytes) {
+        Ok(text) => return Ok(text.to_owned()),
+        Err(error) => error,
+    };
+    if header.starts_with("OFXHEADER:") || header.starts_with('<') {
+        return Err(StatementError::Ofx);
+    }
+    let line = 1 + bytes[..error.valid_up_to()]
+        .iter()
+        .filter(|&&byte| byte == b'\n')
+        .count();
+    Err(CsvFaults::at(line, "o arquivo não está em UTF-8; salve-o de novo como “CSV UTF-8”").into())
+}
+
+fn csv_statement(lines: Vec<StatementLine>) -> Result<ParsedStatement, StatementParseError> {
+    let (period_from, period_to) = period(&lines)?;
+    Ok(ParsedStatement {
+        file_kind: "csv",
+        period_from,
+        period_to,
+        closing_balance_cents: None,
+        closing_balance_date: None,
+        currency: "BRL".to_owned(),
+        bank_account_id: None,
+        lines,
+    })
 }
 
 pub fn has_multiple_statement_accounts(bytes: &[u8]) -> bool {
@@ -164,125 +198,6 @@ fn ofx_closing_balance(ledger: Option<&str>) -> Result<(Option<i64>, Option<Stri
         return Err(StatementParseError);
     }
     Ok((closing_balance_cents, closing_balance_date))
-}
-
-fn parse_csv(text: &str) -> Result<ParsedStatement, StatementParseError> {
-    let mut rows = text.lines();
-    if rows.next().ok_or(StatementParseError)? != "data;descricao;valor" {
-        return Err(StatementParseError);
-    }
-    let mut lines = Vec::new();
-    let mut occurrences = HashMap::<(String, i64, String), usize>::new();
-    for row in rows {
-        if row.is_empty() || lines.len() >= MAX_STATEMENT_LINES {
-            return Err(StatementParseError);
-        }
-        lines.push(parse_csv_row(row, &mut occurrences)?);
-    }
-    if lines.is_empty() || lines.len() > MAX_STATEMENT_LINES {
-        return Err(StatementParseError);
-    }
-    let (period_from, period_to) = period(&lines)?;
-    Ok(ParsedStatement {
-        file_kind: "csv",
-        period_from,
-        period_to,
-        closing_balance_cents: None,
-        closing_balance_date: None,
-        currency: "BRL".to_owned(),
-        bank_account_id: None,
-        lines,
-    })
-}
-
-/// Parses one `data;descricao;valor` row. Repeated identical rows get distinct ids via their occurrence index.
-fn parse_csv_row(
-    row: &str,
-    occurrences: &mut HashMap<(String, i64, String), usize>,
-) -> Result<StatementLine, StatementParseError> {
-    let fields = parse_semicolon_row(row)?;
-    if fields.len() != 3 {
-        return Err(StatementParseError);
-    }
-    let posted_on = parse_pt_date(&fields[0]).ok_or(StatementParseError)?;
-    let normalized_description = decode_entities(&fields[1])?
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .nfc()
-        .collect::<String>();
-    let description = truncate_chars(&normalized_description, 255);
-    let amount_cents = parse_signed_brl(&fields[2]).ok_or(StatementParseError)?;
-    if amount_cents == 0 {
-        return Err(StatementParseError);
-    }
-    let key = (posted_on.clone(), amount_cents, normalized_description);
-    let occurrence = occurrences.entry(key.clone()).or_default();
-    let bank_txn_id = format!("csv:{}", csv_fingerprint(&key, *occurrence));
-    *occurrence += 1;
-    Ok(StatementLine {
-        posted_on,
-        amount_cents,
-        bank_txn_id,
-        memo: description,
-    })
-}
-
-fn csv_fingerprint(key: &(String, i64, String), occurrence: usize) -> String {
-    let mut hash = Sha256::new();
-    hash.update(key.0.as_bytes());
-    hash.update([0]);
-    hash.update(key.1.to_be_bytes());
-    hash.update([0]);
-    hash.update(key.2.as_bytes());
-    hash.update([0]);
-    hash.update((occurrence as u64).to_be_bytes());
-    hex::encode(hash.finalize())
-}
-
-fn parse_semicolon_row(row: &str) -> Result<Vec<String>, StatementParseError> {
-    let mut fields = Vec::new();
-    let mut field = String::new();
-    let mut chars = row.chars().peekable();
-    let mut quoted = false;
-    let mut closed_quote = false;
-    while let Some(ch) = chars.next() {
-        if quoted {
-            if ch != '"' {
-                field.push(ch);
-            } else if chars.peek() == Some(&'"') {
-                chars.next();
-                field.push('"');
-            } else {
-                quoted = false;
-                closed_quote = true;
-            }
-        } else if ch == ';' {
-            fields.push(std::mem::take(&mut field));
-            closed_quote = false;
-        } else if ch == '"' && field.is_empty() && !closed_quote {
-            quoted = true;
-        } else if closed_quote {
-            return Err(StatementParseError);
-        } else {
-            field.push(ch);
-        }
-    }
-    if quoted {
-        return Err(StatementParseError);
-    }
-    fields.push(field);
-    Ok(fields)
-}
-
-fn parse_signed_brl(value: &str) -> Option<i64> {
-    if let Some(magnitude) = value.strip_prefix('-') {
-        finance::parse_brl_cents(magnitude)?.checked_neg()
-    } else if let Some(magnitude) = value.strip_prefix('+') {
-        finance::parse_brl_cents(magnitude)
-    } else {
-        finance::parse_brl_cents(value)
-    }
 }
 
 fn parse_ofx_amount(value: &str) -> Option<i64> {

@@ -3,6 +3,7 @@ use laravel::time::{Timestamp, ToSpan, civil};
 use crate::models::hearing::hearing_type_label;
 use crate::models::legal_case::SEALED_TITLE;
 use crate::models::{Deadline, ExpertExamination, Hearing, LegalCase};
+use crate::services::deadline_assignees::who_hears;
 use crate::services::stagnation::{TIMEZONE, days_between, sao_paulo_date};
 use crate::support::deadlines::format_date_br;
 
@@ -42,19 +43,29 @@ async fn check_deadline(deadline: &Deadline, today: civil::Date) -> laravel::Res
     else {
         return Ok(0);
     };
-    let Some(user_id) = deadline.assignee_id.or(legal_case.responsible_user_id) else {
-        return Ok(0);
-    };
+    let mut sent = 0_u64;
+    for user_id in who_hears(deadline.assignee_id, &legal_case).await? {
+        sent += remind_of_deadline(deadline, &legal_case, user_id, today).await?;
+    }
+    Ok(sent)
+}
+
+async fn remind_of_deadline(
+    deadline: &Deadline,
+    legal_case: &LegalCase,
+    user_id: i64,
+    today: civil::Date,
+) -> laravel::Result<u64> {
     let prefs = preferences_for_user(deadline.firm_id, user_id).await?;
     let mut sent = 0_u64;
 
     let soft_days = days_between(today, deadline.soft_deadline);
     if (0..=i64::from(prefs.deadline_soft_lead_days)).contains(&soft_days) {
-        sent += send_deadline_reminder(deadline, &legal_case, user_id, "soft", deadline.soft_deadline).await?;
+        sent += send_deadline_reminder(deadline, legal_case, user_id, "soft", deadline.soft_deadline).await?;
     }
     let fatal_days = days_between(today, deadline.fatal_deadline);
     if (0..=i64::from(prefs.deadline_fatal_lead_days)).contains(&fatal_days) {
-        sent += send_deadline_reminder(deadline, &legal_case, user_id, "fatal", deadline.fatal_deadline).await?;
+        sent += send_deadline_reminder(deadline, legal_case, user_id, "fatal", deadline.fatal_deadline).await?;
     }
     Ok(sent)
 }

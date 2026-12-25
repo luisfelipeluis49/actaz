@@ -55,6 +55,7 @@ pub async fn find_stage(firm_id: i64, id: i64) -> laravel::Result<FunnelStage> {
         .await
 }
 
+/// The opportunity of a new contact, with its three follow-ups (rule 7, #36, ADR 0024).
 pub async fn create_initial_opportunity(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -63,6 +64,19 @@ pub async fn create_initial_opportunity(
     actor_user_id: Option<i64>,
     practice_area: &str,
 ) -> laravel::Result<()> {
+    let opportunity_id = create_opportunity(tx, firm_id, contact_id, actor_user_id, practice_area).await?;
+    follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await
+}
+
+/// An opportunity in the first stage, given to the next lawyer of the distribution. A known contact gets no follow-ups
+/// with it: the hourly sweep takes every earlier entry of the contact for a reply and would cancel them.
+pub async fn create_opportunity(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    actor_user_id: Option<i64>,
+    practice_area: &str,
+) -> laravel::Result<i64> {
     // Keep the intake queries off the stack of callers that compose several transactions.
     Box::pin(async {
         let candidate = lock_distribution_candidate(tx, firm_id, practice_area).await?;
@@ -76,12 +90,10 @@ pub async fn create_initial_opportunity(
         .await?
         .ok_or_else(|| laravel::abort(500))?;
         log_created(firm_id, actor_user_id, opportunity_id, contact_id, stage_id, member_id).await?;
-        // Rule 7: the lead asked for service, so the intake opportunity gets its three follow-ups (#36, ADR 0024).
-        follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await?;
         if let Some(candidate) = candidate {
             record_auto_assignment(tx, firm_id, opportunity_id, actor_user_id, candidate).await?;
         }
-        Ok(())
+        Ok(opportunity_id)
     })
     .await
 }
