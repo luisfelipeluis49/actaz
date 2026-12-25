@@ -1,6 +1,6 @@
 # Deploying ActaZ on a server of your own
 
-ActaZ runs on **one Linux server** with Debian 12 or 13, or Ubuntu 22.04 or 24.04, 2 to 4 GB of memory and an x86_64 processor. The scripts are in [`deploy/server/`](../deploy/server) and need nothing from a cloud provider. The decisions are in [ADR 0094](adr/0094-one-server.md), which **waits for the owner's approval of the server**. For the first firm, follow the [checklist of the first day](ops/first-day.md).
+ActaZ runs on **one Linux server** with Debian 12 or 13, or Ubuntu 24.04, 2 to 4 GB of memory and an x86_64 processor. The scripts are in [`deploy/server/`](../deploy/server) and need nothing from a cloud provider. The decisions are in [ADR 0094](adr/0094-one-server.md), which **waits for the owner's approval of the server**. For the first firm, follow the [checklist of the first day](ops/first-day.md).
 
 ```text
 visitors ──https──> Caddy ──> actaz-web ───────> PostgreSQL 18 + pgvector

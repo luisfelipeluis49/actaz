@@ -16,7 +16,7 @@ jobs:
     archive:
         name: Release archive
         runs-on: ubuntu-latest
-        # A program runs only on a C library as new as the one it was built with. Ubuntu 22.04 has the oldest one of the
+        # A program runs only on a C library as new as the one it was built with. Ubuntu 22.04 has an older one than the
         # systems that install.sh supports.
         container: ubuntu:22.04
         timeout-minutes: 120

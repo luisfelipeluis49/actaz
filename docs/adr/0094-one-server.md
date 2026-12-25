@@ -40,8 +40,8 @@ deploy. A rollback after visitors have worked would lose their data when there w
 
 ### 5. Releases come from GitHub Actions, by hand
 
-The workflow *Server release* builds one archive from a commit of `main`, on Ubuntu 22.04, the oldest C library that we
-support. The archive also holds Node.js and an SSR bundle that needs no `node_modules`. A person downloads it and copies
+The workflow *Server release* builds one archive from a commit of `main`, on Ubuntu 22.04, whose C library is older than
+those we support. The archive also holds Node.js and an SSR bundle that needs no `node_modules`. A person downloads it and copies
 it to the server. So GitHub has no key of the server, and the server has none of GitHub.
 
 ### 6. Caddy with a list of hosts

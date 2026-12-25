@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares one Debian (12, 13) or Ubuntu (22.04, 24.04) server for ActaZ (docs/deploy.md, "A new server"). Run it as root
+# Prepares one Debian (12, 13) or Ubuntu (24.04) server for ActaZ (docs/deploy.md, "A new server"). Run it as root
 # from an unpacked release: `sudo deploy/server/install.sh`. It can run again at any time, also to install newer server
 # files: it keeps the environment files, the keys, the database and the hosts.
 set -euo pipefail
@@ -15,7 +15,12 @@ check_system() {
   need_root
   # shellcheck source=/dev/null
   source /etc/os-release
-  [[ $ID == debian || $ID == ubuntu ]] || die "this script knows only Debian and Ubuntu"
+  # Older ones bring a restic that cannot read the backups of the newer ones.
+  case $ID in
+    debian) dpkg --compare-versions "${VERSION_ID:-0}" ge 12 || die "Debian 12 or newer is needed" ;;
+    ubuntu) dpkg --compare-versions "$VERSION_ID" ge 24.04 || die "Ubuntu 24.04 or newer is needed" ;;
+    *) die "this script knows only Debian and Ubuntu" ;;
+  esac
   [[ $(uname -m) == x86_64 ]] || die "releases are built for x86_64 only"
   [[ -d /run/systemd/system ]] || die "systemd does not run here"
   MEMORY=$(awk '/^MemTotal/ { print int($2 / 1024) }' /proc/meminfo)
