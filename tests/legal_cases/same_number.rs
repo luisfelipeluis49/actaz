@@ -63,7 +63,7 @@ async fn an_edit_asks_only_when_the_number_changes(app: Application) -> laravel:
     let f = fixture().await?;
     let first = case_with_number(&f.firm_a, "Ação principal", "normal").await?;
     case_with_number(&f.firm_a, "Recurso", "normal").await?;
-    let other = create!(LegalCase::factory() { firm_id: f.firm_a.id, case_number: () }).await?;
+    let other = create!(LegalCase::factory() { firm_id: f.firm_a.id, case_number: None::<String> }).await?;
 
     app.put(format!("/erp/juridico/cases/{}", first.id))
         .acting_as(&f.admin_a)

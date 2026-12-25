@@ -4,6 +4,7 @@ use app::models::{
     ActivityLog, BreakGlassRequest, CaseMember, Firm, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LegalCase, User,
 };
 use laravel::model::create;
+use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
