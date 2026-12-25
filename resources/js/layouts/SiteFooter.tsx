@@ -114,25 +114,20 @@ function ContactColumn({ site }: { site: PublicSite }) {
     );
 }
 
-function navigation(site: PublicSite): [string, string][] {
+function navigation(site: PublicSite, canBook: boolean): [string, string][] {
     const office: [string, string][] = site.has_office ? [['Escritório', '/escritorio']] : [];
-    return [
-        ['Home', '/'],
-        ...office,
-        ['Clientes', '/clientes'],
-        ['Agendamento', '/agendamento'],
-        ['Contato', '/contato'],
-    ];
+    const booking: [string, string][] = canBook ? [['Agendamento', '/agendamento']] : [];
+    return [['Home', '/'], ...office, ['Clientes', '/clientes'], ...booking, ['Contato', '/contato']];
 }
 
-function FooterColumns({ site }: { site: PublicSite }) {
+function FooterColumns({ site, canBook }: { site: PublicSite; canBook: boolean }) {
     return (
         <div className="grid w-full grid-cols-2 gap-10 text-lg md:grid-cols-3 xl:flex xl:justify-between">
             {site.demo && <DemoColumn tagline={site.demo.tagline} />}
             {site.practice_areas.length > 0 && <AreasColumn areas={site.practice_areas} />}
             <Column title={<p className={type.h6}>Navegação</p>}>
                 <ul className={listCls}>
-                    <Links items={navigation(site)} />
+                    <Links items={navigation(site, canBook)} />
                 </ul>
             </Column>
             <Column title={<p className={type.h6}>Links</p>}>
@@ -177,7 +172,7 @@ export function SiteFooter({ year, identity, logoUrl }: FooterProps) {
                 {site.enabled && (
                     <>
                         <Line src={footerDivider} className="w-[52.29dvw]" />
-                        <FooterColumns site={site} />
+                        <FooterColumns site={site} canBook={Boolean(identity)} />
                     </>
                 )}
                 {identity && (

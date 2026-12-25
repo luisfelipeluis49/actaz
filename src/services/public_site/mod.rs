@@ -10,7 +10,7 @@ pub use mark::{icon_svg, initials};
 use serde::Serialize;
 
 use crate::models::{Firm, PublishedLawyer};
-use crate::support::br_phone::{display_phone, normalize_phone};
+use crate::support::br_phone::display_phone;
 use crate::support::practice_areas::{PRACTICE_AREAS, practice_area_summary};
 
 /// The area of a booking request that fits none of the published ones.
@@ -30,6 +30,9 @@ pub struct PublicSite {
     pub lawyers: Vec<PublicLawyer>,
     /// Whether the firm has something to show on `/escritorio`.
     pub has_office: bool,
+    /// Whether the forms are open: ADR 0026 closes them until the firm has published its identity.
+    #[serde(skip)]
+    pub has_forms: bool,
     /// Only for the demo firm: selects the designed pages.
     pub demo: Option<DemoLook>,
 }
@@ -68,10 +71,6 @@ impl PublicSite {
             return Self::name_only(firm);
         }
         let content = firm.public_site_content.clone().unwrap_or_default();
-        let phone = content
-            .phone
-            .or_else(|| firm.phone.as_deref().and_then(normalize_phone));
-        let address = content.address.or_else(|| public_address(firm));
         let demo = content.demo.map(|demo| DemoLook {
             legal_name: demo.legal_name,
             tagline: demo.tagline,
@@ -82,15 +81,16 @@ impl PublicSite {
             name: firm.name.clone(),
             initials: initials(&firm.name),
             enabled: true,
-            phone: phone.map(|number| PublicPhone {
+            phone: content.phone.map(|number| PublicPhone {
                 text: display_phone(&number),
                 number,
             }),
             email: content.email,
-            address,
+            address: content.address,
             office_hours: content.office_hours,
             practice_areas: areas(&content.practice_areas),
             has_office: demo.is_some() || !content.lawyers.is_empty() || firm.published_site_identity().is_some(),
+            has_forms: firm.published_site_identity().is_some(),
             lawyers: content.lawyers.into_iter().map(PublicLawyer::from).collect(),
             demo,
         }
@@ -109,6 +109,7 @@ impl PublicSite {
             practice_areas: Vec::new(),
             lawyers: Vec::new(),
             has_office: false,
+            has_forms: false,
             demo: None,
         }
     }
@@ -132,7 +133,7 @@ impl PublicSite {
         self.area(slug).map(|area| area.title)
     }
 
-    /// The pages that exist for this firm. The sitemap lists them, and every other content page answers 404.
+    /// The pages with something on them for this firm, as the sitemap lists them.
     pub fn paths(&self) -> Vec<String> {
         let mut paths = vec!["/".to_owned()];
         if self.has_office {
@@ -141,7 +142,10 @@ impl PublicSite {
         if !self.practice_areas.is_empty() {
             paths.push("/atuacao".to_owned());
         }
-        paths.extend(["/agendamento", "/clientes", "/contato", "/privacidade"].map(str::to_owned));
+        if self.has_forms {
+            paths.push("/agendamento".to_owned());
+        }
+        paths.extend(["/clientes", "/contato", "/privacidade"].map(str::to_owned));
         paths.extend(self.practice_areas.iter().map(|area| format!("/atuacao/{}", area.slug)));
         paths
     }
@@ -167,13 +171,4 @@ fn areas(chosen: &[String]) -> Vec<PublicArea> {
             summary: practice_area_summary(slug),
         })
         .collect()
-}
-
-/// The address of the firm's documents, unless it is still a note such as "placeholder" or "confirmar".
-fn public_address(firm: &Firm) -> Option<String> {
-    let address = firm.address.as_deref()?.trim();
-    let lower = address.to_lowercase();
-    let unfinished = lower.contains("placeholder") || lower.contains("confirmar");
-    let has_number = address.chars().any(|character| matches!(character, '1'..='9'));
-    (!unfinished && has_number).then(|| address.to_owned())
 }

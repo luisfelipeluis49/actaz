@@ -4,6 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use app::models::PublicSiteContent;
+use app::services::site_assistant::system_prompt;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -137,6 +139,29 @@ async fn a_firm_without_content_has_a_website_without_empty_or_foreign_pages(app
     for path in empty {
         assert_eq!(status(path), 404, "{path}");
         assert!(!answers["/sitemap.xml"].1.contains(&format!("{path}<")), "{path}");
+    }
+    Ok(())
+}
+
+/// The address of a small firm may be a home. It is public only after an administrator has saved it for the website.
+#[laravel::test]
+async fn the_record_of_a_firm_is_not_public(app: Application) -> laravel::Result<()> {
+    let words = ["ipiranga", "3456-7890", "1134567890"];
+    let mut firm = published_firm().await?;
+    let saved_blank = PublicSiteContent::default();
+    for content in [None, Some(saved_blank)] {
+        update!(firm {
+            phone: Some("(11) 3456-7890".to_owned()),
+            address: Some("Rua Ipiranga, 77, São Paulo/SP".to_owned()),
+            public_site_content: content,
+        })
+        .await?;
+        let mut answers = walk(&app, HOST).await;
+        assert_no_words(&answers, &["ipiranga"]);
+        // The sign-in of the client portal gives the clients this phone for help.
+        answers.retain(|path, _| !path.starts_with("/portal/"));
+        assert_no_words(&answers, &words);
+        assert_eq!(found(&words, &system_prompt(&firm)), Vec::<&str>::new());
     }
     Ok(())
 }

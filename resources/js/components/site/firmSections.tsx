@@ -86,7 +86,7 @@ export function EntrancesSection({ hasForms }: { hasForms: boolean }) {
                         text={
                             hasForms
                                 ? 'Veja os canais de atendimento ou envie sua mensagem.'
-                                : 'Veja os canais de atendimento.'
+                                : 'Página de contato do escritório.'
                         }
                         href="/contato"
                         label="Entrar em contato"

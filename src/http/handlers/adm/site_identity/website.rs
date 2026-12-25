@@ -21,13 +21,14 @@ const MAX_LAWYER_NAME: usize = 160;
 
 /// What the settings page shows about the website. The designed look of the demo firm is not a setting.
 pub(super) fn website_props(firm: &Firm) -> Value {
-    let content = firm.public_site_content.clone().unwrap_or_default();
+    let content = firm.public_site_content.clone().unwrap_or_else(|| suggested(firm));
     let areas: Vec<_> = PRACTICE_AREAS
         .iter()
         .map(|(slug, title)| json!({ "slug": slug, "title": title }))
         .collect();
     json!({
         "enabled": firm.website_enabled,
+        "saved": firm.public_site_content.is_some(),
         "phone": content.phone.as_deref().map(display_phone),
         "email": content.email,
         "address": content.address,
@@ -36,6 +37,21 @@ pub(super) fn website_props(firm: &Firm) -> Value {
         "lawyers": content.lawyers,
         "area_options": areas,
     })
+}
+
+/// The first content of the form: the phone and address of the firm's record, except notes such as "placeholder". The
+/// address may be a home, so neither is public before an administrator saves the form.
+fn suggested(firm: &Firm) -> PublicSiteContent {
+    let is_real = |address: &&str| {
+        let lower = address.to_lowercase();
+        let has_number = address.chars().any(|character| matches!(character, '1'..='9'));
+        has_number && !lower.contains("placeholder") && !lower.contains("confirmar")
+    };
+    PublicSiteContent {
+        phone: firm.phone.as_deref().and_then(normalize_phone),
+        address: firm.address.as_deref().filter(is_real).map(str::to_owned),
+        ..PublicSiteContent::default()
+    }
 }
 
 #[laravel::input]

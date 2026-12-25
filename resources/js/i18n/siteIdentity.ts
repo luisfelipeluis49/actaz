@@ -89,6 +89,8 @@ export const siteIdentityText = {
         contentTitle: 'Conteúdo do site',
         contentHelp:
             'O site e o assistente usam só estes dados e a identificação pública. O que ficar em branco não aparece.',
+        contentUnsaved:
+            'Nada foi salvo ainda. O telefone e o endereço vieram do cadastro do escritório: confira antes de salvar.',
         phone: 'Telefone do escritório com DDD',
         email: 'E-mail do escritório',
         address: 'Endereço do escritório',

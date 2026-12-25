@@ -48,11 +48,11 @@ A firm's website shows only what the firm has published ([ADR 0091](adr/0091-own
 An administrator of the firm opens **Identificação pública do site** (`/adm/site-identity`) and
 
 1. saves the responsible lawyer or firm, the OAB registrations and a privacy contact. Without them the website cannot be turned on and accepts no messages;
-2. saves the content: phone, e-mail, address, office hours, practice areas, and the lawyers who agreed to be shown. An empty field does not appear on the website. A published address also shows a Google map on the contact page;
+2. saves the content (the phone and address of the firm's record are filled in the first time, but not public before that): phone, e-mail, address, office hours, practice areas, and the lawyers who agreed to be shown. An empty field does not appear on the website. A published address also shows a Google map on the contact page;
 3. chooses the colours and fonts and uploads a logo and an icon. Without them, the website shows the firm's initials;
 4. turns on **Site público** and checks every page.
 
-Firms that existed before this version keep their website on.
+Firms that existed before this version keep their website on, but it shows only their name, public identity, logo and colours until they save the content. The demo firm gets its content back from `db:seed`: run it once after `migrate` on an existing demo database.
 
 ## Demo accounts
 

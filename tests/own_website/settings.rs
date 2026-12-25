@@ -1,6 +1,6 @@
 //! The website in the administration page: who may change it, and what is checked.
 
-use app::models::{ActivityLog, Firm};
+use app::models::{ActivityLog, Firm, PublicSiteContent};
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -53,6 +53,42 @@ async fn an_administrator_saves_the_content_and_the_demo_look_stays(app: Applica
         !page.text().contains("legal_name"),
         "the look of the demo firm is not a setting"
     );
+    Ok(())
+}
+
+/// The form starts with the phone and address of the firm's record, and says that nobody has saved them. An empty field
+/// that was saved stays empty.
+#[laravel::test]
+async fn the_form_suggests_the_contact_of_the_record_once(app: Application) -> laravel::Result<()> {
+    let (mut firm, admin) = (seeded_firm().await?, seeded_user(ADMIN_EMAIL).await?);
+    for (address, content, suggested) in [
+        (
+            "Rua Ipiranga, 77, São Paulo/SP",
+            None,
+            json!("Rua Ipiranga, 77, São Paulo/SP"),
+        ),
+        ("Endereço 1 a confirmar", None, Value::Null),
+        (
+            "Rua Ipiranga, 77, São Paulo/SP",
+            Some(PublicSiteContent::default()),
+            Value::Null,
+        ),
+    ] {
+        let saved = content.is_some();
+        update!(firm {
+            phone: Some("1134567890".to_owned()),
+            address: Some(address.to_owned()),
+            public_site_content: content,
+        })
+        .await?;
+        let phone = if saved { Value::Null } else { json!("(11) 3456-7890") };
+        let page = app.get("/adm/site-identity").acting_as(&admin).await;
+        page.assert_ok()
+            .assert_inertia()
+            .equals("website.saved", saved)
+            .equals("website.phone", phone)
+            .equals("website.address", suggested);
+    }
     Ok(())
 }
 

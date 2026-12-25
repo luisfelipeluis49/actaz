@@ -24,7 +24,8 @@ absent. There is no default text and no fallback to another firm. A host without
 The content is in `firms.public_site_content` (JSONB): phone, e-mail, address, office hours, practice areas and the
 lawyers that the firm chose to show. It is a column and not a table, because it is read with the firm on every request
 and nothing queries it. The list of lawyers is typed by an administrator and never taken from the members. Phone and
-address fall back to the ones in the firm's record, unless they are placeholders.
+address of the firm's record only fill in the form the first time. They become public when an administrator saves it,
+because the address of a small firm may be a home.
 
 ### 2. The demo firm is data
 
@@ -36,7 +37,7 @@ and both share the forms, the privacy notice and the frame.
 ### 3. Neutral pages
 
 A page or a section without data does not exist: it has no entry in the menu or the sitemap, and its address answers
-404. The page of an area says what the field of law covers. The other wording is about the website itself. There are no
+404. The booking page is not linked while the forms are closed (ADR 0026). The page of an area says what the field of law covers. The other wording is about the website itself. There are no
 photos. The mark is the logo of the firm, or its initials in its colours; `/site-assets/icone.svg` is the same as an
 icon.
 

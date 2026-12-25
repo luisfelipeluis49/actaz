@@ -36,6 +36,8 @@ export interface SiteIdentityProps {
 /** The public website: its switch and its content (ADR 0091). */
 export interface Website {
     enabled: boolean;
+    /** False until the content is saved: the values are then a suggestion, and nobody sees them on the website. */
+    saved: boolean;
     phone: string | null;
     email: string | null;
     address: string | null;

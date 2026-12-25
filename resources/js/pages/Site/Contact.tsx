@@ -26,7 +26,9 @@ function heroText({ demo }: PublicSite, hasForm: boolean) {
     if (demo) {
         return 'Fale com a nossa equipe por telefone, e-mail ou pelo formulário abaixo. Respondemos às mensagens durante o horário de atendimento.';
     }
-    return hasForm ? 'Fale com o escritório pelos canais desta página ou envie sua mensagem.' : 'Canais do escritório.';
+    return hasForm
+        ? 'Fale com o escritório pelos canais desta página ou envie sua mensagem.'
+        : 'Página de contato do escritório.';
 }
 
 export default function Contact({ publicIdentity }: { publicIdentity: PublicIdentity | null }) {

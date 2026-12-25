@@ -125,6 +125,7 @@ export function WebsiteContentForm({ base, website }: Props) {
     return (
         <Section title={text.contentTitle} className={cardWidth}>
             <p className={mutedText}>{text.contentHelp}</p>
+            {!website.saved && <p className={mutedText}>{text.contentUnsaved}</p>}
             <Form
                 action={`${base}/website`}
                 method="put"
