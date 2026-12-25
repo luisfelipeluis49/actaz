@@ -69,6 +69,48 @@ async fn art_477_deadline_supports_doubling_and_keeps_its_citation(app: Applicat
     Ok(())
 }
 
+/// The responsible person follows the one rule of every deadline (#519, ADR 0097): the collaborator sees the case but
+/// may not work on deadlines.
+#[laravel::test]
+async fn a_derived_deadline_refuses_who_cannot_do_its_work(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    let hearing = create!(Hearing::factory() {
+        firm_id: fx.firm_a.id,
+        legal_case_id: fx.case_a.id,
+        hearing_type: "conciliation",
+        starts_at: instant("2026-12-10T17:00:00Z"),
+    })
+    .await?;
+    let examination = create!(ExpertExamination::factory() {
+        firm_id: fx.firm_a.id,
+        legal_case_id: fx.case_a.id,
+    })
+    .await?;
+    let from_hearing = derived_deadline_form("art_334_5", "2026-12-10");
+    let from_examination = derived_deadline_form("art_465_1", "2026-09-04");
+    assert_collaborator_is_refused(&app, &fx, &format!("audiencias/{}", hearing.id), from_hearing).await?;
+    assert_collaborator_is_refused(&app, &fx, &format!("pericias/{}", examination.id), from_examination).await
+}
+
+async fn assert_collaborator_is_refused(
+    app: &Application,
+    fx: &Fixture,
+    path: &str,
+    mut form: Vec<(&'static str, String)>,
+) -> laravel::Result<()> {
+    form.push(("assignee_id", fx.collaborator_a.id.to_string()));
+    app.post(format!("/erp/juridico/{path}/prazos"))
+        .acting_as(&fx.admin_a)
+        .form(form)
+        .await
+        .assert_invalid(&["assignee_id"]);
+    let stored = Deadline::query()
+        .filter(Deadline::legal_case_id.eq(fx.case_a.id))
+        .count();
+    assert_eq!(stored.await?, 0);
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_firm_without_cases_gets_an_empty_page(app: Application) -> laravel::Result<()> {
     seed().await?;
@@ -220,7 +262,7 @@ async fn assert_assignee_and_permission_filters(
 
 async fn post_art_465_deadline(app: &Application, fx: &Fixture, examination: &ExpertExamination) {
     let mut form = derived_deadline_form("art_465_1", "2026-09-04");
-    form.push(("assignee_id", fx.collaborator_a.id.to_string()));
+    form.push(("assignee_id", fx.admin_a.id.to_string()));
     app.post(format!("/erp/juridico/pericias/{}/prazos", examination.id))
         .acting_as(&fx.admin_a)
         .form(form)
@@ -247,7 +289,7 @@ async fn load_art_465_deadline(fx: &Fixture) -> laravel::Result<Deadline> {
     assert_eq!(deadline.fatal_deadline, date("2026-09-29"));
     assert_eq!(deadline.soft_deadline, date("2026-09-25"));
     assert_eq!(deadline.court_ref.as_deref(), Some("8.26"));
-    assert_eq!(deadline.assignee_id, Some(fx.collaborator_a.id));
+    assert_eq!(deadline.assignee_id, Some(fx.admin_a.id));
     Ok(deadline)
 }
 

@@ -2,10 +2,18 @@ import { useEffect, useState } from 'react';
 
 import type { Calculation } from './CalculationTrail';
 
+/** The deadline a new count would replace, as it is now (#519). */
+export interface CurrentDeadline {
+    fatal_deadline: string;
+    /** Set when its date was informed by hand. */
+    hand_basis: string | null;
+    revision: string;
+}
+
 export type CalculationPreview =
     | { ready: false }
     | { ready: true; error: string }
-    | { ready: true; court_ref?: string | null; calculation: Calculation };
+    | { ready: true; court_ref?: string | null; current?: CurrentDeadline; calculation: Calculation };
 
 export const PREVIEW_FAILED: CalculationPreview = { ready: true, error: 'Não foi possível calcular a prévia.' };
 

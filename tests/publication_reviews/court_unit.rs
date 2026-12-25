@@ -41,11 +41,18 @@ fn assert_dated(preview: &Value, fatal: &str, warned: bool) {
     assert_eq!(warnings.iter().any(|warning| warning["code"] == NO_UNIT), warned);
 }
 
-async fn recalculate(app: &Application, w: &World, review: &PublicationReview, fatal: &str, court: Option<&str>) {
+async fn recalculate(
+    app: &Application,
+    w: &World,
+    review: &PublicationReview,
+    fatal: &str,
+    court: Option<&str>,
+) -> laravel::Result<()> {
     let mut form = vec![
         ("decision", "recalculate".to_string()),
         ("trigger_date", "2026-12-10".to_string()),
         ("confirmed_fatal_deadline", fatal.to_string()),
+        ("seen_revision", shown_revision(review).await?),
     ];
     if let Some(court) = court {
         form.push(("court_ref", court.to_string()));
@@ -55,6 +62,7 @@ async fn recalculate(app: &Application, w: &World, review: &PublicationReview, f
         .form(form)
         .await
         .assert_redirect();
+    Ok(())
 }
 
 async fn assert_stored(w: &World, fatal: Date, court: &str) -> laravel::Result<()> {
@@ -80,10 +88,12 @@ async fn a_recalculation_can_add_the_unit_of_the_deadlines_court(app: Applicatio
     assert_dated(&preview(&app, &w, &review, &chosen).await, "2027-02-04", false);
 
     let labour = format!("8.26/{}", unit_id("trt2-santos").await?);
+    let revision = shown_revision(&review).await?;
     app.post(decision_path(&review))
         .acting_as(&w.admin_a)
         .form([
             ("decision", "recalculate"),
+            ("seen_revision", revision.as_str()),
             ("trigger_date", "2026-12-10"),
             ("confirmed_fatal_deadline", "2027-02-03"),
             ("court_ref", labour.as_str()),
@@ -91,7 +101,7 @@ async fn a_recalculation_can_add_the_unit_of_the_deadlines_court(app: Applicatio
         .await
         .assert_invalid_messages(&[("court_ref", "tribunal deste prazo")]);
 
-    recalculate(&app, &w, &review, "2027-02-04", Some(&santos)).await;
+    recalculate(&app, &w, &review, "2027-02-04", Some(&santos)).await?;
     assert_stored(&w, date(2027, 2, 4), &santos).await
 }
 
@@ -108,13 +118,13 @@ async fn a_recalculation_keeps_the_saved_unit_until_the_lawyer_clears_it(app: Ap
 
     assert_dated(&preview(&app, &w, &review, "").await, "2027-02-04", false);
     assert_dated(&preview(&app, &w, &review, "&court_ref=8.26").await, "2027-02-03", true);
-    recalculate(&app, &w, &review, "2027-02-04", None).await;
+    recalculate(&app, &w, &review, "2027-02-04", None).await?;
     assert_stored(&w, date(2027, 2, 4), &santos).await?;
 
     let mut corrected = changed();
     corrected["texto"] = Value::from("<p>Segunda retificação.</p>");
     import(w.firm_a.id, vec![corrected]).await?;
     let second = reviews(w.deadline.id).await?.pop().expect("new review");
-    recalculate(&app, &w, &second, "2027-02-03", Some("8.26")).await;
+    recalculate(&app, &w, &second, "2027-02-03", Some("8.26")).await?;
     assert_stored(&w, date(2027, 2, 3), "8.26").await
 }

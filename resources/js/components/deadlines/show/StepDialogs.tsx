@@ -1,10 +1,13 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
+import { type ReactNode, useState } from 'react';
 
 import { formatTimestampBR } from '../../../i18n/cases';
 import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { FormField, Input, Textarea } from '../../ui';
 import { FormDialog, WIDE } from '../FormDialog';
 import { choiceClass, InlineError } from '../surface';
+import { ChangeHistory } from './ChangeHistory';
+import type { ChangeRow } from './changes';
 import { ProofDownload } from './ProofList';
 import type { ProofRow } from './types';
 
@@ -111,9 +114,37 @@ function Receipt({ proof }: { proof: ProofRow }) {
     );
 }
 
+/** Whoever checks sees that the date is not the first one, and why. */
+function DateChanges({ changes }: { changes: ChangeRow[] }) {
+    if (changes.length === 0) return null;
+    return (
+        <fieldset className={`${WIDE} min-w-0 border-t border-border pt-4`}>
+            <legend className="float-left mb-3 text-sm font-semibold">A data deste prazo foi alterada</legend>
+            <div className="clear-both">
+                <ChangeHistory changes={changes} />
+            </div>
+        </fieldset>
+    );
+}
+
+/**
+ * The proof when the dialog opened: a refusal brings the page as it is now, and a newer proof needs a look of its own
+ * (#519).
+ */
+const useOpenedProof = (proof?: ProofRow) => useState(proof)[0];
+
+type ReviewDialogProps = StepDialogProps & { proof?: ProofRow };
+
+type CheckDialogProps = ReviewDialogProps & {
+    changes: ChangeRow[];
+    /** What is still open about the date. */
+    notice?: ReactNode;
+};
+
 /** The double check, by someone other than who filed. */
-export function CheckDialog({ base, proof, onClose }: StepDialogProps & { proof?: ProofRow }) {
-    const form = useForm({ proof_matches: false });
+export function CheckDialog({ base, changes, notice, onClose, ...props }: CheckDialogProps) {
+    const proof = useOpenedProof(props.proof);
+    const form = useForm({ proof_matches: false, proof_id: proof?.id ?? null });
     const error = form.errors.proof_matches;
     return (
         <FormDialog
@@ -124,7 +155,9 @@ export function CheckDialog({ base, proof, onClose }: StepDialogProps & { proof?
             onClose={onClose}
             submitLabel="Marcar como cumprido"
         >
+            {notice}
             {proof && <Receipt proof={proof} />}
+            <DateChanges changes={changes} />
             <div className={WIDE}>
                 <label className="flex cursor-pointer items-start gap-2.5 text-sm">
                     <input
@@ -145,8 +178,9 @@ export function CheckDialog({ base, proof, onClose }: StepDialogProps & { proof?
     );
 }
 
-export function ReturnDialog({ base, onClose }: StepDialogProps) {
-    const form = useForm({ reason: '' });
+export function ReturnDialog({ base, onClose, ...props }: ReviewDialogProps) {
+    const proof = useOpenedProof(props.proof);
+    const form = useForm({ reason: '', proof_id: proof?.id ?? null });
     return (
         <FormDialog
             title="Devolver para correção"

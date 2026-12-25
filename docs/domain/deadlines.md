@@ -195,6 +195,7 @@ The soft deadline is `soft_offset_days` business days before the fatal date (def
 | `2026-12-04.7` | Lei 5.010/1966 Art. 62 days (Carnaval, Semana Santa, 11/08, 01/11, 02/11, 08/12, 20/12–06/01) also apply at the STF (`J = 1`), per #81 round 2 H4; supersedes the STF exclusion of `2026-12-03.3` (#103/#104). Moves STF deadlines later on those days. |
 | `2026-12-22.1` | Two warnings about city holidays: no court unit was chosen while the court has unit calendars, or the chosen unit has none on file for a year of the window (#430). Dates unchanged. |
 | `2026-12-25.1` | Labour courts cite CLT arts. 775 and 775-A first, the CPC as support (#429, §2c). Dates unchanged. |
+| `2026-12-25.2` | A date set by hand enters the trail with its ground and article, and the former due date is marked as replaced (#519, [ADR 0097](../adr/0097-changing-a-deadline.md)). Counted dates unchanged. |
 
 A stored calculation keeps the version that produced it. A recalculation (court calendar change, publication review)
 runs the current rules and proposes the new date for a user to accept; it never rewrites history silently.
@@ -554,7 +555,8 @@ The engine's date can be **later** than the right one (the risky direction):
 
 The engine's date can be **earlier** than the right one:
 
-5. **Art. 775 §§1º–2º.** A judge may extend or enlarge a deadline. The engine does not model it.
+5. **Art. 775 §§1º–2º.** A judge may extend or enlarge a deadline. The engine does not count it: someone sets the date of the
+   decision by hand, and the trail cites art. 775 ([ADR 0097](../adr/0097-changing-a-deadline.md), #519).
 6. **Decreto-lei 779/1969 art. 1º II** gives public bodies four times the period of CLT art. 841 before the hearing.
    There is no such doubling reason in the engine.
 7. **Súmula 262, I, of the TST (notification on a Saturday).** The count starts on the next business day and runs from

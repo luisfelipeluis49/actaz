@@ -3,15 +3,14 @@ import { useForm } from '@inertiajs/react';
 import { FormField, Input, Textarea } from '@/components/ui';
 
 import { centsToInput, examinationStatusLabels, hearingStrings as t } from '../../i18n/hearings';
-import { CaseSelectField, FormDialog, LabelSelectField, MemberSelectField, useCrudHandlers } from './form-parts';
-import type { CaseOption, ExaminationView, MemberOption } from './types';
+import { CaseSelectField, FormDialog, LabelSelectField, ResponsibleField, useCrudHandlers } from './form-parts';
+import type { CaseOption, ExaminationView } from './types';
 
 interface Props {
     examination: ExaminationView | null;
     /** Fixed case (dossier) or `null` to let the user pick one from `cases`. */
     caseId: number | null;
     cases?: CaseOption[];
-    members: MemberOption[];
     onClose: () => void;
 }
 
@@ -166,7 +165,7 @@ function ScheduleFields(fields: FieldsProps) {
     );
 }
 
-function PeopleFields({ members, ...fields }: FieldsProps & { members: MemberOption[] }) {
+function PeopleFields({ examination, ...fields }: FieldsProps & { examination: ExaminationView | null }) {
     return (
         <>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -177,10 +176,11 @@ function PeopleFields({ members, ...fields }: FieldsProps & { members: MemberOpt
                     label={t.fields.assistantExpert}
                     maxLength={255}
                 />
-                <MemberSelectField
+                <ResponsibleField
                     id="examination-responsible"
                     label={t.fields.responsible}
-                    members={members}
+                    caseId={fields.data.legal_case_id}
+                    held={examination}
                     value={fields.data.responsible_user_id}
                     onChange={(value) => fields.setField('responsible_user_id', value)}
                     error={fields.errors.responsible_user_id}
@@ -198,7 +198,7 @@ function PeopleFields({ members, ...fields }: FieldsProps & { members: MemberOpt
 }
 
 /** Create (`examination === null`) or edit an expert examination (perícia). */
-export default function ExaminationDialog({ examination, caseId, cases = [], members, onClose }: Props) {
+export default function ExaminationDialog({ examination, caseId, cases = [], onClose }: Props) {
     const form = useForm<ExaminationFormData>(initialData(examination, caseId));
     const { data, setData, errors, processing } = form;
     const fields: FieldsProps = { data, errors, setField: (field, value) => setData(field, value) };
@@ -232,7 +232,7 @@ export default function ExaminationDialog({ examination, caseId, cases = [], mem
             )}
             <ExpertFields {...fields} />
             <ScheduleFields {...fields} />
-            <PeopleFields {...fields} members={members} />
+            <PeopleFields {...fields} examination={examination} />
         </FormDialog>
     );
 }

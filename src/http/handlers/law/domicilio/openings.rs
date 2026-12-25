@@ -26,6 +26,9 @@ pub struct OpeningInput {
 fn now_message(applied: &Applied) -> &'static str {
     match applied {
         Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => "Ciência registrada e prazo criado.",
+        Applied::DeadlineKept(_) => {
+            "Ciência registrada. O prazo deste ato já existe e a data dele foi mantida: confira se ela está certa."
+        }
         Applied::DeadlineFailed => "Ciência registrada, mas o prazo não pôde ser calculado: crie-o manualmente agora.",
         _ => "Ciência registrada.",
     }
@@ -35,6 +38,10 @@ fn before_message(applied: &Applied) -> &'static str {
     match applied {
         Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => {
             "A ciência já tinha sido registrada no Domicílio; o prazo foi criado a partir dela."
+        }
+        Applied::DeadlineKept(_) => {
+            "A ciência já tinha sido registrada no Domicílio. O prazo deste ato já existe e a data dele foi mantida: \
+             confira se ela está certa."
         }
         _ => "A ciência já tinha sido registrada no Domicílio.",
     }

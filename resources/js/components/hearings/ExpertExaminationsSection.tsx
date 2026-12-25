@@ -8,12 +8,11 @@ import { formatCurrencyBRL } from '../../i18n/pt-BR';
 import DerivedDeadlineDialog from './DerivedDeadlineDialog';
 import ExaminationDialog from './ExaminationDialog';
 import SectionCard from './section-card';
-import type { DerivedRule, ExaminationView, MemberOption } from './types';
+import type { DerivedRule, ExaminationView } from './types';
 
 interface Props {
     caseId: number;
     examinations: ExaminationView[];
-    members: MemberOption[];
     derivedRules: DerivedRule[];
     canManage: boolean;
     canCreateDeadlines: boolean;
@@ -95,7 +94,6 @@ function ExaminationRow({ examination, canManage, canDerive, onDerive, onEdit }:
 
 interface DialogsProps {
     caseId: number;
-    members: MemberOption[];
     derivedRules: DerivedRule[];
     editing: ExaminationView | 'new' | null;
     deriving: ExaminationView | null;
@@ -103,24 +101,18 @@ interface DialogsProps {
     closeDeriving: () => void;
 }
 
-function ExaminationDialogs({ caseId, members, derivedRules, editing, deriving, ...close }: DialogsProps) {
+function ExaminationDialogs({ caseId, derivedRules, editing, deriving, ...close }: DialogsProps) {
     return (
         <>
             {editing !== null && (
                 <ExaminationDialog
                     examination={editing === 'new' ? null : editing}
                     caseId={caseId}
-                    members={members}
                     onClose={close.closeEditing}
                 />
             )}
             {deriving !== null && (
-                <DerivedDeadlineDialog
-                    examination={deriving}
-                    rules={derivedRules}
-                    members={members}
-                    onClose={close.closeDeriving}
-                />
+                <DerivedDeadlineDialog examination={deriving} rules={derivedRules} onClose={close.closeDeriving} />
             )}
         </>
     );
@@ -128,10 +120,10 @@ function ExaminationDialogs({ caseId, members, derivedRules, editing, deriving, 
 
 /** "Perícias" section of the case dossier (#30). */
 export default function ExpertExaminationsSection(props: Props) {
-    const { caseId, examinations, members, derivedRules, canManage, canCreateDeadlines } = props;
+    const { caseId, examinations, derivedRules, canManage, canCreateDeadlines } = props;
     const [editing, setEditing] = useState<ExaminationView | 'new' | null>(null);
     const [deriving, setDeriving] = useState<ExaminationView | null>(null);
-    const dialogState = { caseId, members, derivedRules, editing, deriving };
+    const dialogState = { caseId, derivedRules, editing, deriving };
 
     return (
         <SectionCard

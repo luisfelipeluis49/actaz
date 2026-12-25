@@ -86,7 +86,7 @@ The module reuses `law.cases.view` and `law.cases.manage` and adds no permission
 - `HearingPolicy` and `ExpertExaminationPolicy` map `view_any`/`view` to `law.cases.view` and `create`/`update`/`delete` to `law.cases.manage`, always in the record's firm.
 - The forms' `ValidatesRequest::authorize` checks `law.cases.manage`, so a Collaborator gets **403** before any validation feedback.
 - Every query filters by the current firm. Another firm's hearing or examination returns **404** on update, delete and the derived-deadline endpoint, and never appears on the page, the dossier or the agenda. Another firm's case in the form fails with "Selecione um processo do escritório."
-- The responsible lawyer must be an active member of the firm ("Selecione um membro ativo do escritório."). Editing may keep the current responsible member even if they were deactivated since.
+- The responsible lawyer must be an active member of the firm who may see the case (#519). Editing may keep the current responsible member, even without access, while the case stays the same.
 
 ### Case visibility (sealed cases, #28)
 
@@ -114,7 +114,7 @@ The user confirms the rest:
 - the **trigger kind and date**: the intimation of the appointment order (465 §1º), or the intimation about the report (477 §1º);
 - the doubling reason (Arts. 180/183/186/229, never inferred);
 - the court (`J.TR`; blank uses the case's CNJ number);
-- the assignee and the internal-target offset.
+- the assignee, by the one rule for deadlines ([ADR 0097](../adr/0097-changing-a-deadline.md)), and the internal-target offset.
 
 The trigger date is **never prefilled** from `appointment_order_date` or from the report filing date. Neither date is the legal trigger, and using either would make the deadline wrong. The dialog shows the engine's live calculation trail, using the existing `GET /erp/juridico/prazos/calculo` preview.
 

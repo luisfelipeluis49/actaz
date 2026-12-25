@@ -59,6 +59,20 @@ fn deadline_routes(route: &mut Router) {
     route.get("/erp/juridico/prazos/novo", deadlines::create);
     route.post("/erp/juridico/prazos", deadlines::store);
     route.get("/erp/juridico/prazos/calculo", deadline_previews::show);
+    route.get("/erp/juridico/prazos/responsaveis", law::deadline_people::index);
+    deadline_changes(route);
+}
+
+fn deadline_changes(route: &mut Router) {
+    // Correct, set the date by hand, cancel (#519, ADR 0097)
+    route.get("/erp/juridico/prazos/{id}/correcao", law::deadline_corrections::edit);
+    route.put("/erp/juridico/prazos/{id}/correcao", law::deadline_corrections::update);
+    route.get("/erp/juridico/prazos/{id}/data", law::deadline_dates::show);
+    route.put("/erp/juridico/prazos/{id}/data", law::deadline_dates::update);
+    route.post(
+        "/erp/juridico/prazos/{id}/cancelamento",
+        law::deadline_cancellations::store,
+    );
 }
 
 fn deadline_work_workflow(route: &mut Router) {

@@ -1,5 +1,5 @@
 use super::support::{
-    PAST, PROTOCOL, World, assert_logged, deadline_in, file_as, filing_form, pdf, status_of, url, world,
+    PAST, PROTOCOL, World, assert_logged, deadline_in, file_as, filing_form, pdf, shown_proof, status_of, url, world,
 };
 use app::config::filesystems::VAULT_DISK;
 use app::models::deadline_workflow::WorkflowStatus;
@@ -35,11 +35,7 @@ async fn a_deadline_goes_from_triage_to_completed_with_a_second_user_checking(ap
         .await
         .assert_invalid(&["proof_matches"]);
 
-    app.post(url(deadline.id, "conclusao"))
-        .acting_as(&w.autonomous)
-        .form([("proof_matches", "1")])
-        .await
-        .assert_redirect_to(format!("/erp/juridico/prazos/{}", deadline.id));
+    approve_what_is_shown(&app, &w, deadline.id).await;
     assert_completed_with_full_trail(&app, &w, deadline.id).await?;
 
     app.get("/erp/juridico/prazos")
@@ -49,6 +45,17 @@ async fn a_deadline_goes_from_triage_to_completed_with_a_second_user_checking(ap
         .has_count("deadlines", 0);
 
     Ok(())
+}
+
+async fn approve_what_is_shown(app: &Application, w: &World, deadline_id: i64) {
+    app.post(url(deadline_id, "conclusao"))
+        .acting_as(&w.autonomous)
+        .form([
+            ("proof_matches", "1".to_string()),
+            ("proof_id", shown_proof(deadline_id).await),
+        ])
+        .await
+        .assert_redirect_to(format!("/erp/juridico/prazos/{deadline_id}"));
 }
 
 async fn assign_and_start(app: &Application, w: &World, deadline_id: i64) {
@@ -131,11 +138,7 @@ async fn the_checker_returns_a_filing_with_a_reason_kept_out_of_the_log(app: App
     // A second filing after the return can be approved.
     file_as(&app, &w.supervised, deadline.id).await;
     assert_eq!(FilingProof::all_for(&returned).await?.len(), 2);
-    app.post(url(deadline.id, "conclusao"))
-        .acting_as(&w.autonomous)
-        .form([("proof_matches", "1")])
-        .await
-        .assert_redirect();
+    approve_what_is_shown(&app, &w, deadline.id).await;
     assert_eq!(status_of(deadline.id).await, WorkflowStatus::Completed);
 
     Ok(())
@@ -156,7 +159,10 @@ async fn assert_return_keeps_the_reason_out_of_the_log(
     let reason = "Documento errado: recibo de outro processo";
     app.post(url(deadline_id, "devolucao"))
         .acting_as(&w.autonomous)
-        .form([("reason", reason)])
+        .form([
+            ("reason", reason.to_string()),
+            ("proof_id", shown_proof(deadline_id).await),
+        ])
         .await
         .assert_redirect();
 
