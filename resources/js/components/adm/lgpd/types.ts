@@ -41,6 +41,10 @@ export interface LgpdRequestDetail {
     identity_verification_method: string | null;
     decision_reason: string | null;
     response_text: string;
+    /** Whether `response_text` is what the firm saved; otherwise it is a suggestion that follows the choices. */
+    response_saved: boolean;
+    /** The ready answer for each deletion decision, while the request still waits for one. */
+    response_templates: Record<string, string> | null;
     response_sent_at: number | null;
     response_channel: string | null;
     export_status: string | null;
@@ -49,6 +53,13 @@ export interface LgpdRequestDetail {
     correction_task_id: number | null;
     revision: number;
     can_decide_deletion: boolean;
+}
+
+/** Records under restricted access that the data copy leaves out. Sealed records are never counted. */
+export interface RestrictedCount {
+    kind: string;
+    label: string;
+    count: number;
 }
 
 export type LgpdContact = { id: number; name: string; email: string | null; contact_type: string };

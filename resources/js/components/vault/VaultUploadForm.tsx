@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { vaultPtBR as t } from '../../i18n/vault';
+import { useUploadCheck } from '../../lib/useUploadCheck';
 import { Reveal } from '../motion';
 import { Button, Card, FormField, Input, Select } from '../ui';
 import { FileInput } from '../law/tools/FileInput';
@@ -104,7 +105,9 @@ function DigitizationFields({ form }: { form: UploadForm }) {
     );
 }
 
-function FileFields({ form }: { form: UploadForm }) {
+type UploadCheck = ReturnType<typeof useUploadCheck>;
+
+function FileFields({ form, check }: { form: UploadForm; check: UploadCheck }) {
     return (
         <>
             <div className="flex items-center gap-2 md:col-span-2">
@@ -123,13 +126,13 @@ function FileFields({ form }: { form: UploadForm }) {
                 label={t.file}
                 id="vault-file"
                 hint={t.acceptedFiles}
-                error={form.errors.file}
+                error={check.problem ?? form.errors.file}
                 className="md:col-span-2"
             >
                 <FileInput
                     accept="application/pdf,image/jpeg,image/png"
                     required
-                    onChange={(event) => form.setData('file', event.currentTarget.files?.[0] ?? null)}
+                    onChange={(event) => form.setData('file', check.take(event.currentTarget))}
                 />
             </FormField>
         </>
@@ -138,12 +141,14 @@ function FileFields({ form }: { form: UploadForm }) {
 
 export function VaultUploadForm({ options }: { options: VaultUploadOptions }) {
     const form = useForm(INITIAL);
+    const check = useUploadCheck('document');
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.post('/erp/juridico/documentos', {
             forceFormData: true,
             preserveState: 'errors',
             headers: { 'X-XSRF-TOKEN': xsrfToken() },
+            onHttpException: check.onHttpException,
             onSuccess: () => form.reset(),
         });
     };
@@ -163,7 +168,7 @@ export function VaultUploadForm({ options }: { options: VaultUploadOptions }) {
                         </div>
                     </Reveal>
                 )}
-                <FileFields form={form} />
+                <FileFields form={form} check={check} />
                 <div className="md:col-span-2">
                     <Button type="submit" disabled={form.processing}>
                         {form.processing ? t.uploading : t.upload}

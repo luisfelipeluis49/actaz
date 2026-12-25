@@ -1,12 +1,13 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 
-import { Button, buttonClasses, EmptyState, type Filters, Segmented } from '@/components/ui';
+import { Button, buttonClasses, EmptyState, type Filters, Notice, Segmented } from '@/components/ui';
 
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import CaseFiltersBar, { type CaseFilters, useCaseFilters } from '../../../../components/law/cases/CaseFilters';
 import CasesTable, { type CaseRow } from '../../../../components/law/cases/CasesTable';
 import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import { CaseIcon, SearchIcon } from '../../../../components/law/cases/icons';
+import { closingDateText } from '../../../../i18n/case-access';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -17,6 +18,8 @@ interface Props {
     practice_areas: { value: string; label: string }[];
     client_polos: string[];
     can_manage: boolean;
+    /** Closed cases whose retention cannot start; counted only for people who can correct them. */
+    missing_closing_dates?: number;
 }
 
 const NEW_CASE = '/erp/juridico/processos/novo';
@@ -84,7 +87,23 @@ function EmptyCases({ filters, canManage }: { filters: Filters; canManage: boole
     );
 }
 
-export default function Index({ firm, cases, filters, members, practice_areas, client_polos, can_manage }: Props) {
+function MissingDates({ count }: { count: number }) {
+    return (
+        <Notice
+            tone="warning"
+            action={
+                <Link href="/erp/juridico/processos/sem-encerramento" className={buttonClasses('secondary', 'sm')}>
+                    {closingDateText.noticeAction}
+                </Link>
+            }
+        >
+            <strong>{closingDateText.notice(count)}</strong> {closingDateText.noticeHint}
+        </Notice>
+    );
+}
+
+export default function Index({ firm, cases, filters, members, practice_areas, client_polos, ...props }: Props) {
+    const { can_manage, missing_closing_dates: undated = 0 } = props;
     const filterState = useCaseFilters(filters);
     const areaLabels = Object.fromEntries(practice_areas.map((area) => [area.value, area.label]));
     return (
@@ -106,6 +125,7 @@ export default function Index({ firm, cases, filters, members, practice_areas, c
             <Head title="Processos — ActaZ" />
             <div className="space-y-6">
                 <FlashStatus />
+                {undated > 0 && <MissingDates count={undated} />}
                 <CaseFiltersBar
                     filters={filterState}
                     members={members}

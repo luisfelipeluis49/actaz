@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
 
+import { useUploadCheck } from '../../../../lib/useUploadCheck';
 import { FormField, Input, Select, useToast } from '../../../ui';
 import { shortDate } from '../dates';
 import { bind } from '../forms/bind';
@@ -23,12 +24,14 @@ function useImport({ page, onClose }: ImportProps) {
         account_id: String((onScreen ?? accounts[0])?.id ?? ''),
         statement: null,
     });
+    const check = useUploadCheck('bank_statement');
     const submit = () => {
         form.transform((data) => ({ ...data, account_id: Number(data.account_id) }));
         /* The answer is the page of the statement's account and months, which starts anew. */
         form.post(`${RECONCILIATION_URL}/importacoes`, {
             forceFormData: true,
             preserveState: 'errors',
+            onHttpException: check.onHttpException,
             onSuccess: (answer) => {
                 const result = answer?.props.status;
                 const description = typeof result === 'string' ? result : undefined;
@@ -37,11 +40,11 @@ function useImport({ page, onClose }: ImportProps) {
             },
         });
     };
-    return { form, submit, accounts };
+    return { form, check, submit, accounts };
 }
 
 function ImportDialog(props: ImportProps) {
-    const { form, submit, accounts } = useImport(props);
+    const { form, check, submit, accounts } = useImport(props);
     return (
         <FormDialog
             title="Importar extrato"
@@ -61,13 +64,13 @@ function ImportDialog(props: ImportProps) {
             <FormField
                 label="Arquivo do banco"
                 hint="No CSV, a primeira linha é data;descricao;valor e as outras são como 05/12/2026;Tarifa;-25,90."
-                error={form.errors.statement}
+                error={check.problem ?? form.errors.statement}
                 className={WIDE}
             >
                 <FileDrop
                     name="statement"
                     accept=".ofx,.csv,.xml"
-                    maxMegabytes={2}
+                    maxBytes={check.max}
                     file={form.data.statement}
                     onFile={(file) => form.setData('statement', file)}
                     invitation="Arraste o extrato para cá ou escolha o arquivo"

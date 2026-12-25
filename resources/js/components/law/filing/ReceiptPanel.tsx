@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { formatDateTime, filingText as t } from '../../../i18n/filingPackages';
+import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { Button, buttonClasses, FormField, Input } from '../../ui';
 import { Detail, Notice, SectionCard } from '../../deadlines/surface';
 import type { PackageDetail } from './types';
@@ -17,7 +18,6 @@ import {
 type ReceiptData = { revision: string; protocol_number: string; filed_at: string; receipt: File | null };
 
 const RECEIPT_ACCEPT = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png';
-const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 
 function useReceiptForm(pkg: PackageDetail) {
     const form = useForm<ReceiptData>({
@@ -26,20 +26,21 @@ function useReceiptForm(pkg: PackageDetail) {
         filed_at: '',
         receipt: null,
     });
+    const check = useUploadCheck('proof');
     const submit = (event: FormEvent) => {
         event.preventDefault();
         if (!form.data.receipt) {
             form.setError('receipt', t.receipt.fileRequired);
             return;
         }
-        if (form.data.receipt.size > MAX_RECEIPT_BYTES) {
-            form.setError('receipt', t.receipt.fileTooLarge);
-            return;
-        }
         form.transform((data) => ({ ...data, revision: String(pkg.revision) }));
-        form.post(`/erp/juridico/peticionamento/${pkg.id}/protocolar`, { forceFormData: true, preserveScroll: true });
+        form.post(`/erp/juridico/peticionamento/${pkg.id}/protocolar`, {
+            forceFormData: true,
+            preserveScroll: true,
+            onHttpException: check.onHttpException,
+        });
     };
-    return { form, submit };
+    return { form, check, submit };
 }
 
 type ReceiptForm = ReturnType<typeof useReceiptForm>['form'];
@@ -78,7 +79,7 @@ function ProtocolFields({ form }: { form: ReceiptForm }) {
 }
 
 function ReceiptUploadForm({ pkg }: { pkg: PackageDetail }) {
-    const { form, submit } = useReceiptForm(pkg);
+    const { form, check, submit } = useReceiptForm(pkg);
     return (
         <form
             onSubmit={submit}
@@ -93,14 +94,14 @@ function ReceiptUploadForm({ pkg }: { pkg: PackageDetail }) {
                 label={t.receipt.file}
                 hint={t.receipt.fileHint}
                 required
-                error={form.errors.receipt}
+                error={check.problem ?? form.errors.receipt}
             >
                 <Input
                     name="receipt"
                     type="file"
                     accept={RECEIPT_ACCEPT}
                     className="py-1.5"
-                    onChange={(e) => form.setData('receipt', e.target.files?.[0] ?? null)}
+                    onChange={(e) => form.setData('receipt', check.take(e.target))}
                 />
             </FormField>
             <Button type="submit" disabled={form.processing}>

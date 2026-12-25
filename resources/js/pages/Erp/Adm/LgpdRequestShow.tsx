@@ -1,4 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
+import { useState } from 'react';
 
 import { PageFlash, SectionCard, textLink } from '../../../components/adm/AdmUi';
 import { DeletionSection } from '../../../components/adm/lgpd/DeletionSection';
@@ -7,12 +8,19 @@ import {
     ExportSection,
     ResponseSection,
     RevokeSection,
+    useAnswer,
     VerifySection,
 } from '../../../components/adm/lgpd/RequestSections';
-import type { DeletionPreview, EventView, LgpdContact, LgpdRequestDetail } from '../../../components/adm/lgpd/types';
+import type {
+    DeletionPreview,
+    EventView,
+    LgpdContact,
+    LgpdRequestDetail,
+    RestrictedCount,
+} from '../../../components/adm/lgpd/types';
 import { Lively } from '../../../components/motion';
 import { Badge } from '../../../components/ui';
-import { formatDateBr, lgpdText } from '../../../i18n/lgpd';
+import { formatDateBr, lgpdEventLabel, lgpdText } from '../../../i18n/lgpd';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
@@ -21,6 +29,7 @@ interface Props {
     contact: LgpdContact | null;
     events: EventView[];
     deletion_preview: DeletionPreview | null;
+    restricted_records?: RestrictedCount[] | null;
 }
 
 function BackLink() {
@@ -57,7 +66,7 @@ function EventHistory({ events }: { events: EventView[] }) {
                 {events.map((ev) => (
                     <li key={ev.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                         <div>
-                            <span className="font-medium text-foreground">{ev.event_type}</span>
+                            <span className="font-medium text-foreground">{lgpdEventLabel(ev.event_type)}</span>
                             {ev.from_status && ev.to_status && (
                                 <span className="ml-2 text-foreground-muted">
                                     ({statusLabel(ev.from_status)} → {statusLabel(ev.to_status)})
@@ -77,29 +86,51 @@ function EventHistory({ events }: { events: EventView[] }) {
     );
 }
 
-function ActionSections({
-    request,
-    contact,
-    preview,
-}: Omit<Props, 'firm' | 'events' | 'deletion_preview'> & {
+type Actions = {
+    request: LgpdRequestDetail;
+    contact: LgpdContact | null;
     preview: DeletionPreview | null;
-}) {
+    leftOut: RestrictedCount[] | null;
+};
+
+/** The deletion decision and the answer share the choice, so the ready answer always says what will happen. */
+function DeletionActions({ request, preview }: Pick<Actions, 'request' | 'preview'>) {
+    const [decision, setDecision] = useState(preview?.can_erase_completely ? 'atendida' : 'negada_parcial');
+    const answer = useAnswer(request, decision);
+    const choice = { decision, onDecision: setDecision, typedAnswer: answer.typed };
+    return (
+        <>
+            <DeletionSection request={request} preview={preview} choice={choice} />
+            <ResponseSection request={request} answer={answer} />
+        </>
+    );
+}
+
+function AnswerSection({ request }: Pick<Actions, 'request'>) {
+    return <ResponseSection request={request} answer={useAnswer(request)} />;
+}
+
+function ActionSections({ request, contact, preview, leftOut }: Actions) {
     const type = request.request_type;
     const isExportType = type === 'acesso' || type === 'portabilidade';
     const isDeletionType = type === 'eliminacao' || type === 'anonimizacao_bloqueio_eliminacao';
     if (request.status === 'identidade_pendente') return <VerifySection request={request} />;
     return (
         <>
-            {isExportType && <ExportSection request={request} />}
-            {isDeletionType && <DeletionSection request={request} preview={preview} />}
+            {isExportType && <ExportSection request={request} leftOut={leftOut} />}
             {type === 'correcao' && <CorrectionSection request={request} contact={contact} />}
             {type === 'revogacao_consentimento' && <RevokeSection request={request} />}
-            <ResponseSection request={request} />
+            {isDeletionType ? (
+                <DeletionActions request={request} preview={preview} />
+            ) : (
+                <AnswerSection request={request} />
+            )}
         </>
     );
 }
 
-export default function LgpdRequestShow({ firm, request, contact, events, deletion_preview }: Props) {
+export default function LgpdRequestShow(props: Props) {
+    const { firm, request, contact, events, deletion_preview, restricted_records = null } = props;
     return (
         <ErpLayout
             firmName={firm.name}
@@ -110,7 +141,12 @@ export default function LgpdRequestShow({ firm, request, contact, events, deleti
             <Head title={`Solicitação LGPD #${request.id}`} />
             <div className="space-y-6">
                 <PageFlash errors="none" className="" />
-                <ActionSections request={request} contact={contact} preview={deletion_preview} />
+                <ActionSections
+                    request={request}
+                    contact={contact}
+                    preview={deletion_preview}
+                    leftOut={restricted_records}
+                />
                 <EventHistory events={events} />
             </div>
         </ErpLayout>

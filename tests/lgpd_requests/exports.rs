@@ -64,7 +64,7 @@ async fn seed_cases_and_credential(f: &LgpdFixture, contact: &Contact) -> larave
     Ok(public_case)
 }
 
-async fn seed_interaction_and_whatsapp(f: &LgpdFixture, contact: &Contact) -> laravel::Result<()> {
+pub(super) async fn seed_interaction_and_whatsapp(f: &LgpdFixture, contact: &Contact) -> laravel::Result<()> {
     // Interaction + WhatsApp + Capture.
     create!(ContactInteraction {
         firm_id: f.firm_a.id,
@@ -231,7 +231,7 @@ async fn export_package_excludes_sealed_credentials_and_expires_after_7_days(app
     Ok(())
 }
 
-async fn seed_visibility_cases(
+pub(super) async fn seed_visibility_cases(
     f: &LgpdFixture,
     contact: &Contact,
 ) -> laravel::Result<(LegalCase, LegalCase, LegalCase)> {
@@ -262,7 +262,7 @@ async fn seed_visibility_cases(
     Ok((normal, confidential, sealed))
 }
 
-async fn insert_obligations(
+pub(super) async fn insert_obligations(
     f: &LgpdFixture,
     contact: &Contact,
     normal: &LegalCase,

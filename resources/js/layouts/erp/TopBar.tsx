@@ -12,7 +12,7 @@ import { cn, useCommandShortcut } from '../../components/ui';
 import type { InAppNotification } from '../../i18n/notifications';
 import { Breadcrumb } from './Breadcrumb';
 import { ShellIcon } from './icons';
-import type { NavSection } from './nav';
+import { availableQuickLinks } from './nav';
 import { currentPathOf } from './NavList';
 import { NotificationBell } from './NotificationBell';
 import { crumbsOf, placeOf } from './place';
@@ -26,18 +26,6 @@ type TopBarProps = {
     notifications: InAppNotification[];
     unreadCount: number;
 };
-
-/** Quick-create destinations; only those the user's sidebar already offers are shown. */
-const QUICK_LINKS = [
-    { label: 'Processos', href: '/erp/juridico/processos' },
-    { label: 'Contatos', href: '/erp/crm/contacts' },
-    { label: 'Agenda', href: '/erp/crm/agenda' },
-];
-
-export function availableQuickLinks(sections: NavSection[]) {
-    const allowed = new Set(sections.flatMap((section) => section.items.map((item) => item.href)));
-    return QUICK_LINKS.filter((link) => allowed.has(link.href));
-}
 
 function MenuButton({
     drawerId,
@@ -97,7 +85,7 @@ function NewMenu({ links }: { links: ReturnType<typeof availableQuickLinks> }) {
                     Novo
                 </GlassButton>
             </GlassDropdownMenuTrigger>
-            <GlassDropdownMenuContent align="end" aria-label="Criar ou abrir">
+            <GlassDropdownMenuContent align="end" aria-label="Criar">
                 {links.map((link) => (
                     <GlassDropdownMenuItem key={link.href} onSelect={() => router.visit(link.href)}>
                         {link.label}
@@ -125,7 +113,7 @@ const WITH_ASSISTANT =
  * primary "Novo" menu. Below `lg` the Menu button replaces the trail.
  */
 export function TopBar({ notifications, unreadCount, ...actions }: TopBarProps) {
-    const { url, sections } = useShellProps();
+    const { url, sections, auth } = useShellProps();
     const crumbs = crumbsOf(placeOf(sections, currentPathOf(url)));
     const assisted = hasAssistant(sections);
     return (
@@ -138,7 +126,7 @@ export function TopBar({ notifications, unreadCount, ...actions }: TopBarProps) 
             <div className="flex shrink-0 items-center justify-end gap-2 max-sm:ml-auto sm:gap-3">
                 <AssistantPill />
                 <NotificationBell notifications={notifications} unreadCount={unreadCount} />
-                <NewMenu links={availableQuickLinks(sections)} />
+                <NewMenu links={availableQuickLinks(auth)} />
             </div>
         </header>
     );
