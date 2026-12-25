@@ -10,12 +10,13 @@ use laravel::time::civil;
 use laravel::validation::ValidatesRequest;
 use serde_json::json;
 
-use super::court_events::{ensure_active_assignee, explicit_court_ref, field_error, find_visible_case, may_manage};
+use super::court_events::{explicit_court_ref, field_error, find_visible_case, may_manage};
 use super::expert_examinations::find_for_user;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
+use crate::models::deadline::{NewDeadline, court_for};
 use crate::models::expert_examination::DerivedDeadlineRule;
 use crate::models::{DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, LegalCase, User, record_activity};
+use crate::services::deadline_creation::create_assigned;
 use crate::support::deadlines::{DeadlineRequest, DoubledReason, TriggerKind};
 
 #[laravel::input]
@@ -36,6 +37,8 @@ pub struct DerivedDeadlineForm {
     pub trigger_date: civil::Date,
     pub doubled_reason: Option<DoubledReason>,
     pub assignee_id: Option<i64>,
+    #[default]
+    pub add_to_team: bool,
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,
     #[validate(
@@ -61,7 +64,6 @@ pub async fn store(
     let rule =
         DerivedDeadlineRule::parse(&form.rule).ok_or_else(|| field_error("rule", "Selecione um prazo válido."))?;
     let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;
-    ensure_active_assignee(firm_id, form.assignee_id).await?;
 
     let request = deadline_request(&form, rule, &legal_case, explicit_court);
     let new_deadline = NewDeadline {
@@ -69,7 +71,7 @@ pub async fn store(
         assignee_id: form.assignee_id,
         request,
     };
-    let deadline = create_deadline_for_case(&legal_case, &user, new_deadline).await?;
+    let deadline = create_assigned(&legal_case, &user, new_deadline, form.add_to_team).await?;
 
     let details = json!({
         "legal_case_id": legal_case.id,

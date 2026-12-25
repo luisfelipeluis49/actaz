@@ -389,18 +389,26 @@ pub fn parse_local_instant(value: &str, field: &str) -> laravel::Result<Timestam
     Ok(local.in_tz(TIMEZONE)?.timestamp())
 }
 
-/// Rejects a responsible member who is not active in the firm, unless the record already had them.
-pub async fn ensure_responsible(firm_id: i64, user_id: Option<i64>, current: Option<i64>) -> laravel::Result<()> {
+/// Rejects a responsible member who is not active in the firm or may not see the case (#519): they would get a 404 and
+/// no reminder. Someone the record already had may stay.
+pub async fn ensure_responsible(
+    legal_case: &LegalCase,
+    user_id: Option<i64>,
+    current: Option<i64>,
+) -> laravel::Result<()> {
     let Some(user_id) = user_id else {
         return Ok(());
     };
     if Some(user_id) == current {
         return Ok(());
     }
-    if FirmUser::active_in_firm(user_id, firm_id).await?.is_none() {
+    let firm_id = legal_case.firm_id;
+    let sees = FirmUser::active_in_firm(user_id, firm_id).await?.is_some()
+        && LegalCase::can_view_id(user_id, firm_id, Some(legal_case.id)).await?;
+    if !sees {
         return Err(field_error(
             "responsible_user_id",
-            "Selecione um membro ativo do escritório.",
+            "Selecione um membro ativo do escritório, com acesso a este processo.",
         ));
     }
     Ok(())
@@ -433,17 +441,4 @@ pub fn explicit_court_ref(raw: Option<&str>) -> laravel::Result<Option<&str>> {
         ));
     }
     Ok(explicit_court)
-}
-
-/// The assignee, when given, must be an active member of the firm.
-pub async fn ensure_active_assignee(firm_id: i64, assignee_id: Option<i64>) -> laravel::Result<()> {
-    if let Some(assignee_id) = assignee_id
-        && FirmUser::active_in_firm(assignee_id, firm_id).await?.is_none()
-    {
-        return Err(field_error(
-            "assignee_id",
-            "Selecione um responsável ativo do escritório.",
-        ));
-    }
-    Ok(())
 }

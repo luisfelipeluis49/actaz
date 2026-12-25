@@ -1,24 +1,24 @@
+mod facts;
 mod urgency;
 
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::civil;
-use laravel::validation::InvalidInput;
 use serde::Serialize;
 
+pub use facts::{StoreDeadlineInput, alternate_trigger, deadline_request, stf_channel_error};
 pub use urgency::{Urgency, UrgencyScale};
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court::court_options;
-use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
+use crate::models::deadline::NewDeadline;
 use crate::models::deadline_review::DeadlineReview;
 use crate::models::deadline_workflow::{WorkflowStatus, status_condition as workflow_status_condition};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, User};
-use crate::support::deadlines::{
-    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, STF_SEGMENT,
-    SubstantiveNature, TriggerKind,
-};
+use crate::services::deadline_assignees::stranded;
+use crate::services::deadline_creation::create_assigned;
+use crate::support::deadlines::CourtRef;
 use crate::support::legal_notes::{shown_calculation, shown_citation};
 
 const FIRM_TIMEZONE: &str = "America/Sao_Paulo";
@@ -32,49 +32,6 @@ pub struct DeadlineFilters {
     pub legal_case_id: Option<i64>,
     /// Work workflow status (#29).
     pub workflow_status: Option<WorkflowStatus>,
-}
-
-#[laravel::input]
-#[validate(authenticated)]
-pub struct StoreDeadlineInput {
-    #[validate(required.message("Selecione o processo."))]
-    pub legal_case_id: i64,
-    #[validate(
-        required.message("Informe o título do prazo."),
-        max_length(255).message("Use no máximo :max caracteres.")
-    )]
-    pub title: String,
-    #[validate(required.message("Selecione o tipo de prazo."))]
-    pub kind: DeadlineKind,
-    #[validate(required.message("Selecione o marco inicial."))]
-    pub trigger_kind: TriggerKind,
-    #[validate(required.message("Informe a data do marco inicial."))]
-    pub trigger_date: civil::Date,
-    #[validate(
-        required.message("Informe a duração do prazo."),
-        min_value(1).message("A duração deve ser de pelo menos 1."),
-        max_value(3650).message("A duração deve ser de no máximo 3650.")
-    )]
-    pub length: u32,
-    #[validate(required.message("Selecione a unidade."))]
-    pub unit: LengthUnit,
-    pub doubled_reason: Option<DoubledReason>,
-    /// Substantive deadlines only (#98): judicial (filing a case) or extrajudicial. Empty means judicial.
-    pub substantive_nature: Option<SubstantiveNature>,
-    /// The portal intimation of the same act (#103, F3): both or neither.
-    pub alternate_trigger_kind: Option<TriggerKind>,
-    pub alternate_trigger_date: Option<civil::Date>,
-    /// STF only (#104, H2): the party has the prerogative of personal intimation (Res. STF 700/2020, art. 3º).
-    pub personal_intimation: Option<bool>,
-    pub assignee_id: Option<i64>,
-    #[validate(max_length(40).message("Use no máximo :max caracteres."))]
-    pub court_ref: Option<String>,
-    #[validate(
-        required.message("Informe a antecedência do prazo interno."),
-        min_value(0).message("A antecedência não pode ser negativa."),
-        max_value(30).message("A antecedência deve ser de no máximo 30 dias úteis.")
-    )]
-    pub soft_offset_days: u32,
 }
 
 #[derive(Serialize)]
@@ -91,6 +48,8 @@ struct DeadlineRow {
     urgency: Urgency,
     calculation: Option<serde_json::Value>,
     workflow_status: WorkflowStatus,
+    /// The responsible person can no longer do the work (#519).
+    needs_assignee: bool,
 }
 
 #[derive(Serialize)]
@@ -132,8 +91,10 @@ fn deadline_row(
     case: Option<&CaseOption>,
     members: &[MemberOption],
     urgency: Urgency,
+    needs_assignee: bool,
 ) -> DeadlineRow {
     DeadlineRow {
+        needs_assignee,
         workflow_status: deadline.workflow(),
         id: deadline.id,
         title: deadline.title,
@@ -159,13 +120,15 @@ async fn deadline_rows(
     cases: &[CaseOption],
     members: &[MemberOption],
     today: civil::Date,
+    waiting: &[Deadline],
 ) -> laravel::Result<Vec<DeadlineRow>> {
     let mut scale = UrgencyScale::new(firm_id, today);
     let mut rows = Vec::with_capacity(deadlines.len());
     for deadline in deadlines {
         let case = cases.iter().find(|c| c.id == deadline.legal_case_id);
         let urgency = scale.rate(&deadline).await?;
-        rows.push(deadline_row(deadline, case, members, urgency));
+        let needs_assignee = waiting.iter().any(|w| w.id == deadline.id);
+        rows.push(deadline_row(deadline, case, members, urgency, needs_assignee));
     }
     Ok(rows)
 }
@@ -181,7 +144,8 @@ pub async fn index(
     let cases = firm_cases(&user, ctx.firm.id).await?;
     let members = firm_members(ctx.firm.id).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
-    let rows = deadline_rows(ctx.firm.id, deadlines, &cases, &members, today).await?;
+    let waiting = stranded(ctx.firm.id, Deadline::open_visible_to(user.id, ctx.firm.id)).await?;
+    let rows = deadline_rows(ctx.firm.id, deadlines, &cases, &members, today, &waiting).await?;
     let reviews = review_rows(&user, ctx.firm.id, &cases).await?;
 
     let can_manage = DeadlinePolicy::create(&user, ctx.firm.id).await;
@@ -198,22 +162,37 @@ pub async fn index(
             today => today,
             can_manage => can_manage,
             reviews => reviews,
+            needs_assignee => waiting_rows(waiting, &cases),
             publication_reviews => publication_reviews,
         },
     )
     .without_ssr())
 }
 
-pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
+/// The case a page opened "Novo prazo" from (#519).
+#[laravel::query]
+pub struct NewDeadlineQuery {
+    pub processo: Option<i64>,
+}
+
+/// The form selects a case only when it was opened from that case. It never presumes one: a deadline in the wrong case
+/// is counted on the wrong calendar and nobody misses it.
+pub async fn create(
+    Authenticated(user): Authenticated<User>,
+    Query(query): Query<NewDeadlineQuery>,
+) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
+    if let Some(case_id) = query.processo {
+        find_firm_case(&user, ctx.firm.id, case_id).await?;
+    }
 
     let cases: Vec<CaseOption> = firm_cases(&user, ctx.firm.id)
         .await?
         .into_iter()
         .filter(|c| !CLOSED_CASE_STATUSES.contains(&c.status.as_str()))
         .collect();
-    let members = firm_members(ctx.firm.id).await?;
+    let selected_case_id = query.processo.filter(|id| cases.iter().any(|c| c.id == *id));
     let courts = court_options().await?;
 
     Ok(inertia::render(
@@ -221,7 +200,7 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
         props! {
             firm => ctx.firm,
             cases => cases,
-            members => members,
+            selected_case_id => selected_case_id,
             courts => courts,
         },
     )
@@ -238,133 +217,19 @@ pub async fn store(
     let legal_case = find_firm_case(&user, ctx.firm.id, input.legal_case_id).await?;
     let request = deadline_request(&input, &legal_case).await?;
 
-    if let Some(assignee_id) = input.assignee_id
-        && FirmUser::active_in_firm(assignee_id, ctx.firm.id).await?.is_none()
-    {
-        let mut errors = InvalidInput::new();
-        errors.add("assignee_id", "Selecione um responsável ativo do escritório.");
-        return Err(errors.into());
-    }
-
-    let deadline = create_deadline_for_case(
-        &legal_case,
-        &user,
-        NewDeadline {
-            title: input.title,
-            assignee_id: input.assignee_id,
-            request,
-        },
-    )
-    .await?;
-    notify_deadline_created(&deadline, &legal_case, user.id, input.assignee_id).await?;
+    let new = NewDeadline {
+        title: input.title,
+        assignee_id: input.assignee_id,
+        request,
+    };
+    create_assigned(&legal_case, &user, new, input.add_to_team).await?;
 
     Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo cadastrado com sucesso."))
-}
-
-async fn notify_deadline_created(
-    deadline: &Deadline,
-    legal_case: &LegalCase,
-    actor_id: i64,
-    assignee_id: Option<i64>,
-) -> laravel::Result<()> {
-    crate::services::webhooks_outbound::enqueue_event(
-        legal_case.firm_id,
-        crate::services::webhooks_outbound::EVENT_DEADLINE_CREATED,
-        "deadline",
-        deadline.id,
-        legal_case.is_sealed,
-    )
-    .await?;
-    if let Some(assignee_id) = assignee_id {
-        crate::services::notifications::events::notify_deadline_assigned(deadline, legal_case, actor_id, assignee_id)
-            .await?;
-    }
-    Ok(())
 }
 
 /// The firm's case with this id if the user may see it (sealed cases, #28), or 404 so it is never revealed.
 pub async fn find_firm_case(user: &User, firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
     LegalCase::find_visible(user.id, firm_id, case_id).await
-}
-
-/// Builds the engine request, validating the optional court reference (`J.TR`).
-pub async fn deadline_request(input: &StoreDeadlineInput, legal_case: &LegalCase) -> laravel::Result<DeadlineRequest> {
-    let explicit_court = input.court_ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    if let Some(code) = explicit_court
-        && CourtRef::parse(code).is_none()
-    {
-        let mut errors = InvalidInput::new();
-        errors.add(
-            "court_ref",
-            "Informe o tribunal no formato J.TR do número CNJ (ex.: 8.26 para o TJSP).",
-        );
-        return Err(errors.into());
-    }
-
-    let alternate_trigger = alternate_trigger(input.alternate_trigger_kind, input.alternate_trigger_date)
-        .map_err(|(field, message)| field_invalid(field, message))?;
-    let court = court_for(explicit_court, legal_case);
-    if let Some(message) = stf_channel_error(
-        &court,
-        input.trigger_kind,
-        alternate_trigger,
-        input.personal_intimation.unwrap_or(false),
-    ) {
-        return Err(field_invalid("trigger_kind", message));
-    }
-
-    Ok(DeadlineRequest {
-        kind: input.kind,
-        trigger_kind: input.trigger_kind,
-        trigger_date: input.trigger_date,
-        length: input.length,
-        unit: input.unit,
-        doubled_reason: input.doubled_reason,
-        substantive_nature: (input.kind == DeadlineKind::Substantive)
-            .then(|| input.substantive_nature.unwrap_or_default()),
-        court,
-        soft_offset_days: input.soft_offset_days,
-        alternate_trigger,
-    })
-}
-
-fn field_invalid(field: &str, message: &str) -> laravel::Error {
-    let mut errors = InvalidInput::new();
-    errors.add(field, message.to_string());
-    errors.into()
-}
-
-/// The portal intimation of the same act (#103, F3) from the form: both fields or neither.
-pub fn alternate_trigger(
-    kind: Option<TriggerKind>,
-    date: Option<civil::Date>,
-) -> Result<Option<AlternateTrigger>, (&'static str, &'static str)> {
-    match (kind, date) {
-        (None, None) => Ok(None),
-        (Some(kind), Some(date)) if kind.is_portal() => Ok(Some(AlternateTrigger { kind, date })),
-        (Some(_), Some(_)) => Err((
-            "alternate_trigger_kind",
-            "Escolha uma intimação pelo portal: consulta, intimação tácita ou citação eletrônica confirmada.",
-        )),
-        (Some(_), None) => Err(("alternate_trigger_date", "Informe a data da intimação pelo portal.")),
-        (None, Some(_)) => Err(("alternate_trigger_kind", "Escolha o tipo da intimação pelo portal.")),
-    }
-}
-
-/// #104, H2 (Res. STF 700/2020, art. 3º §§1º–2º): at the STF a private party's deadline runs from the DJe
-/// publication; electronic intimation and tacit ciência are only for a party with the prerogative of personal
-/// intimation, which the user must state.
-pub fn stf_channel_error(
-    court: &CourtRef,
-    trigger_kind: TriggerKind,
-    alternate: Option<AlternateTrigger>,
-    personal_intimation: bool,
-) -> Option<&'static str> {
-    let portal = trigger_kind.is_portal() || alternate.is_some();
-    (court.segment == Some(STF_SEGMENT) && portal && !personal_intimation).then_some(
-        "No STF, o prazo do advogado particular corre da publicação no DJe (Res. STF 700/2020, art. 3º). Para usar \
-         intimação eletrônica ou ciência tácita, indique que a parte tem prerrogativa de intimação pessoal.",
-    )
 }
 
 /// The firm's cases this user may see (sealed cases only for their allow-list, #28), by title.
@@ -415,6 +280,32 @@ pub async fn firm_members(firm_id: i64) -> laravel::Result<Vec<MemberOption>> {
     Ok(members)
 }
 
+/// A deadline whose responsible person can no longer do its work, whatever the filters of the list (#519).
+#[derive(Serialize)]
+struct WaitingRow {
+    id: i64,
+    title: String,
+    case_label: String,
+    fatal_deadline: civil::Date,
+}
+
+fn waiting_rows(waiting: Vec<Deadline>, cases: &[CaseOption]) -> Vec<WaitingRow> {
+    let label = |id: i64| cases.iter().find(|c| c.id == id).map(case_label).unwrap_or_default();
+    waiting
+        .into_iter()
+        .map(|deadline| WaitingRow {
+            id: deadline.id,
+            case_label: label(deadline.legal_case_id),
+            title: deadline.title,
+            fatal_deadline: deadline.fatal_deadline,
+        })
+        .collect()
+}
+
+fn case_label(case: &CaseOption) -> String {
+    case.case_number.clone().unwrap_or_else(|| case.title.clone())
+}
+
 /// A pending recalculation proposal shown on the Prazos page (#25).
 #[derive(Serialize)]
 struct ReviewRow {
@@ -449,9 +340,7 @@ async fn review_rows(user: &User, firm_id: i64, cases: &[CaseOption]) -> laravel
             id: review.id,
             deadline_id: deadline.id,
             deadline_title: deadline.title.clone(),
-            case_label: case
-                .map(|c| c.case_number.clone().unwrap_or_else(|| c.title.clone()))
-                .unwrap_or_default(),
+            case_label: case.map(case_label).unwrap_or_default(),
             previous_fatal_deadline: review.previous_fatal_deadline,
             proposed_fatal_deadline: review.proposed_fatal_deadline,
             previous_soft_deadline: review.previous_soft_deadline,

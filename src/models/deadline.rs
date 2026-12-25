@@ -5,11 +5,12 @@ use laravel::time::{Dates, Timestamp, ToSpan, civil};
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
+use crate::models::deadline_change::{DeadlineChange, DeadlineChangeKind};
 use crate::models::deadline_workflow::{DOUBLE_CHECK_PERMISSION, WorkflowStatus};
 use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{
     AlternateTrigger, Calculation, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest,
-    DoubledReason, LengthUnit, SubstantiveNature, TriggerKind,
+    DoubledReason, HandBasis, LengthUnit, SubstantiveNature, TriggerKind,
 };
 
 #[model]
@@ -44,6 +45,9 @@ pub struct Deadline {
     /// The portal intimation of the same act (#103, F3). Both NULL on single-trigger deadlines.
     pub alternate_trigger_kind: Option<TriggerKind>,
     pub alternate_trigger_date: Option<civil::Date>,
+    /// Why the fatal date was set by hand (#519); `None` while it is the one the engine counted. A calendar change
+    /// proposes nothing for a date set by hand.
+    pub hand_basis: Option<HandBasis>,
     /// Calculation trail, warnings and `rule_version` exactly as computed when the deadline was created.
     pub calculation: Option<serde_json::Value>,
     #[default]
@@ -81,6 +85,11 @@ impl DeadlinePolicy {
         FirmUser::user_has_permission(user.id, deadline.firm_id, "law.cases.manage")
             .await
             .unwrap_or(false)
+    }
+
+    /// Correcting, setting the date by hand and cancelling (#519): whoever may create a deadline of the case.
+    pub async fn change(user: &User, deadline: &Deadline) -> bool {
+        Self::work(user, deadline).await
     }
 
     /// Completing a deadline: since #29 that is the double-check (kept under its #24 name for other modules).
@@ -251,8 +260,8 @@ async fn insert_calculated_deadline(
 
 /// Adds the portal intimation of the same act to an open DJEN deadline (#103 F3, filled by the Domicílio, #82) and
 /// recomputes it with the engine: the earlier of the two fatal dates is adopted, so the date can only stay or move
-/// earlier. Returns `None` (and changes nothing) when the deadline is closed, already has a portal date, predates the
-/// engine, or the engine refuses the pair (the primary trigger is not a gazette one).
+/// earlier. Returns `None` (and changes nothing) when the deadline is closed, already has a portal date, has a date set
+/// by hand (#519), predates the engine, or the engine refuses the pair (the primary trigger is not a gazette one).
 pub async fn add_alternate_trigger(
     mut deadline: Deadline,
     alternate: AlternateTrigger,
@@ -262,7 +271,7 @@ pub async fn add_alternate_trigger(
         return Ok(None);
     };
 
-    let previous_fatal = deadline.fatal_deadline;
+    let before = deadline.clone();
     update!(deadline {
         fatal_deadline: calculation.fatal_date,
         soft_deadline: calculation.soft_date,
@@ -272,6 +281,7 @@ pub async fn add_alternate_trigger(
         calculation: Some(serde_json::to_value(&calculation)?),
     })
     .await?;
+    DeadlineChange::record(DeadlineChangeKind::PortalAdded, &before, &deadline, actor_id, None).await?;
 
     record_activity(
         Some(deadline.firm_id),
@@ -281,7 +291,7 @@ pub async fn add_alternate_trigger(
         Some(deadline.id),
         json!({
             "legal_case_id": deadline.legal_case_id,
-            "previous_fatal_deadline": previous_fatal,
+            "previous_fatal_deadline": before.fatal_deadline,
             "fatal_deadline": deadline.fatal_deadline,
             "rule_version": calculation.rule_version,
         }),
@@ -297,7 +307,8 @@ async fn alternate_recalculation(
     deadline: &Deadline,
     alternate: AlternateTrigger,
 ) -> laravel::Result<Option<Calculation>> {
-    if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() || deadline.alternate_trigger_kind.is_some() {
+    let closed = deadline.completed_at.is_some() || deadline.cancelled_at.is_some();
+    if closed || deadline.alternate_trigger_kind.is_some() || deadline.hand_basis.is_some() {
         return Ok(None);
     }
     let Some(mut request) = request_for(deadline) else {
@@ -309,6 +320,31 @@ async fn alternate_recalculation(
 }
 
 impl Deadline {
+    /// The firm's deadline, locked until the transaction ends, so that two people never change it at once.
+    pub async fn locked(firm_id: i64, id: i64) -> laravel::Result<Deadline> {
+        Deadline::query()
+            .filter(Deadline::id.eq(id) & Deadline::firm_id.eq(firm_id))
+            .lock_for_update()
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))
+    }
+
+    /// Why the dates may not change any more (#519), or `None` while they may: only work that is not filed yet.
+    pub fn change_refusal(&self) -> Option<&'static str> {
+        if self.cancelled_at.is_some() {
+            return Some("O prazo foi cancelado e não pode mais ser alterado.");
+        }
+        match self.workflow() {
+            WorkflowStatus::Completed => Some("O prazo já foi cumprido e não pode mais ser alterado."),
+            WorkflowStatus::Filed => Some(
+                "O prazo já foi protocolado e não pode mais ser alterado. Se o protocolo estiver errado, devolva-o para \
+                 correção na conferência.",
+            ),
+            WorkflowStatus::Triage | WorkflowStatus::Assigned | WorkflowStatus::InProgress => None,
+        }
+    }
+
     /// The firm's open deadlines on cases this user may see (sealed cases, #28): the Prazos page and Início (#392).
     pub fn open_visible_to(user_id: i64, firm_id: i64) -> Condition {
         Deadline::firm_id.eq(firm_id)
@@ -345,7 +381,7 @@ impl Deadline {
     }
 }
 
-fn kind_name(kind: DeadlineKind) -> &'static str {
+pub fn kind_name(kind: DeadlineKind) -> &'static str {
     match kind {
         DeadlineKind::Procedural => "procedural",
         DeadlineKind::Substantive => "substantive",

@@ -2,45 +2,45 @@
 //! `models::deadline_workflow`, writes, logs and notifies. Handlers authorize the user before they call them; who may
 //! review a filing is also enforced here.
 
+use laravel::db;
 use laravel::model::update;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
 use crate::models::deadline_workflow::{
-    MANAGE_PERMISSION, WorkflowAction, WorkflowStatus, court_time_zone, filed_after, invalid,
+    WorkflowAction, WorkflowStatus, court_time_zone, filed_after, invalid,
 };
 use crate::models::filing_proof::{NewFilingProof, REVIEW_APPROVED, REVIEW_RETURNED};
-use crate::models::{Deadline, FilingProof, FirmUser, LegalCase, User, record_activity};
+use crate::models::{Deadline, FilingProof, LegalCase, User, record_activity};
+use crate::services::deadline_assignees::{self, Choice};
 use crate::services::filing_proofs::FilingProofFiles;
 use crate::services::notifications::events::{
     notify_deadline_assigned, notify_deadline_filed, notify_deadline_returned,
 };
 use crate::services::sod::{SodRule, enforce_on_field};
 
-/// Assigns (or reassigns) a lawyer. The assignee must be an active member who manages cases and may see this case
-/// (a sealed case's allow-list, #28), or they could never start or file it.
+/// Assigns (or reassigns) a lawyer, by the one rule of `services::deadline_assignees`.
 pub async fn assign(
     mut deadline: Deadline,
     legal_case: &LegalCase,
     actor: &User,
     assignee_id: i64,
+    add_to_team: bool,
 ) -> laravel::Result<Deadline> {
     let (from, to) = transition(&deadline, WorkflowAction::Assign)?;
-
-    let eligible = FirmUser::active_in_firm(assignee_id, deadline.firm_id).await?.is_some()
-        && FirmUser::user_has_permission(assignee_id, deadline.firm_id, MANAGE_PERMISSION).await?
-        && LegalCase::can_view_id(assignee_id, deadline.firm_id, Some(legal_case.id)).await?;
-    if !eligible {
-        return Err(invalid(
-            "assignee_id",
-            "Selecione um advogado ativo do escritório, com acesso a este processo.",
-        ));
-    }
+    let choice = Choice {
+        assignee_id: Some(assignee_id),
+        add_to_team,
+    };
 
     let previous_assignee_id = deadline.assignee_id;
-    update!(deadline {
-        assignee_id: Some(assignee_id),
-        workflow_status: Some(to),
+    db::transaction(async |_| {
+        deadline_assignees::settle(actor, legal_case, choice).await?;
+        update!(deadline {
+            assignee_id: Some(assignee_id),
+            workflow_status: Some(to),
+        })
+        .await
     })
     .await?;
     log(

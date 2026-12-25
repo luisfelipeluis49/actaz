@@ -218,6 +218,13 @@ fn schedule_notifications(schedule: &mut Schedule) {
         .daily_at("10:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    // Deadlines whose responsible person lost access to the case (#519): hourly, one notice per person and date.
+    schedule
+        .job(crate::jobs::SweepStrandedDeadlines)
+        .name("notifications.stranded_deadlines.sweep")
+        .hourly()
+        .on_one_runner()
+        .without_overlapping_for(laravel::time::ToSpan::minutes(55));
     // Hearing and expert-examination reminders (#101): hourly, idempotent.
     schedule
         .job(crate::jobs::SweepHearingReminders)

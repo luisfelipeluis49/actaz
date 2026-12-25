@@ -101,11 +101,13 @@ pub use deliver_outbound_webhooks::DeliverOutboundWebhooks;
 mod send_daily_notification_digests;
 mod sweep_deadline_reminders;
 mod sweep_hearing_reminders;
+mod sweep_stranded_deadlines;
 
 pub use crate::services::mail_outbox::DeliverMailOutbox;
 pub use send_daily_notification_digests::SendDailyNotificationDigests;
 pub use sweep_deadline_reminders::SweepDeadlineReminders;
 pub use sweep_hearing_reminders::SweepHearingReminders;
+pub use sweep_stranded_deadlines::SweepStrandedDeadlines;
 
 // Scheduled management reports (#222)
 mod send_scheduled_reports;

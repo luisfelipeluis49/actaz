@@ -143,10 +143,28 @@ async fn rotate_remaining_records() -> laravel::Result<String> {
     let filing_package_count = crate::services::court_filing::rotate_encrypted_fields().await?;
     let explanation_count = crate::services::case_act_explanations::rotate_encrypted_fields().await?;
     let nfse_count = crate::services::nfse::rotate_encrypted_fields().await?;
+    let deadline_change_count = rotate_deadline_changes().await?;
     Ok(format!(
         "{portal_count} registros do Portal do Cliente, {whatsapp_count} registros do WhatsApp, \
-         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos, {marketing_inquiry_count} pedidos comerciais, {webhook_count} webhooks de saída, {mail_outbox_count} e-mails da fila de saída, {filing_package_count} pacotes de peticionamento, {explanation_count} explicações de atos processuais e {nfse_count} registros de NFS-e/certificados recriptografados."
+         {lgpd_request_count} registros de solicitações LGPD, {security_count} registros de segurança/governança, {obligation_count} vencimentos, {signature_count} signatários, {process_count} registros de monitoramento de processos, {document_generation_count} valores de minutas, {match_key_count} índices de contatos, {marketing_inquiry_count} pedidos comerciais, {webhook_count} webhooks de saída, {mail_outbox_count} e-mails da fila de saída, {filing_package_count} pacotes de peticionamento, {explanation_count} explicações de atos processuais, {deadline_change_count} motivos de alteração de prazos e {nfse_count} registros de NFS-e/certificados recriptografados."
     ))
+}
+
+/// The reasons in the history of deadlines (#519, ADR 0094).
+async fn rotate_deadline_changes() -> laravel::Result<u64> {
+    db::transaction(async |tx| {
+        rotate_text_pairs(
+            tx,
+            "SELECT id, firm_id, reason_encrypted AS first, NULL::text AS second
+             FROM deadline_changes
+             WHERE id > $1 AND reason_encrypted IS NOT NULL
+             ORDER BY id LIMIT 100 FOR UPDATE",
+            "UPDATE deadline_changes SET reason_encrypted = $1
+             WHERE $2::text IS NULL AND firm_id = $3 AND id = $4",
+        )
+        .await
+    })
+    .await
 }
 
 #[derive(db::FromRow)]

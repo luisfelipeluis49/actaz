@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use laravel::auth::policy;
-use laravel::db::Builder;
+use laravel::db::{self, Builder};
 use laravel::model::{model, update};
 use laravel::prelude::Enum;
 use laravel::time::{Timestamp, civil::Date};
@@ -18,9 +18,10 @@ use serde_json::json;
 
 use crate::models::court::choose_unit;
 use crate::models::deadline::{calculate_or_invalid, request_for};
+use crate::models::deadline_change::{DeadlineChange, DeadlineChangeKind};
 use crate::models::deadline_review::supersede_pending;
 use crate::models::{Deadline, FirmUser, LegalCase, User, record_activity};
-use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, TriggerKind};
+use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, HandBasis, TriggerKind};
 
 /// The source cancelled the publication (`ativo = false`, `data_cancelamento` or `motivo_cancelamento`).
 pub const KIND_CANCELLED: &str = "cancelled";
@@ -179,13 +180,13 @@ impl PublicationReview {
                     ));
                 };
                 let confirmed = (trigger_date, confirmed);
-                self.recalculate(actor, confirmed, court_ref, reason).await
+                db::transaction(async |_| Box::pin(self.recalculate(actor, confirmed, court_ref, reason)).await).await
             }
             ReviewDecision::Cancel => {
                 let Some(reason) = reason else {
                     return Err(invalid("reason", "Informe o motivo do cancelamento do prazo."));
                 };
-                self.cancel(actor, reason).await
+                db::transaction(async |_| Box::pin(self.cancel(actor, reason)).await).await
             }
         }
     }
@@ -224,8 +225,9 @@ impl PublicationReview {
         let (request, calculation) =
             confirmed_recalculation(self.firm_id, &deadline, changes, confirmed_fatal_deadline).await?;
 
-        let previous_fatal = deadline.fatal_deadline;
+        let before = deadline.clone();
         update!(deadline {
+            hand_basis: None::<HandBasis>,
             trigger_date: Some(trigger_date),
             availability_date: (request.trigger_kind == TriggerKind::Availability)
                 .then_some(trigger_date)
@@ -237,6 +239,8 @@ impl PublicationReview {
             calculation: Some(serde_json::to_value(&calculation)?),
         })
         .await?;
+        let kind = DeadlineChangeKind::PublicationRecalculated;
+        DeadlineChange::record(kind, &before, &deadline, Some(actor.id), reason.as_deref()).await?;
         // A pending #25 proposal was computed from the old trigger date, so it no longer applies...
         supersede_pending(deadline.id).await?;
         self.resolve(
@@ -247,7 +251,7 @@ impl PublicationReview {
             Some(trigger_date),
         )
         .await?;
-        self.log_recalculation(actor, &deadline, previous_fatal, trigger_date, &calculation)
+        self.log_recalculation(actor, &deadline, before.fatal_deadline, trigger_date, &calculation)
             .await?;
 
         Ok(self)
@@ -285,6 +289,7 @@ impl PublicationReview {
 
     async fn cancel(mut self, actor: &User, reason: String) -> laravel::Result<PublicationReview> {
         let mut deadline = self.open_deadline().await?;
+        let before = deadline.clone();
 
         update!(deadline {
             cancelled_at: Some(laravel::now().timestamp()),
@@ -292,6 +297,8 @@ impl PublicationReview {
             cancellation_reason: Some(reason.clone()),
         })
         .await?;
+        let kind = DeadlineChangeKind::PublicationCancelled;
+        DeadlineChange::record(kind, &before, &deadline, Some(actor.id), Some(&reason)).await?;
         supersede_pending(deadline.id).await?;
         self.resolve(STATUS_CANCELLED, actor, Some(reason), None, None).await?;
 
@@ -315,16 +322,35 @@ impl PublicationReview {
         Ok(self)
     }
 
-    /// The deadline, if still open. Recalculating or cancelling a deadline closed in the meantime is refused.
+    /// The deadline, locked, if it may still change. Recalculating or cancelling a deadline closed or filed in the
+    /// meantime is refused.
     async fn open_deadline(&self) -> laravel::Result<Deadline> {
-        let deadline = self.deadline().await?;
-        if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() {
-            return Err(invalid(
-                "decision",
-                "O prazo já foi encerrado; só é possível mantê-lo como está.",
-            ));
+        let deadline = Deadline::locked(self.firm_id, self.deadline_id).await?;
+        let message = if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() {
+            "O prazo já foi encerrado; só é possível mantê-lo como está."
+        } else if deadline.change_refusal().is_some() {
+            "O prazo já foi protocolado; só é possível mantê-lo como está."
+        } else {
+            return Ok(deadline);
+        };
+        Err(invalid("decision", message))
+    }
+
+    /// Closes the pending review of a deadline someone cancelled on its own page (#519): nothing is left to decide.
+    /// The reason stays, encrypted, in the deadline's history.
+    pub async fn close_for_cancelled(deadline: &Deadline, actor: &User) -> laravel::Result<()> {
+        let pending = PublicationReview::query()
+            .filter(
+                PublicationReview::firm_id.eq(deadline.firm_id)
+                    & PublicationReview::deadline_id.eq(deadline.id)
+                    & PublicationReview::status.eq(STATUS_PENDING),
+            )
+            .first()
+            .await?;
+        if let Some(mut review) = pending {
+            review.resolve(STATUS_CANCELLED, actor, None, None, None).await?;
         }
-        Ok(deadline)
+        Ok(())
     }
 
     async fn resolve(

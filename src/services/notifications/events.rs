@@ -5,9 +5,18 @@ use crate::models::legal_case::SEALED_TITLE;
 use crate::models::{
     Deadline, DeadlineReview, LEVEL_SIGILOSO, LegalCase, Publication, PublicationReview, StagnationAlert,
 };
+use crate::services::deadline_assignees::recipients;
 use crate::support::deadlines::format_date_br;
 
 use super::{NotificationCategory, NotifyPayload, notify_users};
+
+mod deadline_changes;
+pub use deadline_changes::{notify_deadline_cancelled, notify_deadline_date_changed, notify_needs_assignee};
+
+fn others(mut people: Vec<i64>, actor_id: i64) -> Vec<i64> {
+    people.retain(|&id| id != actor_id);
+    people
+}
 
 pub fn is_case_sealed(legal_case: &LegalCase) -> bool {
     legal_case.is_sealed || legal_case.effective_confidentiality_level() == LEVEL_SIGILOSO
@@ -62,11 +71,11 @@ pub async fn notify_publication_review(
     };
     let sealed =
         is_case_sealed(&legal_case) || Publication::case_is_sealed(deadline.firm_id, publication.legal_case_id).await?;
-    let recipients = publication_review_recipients(deadline, &legal_case).await?;
+    let people = recipients(deadline, &legal_case).await?;
     let (title, body) = publication_review_copy(deadline, &legal_case, review, updated, sealed);
 
     notify_users(
-        &recipients,
+        &people,
         &NotifyPayload {
             firm_id: deadline.firm_id,
             legal_case_id: Some(legal_case.id),
@@ -79,13 +88,6 @@ pub async fn notify_publication_review(
         },
     )
     .await
-}
-
-async fn publication_review_recipients(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
-    if let Some(id) = deadline.assignee_id.or(legal_case.responsible_user_id) {
-        return Ok(vec![id]);
-    }
-    active_users_with_permission(deadline.firm_id, "adm.users.manage").await
 }
 
 fn publication_review_copy(
@@ -259,13 +261,11 @@ pub async fn notify_deadline_returned(
     legal_case: &LegalCase,
     reviewer_id: i64,
 ) -> laravel::Result<u64> {
-    let Some(assignee_id) = deadline.assignee_id.filter(|&id| id != reviewer_id) else {
-        return Ok(0);
-    };
+    let people = others(recipients(deadline, legal_case).await?, reviewer_id);
     let (title, body) = deadline_returned_copy(deadline, legal_case);
 
     notify_users(
-        &[assignee_id],
+        &people,
         &NotifyPayload {
             firm_id: deadline.firm_id,
             legal_case_id: Some(legal_case.id),
@@ -303,13 +303,11 @@ pub async fn notify_calendar_proposal(deadline: &Deadline, review: &DeadlineRevi
     let Some(legal_case) = find_case(deadline.firm_id, deadline.legal_case_id).await? else {
         return Ok(0);
     };
-    let Some(recipient_id) = deadline.assignee_id.or(legal_case.responsible_user_id) else {
-        return Ok(0);
-    };
+    let people = recipients(deadline, &legal_case).await?;
     let (title, body) = calendar_proposal_copy(deadline, &legal_case, review);
 
     notify_users(
-        &[recipient_id],
+        &people,
         &NotifyPayload {
             firm_id: deadline.firm_id,
             legal_case_id: Some(legal_case.id),

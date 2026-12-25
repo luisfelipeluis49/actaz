@@ -1,0 +1,177 @@
+//! "Corrigir prazo" (#519): the form of "Novo prazo" with the stored facts, a new count, and the reason.
+
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Page, props};
+use laravel::prelude::*;
+use laravel::time::civil;
+use serde::Serialize;
+
+use crate::http::handlers::deadlines::{CaseOption, StoreDeadlineInput, deadline_request};
+use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::court::{CourtOption, court_options};
+use crate::models::deadline::court_for;
+use crate::models::deadline_workflow::{find_visible, invalid};
+use crate::models::sealed_case_view::SURFACE_DEADLINE;
+use crate::models::{Deadline, DeadlinePolicy, LegalCase, SealedCaseView, User};
+use crate::services::deadline_changes::{Correction, Seen, correct};
+use crate::support::deadlines::{CourtRef, DoubledReason, LengthUnit, STF_SEGMENT, SubstantiveNature, TriggerKind};
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ChangeReasonInput {
+    /// The fatal date on the person's screen; a deadline changed by someone else in the meantime is refused.
+    #[validate(required.message("Recarregue a página e tente de novo."))]
+    pub current_fatal_deadline: civil::Date,
+    #[validate(
+        required.message("Informe o motivo da alteração."),
+        min_length(5).message("Descreva o motivo com pelo menos :min caracteres."),
+        max_length(1000).message("Use no máximo :max caracteres.")
+    )]
+    pub reason: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct ConfirmedDateInput {
+    /// The new fatal date shown in the preview.
+    #[validate(required.message("Confira o novo prazo fatal calculado antes de salvar."))]
+    pub confirmed_fatal_deadline: civil::Date,
+}
+
+/// The stored facts, as the form holds them. A deadline from before the engine may lack some.
+#[derive(Serialize)]
+struct Facts {
+    title: String,
+    kind: String,
+    trigger_kind: Option<TriggerKind>,
+    trigger_date: Option<civil::Date>,
+    length: Option<i32>,
+    unit: Option<LengthUnit>,
+    doubled_reason: Option<DoubledReason>,
+    substantive_nature: Option<SubstantiveNature>,
+    /// Empty when it is the court of the case number.
+    court_ref: Option<String>,
+    soft_offset_days: i32,
+    alternate_trigger_kind: Option<TriggerKind>,
+    alternate_trigger_date: Option<civil::Date>,
+    personal_intimation: bool,
+}
+
+#[derive(Serialize)]
+struct Current {
+    id: i64,
+    fatal_deadline: civil::Date,
+    soft_deadline: civil::Date,
+    set_by_hand: bool,
+}
+
+pub async fn edit(
+    Authenticated(user): Authenticated<User>,
+    Params(deadline_id): Params<i64>,
+) -> laravel::Result<Page> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
+    user.authorize(DeadlinePolicy::change, &deadline).await?;
+    SealedCaseView::record(user.id, &legal_case, SURFACE_DEADLINE).await?;
+
+    let text = legal_case.text();
+    let own_court = court_for(None, &legal_case).code();
+    Ok(inertia::render(
+        "Erp/Law/Deadlines/Correct",
+        props! {
+            firm => ctx.firm,
+            current => Current {
+                id: deadline.id,
+                fatal_deadline: deadline.fatal_deadline,
+                soft_deadline: deadline.soft_deadline,
+                set_by_hand: deadline.hand_basis.is_some(),
+            },
+            refusal => deadline.change_refusal(),
+            facts => facts(&deadline, own_court.as_deref()),
+            courts => with_stored_court(court_options().await?, &deadline),
+            legal_case => CaseOption {
+                id: legal_case.id,
+                title: text.title,
+                case_number: text.case_number,
+                court_ref: own_court,
+                status: legal_case.status.clone(),
+            },
+        },
+    )
+    .without_ssr())
+}
+
+fn facts(deadline: &Deadline, own_court: Option<&str>) -> Facts {
+    let court = deadline.court_ref.as_deref().and_then(CourtRef::parse);
+    let portal = deadline.trigger_kind.is_some_and(TriggerKind::is_portal) || deadline.alternate_trigger_kind.is_some();
+    Facts {
+        title: deadline.title.clone(),
+        kind: deadline.kind.clone(),
+        trigger_kind: deadline.trigger_kind,
+        trigger_date: deadline.trigger_date,
+        length: deadline.length,
+        unit: deadline.unit,
+        doubled_reason: deadline.doubled_reason,
+        substantive_nature: deadline.substantive_nature,
+        court_ref: deadline.court_ref.clone().filter(|code| Some(code.as_str()) != own_court),
+        soft_offset_days: deadline.soft_offset_days,
+        alternate_trigger_kind: deadline.alternate_trigger_kind,
+        alternate_trigger_date: deadline.alternate_trigger_date,
+        // The STF refuses a portal trigger without the prerogative, so a stored one was declared (#104, H2).
+        personal_intimation: portal && court.is_some_and(|c| c.segment == Some(STF_SEGMENT)),
+    }
+}
+
+/// The stored court stays on offer when it is no longer in the list, or saving would change it without a word.
+fn with_stored_court(mut courts: Vec<CourtOption>, deadline: &Deadline) -> Vec<CourtOption> {
+    if let Some(code) = &deadline.court_ref
+        && !courts.iter().any(|court| &court.code == code)
+    {
+        courts.push(CourtOption {
+            court_id: 0,
+            court_unit_id: None,
+            code: code.clone(),
+            label: code.clone(),
+            segment: 0,
+        });
+    }
+    courts
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    Params(deadline_id): Params<i64>,
+    request: Request,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
+    user.authorize(DeadlinePolicy::change, &deadline).await?;
+    let input = request.validate::<StoreDeadlineInput>().await?;
+    let confirmed = request.validate::<ConfirmedDateInput>().await?;
+    let change = request.validate::<ChangeReasonInput>().await?;
+    same_case(&input, &legal_case)?;
+
+    let correction = Correction {
+        request: deadline_request(&input, &legal_case).await?,
+        title: input.title.trim().to_string(),
+        confirmed_fatal_deadline: confirmed.confirmed_fatal_deadline,
+    };
+    let seen = Seen {
+        deadline_id: deadline.id,
+        fatal_deadline: change.current_fatal_deadline,
+    };
+    let deadline = Box::pin(correct(&legal_case, &user, seen, correction, change.reason.trim())).await?;
+
+    Ok(Redirect::to(format!("/erp/juridico/prazos/{}", deadline.id)).with("status", "Prazo corrigido."))
+}
+
+/// A deadline never moves to another case: its proofs, publication and history belong to this one.
+fn same_case(input: &StoreDeadlineInput, legal_case: &LegalCase) -> laravel::Result<()> {
+    if input.legal_case_id == legal_case.id {
+        return Ok(());
+    }
+    Err(invalid(
+        "legal_case_id",
+        "Um prazo não muda de processo: cancele este e cadastre outro no processo certo.",
+    ))
+}

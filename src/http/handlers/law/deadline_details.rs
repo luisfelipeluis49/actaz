@@ -6,16 +6,18 @@ use laravel::prelude::*;
 use laravel::time::civil;
 use serde::Serialize;
 
+use super::deadline_history::change_rows;
 use crate::http::handlers::deadlines::{MemberOption, firm_members};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{
-    FIRM_TIMEZONE, MANAGE_PERMISSION, WorkflowAction, WorkflowStatus, court_time_zone, filed_after, find_visible,
+    FIRM_TIMEZONE, WorkflowAction, WorkflowStatus, court_time_zone, filed_after, find_visible,
     is_filer,
 };
 use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
-use crate::models::{Deadline, DeadlinePolicy, FilingProof, FirmUser, LegalCase, SealedCaseView, User};
-use crate::support::deadlines::SubstantiveNature;
+use crate::models::{Deadline, DeadlinePolicy, FilingProof, LegalCase, SealedCaseView, User};
+use crate::services::deadline_assignees::{Candidates, candidates, needs_new_assignee};
+use crate::support::deadlines::{DeadlineKind, HAND_BASES, HandBasis, SubstantiveNature};
 use crate::support::legal_notes::shown_calculation;
 
 #[derive(Serialize)]
@@ -30,10 +32,13 @@ struct DeadlineDetail {
     case_number: Option<String>,
     assignee_id: Option<i64>,
     assignee_name: Option<String>,
+    /// The responsible person can no longer do the work (#519).
+    needs_assignee: bool,
+    soft_offset_days: i32,
     soft_deadline: civil::Date,
     fatal_deadline: civil::Date,
     workflow_status: WorkflowStatus,
-    /// São Paulo date the deadline was cancelled after a publication review (#91); it is then closed.
+    /// São Paulo date the deadline was cancelled (#91, #519); it is then closed.
     cancelled_on: Option<civil::Date>,
     calculation: Option<serde_json::Value>,
 }
@@ -56,6 +61,8 @@ struct Abilities {
     start: bool,
     file: bool,
     check: bool,
+    /// Correct it, set its date by hand, or cancel it (#519).
+    change: bool,
     /// The user filed the pending proof, so the double-check must be done by someone else.
     is_filer: bool,
 }
@@ -75,10 +82,12 @@ pub async fn show(
     let proof_rows = proof_rows(&user, &deadline, &legal_case, &proofs, &members).await?;
     let abilities = abilities(&user, &deadline, proofs_filed_by(&proofs, &user)).await;
     let assignable = if abilities.assign {
-        assignable_members(&members, ctx.firm.id, &legal_case).await?
+        candidates(&user, &legal_case).await?
     } else {
-        Vec::new()
+        Candidates::default()
     };
+    let changes = change_rows(&deadline, &members).await?;
+    let needs_assignee = needs_new_assignee(&deadline).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
     let warning = request
         .session()
@@ -89,8 +98,10 @@ pub async fn show(
         "Erp/Law/Deadlines/Show",
         props! {
             firm => ctx.firm,
-            deadline => deadline_detail(&deadline, &legal_case, &members)?,
+            deadline => deadline_detail(&deadline, &legal_case, &members, needs_assignee)?,
             proofs => proof_rows,
+            changes => changes,
+            hand_bases => hand_bases(&deadline),
             assignable => assignable,
             abilities => abilities,
             today => today,
@@ -109,7 +120,7 @@ fn proofs_filed_by(proofs: &[FilingProof], user: &User) -> bool {
         .is_some_and(|p| is_filer(p, user))
 }
 
-fn member_name(members: &[MemberOption], id: Option<i64>) -> Option<String> {
+pub(super) fn member_name(members: &[MemberOption], id: Option<i64>) -> Option<String> {
     id.and_then(|id| members.iter().find(|m| m.id == id))
         .map(|m| m.name.clone())
 }
@@ -148,6 +159,7 @@ async fn abilities(user: &User, deadline: &Deadline, is_filer: bool) -> Abilitie
         assign: can_work && status.after(WorkflowAction::Assign).is_some(),
         start: can_work && status.after(WorkflowAction::Start).is_some() && deadline.assignee_id == Some(user.id),
         file: can_work && status.after(WorkflowAction::File).is_some(),
+        change: can_work && deadline.change_refusal().is_none(),
         check: can_check && status.after(WorkflowAction::Approve).is_some() && !is_filer,
         is_filer,
     }
@@ -157,6 +169,7 @@ fn deadline_detail(
     deadline: &Deadline,
     legal_case: &LegalCase,
     members: &[MemberOption],
+    needs_assignee: bool,
 ) -> laravel::Result<DeadlineDetail> {
     let text = legal_case.text();
     Ok(DeadlineDetail {
@@ -169,6 +182,8 @@ fn deadline_detail(
         case_number: text.case_number,
         assignee_id: deadline.assignee_id,
         assignee_name: member_name(members, deadline.assignee_id),
+        needs_assignee,
+        soft_offset_days: deadline.soft_offset_days,
         soft_deadline: deadline.soft_deadline,
         fatal_deadline: deadline.fatal_deadline,
         workflow_status: deadline.workflow(),
@@ -180,22 +195,23 @@ fn deadline_detail(
     })
 }
 
-/// Members who could take the deadline: active, managing cases, and able to see this case (sealed allow-list).
-async fn assignable_members(
-    members: &[MemberOption],
-    firm_id: i64,
-    legal_case: &LegalCase,
-) -> laravel::Result<Vec<MemberOption>> {
-    let mut eligible = Vec::new();
-    for member in members {
-        if FirmUser::user_has_permission(member.id, firm_id, MANAGE_PERMISSION).await?
-            && LegalCase::can_view_id(member.id, firm_id, Some(legal_case.id)).await?
-        {
-            eligible.push(MemberOption {
-                id: member.id,
-                name: member.name.clone(),
-            });
-        }
-    }
-    Ok(eligible)
+/// A ground for setting the date by hand, as the form offers it.
+#[derive(Serialize)]
+struct HandBasisOption {
+    value: HandBasis,
+    label: &'static str,
+    legal_basis: &'static str,
+}
+
+fn hand_bases(deadline: &Deadline) -> Vec<HandBasisOption> {
+    let substantive = deadline.kind == "substantive";
+    HAND_BASES
+        .into_iter()
+        .filter(|basis| !substantive || basis.applies_to(DeadlineKind::Substantive))
+        .map(|value| HandBasisOption {
+            value,
+            label: value.label(),
+            legal_basis: value.legal_basis(),
+        })
+        .collect()
 }
