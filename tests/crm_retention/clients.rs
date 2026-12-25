@@ -1,6 +1,6 @@
 use app::models::legal_case::CaseText;
 use app::models::{Contact, LegalCase, User};
-use app::services::{case_fees, crm_retention::sweep_firm, finance, payments};
+use app::services::{case_fees, crm_retention::sweep_firm, finance, nfse, payments};
 use laravel::testing::prelude::*;
 use laravel::time::civil::{Date, date};
 use laravel::{db::query, model::create};
@@ -330,6 +330,28 @@ async fn connect_payments(firm_id: i64, actor: &User, membership_id: i64, client
     .await?;
     payments::save_payer_document(firm_id, client_id, "cpf", "529.982.247-25", membership_id, actor.id).await?;
     Ok(account_id)
+}
+
+/// The answers about who pays go away with the client's number (#479).
+#[laravel::test]
+async fn erasure_takes_the_answers_about_who_pays(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let actor = member("admin").await?;
+    let membership_id = firm_member(firm_id, actor.id).await?;
+    let (id, _) = eligible_closed_client(firm_id).await?;
+    payments::save_payer_document(firm_id, id, "cnpj", "99999999000191", membership_id, actor.id).await?;
+    let mut details = nfse::ClientDetails::default();
+    details.set_payer(Some("2"), Some(true))?;
+    nfse::save_client_details(firm_id, id, actor.id, details).await?;
+    app.assert_database_has(
+        "finance_contact_documents",
+        json!({"contact_id":id,"public_body_level":"2","csll_agreement":true}),
+    )
+    .await;
+    assert_eq!(sweep_firm(firm_id, date(2040, 1, 1)).await?, 1);
+    app.assert_database_missing("finance_contact_documents", json!({"contact_id":id}))
+        .await;
+    Ok(())
 }
 
 #[laravel::test]

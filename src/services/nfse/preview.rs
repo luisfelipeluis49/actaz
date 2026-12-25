@@ -6,9 +6,10 @@ use laravel::db;
 use serde::Serialize;
 use sha2::Sha256;
 
+use crate::services::invoicing::{PublicRule, is_public_body_payer, rule_notes};
 use crate::support::br_documents::format_cnpj;
 
-use super::client_details::{ClientDetails, ClientRow};
+use super::client_details::{ClientDetails, load_taker_data};
 use super::contract::{ClientQuestions, EmissionCheck, PreviewLine, WithheldTaxes};
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
 use super::issuance::current_sao_paulo_iso;
@@ -68,6 +69,8 @@ pub struct NfsePreview {
     pub client_questions: ClientQuestions,
     /// True when the draft checkbox is ticked or the client's stored `public_body_level` names a government.
     pub public_body_payer: bool,
+    /// See `WithholdingPreview::withholding_notes`.
+    pub withholding_notes: Vec<&'static str>,
     pub blocking_issues: Vec<String>,
     pub can_issue: bool,
 }
@@ -95,6 +98,8 @@ pub(crate) struct InvoiceForNfse {
     pub contributions_calculated: bool,
     /// Federal taxes withheld by the client, as a person typed them.
     pub typed_withheld_cents: Option<i64>,
+    /// `PublicRule::code` of the invoice.
+    pub withholding_rule: Option<String>,
     pub has_recorded_nsfe: bool,
     pub client_name: String,
     pub client_email: Option<String>,
@@ -105,6 +110,10 @@ pub(crate) struct InvoiceForNfse {
 }
 
 impl InvoiceForNfse {
+    pub(super) fn rule(&self) -> Option<PublicRule> {
+        self.withholding_rule.as_deref().and_then(PublicRule::from_code)
+    }
+
     /// Everything the client withholds from the fee, calculated or typed.
     pub(super) fn withheld_cents(&self) -> i64 {
         let calculated = self.irrf_cents + self.csll_cents + self.csrf_cents + self.iss_cents;
@@ -181,10 +190,7 @@ pub(super) fn emission_check<'a>(
         competence_date: inv.competence_month.get(..10).unwrap_or_default(),
         issue_date: now_iso.get(..10).unwrap_or_default(),
         start,
-        public_body_payer: crate::services::invoicing::is_public_body_payer(
-            inv.public_body_payer,
-            taker.and_then(TakerData::public_level),
-        ),
+        public_body_payer: is_public_body_payer(inv.public_body_payer, taker.and_then(TakerData::public_level)),
         service_description: description,
         service_gross_cents: inv.gross_cents,
         withheld: WithheldTaxes {
@@ -225,10 +231,7 @@ fn assemble_preview(
     preview.taker_document_kind = taker_kind;
     preview.taker_document_masked = taker_masked;
     preview.taker_digest = compute_taker_digest(&inv.client_name, taker)?;
-    preview.public_body_payer = crate::services::invoicing::is_public_body_payer(
-        inv.public_body_payer,
-        taker.and_then(TakerData::public_level),
-    );
+    preview.public_body_payer = is_public_body_payer(inv.public_body_payer, taker.and_then(TakerData::public_level));
     Ok(preview)
 }
 
@@ -264,6 +267,7 @@ fn build_preview_shell(inv: &InvoiceForNfse, settings: &FirmNfseSettings, route:
         client_details: None,
         client_questions: ClientQuestions::default(),
         public_body_payer: false,
+        withholding_notes: rule_notes(inv.rule(), (inv.irrf_cents, inv.csll_cents), inv.expense_cents),
         can_issue: false,
         blocking_issues: Vec::new(),
     }
@@ -283,7 +287,7 @@ pub(super) async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> la
                 i.competence_month::text AS competence_month,
                 i.service_description, i.public_body_payer, i.gross_cents, i.expense_cents,
                 i.irrf_cents, i.irrf_calculated, i.csll_cents, i.csrf_cents, i.iss_cents, i.iss_rate_bps, i.contributions_calculated,
-                i.typed_withheld_cents,
+                i.typed_withheld_cents, i.withholding_rule,
                 (i.nsfe_number IS NOT NULL OR i.nsfe_issued_on IS NOT NULL OR i.nsfe_xml_encrypted IS NOT NULL) AS has_recorded_nsfe,
                 c.name AS client_name, c.email AS client_email,
                 f.name AS firm_name, f.legal_form AS firm_legal_form, f.tax_regime AS firm_tax_regime,
@@ -296,36 +300,6 @@ pub(super) async fn load_invoice_any_issued(firm_id: i64, invoice_id: i64) -> la
     .select_one_as::<InvoiceForNfse>()
     .await?
     .ok_or_else(|| laravel::abort(404))
-}
-
-pub(crate) async fn load_taker_data(
-    firm_id: i64,
-    contact_id: i64,
-    name: &str,
-    email: Option<&str>,
-) -> laravel::Result<Option<TakerData>> {
-    let row = db::query!(
-        "SELECT document_kind, document_encrypted, address_encrypted, personal_use, public_body_level
-         FROM finance_contact_documents
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
-    )
-    .select_one_as::<ClientRow>()
-    .await?;
-    Ok(row.map(|row| taker_from_row(row, name, email)))
-}
-
-pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> TakerData {
-    let (kind, document, address, personal_use, level) = row;
-    let details = ClientDetails::from_columns(address, personal_use, level);
-    TakerData {
-        document_kind: kind,
-        document_digits: document.as_str().to_owned(),
-        name: name.to_owned(),
-        email: email.map(str::to_owned),
-        address: details.address,
-        personal_use: details.personal_use,
-        public_body_level: details.public_body_level,
-    }
 }
 
 pub(crate) fn resolved_service_description(inv: &InvoiceForNfse) -> String {
@@ -427,7 +401,7 @@ pub(crate) fn compute_taker_digest(taker_name: &str, taker: Option<&TakerData>) 
         mac.update(b"\0");
         mac.update(t.document_digits.trim().as_bytes());
         mac.update(b"\0");
-        mac.update(serde_json::to_string(&(&t.address, t.personal_use, &t.public_body_level))?.as_bytes());
+        mac.update(serde_json::to_string(&t.details())?.as_bytes());
     }
     Ok(hex::encode(mac.finalize().into_bytes()))
 }

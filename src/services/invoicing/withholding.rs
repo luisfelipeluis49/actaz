@@ -2,15 +2,16 @@
 
 use laravel::db::{self, Transaction};
 
-use super::typed_withholding::{TypedAmount, typed_field, typed_refusal, with_typed_amount};
+use super::public_body::{PayerAnswers, PublicRule, rule_of};
+use super::typed_withholding::{TypedAmount, TypedField, typed_field, typed_refusal, with_typed_amount};
 use crate::services::nfse::{self, TaxStart, fee_rules::FeeFacts, fee_rules::MissingAnswer};
 
 /// IRRF of professional services: 1.5% (RIR/2018, art. 714; IN RFB 2.356/2026, art. 3).
-const IRRF_BPS: i32 = 150;
+pub(super) const IRRF_BPS: i32 = 150;
 /// CSLL, the only social contribution left: 1% (Lei 10.833/2003, art. 31, as in LC 214/2025, art. 509).
 const CSLL_BPS: i32 = 100;
 /// A withheld tax of up to R$ 10.00 is waived, for each payment (IN RFB 2.356/2026, art. 135).
-const WAIVED_CENTS: i64 = 1_000;
+pub(super) const WAIVED_CENTS: i64 = 1_000;
 const MISSING_CLIENT_SIMPLES: &str = "Informe se o cliente é optante pelo Simples Nacional na classificação fiscal do cliente (neste rascunho ou na fila de faturamento). Empresas do Simples Nacional são dispensadas de reter IRRF e CSLL (IN RFB 2.356/2026, art. 27).";
 
 /// Whether the payer is a public-law body: true when the draft checkbox is ticked or when the
@@ -32,6 +33,8 @@ pub struct Withholding {
     pub irrf_calculated: bool,
     /// Federal taxes that ActaZ does not calculate, as a person typed them (#485). Never a calculated tax.
     pub typed_cents: Option<i64>,
+    /// The rule behind the IRRF and the CSLL when the payer has rates of its own; `None` for any other amount.
+    pub rule: Option<PublicRule>,
 }
 
 impl Withholding {
@@ -43,6 +46,7 @@ impl Withholding {
         contributions_calculated: true,
         irrf_calculated: true,
         typed_cents: None,
+        rule: None,
     };
 
     pub const fn total_cents(&self) -> i64 {
@@ -63,14 +67,24 @@ impl Withholding {
 // its own. It is also open whether the agreement in the ADIs 8053 and 8071 moves this CSLL rule to the same day; the
 // decision keeps "the regime of 2026-12-31" until then, so ActaZ reads it that way.
 pub fn federal_withholding(gross_cents: i64, issued_on: &str, start: TaxStart) -> Withholding {
-    let above_waiver = |bps: i32| Some(round_bps(gross_cents, bps)).filter(|tax| *tax > WAIVED_CENTS);
     let contributions_calculated = start.covers(issued_on);
+    let (irrf_cents, csll_cents) = ordinary_amounts(gross_cents);
     Withholding {
-        irrf_cents: above_waiver(IRRF_BPS).unwrap_or(0),
-        csll_cents: above_waiver(CSLL_BPS).filter(|_| contributions_calculated).unwrap_or(0),
+        irrf_cents,
+        csll_cents: if contributions_calculated { csll_cents } else { 0 },
         contributions_calculated,
         ..Withholding::NONE
     }
+}
+
+/// IRRF and CSLL of an ordinary company; each one is waived alone.
+pub(super) fn ordinary_amounts(gross_cents: i64) -> (i64, i64) {
+    let above_waiver = |bps: i32| {
+        Some(round_bps(gross_cents, bps))
+            .filter(|tax| *tax > WAIVED_CENTS)
+            .unwrap_or(0)
+    };
+    (above_waiver(IRRF_BPS), above_waiver(CSLL_BPS))
 }
 
 /// The fee of one invoice, and what decides its taxes.
@@ -98,6 +112,27 @@ pub(super) struct PayerFiscal {
     pub(super) is_company: bool,
     is_simples_nacional: Option<bool>,
     pub(super) public_body_level: Option<String>,
+    pub(super) federal_state_company: Option<bool>,
+    pub(super) csll_agreement: Option<bool>,
+    /// The three answers above are about a CNPJ, so without one there are none.
+    pub(super) has_cnpj: bool,
+    /// See `PayerView::revision`.
+    pub(super) revision: Option<String>,
+}
+
+impl PayerFiscal {
+    fn answers(&self) -> PayerAnswers<'_> {
+        PayerAnswers {
+            public_body_level: self.public_body_level.as_deref(),
+            federal_state_company: self.federal_state_company,
+            csll_agreement: self.csll_agreement,
+        }
+    }
+
+    /// A public body, by the box of the draft or by the client's answer, or a company of the Union.
+    pub(super) fn has_own_rates(&self, box_ticked: bool) -> bool {
+        self.federal_state_company == Some(true) || is_public_body_payer(box_ticked, self.public_body_level.as_deref())
+    }
 }
 
 /// Withholding of an invoice. Shared with the read-only preview (#72) so the preview can never drift from what `emit`
@@ -128,10 +163,17 @@ async fn calculated_tx(
     start: TaxStart,
 ) -> laravel::Result<Result<Withholding, String>> {
     // TODO(#50): autonomous-lawyer IRPF/INSS calculations remain with the tomador and RPA workflow.
-    let withholds = fee.gross_cents > 0 && firm.legal_form != "autonomo_pf" && firm.tax_regime != "simples_nacional";
-    let Some(payer) = payer.filter(|payer| withholds && payer.is_company) else {
+    let own_rates = start.covers(fee.issued_on) && payer.is_some_and(|p| p.has_own_rates(fee.public_body_payer));
+    let calculates = fee.gross_cents > 0 && firm.legal_form != "autonomo_pf";
+    let Some(payer) = payer.filter(|payer| calculates && (payer.is_company || own_rates)) else {
         return Ok(Ok(Withholding::NONE));
     };
+    if firm.tax_regime == "simples_nacional" {
+        return Ok(Ok(Withholding {
+            rule: own_rates.then_some(PublicRule::FirmInSimples),
+            ..Withholding::NONE
+        }));
+    }
     let mut tax = match federal_for_payer(fee, payer, start) {
         Ok(tax) => tax,
         Err(missing) => return Ok(Err(missing)),
@@ -142,19 +184,34 @@ async fn calculated_tx(
     withheld_iss_tx(tx, fee, payer, start, &mut tax).await
 }
 
-/// Applies IN RFB 2.356/2026 art. 27 when the client's Simples Nacional status changes IRRF or CSLL.
+/// IRRF and CSLL by the rule of whoever pays. A typed amount of a public body replaces both, so nothing is asked for it.
 fn federal_for_payer(fee: &TaxedFee<'_>, payer: &PayerFiscal, start: TaxStart) -> Result<Withholding, String> {
-    let mut tax = federal_withholding(fee.gross_cents, fee.issued_on, start);
-    let public_body = is_public_body_payer(fee.public_body_payer, payer.public_body_level.as_deref());
-    if !start.covers(fee.issued_on) || public_body || (tax.irrf_cents == 0 && tax.csll_cents == 0) {
+    if fee.typed.is_some_and(|typed| typed.field == TypedField::PublicBody) {
+        return Ok(Withholding::NONE);
+    }
+    let ordinary = federal_withholding(fee.gross_cents, fee.issued_on, start);
+    if !start.covers(fee.issued_on) {
+        return Ok(ordinary);
+    }
+    if let Some(rule) = rule_of(fee.public_body_payer, payer.answers(), fee.gross_cents)? {
+        let (irrf_cents, csll_cents) = rule.withheld(fee.gross_cents);
+        return Ok(Withholding {
+            irrf_cents,
+            csll_cents,
+            rule: Some(rule),
+            ..Withholding::NONE
+        });
+    }
+    ordinary_for_client(ordinary, payer.is_simples_nacional)
+}
+
+/// Applies IN RFB 2.356/2026 art. 27 when the client's Simples Nacional status changes IRRF or CSLL.
+fn ordinary_for_client(tax: Withholding, client_in_simples: Option<bool>) -> Result<Withholding, String> {
+    if tax.irrf_cents == 0 && tax.csll_cents == 0 {
         return Ok(tax);
     }
-    match payer.is_simples_nacional {
-        Some(true) => {
-            tax.irrf_cents = 0;
-            tax.csll_cents = 0;
-            Ok(tax)
-        }
+    match client_in_simples {
+        Some(true) => Ok(Withholding::NONE),
         Some(false) => Ok(tax),
         None => Err(MISSING_CLIENT_SIMPLES.to_owned()),
     }
@@ -185,23 +242,6 @@ async fn withheld_iss_tx(
     })
 }
 
-/// Resolves whether a client is a public-law body using both the draft flag and the stored client level.
-pub(super) async fn payer_public_body_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    client_contact_id: i64,
-    draft_flag: bool,
-) -> laravel::Result<bool> {
-    let level = tx
-        .query("SELECT public_body_level FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
-        .bind(firm_id)
-        .bind(client_contact_id)
-        .scalar::<Option<String>>()
-        .await?
-        .flatten();
-    Ok(is_public_body_payer(draft_flag, level.as_deref()))
-}
-
 pub(super) async fn load_parties(
     tx: &mut Transaction<'_>,
     fee: &TaxedFee<'_>,
@@ -214,8 +254,12 @@ pub(super) async fn load_parties(
         .ok_or_else(|| laravel::abort(404))?;
     let payer = tx
         .query(
-            "SELECT c.is_company,c.is_simples_nacional,d.public_body_level FROM contacts c
-             LEFT JOIN finance_contact_documents d ON d.firm_id=c.firm_id AND d.contact_id=c.id
+            "SELECT c.is_company,c.is_simples_nacional,d.public_body_level,d.federal_state_company,d.csll_agreement,
+                d.contact_id IS NOT NULL AS has_cnpj,
+                (SELECT updated_at::text FROM finance_contact_documents WHERE firm_id=c.firm_id AND contact_id=c.id) AS revision
+             FROM contacts c
+             LEFT JOIN finance_contact_documents d
+                ON d.firm_id=c.firm_id AND d.contact_id=c.id AND d.document_kind='cnpj'
              WHERE c.firm_id=$1 AND c.id=$2",
         )
         .bind(fee.firm_id)
@@ -225,16 +269,14 @@ pub(super) async fn load_parties(
     Ok((firm, payer))
 }
 
-/// The government that pays. The answer about the client is asked for a note, so an invoice may be older than it; then
-/// the payer box of the draft decides. Which government it is moves the ISS by one cent at most, and the note refuses
-/// an invoice whose ISS is not its own.
-fn public_level(payer: &PayerFiscal, public_body_payer: bool) -> Option<&str> {
-    if !is_public_body_payer(public_body_payer, payer.public_body_level.as_deref()) {
-        return None;
-    }
+/// The government that pays, for the ISS. A company of the Union is none, whatever the box says. With the box and no
+/// answer the client is still a public body; which government it is moves the ISS by one cent at most, and the note
+/// refuses an invoice whose ISS is not its own.
+fn public_level(payer: &PayerFiscal, box_ticked: bool) -> Option<&str> {
     match payer.public_body_level.as_deref() {
+        _ if payer.federal_state_company == Some(true) => None,
         Some(level) if !level.is_empty() && level != "0" => Some(level),
-        _ => Some("2"),
+        _ => box_ticked.then_some("2"),
     }
 }
 
@@ -249,18 +291,29 @@ fn missing_text(missing: MissingAnswer, competence_month: &str) -> String {
     }
 }
 
-/// Same items as emission: manual items and reserved time entries are fees; expense items are reimbursements.
-pub(super) async fn draft_gross_tx(tx: &mut Transaction<'_>, firm_id: i64, invoice_id: i64) -> laravel::Result<i64> {
-    let gross = tx
+/// Whether a public-law body pays, as the issued invoice stores it.
+pub(super) async fn payer_public_body_tx(tx: &mut Transaction<'_>, fee: &TaxedFee<'_>) -> laravel::Result<bool> {
+    let (_, payer) = load_parties(tx, fee).await?;
+    Ok(payer.is_some_and(|payer| public_level(&payer, fee.public_body_payer).is_some()))
+}
+
+/// Fees and reimbursements of a draft, from the same items as emission: manual items and reserved time entries are fees.
+pub(super) async fn draft_totals_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    invoice_id: i64,
+) -> laravel::Result<(i64, i64)> {
+    let totals = tx
         .query(
-            "SELECT COALESCE(sum(amount_cents),0)::bigint FROM invoice_items
-             WHERE firm_id=$1 AND invoice_id=$2 AND kind<>'despesa' AND (kind='manual' OR reservation_active)",
+            "SELECT COALESCE(sum(amount_cents) FILTER (WHERE kind='manual' OR (kind<>'despesa' AND reservation_active)),0)::bigint,
+                    COALESCE(sum(amount_cents) FILTER (WHERE kind='despesa'),0)::bigint
+             FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2",
         )
         .bind(firm_id)
         .bind(invoice_id)
-        .scalar::<i64>()
+        .select_one_as::<(i64, i64)>()
         .await?;
-    Ok(gross.unwrap_or(0))
+    Ok(totals.unwrap_or_default())
 }
 
 pub fn round_bps(cents: i64, basis_points: i32) -> i64 {

@@ -56,6 +56,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
 pub use client_details::{ClientAddress, ClientDetails, export_client_details, save_client_details};
+pub(crate) use client_details::{record_client_update, update_client_details_tx};
 pub use contract::{
     ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
     SplitAuthor, StateText, WithheldTaxes,

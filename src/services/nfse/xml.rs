@@ -1,6 +1,8 @@
 //! Sistema Nacional NFS-e v1.02 documents (`DPS_v1.02.xsd` and `pedRegEvento_v1.02.xsd`) and their identifiers
 //! (#439, #459, ADR 0086). `xml_dps` writes the groups of the DPS.
 
+use crate::services::invoicing::PayerAnswers;
+
 use super::client_details::{ClientAddress, ClientDetails};
 use super::national_fields::{ApproximateTaxes, PublicSale};
 use super::provider::{NfseEmissionPayload, NfseEnvironment, NfseTransportError};
@@ -27,6 +29,8 @@ pub struct TakerData {
     pub personal_use: Option<bool>,
     /// See `ClientDetails::public_body_level`.
     pub public_body_level: Option<String>,
+    pub federal_state_company: Option<bool>,
+    pub csll_agreement: Option<bool>,
 }
 
 impl TakerData {
@@ -35,6 +39,20 @@ impl TakerData {
             address: self.address.clone(),
             personal_use: self.personal_use,
             public_body_level: self.public_body_level.clone(),
+            federal_state_company: self.federal_state_company,
+            csll_agreement: self.csll_agreement,
+        }
+    }
+
+    /// The answers that decide the withheld IRRF and CSLL. They are about a company number only.
+    pub(super) fn payer_answers(&self) -> PayerAnswers<'_> {
+        if !self.is_company() {
+            return PayerAnswers::default();
+        }
+        PayerAnswers {
+            public_body_level: self.public_body_level.as_deref(),
+            federal_state_company: self.federal_state_company,
+            csll_agreement: self.csll_agreement,
         }
     }
 

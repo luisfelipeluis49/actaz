@@ -30,6 +30,10 @@ pub fn routes(route: &mut Router) {
         "/erp/financeiro/faturamento/clientes/{client_id}/simples",
         update_client_simples,
     );
+    route.patch(
+        "/erp/financeiro/faturamento/clientes/{client_id}/pagador",
+        update_payer_answers,
+    );
     route.post(PATH, store_draft);
     route.delete("/erp/financeiro/faturamento/{id}", destroy_draft);
     route.post("/erp/financeiro/faturamento/{id}/itens/tempo", add_time_item);

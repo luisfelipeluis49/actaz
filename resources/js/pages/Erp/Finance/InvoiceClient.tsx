@@ -29,6 +29,13 @@ type Invoice = {
     nsfe_number: string | null;
     nsfe_issued_on: string | null;
     public_body_payer: boolean;
+    /** The rule of a public payer. Empty when the amounts were not calculated by one. */
+    withholding_basis?: string | null;
+    /** What a public payer must check when they were not. */
+    payer_notice?: string | null;
+    /** Nobody withholds IRRF or CSLL from the firm. */
+    is_exempt?: boolean;
+    irrf_rate_bps?: number;
     legacy_tax_rules?: boolean;
     autonomous: boolean;
     simples_nacional: boolean;
@@ -89,11 +96,12 @@ function federalNotice(invoice: Invoice): string | null {
 
 function InvoiceNotices({ invoice }: { invoice: Invoice }) {
     const federal = federalNotice(invoice);
+    const aboutPayer = invoice.withholding_basis ?? invoice.payer_notice ?? null;
     return (
         <>
-            {invoice.public_body_payer && (
+            {aboutPayer !== null && (
                 <p role="status" className={noticeClass}>
-                    {invoice.legacy_tax_rules ? text.publicPayerLegacyClientNotice : text.publicPayerClientNotice}
+                    {aboutPayer}
                 </p>
             )}
             {federal !== null && (
@@ -191,7 +199,7 @@ function ServicesTable({ items }: { items: Item[] }) {
 /** An old invoice has PIS, COFINS and CSLL in one amount. */
 function ContributionRow({ invoice }: { invoice: Invoice }) {
     if (invoice.csrf_cents !== '0') return <Row label={text.csrfWithheld} value={`− ${money(invoice.csrf_cents)}`} />;
-    if (invoice.csll_cents === null || invoice.legacy_tax_rules) return null;
+    if (invoice.csll_cents === null || invoice.legacy_tax_rules || invoice.is_exempt) return null;
     return <Row label={text.csllWithheld} value={`− ${money(invoice.csll_cents)}`} />;
 }
 
@@ -204,8 +212,11 @@ function TaxSummary({ invoice }: { invoice: Invoice }) {
             </h2>
             <dl>
                 <Row label={text.feeGrossAmount} value={money(invoice.gross_cents)} />
-                {invoice.irrf_cents !== null && (
-                    <Row label={text.irrfWithheld} value={`− ${money(invoice.irrf_cents)}`} />
+                {invoice.irrf_cents !== null && !invoice.is_exempt && (
+                    <Row
+                        label={text.irrfWithheld(invoice.irrf_rate_bps ?? 150)}
+                        value={`− ${money(invoice.irrf_cents)}`}
+                    />
                 )}
                 <ContributionRow invoice={invoice} />
                 {typed !== null && <Row label={text.typedWithholding.row} value={`− ${money(typed)}`} />}
