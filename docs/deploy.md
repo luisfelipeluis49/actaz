@@ -356,7 +356,7 @@ It refuses the `actaz` database as a target, refuses a target that exists, and d
 A new server needs none of this. For a database from before December 2026, after the deploy:
 
 - `sudo actaz run contacts:backfill-match-keys` (#174) and `sudo actaz run whatsapp:recompute-phone-hashes` (#228), once. Both can run again without harm. Capture, WhatsApp and the client portal find people only through these values.
-- `sudo actaz run contacts:backfill-match-keys` once more after the first deploy with #519, also when it ran before: a mobile number with and without the ninth digit now has one key. Until then, a contact stored without the digit is not found by its phone.
+- `sudo actaz run contacts:backfill-match-keys` once more after the first deploy with #519, also when it ran before: a mobile number with and without the ninth digit now has one key. Until then, a contact stored without the digit is not found by its phone. A foreign WhatsApp number of 10 or 11 digits that an older release took for a Brazilian one cannot be recognized afterwards: the next message of that person opens a new thread, and staff put the right number, with `+`, in the contact.
 - Each existing firm must complete [the website intake](#required-setup-for-website-intake-115).
 
 Migrations that need downtime, such as the consents of #112 and the 2027 tax rules (#473), need no special care: every deploy stops the old release before it migrates.

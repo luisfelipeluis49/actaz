@@ -11,7 +11,7 @@ use laravel::time::Timestamp;
 
 use crate::models::contact_consent::normalize_email;
 use crate::services::channel_capture::matching::normalize_document;
-use crate::services::whatsapp::webhook::comparable_whatsapp_phone;
+use crate::services::whatsapp::webhook::contact_whatsapp_phone;
 use crate::support::blind_index::{ContactMatchKind, contact_match_index};
 use crate::support::br_phone::comparable_phone;
 
@@ -59,7 +59,7 @@ fn build_keys(
         if let Some(br) = comparable_phone(phone) {
             push_unique_key(&mut keys, firm_id, ContactMatchKind::PhoneBr, &br)?;
         }
-        let wa = comparable_whatsapp_phone(phone);
+        let wa = contact_whatsapp_phone(phone);
         if !wa.is_empty() {
             push_unique_key(&mut keys, firm_id, ContactMatchKind::PhoneWa, &wa)?;
         }

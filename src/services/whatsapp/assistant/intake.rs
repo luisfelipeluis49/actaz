@@ -2,7 +2,7 @@ use crate::models::{Contact, WhatsappThread};
 use crate::services::agent_runtime::PortalVisibleCase;
 use crate::services::channel_capture::{self, CaptureChannel, CaptureOutcome, CapturePayload, CaptureSender};
 use crate::services::contact_intake::ConsentChoices;
-use crate::services::whatsapp::webhook::comparable_whatsapp_phone;
+use crate::services::whatsapp::webhook::sender_phone_for_contact;
 use laravel::model::update;
 use serde_json::{Value, json};
 
@@ -70,7 +70,7 @@ fn lead_sender(thread: &WhatsappThread, name: Option<&str>, phone_verified: bool
     CaptureSender {
         name: Some(lead_name),
         // The contact gets the number people dial. The thread keeps the one Meta sent, and answers go there.
-        phone: Some(comparable_whatsapp_phone(thread.phone_encrypted.as_str())),
+        phone: sender_phone_for_contact(thread.phone_encrypted.as_str()),
         phone_verified,
         ..Default::default()
     }
@@ -116,7 +116,7 @@ pub(super) async fn record_known_contact_capture(
             name: Some(contact.name.clone()),
             email: contact.email.clone(),
             email_verified: contact.email.is_some(),
-            phone: Some(thread.phone_encrypted.as_str().to_string()),
+            phone: sender_phone_for_contact(thread.phone_encrypted.as_str()),
             phone_verified: true,
             ..Default::default()
         },

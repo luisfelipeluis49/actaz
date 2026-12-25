@@ -11,7 +11,7 @@ use laravel::time::Timestamp;
 use std::sync::Arc;
 
 use super::media;
-use super::receive::{comparable_whatsapp_phone, normalize_whatsapp_phone, phone_hash_for_firm};
+use super::receive::{contact_whatsapp_phone, normalize_whatsapp_phone, phone_hash_for_firm, sender_whatsapp_phone};
 use super::{MAX_WEBHOOK_ATTEMPTS, NormalizedWebhookMessage, STUCK_PROCESSING_SECONDS, WINDOW_SECONDS};
 
 fn fold_pt_accents(s: &str) -> String {
@@ -48,7 +48,7 @@ enum PhoneMatch {
 
 /// Finds the contact of a sender, also when the contact has the ninth digit and the number of Meta does not (#519).
 async fn find_contact_by_phone(firm_id: i64, sender: &str) -> laravel::Result<PhoneMatch> {
-    let comparable = comparable_whatsapp_phone(sender);
+    let comparable = sender_whatsapp_phone(sender);
     if comparable.is_empty() {
         return Ok(PhoneMatch::None);
     }
@@ -74,7 +74,7 @@ async fn find_contact_by_phone(firm_id: i64, sender: &str) -> laravel::Result<Ph
     let mut matches = Vec::new();
     for c in contacts {
         if let Some(p) = c.phone.as_deref()
-            && comparable_whatsapp_phone(p) == comparable
+            && contact_whatsapp_phone(p) == comparable
         {
             matches.push(c);
             if matches.len() > 1 {

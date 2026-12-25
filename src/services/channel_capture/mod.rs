@@ -6,6 +6,7 @@ mod consent;
 mod new_matter;
 mod pipeline;
 mod resolve;
+mod typed;
 
 pub use consent::{
     export_for_contact, is_whatsapp_opted_out, load_consent_state, mirror_whatsapp_opt_in, mirror_whatsapp_opt_out,
@@ -15,6 +16,7 @@ pub(crate) use consent::{
     is_whatsapp_opted_out_tx, mirror_whatsapp_opt_in_tx, mirror_whatsapp_opt_out_tx, record_whatsapp_opt_in_regrant_tx,
 };
 pub use pipeline::capture;
+pub use typed::{TypedCapture, capture_typed};
 
 use std::sync::OnceLock;
 

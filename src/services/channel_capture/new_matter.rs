@@ -74,7 +74,7 @@ async fn write_note(ctx: &CaptureCtx<'_>, contact_id: i64, opportunity_id: i64) 
 }
 
 /// Everything the member typed, also when it differs from the contact: nothing is dropped.
-fn typed_text(ctx: &CaptureCtx<'_>) -> String {
+pub(super) fn typed_text(ctx: &CaptureCtx<'_>) -> String {
     let (sender, payload) = (ctx.sender, ctx.payload);
     let lines = [
         ("Nome informado", &sender.name),

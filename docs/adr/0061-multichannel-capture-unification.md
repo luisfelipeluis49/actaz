@@ -22,11 +22,13 @@ All five channels call `channel_capture::capture(firm_id, channel, sender, paylo
 Matching is strictly scoped to `firm_id` and excludes anonymized contacts (`anonymized_at IS NULL`):
 1. **Email** (`normalize_email`)
 2. **Normalized Brazilian phone** (`support::br_phone::comparable_phone`: a mobile number with and without the ninth digit is the same, #519)
+   A WhatsApp sender comes with a country code: only `55…` is Brazilian ([ADR 0031](0031-crm-contact-deduplication.md)).
 3. **Document (CPF/CNPJ)** (11 or 14 digits compared against `contacts.tax_document_encrypted` and `finance_contact_documents.document_encrypted`)
 4. **Name-only matching is never performed.**
 
 **Verified vs unverified identities:**
 - **Verified identities** (`client_portal` authenticated session, `whatsapp` sender phone as seen by Meta) are permitted to match and attach onto an existing contact (`MatchedBy::ContactId`, `Email`, `Phone`, or `Document`). Matching covers all non-anonymized contacts, clients included.
+- **A sender whose contact is already known** (`client_portal`, and a WhatsApp thread with its contact) attaches to that contact (`MatchedBy::ContactId`). The identifiers are not compared again: two people may share an e-mail (#519).
 - **`manual` staff entries** prove nothing about the person: the member decides (#519, [ADR 0031](0031-crm-contact-deduplication.md)). With a chosen contact the entry becomes a new matter of that contact; without one it is a new contact, marked as a possible duplicate when the firm knows the e-mail or the phone.
 - **Unverified public identities** (`website_form` and `website_chatbot` anonymous visitors, passing `email_verified: false, phone_verified: false`) **never** attach to an existing contact and **never** record consent on an existing contact. Instead, capture creates a **new** contact (reusing only a contact previously created by the exact same `(firm_id, channel, external_id)`), and if any existing contact in the firm matches by email, phone, or document, sets `potential_duplicate = true` and records `duplicate_candidate_ids` on `channel_capture_entries` so staff decide via the existing `contact_merge::merge` flow.
 

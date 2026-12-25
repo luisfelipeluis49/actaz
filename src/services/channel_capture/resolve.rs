@@ -39,10 +39,12 @@ async fn find_match(
     ctx: &CaptureCtx<'_>,
     is_verified: bool,
 ) -> laravel::Result<Option<matching::MatchOutcome>> {
-    if ctx.channel != CaptureChannel::ClientPortal {
-        return matching::find_matches(tx, ctx.firm_id, ctx.sender, is_verified).await;
-    }
-    let cid = ctx.sender.contact_id.ok_or_else(|| laravel::abort(404))?;
+    // The portal and a WhatsApp thread know the contact. An e-mail that two people share must not choose another (#519).
+    let cid = match (ctx.channel, ctx.sender.contact_id) {
+        (CaptureChannel::ClientPortal | CaptureChannel::Whatsapp, Some(cid)) => cid,
+        (CaptureChannel::ClientPortal, None) => return Err(laravel::abort(404)),
+        _ => return matching::find_matches(tx, ctx.firm_id, ctx.sender, is_verified).await,
+    };
     tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL FOR UPDATE")
         .bind(ctx.firm_id)
         .bind(cid)

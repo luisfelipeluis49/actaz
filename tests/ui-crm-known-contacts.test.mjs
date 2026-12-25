@@ -69,3 +69,33 @@ await test('who may not read contacts learns only that one exists', async () => 
     assert.ok(button('É outra pessoa: salvar novo lead'));
     await unmount();
 });
+
+const type = (container, name, value) =>
+    act(() => {
+        const input = container.querySelector(`[name="${name}"]`);
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+
+await test('another e-mail or phone takes the question away, another name does not', async () => {
+    for (const [field, value] of [
+        ['email', 'outra@exemplo.test'],
+        ['phone', '(11) 95555-4444'],
+    ]) {
+        const { container, unmount } = await open({ known_contacts: [MARIA] }, { known_contact: ASK });
+        const question = () => container.querySelector('[data-question]');
+        await submit(container);
+        await type(container, 'name', 'Maria S. Souza');
+        assert.ok(question(), 'the name does not choose the match');
+
+        await type(container, field, value);
+        assert.equal(question(), null, field);
+
+        await submit(container);
+        assert.equal(document.activeElement, question(), 'the next save asks again');
+        const last = posts().at(-1)[2];
+        assert.equal(last[field], value);
+        assert.equal('another_person' in last, false);
+        await unmount();
+    }
+});

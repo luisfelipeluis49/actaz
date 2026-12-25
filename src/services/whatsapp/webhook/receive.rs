@@ -1,6 +1,6 @@
 use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::models::WhatsappConnection;
-use crate::support::br_phone::{comparable_phone, normalize_phone};
+use crate::support::br_phone::{comparable_phone, international, normalize_phone};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt;
 use laravel::db;
@@ -13,17 +13,34 @@ use subtle::ConstantTimeEq;
 
 use super::NormalizedWebhookMessage;
 
+/// The form a thread keeps of the number Meta sent, for its hash and every answer: `+55…` for a valid Brazilian number,
+/// else only the digits. Meta always sends the country code and never the `+`.
 pub fn normalize_whatsapp_phone(raw: &str) -> String {
-    if let Some(normalized) = normalize_phone(raw) {
-        return normalized;
-    }
-    raw.chars().filter(char::is_ascii_digit).collect()
+    international(raw)
+        .and_then(|number| normalize_phone(&number))
+        .unwrap_or_else(|| digits(raw))
 }
 
-/// The form of [`comparable_phone`] to find the contact of a sender. A thread keeps the number as Meta sent it: its hash
-/// and every answer use [`normalize_whatsapp_phone`].
-pub fn comparable_whatsapp_phone(raw: &str) -> String {
-    comparable_phone(raw).unwrap_or_else(|| normalize_whatsapp_phone(raw))
+/// The number of a sender or a thread, to compare it with [`contact_whatsapp_phone`]. Only `55…` is Brazilian and may
+/// get the ninth digit; any other number keeps its own digits (#519).
+pub fn sender_whatsapp_phone(raw: &str) -> String {
+    international(raw)
+        .and_then(|number| comparable_phone(&number))
+        .unwrap_or_else(|| digits(raw))
+}
+
+/// The number of a contact, typed by people: without a `+` it may be a Brazilian number without the country code.
+pub fn contact_whatsapp_phone(typed: &str) -> String {
+    comparable_phone(typed).unwrap_or_else(|| digits(typed))
+}
+
+/// The number of a sender as a contact keeps it. The `+` tells a foreign number from a typed Brazilian one.
+pub fn sender_phone_for_contact(raw: &str) -> Option<String> {
+    international(&sender_whatsapp_phone(raw))
+}
+
+fn digits(raw: &str) -> String {
+    raw.chars().filter(char::is_ascii_digit).collect()
 }
 
 pub fn phone_hash_for_firm(firm_id: i64, normalized_phone: &str) -> laravel::Result<String> {

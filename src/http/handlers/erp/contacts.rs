@@ -14,7 +14,7 @@ use crate::models::contact_consent::{ConsentPurpose, ContactConsentPolicy};
 use crate::models::contact_interaction::ContactInteractionPolicy;
 use crate::models::opportunity::OpportunityPolicy;
 use crate::models::{Contact, ContactPolicy, LegalCasePolicy, User, record_activity};
-use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
+use crate::services::channel_capture::{self, CapturePayload, CaptureSender, TypedCapture};
 use crate::services::contact_intake::{self, ConsentChoices};
 
 mod known;
@@ -187,22 +187,23 @@ pub async fn create(Authenticated(user): Authenticated<User>) -> laravel::Result
 
 pub async fn store(
     Authenticated(user): Authenticated<User>,
-    Valid(input): Valid<StoreContactInput>,
+    Valid(mut input): Valid<StoreContactInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(ContactPolicy::create, ctx.firm.id).await?;
     let legal_triage = can_perform_legal_triage(&ctx).await?;
-    let decision = known::Decision {
-        existing_contact_id: input.existing_contact_id,
-        another_person: input.another_person,
-    };
+    let can_view = ContactPolicy::view_any(&user, ctx.firm.id).await;
+    // Who may not read contacts gets no list to choose from, and must not learn by trying which contact has a phone.
+    input.existing_contact_id = input.existing_contact_id.filter(|_| can_view);
+    let (chosen, another_person) = (input.existing_contact_id, input.another_person);
     let (sender, payload) = triage_capture(input, user.id, legal_triage)?;
-    known::ensure_decided(&user, ctx.firm.id, &sender, &decision).await?;
-    let outcome = channel_capture::capture(ctx.firm.id, CaptureChannel::Manual, sender, payload).await?;
-    if decision.existing_contact_id.is_some() {
-        return Ok(Redirect::to(format!("/erp/crm/contacts/{}", outcome.contact_id)));
+    match channel_capture::capture_typed(ctx.firm.id, sender, payload, another_person).await? {
+        TypedCapture::Undecided(known) => Err(known::question(ctx.firm.id, &known, can_view).await?),
+        TypedCapture::Saved(outcome) if chosen.is_some() => {
+            Ok(Redirect::to(format!("/erp/crm/contacts/{}", outcome.contact_id)))
+        }
+        TypedCapture::Saved(_) => Ok(Redirect::to("/erp/crm/contacts")),
     }
-    Ok(Redirect::to("/erp/crm/contacts"))
 }
 
 /// What a member typed, for the capture. Only who does legal triage records the matter and the consents.

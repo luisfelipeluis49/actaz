@@ -73,6 +73,16 @@ async fn capture_inner(
     sender: CaptureSender,
     payload: CapturePayload,
 ) -> laravel::Result<CaptureOutcome> {
+    let ctx = build_ctx(firm_id, channel, &sender, &payload)?;
+    db::transaction(async |tx| Box::pin(run_capture(tx, &ctx)).await).await
+}
+
+pub(super) fn build_ctx<'a>(
+    firm_id: i64,
+    channel: CaptureChannel,
+    sender: &'a CaptureSender,
+    payload: &'a CapturePayload,
+) -> laravel::Result<CaptureCtx<'a>> {
     payload.consents.validate()?;
     let practice_area = payload.practice_area.clone().unwrap_or_else(|| "outro".to_owned());
     if !crate::models::opportunity::PRACTICE_AREAS.contains(&practice_area.as_str()) {
@@ -83,19 +93,18 @@ async fn capture_inner(
     }
     let now = laravel::now();
     let requested_on = crate::services::follow_ups::sao_paulo_date(now.timestamp())?;
-    let ctx = CaptureCtx {
+    Ok(CaptureCtx {
         firm_id,
         channel,
-        sender: &sender,
-        payload: &payload,
+        sender,
+        payload,
         now,
         requested_on,
         practice_area,
-    };
-    db::transaction(async |tx| Box::pin(run_capture(tx, &ctx)).await).await
+    })
 }
 
-async fn run_capture(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<CaptureOutcome> {
+pub(super) async fn run_capture(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<CaptureOutcome> {
     crm_funnel::lock_funnel(tx, ctx.firm_id).await?;
     if let Some(existing) = find_replay(ctx).await? {
         return replay_outcome(ctx.firm_id, existing).await;
@@ -137,7 +146,7 @@ async fn find_replay(ctx: &CaptureCtx<'_>) -> laravel::Result<Option<ChannelCapt
         .await
 }
 
-async fn replay_outcome(firm_id: i64, existing: ChannelCaptureEntry) -> laravel::Result<CaptureOutcome> {
+pub(super) async fn replay_outcome(firm_id: i64, existing: ChannelCaptureEntry) -> laravel::Result<CaptureOutcome> {
     let consent_state = load_consent_state(firm_id, existing.contact_id).await?;
     let duplicate_candidate_ids = existing
         .duplicate_candidate_ids

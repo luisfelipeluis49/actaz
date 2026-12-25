@@ -7,10 +7,10 @@ use laravel::testing::{TestRequest, TestResponse};
 
 use super::{contact, member, seed, submission};
 
-const EMAIL: &str = "conhecida@example.test";
-const PHONE: &str = "(31) 97777-0011";
+pub(super) const EMAIL: &str = "conhecida@example.test";
+pub(super) const PHONE: &str = "(31) 97777-0011";
 
-fn type_lead(app: &Application, user: &User, extra: serde_json::Value) -> TestRequest {
+pub(super) fn type_lead(app: &Application, user: &User, extra: serde_json::Value) -> TestRequest {
     let mut lead = json!({
         "name": "Maria S. Souza",
         "email": EMAIL.to_uppercase(),
@@ -26,7 +26,7 @@ fn type_lead(app: &Application, user: &User, extra: serde_json::Value) -> TestRe
 }
 
 /// The known contact, taken in by a member, with the three reminders of their first matter.
-async fn known(app: &Application, firm_id: i64, user: &User) -> laravel::Result<Contact> {
+pub(super) async fn known(app: &Application, firm_id: i64, user: &User) -> laravel::Result<Contact> {
     app.post("/erp/crm/contacts")
         .acting_as(user)
         .form([("name", "Maria Souza"), ("email", EMAIL), ("phone", PHONE)])
@@ -41,21 +41,21 @@ async fn count(sql: &'static str, firm_id: i64, contact_id: i64) -> laravel::Res
         .map(Option::unwrap_or_default)
 }
 
-async fn pending_follow_ups(firm_id: i64, contact_id: i64) -> laravel::Result<i64> {
+pub(super) async fn pending_follow_ups(firm_id: i64, contact_id: i64) -> laravel::Result<i64> {
     let sql = "SELECT count(*) FROM follow_ups WHERE firm_id = $1 AND contact_id = $2 AND status = 'pending'";
     count(sql, firm_id, contact_id).await
 }
 
-async fn matters(firm_id: i64, contact_id: i64) -> laravel::Result<i64> {
+pub(super) async fn matters(firm_id: i64, contact_id: i64) -> laravel::Result<i64> {
     let sql = "SELECT count(*) FROM opportunities WHERE firm_id = $1 AND contact_id = $2";
     count(sql, firm_id, contact_id).await
 }
 
-async fn contacts_of(firm_id: i64) -> laravel::Result<u64> {
+pub(super) async fn contacts_of(firm_id: i64) -> laravel::Result<u64> {
     Contact::query().filter(Contact::firm_id.eq(firm_id)).count().await
 }
 
-fn assert_asked(response: &TestResponse) {
+pub(super) fn assert_asked(response: &TestResponse) {
     response.assert_status(422);
     assert!(response.json()["errors"]["known_contact"].is_array());
 }
@@ -101,10 +101,8 @@ async fn the_page_shows_who_the_known_contact_is(app: Application) -> laravel::R
     Ok(())
 }
 
-#[laravel::test]
-async fn a_member_without_access_to_contacts_learns_only_that_one_exists(app: Application) -> laravel::Result<()> {
-    let (firm_id, admin) = (seed().await?, member("admin").await?);
-    known(&app, firm_id, &admin).await?;
+/// A member who may add contacts but not read them.
+pub(super) async fn typist_without_access(firm_id: i64) -> laravel::Result<User> {
     let typist = member("colaborador").await?;
     query!(
         "DELETE FROM profile_permission pp USING permissions p, firm_user fu
@@ -113,6 +111,14 @@ async fn a_member_without_access_to_contacts_learns_only_that_one_exists(app: Ap
     )
     .delete()
     .await?;
+    Ok(typist)
+}
+
+#[laravel::test]
+async fn a_member_without_access_to_contacts_learns_only_that_one_exists(app: Application) -> laravel::Result<()> {
+    let (firm_id, admin) = (seed().await?, member("admin").await?);
+    known(&app, firm_id, &admin).await?;
+    let typist = typist_without_access(firm_id).await?;
 
     let response = type_lead(&app, &typist, json!({})).await;
 

@@ -6,6 +6,7 @@ use crate::common::crm::seed;
 use crate::common::crm::user as member;
 
 mod dedupe;
+mod known_choice;
 mod known_contacts;
 mod merge;
 

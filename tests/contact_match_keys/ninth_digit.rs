@@ -46,6 +46,15 @@ async fn a_landline_gets_no_ninth_digit(_: Application) -> laravel::Result<()> {
     Ok(())
 }
 
+async fn all_keys(firm_id: i64) -> laravel::Result<Vec<(i64, String, String)>> {
+    db::query!(
+        "SELECT contact_id, kind, key_index FROM contact_match_keys
+         WHERE firm_id = {firm_id} ORDER BY contact_id, kind, key_index"
+    )
+    .select_as()
+    .await
+}
+
 /// The keys written before this change hold the old form. The command of the deploy makes them again.
 #[laravel::test]
 async fn the_backfill_command_remakes_the_old_keys(app: Application) -> laravel::Result<()> {
@@ -69,6 +78,9 @@ async fn the_backfill_command_remakes_the_old_keys(app: Application) -> laravel:
     assert!(find_match_once(firm.id, &caller(NEW_FORM)).await?.is_none());
 
     app.command("contacts:backfill-match-keys").await.assert_successful();
+    let first_run = all_keys(firm.id).await?;
+    app.command("contacts:backfill-match-keys").await.assert_successful();
+    assert_eq!(all_keys(firm.id).await?, first_run);
 
     let hit = find_match_once(firm.id, &caller(NEW_FORM)).await?;
     assert_eq!(hit.map(|m| m.primary_contact_id), Some(old.id));
