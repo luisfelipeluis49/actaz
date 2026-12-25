@@ -1,0 +1,8 @@
+[Unit]
+Description=ActaZ failure notice for %i
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/actaz/actaz.env
+EnvironmentFile=/etc/actaz/backup.env
+ExecStart=/opt/actaz/server/notify.sh %i

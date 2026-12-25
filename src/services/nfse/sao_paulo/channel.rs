@@ -124,6 +124,7 @@ impl RealChannel<'_> {
 
     pub(super) async fn find_notes(
         &self,
+        _permit: &ReleasePermit,
         cert: &LoadedA1Certificate,
         signed_lookup: &str,
     ) -> Result<LookupReply, NfseTransportError> {

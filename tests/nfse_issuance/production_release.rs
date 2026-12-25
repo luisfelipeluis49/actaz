@@ -73,7 +73,7 @@ async fn assert_issue_refuses_production(app: &Application, fx: &NfseFixture) ->
 /// The last barrier: with a reachable-looking address the client still refuses before it connects.
 #[tokio::test]
 async fn sefin_client_refuses_to_create_or_cancel_a_production_note_before_connecting() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let base = format!("https://{}", listener.local_addr().expect("address"));
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WirePass#2026");

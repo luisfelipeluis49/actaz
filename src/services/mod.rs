@@ -17,6 +17,7 @@ pub mod stagnation;
 pub mod stall_periods;
 pub mod taxes;
 pub mod tjsp_calendar;
+pub mod tls_key_exchange;
 pub mod whatsapp;
 // Retention, erasure and member removal (#105)
 pub mod member_removal;
