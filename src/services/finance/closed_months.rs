@@ -1,4 +1,4 @@
-//! What a closed month refuses (#519, ADR 0099). The triggers of the database refuse the same; these checks come first
+//! What a closed month refuses (#519, ADR 0100). The triggers of the database refuse the same; these checks come first
 //! and answer at the field of the form.
 
 use laravel::db::{self, Transaction};

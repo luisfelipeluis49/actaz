@@ -14,6 +14,8 @@ impl ApplyRetention {
         let report = retention::purge(retention::today()?).await?;
         let oauth_states_swept = crate::services::connectors::oauth::sweep_expired_oauth_states().await?;
         let sessions_swept = crate::services::security_hardening::sweep_expired_sessions().await?;
+        let login_attempts_swept = crate::services::security_hardening::sweep_login_attempts().await?;
+        let recovery_mails_swept = crate::services::password_recovery::sweep_expired().await?;
 
         tracing::info!(
             publications_scrubbed = report.publications_scrubbed,
@@ -29,6 +31,8 @@ impl ApplyRetention {
             consent_origins_erased = report.consent_origins_erased,
             oauth_states_swept,
             sessions_swept,
+            login_attempts_swept,
+            recovery_mails_swept,
             "retention run finished"
         );
 

@@ -6,6 +6,7 @@
 //! - the sealed-case view log gets the pseudonym instead of the user id (the trigger's pseudonymization write);
 //! - the activity log keeps its rows and its `user_id`; new `auth.login` entries log `user_id` only, and any
 //!   legacy `email` key in metadata is stripped on removal;
+//! - their open work goes to the people whom the administrator chose (`services::member_handover`, #519);
 //! - once the person has no active membership left, the `users` row itself is pseudonymized (name, e-mail),
 //!   its password is scrambled, its sessions are deleted and `deleted_at` is set. Every log and workflow record
 //!   (deadline assignments, filing proofs, reviews, publications…) points at that row by id, so it now shows the
@@ -21,13 +22,16 @@ use laravel::db;
 use laravel::model::update;
 use laravel::str;
 
+mod agent_traces;
+
+pub use crate::support::pseudonym::{PSEUDONYM_PREFIX, new_pseudonym};
+
 use crate::models::profile::MEMBER_STATUS_REMOVED;
 use crate::models::{FirmUser, User};
+use crate::services::member_handover::{self, Answers, Moved};
 use crate::services::retention::with_erasure;
 use crate::services::user_lifecycle;
-
-/// Prefix of every pseudonym (`usuario_removido_<uuid>`).
-pub const PSEUDONYM_PREFIX: &str = "usuario_removido_";
+use crate::support::pseudonym::readable_name;
 
 /// Domain of a removed user's e-mail (`.invalid` is reserved by RFC 2606 and never delivers).
 pub const PSEUDONYM_EMAIL_DOMAIN: &str = "removido.invalid";
@@ -43,19 +47,22 @@ pub struct RemovalReport {
     pub activity_entries_pseudonymized: u64,
     /// The `users` row was pseudonymized (no active membership left in any firm).
     pub user_pseudonymized: bool,
+    /// Open work that changed hands, as far as the administrator may see it.
+    pub handed_over: Moved,
 }
 
-pub fn new_pseudonym() -> String {
-    format!("{PSEUDONYM_PREFIX}{}", str::uuid())
-}
-
-/// Removes `membership` from its firm. The caller checked the policy and the firm (404 otherwise).
-pub async fn remove(membership: &FirmUser) -> laravel::Result<RemovalReport> {
+/// Removes `membership` from its firm. The caller checked the policy and the firm (404 otherwise). `answers` say who
+/// takes the open work over; without an answer for some of it, nothing happens.
+pub async fn remove(actor_id: i64, membership: &FirmUser, answers: &Answers) -> laravel::Result<RemovalReport> {
     let (firm_id, user_id, membership_id) = (membership.firm_id, membership.user_id, membership.id);
     let pseudonym = new_pseudonym();
     let pseudonym_email = format!("{pseudonym}@{PSEUDONYM_EMAIL_DOMAIN}");
     let (report, attachment_objects) = Box::pin(with_erasure(async || {
-        erase_member(firm_id, user_id, membership_id, &pseudonym, &pseudonym_email).await
+        // First of all: afterwards the person is on no case and in no list any more.
+        let handed_over = hand_work_over(actor_id, membership, answers).await?;
+        let (mut report, objects) = erase_member(firm_id, user_id, membership_id, &pseudonym, &pseudonym_email).await?;
+        report.handed_over = handed_over;
+        Ok((report, objects))
     }))
     .await?;
 
@@ -77,7 +84,7 @@ async fn erase_member(
     pseudonym: &str,
     pseudonym_email: &str,
 ) -> laravel::Result<(RemovalReport, Vec<(String, String)>)> {
-    deactivate_membership(firm_id, membership_id).await?;
+    deactivate_membership(membership_id).await?;
     let (credentials_deleted, allow_list_entries_removed, oab_registrations_deactivated) =
         drop_member_access(firm_id, user_id).await?;
     let views_pseudonymized = pseudonymize_audit_logs(firm_id, user_id, pseudonym).await?;
@@ -86,7 +93,7 @@ async fn erase_member(
     let activity_entries_pseudonymized = scrub_member_traces(firm_id, user_id, pseudonym).await?;
 
     let attachment_objects = Box::pin(erase_run_attachment_documents(firm_id, user_id)).await?;
-    Box::pin(scrub_agent_runtime(firm_id, user_id)).await?;
+    Box::pin(agent_traces::scrub_agent_runtime(firm_id, user_id)).await?;
     Box::pin(purge_personal_memories(firm_id, user_id)).await?;
     crate::services::document_validation::scrub_for_member(firm_id, user_id, "[removido]").await?;
 
@@ -101,16 +108,32 @@ async fn erase_member(
         views_pseudonymized,
         activity_entries_pseudonymized,
         user_pseudonymized,
+        handed_over: Moved::new(),
     };
     Ok((report, attachment_objects))
 }
 
-async fn deactivate_membership(firm_id: i64, membership_id: i64) -> laravel::Result<()> {
-    db::query!("SELECT id FROM firms WHERE id = {firm_id} FOR UPDATE")
+/// Holds the firm and the membership until the commit. A trigger makes a new assignee wait for the second lock, so no
+/// deadline reaches the person after their work was read.
+async fn hand_work_over(actor_id: i64, membership: &FirmUser, answers: &Answers) -> laravel::Result<Moved> {
+    db::query!("SELECT id FROM firms WHERE id = {membership.firm_id} FOR UPDATE")
         .scalar::<i64>()
         .await?;
+    db::query!("SELECT id FROM firm_user WHERE id = {membership.id} FOR UPDATE")
+        .scalar::<i64>()
+        .await?;
+    let current = FirmUser::find_or_fail(membership.id).await?;
+    if current.removed_at.is_some() {
+        return Err(user_lifecycle::member_error(
+            "Este membro já foi removido do escritório.",
+        ));
+    }
+    user_lifecycle::ensure_not_last_active_admin(current.firm_id, &current).await?;
+    member_handover::hand_over(actor_id, &current, answers).await
+}
+
+async fn deactivate_membership(membership_id: i64) -> laravel::Result<()> {
     let mut membership = FirmUser::find_or_fail(membership_id).await?;
-    user_lifecycle::ensure_not_last_active_admin(firm_id, &membership).await?;
     let next_revision = membership.revision + 1;
     update!(membership {
         active: false,
@@ -210,6 +233,25 @@ async fn pseudonymize_vault_logs(firm_id: i64, user_id: i64, pseudonym: &str) ->
     Ok(())
 }
 
+/// Expiration and obligation alerts (#68): the hand-over found a person for the open rows. One that came in since then
+/// stays without a person (the sweep then notifies the admins); a closed row keeps the one it had. The references as
+/// an actor become pseudonyms in the history. Each column on its own: the others may name a colleague.
+async fn release_obligations(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE document_obligations SET \
+             responsible_user_id = CASE WHEN status = 'aberta' THEN NULLIF(responsible_user_id, {user_id}) \
+                 ELSE responsible_user_id END, \
+             created_by_user_id = NULLIF(created_by_user_id, {user_id}), \
+             updated_by_user_id = NULLIF(updated_by_user_id, {user_id}), \
+             closed_by_user_id = NULLIF(closed_by_user_id, {user_id}), updated_at = now() AT TIME ZONE 'UTC' \
+             WHERE firm_id = {firm_id} AND (responsible_user_id = {user_id} OR created_by_user_id = {user_id} \
+             OR updated_by_user_id = {user_id} OR closed_by_user_id = {user_id})"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
 async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
     db::query!(
         "UPDATE break_glass_requests SET status = 'revoked', updated_at = NOW() \
@@ -217,16 +259,7 @@ async fn release_member_duties(firm_id: i64, user_id: i64, pseudonym: &str) -> l
     )
     .update()
     .await?;
-    // Expiration and obligation alerts (#68): the member leaves responsibility (the sweep then notifies the admins
-    // to reassign), and their actor references become pseudonyms in the history.
-    db::query!(
-        "UPDATE document_obligations SET responsible_user_id = NULL, created_by_user_id = NULL, \
-             updated_by_user_id = NULL, closed_by_user_id = NULL, updated_at = now() AT TIME ZONE 'UTC' \
-             WHERE firm_id = {firm_id} AND (responsible_user_id = {user_id} OR created_by_user_id = {user_id} \
-             OR updated_by_user_id = {user_id} OR closed_by_user_id = {user_id})"
-    )
-    .update()
-    .await?;
+    release_obligations(firm_id, user_id).await?;
     pseudonymize_service_memberships(firm_id, user_id, pseudonym).await?;
     db::query!(
         "UPDATE legal_cases
@@ -297,7 +330,7 @@ async fn pseudonymize_user_if_unused(user_id: i64, pseudonym: &str, pseudonym_em
     if user_pseudonymized {
         let mut user = User::find_or_fail(user_id).await?;
         update!(user {
-            name: pseudonym.to_owned(),
+            name: readable_name(pseudonym),
             email: pseudonym_email.to_owned(),
             email_verified_at: None,
             password: str::random(64),
@@ -323,74 +356,6 @@ async fn delete_connector_state(firm_id: i64, user_id: i64) -> laravel::Result<(
     db::query!("DELETE FROM connector_oauth_states WHERE firm_id = {firm_id} AND user_id = {user_id}")
         .delete()
         .await?;
-    Ok(())
-}
-
-async fn scrub_agent_runtime(firm_id: i64, user_id: i64) -> laravel::Result<()> {
-    // Agent runtime (#52, ADR 0048): scrub encrypted payloads for the removed member's sessions/runs
-    // (including `agent_tool_calls.result_encrypted` via `actaz.erasure`) while keeping metadata rows intact.
-    let scrubbed_agent_payload = laravel::crypt::encrypt_string("[removido]")?;
-    db::query!(
-        "UPDATE agent_tool_calls tc SET result_encrypted = NULL \
-         FROM agent_runs r \
-         WHERE tc.run_id = r.id AND tc.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "UPDATE agent_plan_revisions pr SET before_plan_encrypted = NULL, after_plan_encrypted = {scrubbed_agent_payload} \
-         FROM agent_runs r \
-         WHERE pr.run_id = r.id AND pr.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "UPDATE agent_proposals p SET title_encrypted = {scrubbed_agent_payload}, payload_encrypted = {scrubbed_agent_payload}, \
-         updated_at = now() AT TIME ZONE 'UTC' \
-         FROM agent_runs r \
-         WHERE p.run_id = r.id AND p.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "DELETE FROM agent_run_attachments a \
-         USING agent_runs r \
-         WHERE a.run_id = r.id AND a.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
-    )
-    .delete()
-    .await?;
-    scrub_agent_conversations(firm_id, user_id, &scrubbed_agent_payload).await
-}
-
-async fn scrub_agent_conversations(firm_id: i64, user_id: i64, scrubbed_agent_payload: &str) -> laravel::Result<()> {
-    db::query!(
-        "UPDATE agent_messages m SET content_encrypted = {scrubbed_agent_payload}, attachments_json = NULL \
-         FROM agent_runs r \
-         WHERE m.run_id = r.id AND m.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "UPDATE agent_subtasks st SET objective_encrypted = {scrubbed_agent_payload}, output_encrypted = NULL, \
-         updated_at = now() AT TIME ZONE 'UTC' \
-         FROM agent_runs r \
-         WHERE st.run_id = r.id AND st.firm_id = r.firm_id AND r.firm_id = {firm_id} AND r.user_id = {user_id}"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "UPDATE agent_runs SET prompt_encrypted = {scrubbed_agent_payload}, plan_json_encrypted = NULL, \
-         answer_encrypted = NULL, citations_json_encrypted = NULL, updated_at = now() AT TIME ZONE 'UTC' \
-         WHERE firm_id = {firm_id} AND user_id = {user_id}"
-    )
-    .update()
-    .await?;
-    db::query!(
-        "UPDATE agent_sessions SET title_encrypted = {scrubbed_agent_payload}, updated_at = now() AT TIME ZONE 'UTC' \
-         WHERE firm_id = {firm_id} AND user_id = {user_id}"
-    )
-    .update()
-    .await?;
     Ok(())
 }
 

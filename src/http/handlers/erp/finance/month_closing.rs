@@ -1,4 +1,4 @@
-//! "Fechamento do mês" (#519, ADR 0099).
+//! "Fechamento do mês" (#519, ADR 0100).
 use laravel::auth::Authenticated;
 use laravel::inertia::{self, Page, props};
 use laravel::time::civil::Date;

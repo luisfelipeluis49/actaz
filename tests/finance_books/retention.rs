@@ -1,5 +1,5 @@
 use super::{
-    account, approved_time_entry, entry, foreign_firm, grant_permission, issue_invoice, setup, stored_receipt,
+    account, approved_time_entry, entry, foreign_firm, grant_permission, issue_invoice, setup, setup_on, stored_receipt,
 };
 use crate::common::finance::{category, member_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
@@ -260,10 +260,16 @@ async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app
 async fn create_retention_clients(firm: &Firm, admin: &User) -> laravel::Result<(i64, i64)> {
     let first = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Cliente atividade" }).await?;
     let second = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Cliente mandato" }).await?;
-    finance_books::update_client_retention(firm.id, first.id, Some("2025-01-01"), Some("12345678901"), admin.id)
+    finance_books::update_client_retention(firm.id, first.id, Some("2025-01-01"), Some("529.982.247-25"), admin.id)
         .await?;
-    finance_books::update_client_retention(firm.id, second.id, Some("2026-08-15"), Some("12345678000199"), admin.id)
-        .await?;
+    finance_books::update_client_retention(
+        firm.id,
+        second.id,
+        Some("2026-08-15"),
+        Some("11.222.333/0001-81"),
+        admin.id,
+    )
+    .await?;
     Ok((first.id, second.id))
 }
 
@@ -326,16 +332,17 @@ async fn assert_retention_rows(firm: &Firm, first_id: i64, second_id: i64) -> la
     let first_row = clients.iter().find(|client| client.contact_id == first_id).unwrap();
     assert_eq!(first_row.last_billing_or_payment_on.as_deref(), Some("2027-07-20"));
     assert_eq!(first_row.retention_ends_on.as_deref(), Some("2033-01-01"));
-    assert_eq!(first_row.tax_document_masked.as_deref(), Some("••••8901"));
+    assert_eq!(first_row.tax_document_masked.as_deref(), Some("••••4725"));
     let second_row = clients.iter().find(|client| client.contact_id == second_id).unwrap();
     assert_eq!(second_row.last_billing_or_payment_on.as_deref(), Some("2024-03-01"));
     assert_eq!(second_row.retention_ends_on.as_deref(), Some("2031-08-15"));
-    let encrypted_document =
-        query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id={firm.id} AND id={first_id}")
-            .scalar::<String>()
-            .await?
-            .unwrap();
-    assert!(!encrypted_document.contains("12345678901"));
+    let encrypted_document = query!(
+        "SELECT document_encrypted FROM finance_contact_documents WHERE firm_id={firm.id} AND contact_id={first_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    assert!(!encrypted_document.contains("52998224725"));
     let metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.client_updated' AND subject_id={first_id}")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(metadata, json!({"kind":"client_retention"}));
@@ -361,6 +368,7 @@ async fn assert_retention_write_path(
             .as_deref(),
         Some("2025-02-01")
     );
+    assert_document_errors_at_the_field(app, admin, first_id).await?;
     grant_permission(firm.id, collaborator.id, "finance.view").await?;
     app.post(format!("/erp/financeiro/retencao/clientes/{first_id}"))
         .acting_as(collaborator)
@@ -376,5 +384,95 @@ async fn assert_retention_write_path(
         .json(json!({"contract_mandate_ended_on":"2025-02-01"}))
         .await
         .assert_not_found();
+    Ok(())
+}
+
+/// A person, so no CNPJ fits. Before #519 each of these answers was a whole page with "422".
+async fn assert_document_errors_at_the_field(app: &Application, admin: &User, client_id: i64) -> laravel::Result<()> {
+    let path = format!("/erp/financeiro/retencao/clientes/{client_id}");
+    for (field, value) in [
+        ("tax_document", "111.111.111-11"),
+        ("tax_document", "11.222.333/0001-00"),
+        ("tax_document", "12ABC34501DE35"),
+        ("contract_mandate_ended_on", "2025-02-31"),
+    ] {
+        app.post(&path)
+            .acting_as(admin)
+            .form([(field, value)])
+            .await
+            .assert_invalid(&[field]);
+    }
+    assert_eq!(stored_number(client_id).await?.as_deref(), Some("52998224725"));
+    query!("UPDATE contacts SET is_company=true WHERE id={client_id}")
+        .update()
+        .await?;
+    app.post(&path)
+        .acting_as(admin)
+        .form([("tax_document", "12.abc.345/01de-35")])
+        .await
+        .assert_redirect();
+    assert_eq!(stored_number(client_id).await?.as_deref(), Some("12ABC34501DE35"));
+    Ok(())
+}
+
+async fn stored_number(contact_id: i64) -> laravel::Result<Option<String>> {
+    let stored = query!("SELECT document_encrypted FROM finance_contact_documents WHERE contact_id={contact_id}")
+        .scalar::<String>()
+        .await?;
+    stored.map(|number| laravel::crypt::decrypt_string(&number)).transpose()
+}
+
+/// A company whose only number has wrong check digits, and a receipt of it.
+async fn company_with_old_number(firm: &Firm, admin: &User) -> laravel::Result<i64> {
+    query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
+    let company =
+        create!(Contact::factory() { firm_id: firm.id, contact_type: "client", is_company: true, name: "Pagador PJ" })
+            .await?;
+    let wrong = laravel::crypt::encrypt_string("11222333000100")?;
+    query!("UPDATE contacts SET tax_document_encrypted={wrong} WHERE id={company.id}")
+        .update()
+        .await?;
+    let bank = account(firm.id, admin, "Caixa").await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    let (day, month) = ("2027-04-04", "2027-04-01");
+    entry(
+        firm.id,
+        admin,
+        bank,
+        revenue,
+        "entrada",
+        day,
+        month,
+        30_000,
+        "Receita PJ",
+        Some(company.id),
+        None,
+    )
+    .await?;
+    Ok(company.id)
+}
+
+/// Such a number, kept until a person looks at it, does not take the client out of the books and is named on the
+/// retention page. Saving another number there leaves it, because the page cannot settle it (ADR 0096).
+#[laravel::test]
+async fn an_old_number_to_check_keeps_the_classification(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_on(&app, "2027-05-05").await?;
+    let company = company_with_old_number(&firm, &admin).await?;
+    let report = finance_books::books_report(firm.id, admin.id, "2027-04", "2027-04").await?;
+    let listed: Vec<_> = report
+        .autonomo
+        .iter()
+        .map(|row| (row.payer_type.as_str(), row.total_cents.as_str()))
+        .collect();
+    assert_eq!(listed, [("PJ", "30000")]);
+
+    let row = async || {
+        let rows = finance_books::retention_clients(firm.id).await?;
+        let row = rows.into_iter().find(|row| row.contact_id == company).unwrap();
+        Ok::<_, laravel::Error>((row.tax_document_masked, row.tax_document_to_review))
+    };
+    assert_eq!(row().await?, (None, Some("••••0100".to_owned())));
+    finance_books::update_client_retention(firm.id, company, None, Some("11.222.333/0001-81"), admin.id).await?;
+    assert_eq!(row().await?, (Some("••••0181".to_owned()), Some("••••0100".to_owned())));
     Ok(())
 }

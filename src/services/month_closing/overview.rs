@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::services::finance_books::{self, MonthResult};
 use crate::services::signing::sha256_hex;
 use crate::services::taxes::{self, TaxComputation};
+use crate::support::pseudonym::readable_name;
 
 const LISTED_MONTHS: i64 = 12;
 
@@ -192,9 +193,9 @@ impl From<StoredClosing> for Closing {
     fn from(row: StoredClosing) -> Self {
         Self {
             month: row.month,
-            closed_by: row.closed_by,
+            closed_by: row.closed_by.as_deref().map(readable_name),
             closed_at: row.closed_at,
-            reopened_by: row.reopened_by,
+            reopened_by: row.reopened_by.as_deref().map(readable_name),
             reopened_at: row.reopened_at,
             reopen_reason: row.reopen_reason.map(|reason| reason.as_str().to_owned()),
         }

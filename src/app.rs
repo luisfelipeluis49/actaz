@@ -11,8 +11,8 @@ use crate::config::deployment::Deployment;
 use crate::config::services::Pdf;
 use crate::http::middleware::resolve_firm::redirect_marketing_www;
 use crate::http::middleware::{
-    HandleInertiaRequests, cache_build_assets, ensure_active_membership, refuse_remember_me_under_limits,
-    refuse_unknown_hosts,
+    HandleInertiaRequests, cache_build_assets, deliver_last_word, ensure_active_membership,
+    refuse_remember_me_under_limits, refuse_unknown_hosts,
 };
 use crate::models::User;
 use crate::routes;
@@ -36,7 +36,7 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Form fields never flashed back as old input: sealed-case text and court credentials never reach the session
 /// (#28, ADR 0014). Inertia forms keep their own state, so no page reads these back.
-const DONT_FLASH: [&str; 31] = [
+const DONT_FLASH: [&str; 39] = [
     "portal_login",
     "portal_password",
     "portal_notes",
@@ -55,6 +55,14 @@ const DONT_FLASH: [&str; 31] = [
     "summary",
     "party_name",
     "document",
+    "tax_document",
+    "contact_person",
+    "address_postal_code",
+    "address_street",
+    "address_number",
+    "address_complement",
+    "address_district",
+    "address_city_ibge",
     "justification",
     "waiver_reason",
     // Proposal and fee-table forms carry confidential pricing and terms.
@@ -184,7 +192,8 @@ pub fn without_start_checks() -> ApplicationBuilder {
                 .append(refuse_unknown_hosts)
                 .append(redirect_marketing_www)
                 .append(cache_build_assets)
-                .append(layer(CompressionLayer::new()));
+                .append(layer(CompressionLayer::new()))
+                .append(deliver_last_word);
             middleware.replace(PreventRequestForgery::new().except(CSRF_EXEMPT));
             middleware.web(web_middleware);
         })

@@ -85,7 +85,11 @@ function NoDocuments({ filters }: { filters: Filters }) {
             Limpar filtros
         </Button>
     );
-    return <EmptyState title={t.empty} action={filters.active && clear} />;
+    return (
+        <EmptyState title={t.empty} action={filters.active && clear}>
+            {!filters.active && t.emptyHint}
+        </EmptyState>
+    );
 }
 
 function DocumentList(props: { documents: DocumentRow[]; filters: Filters; perms: VaultPermissions }) {

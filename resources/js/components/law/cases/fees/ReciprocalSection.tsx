@@ -2,6 +2,8 @@ import { Input, Select, Table, TableBody, TableCell, TableHead, TableHeaderCell,
 
 import { datePt, type FeeEvent, type Member, type Reciprocal } from './types';
 import { bigControl, FeeLabel, FeeSection, Money, NewRecordForm } from './ui';
+import { codeWords } from '../../../../i18n/codes';
+import { vinculoLabels } from '../../../finance/part-b/SplitAgreements';
 
 function ReciprocalTable({ items, events }: { items: Reciprocal[]; events: FeeEvent[] }) {
     const eventAmount = (eventId: number) =>
@@ -83,7 +85,7 @@ function ReciprocalForm({ caseId, members }: { caseId: number; members: Member[]
                     <option value="">Responsável indicado no processo</option>
                     {members.map((member) => (
                         <option key={member.id} value={member.id}>
-                            {member.name} · {member.vinculo}
+                            {member.name} · {codeWords(vinculoLabels, member.vinculo)}
                         </option>
                     ))}
                 </Select>

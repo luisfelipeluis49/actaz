@@ -1,4 +1,4 @@
-//! The estimate of a closed month (#519, ADR 0099): what was stored when the month was closed, never a new calculation.
+//! The estimate of a closed month (#519, ADR 0100): what was stored when the month was closed, never a new calculation.
 
 use laravel::db::{self, Transaction};
 use laravel::time::civil::Date;

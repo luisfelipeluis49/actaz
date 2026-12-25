@@ -16,7 +16,7 @@ async fn person(office: &Office, keys: &[&str]) -> laravel::Result<User> {
         .scalar::<i64>()
         .await?
         .expect("the profile");
-    for key in keys {
+    for &key in keys {
         query!("INSERT INTO profile_permission(profile_id,permission_id) SELECT {profile},id FROM permissions WHERE key={key} ON CONFLICT DO NOTHING")
             .insert()
             .await?;

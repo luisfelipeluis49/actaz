@@ -111,7 +111,8 @@ async fn accept_rotated_invite(app: &Application, token2: &str, membership_id: i
         .assert_ok()
         .assert_inertia()
         .component("Auth/AcceptInvite")
-        .equals("valid", true);
+        .equals("valid", true)
+        .equals("invitee_name", "Dra. Helena");
 
     app.post(format!("/convites/{token2}"))
         .form([

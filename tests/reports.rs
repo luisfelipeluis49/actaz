@@ -254,3 +254,26 @@ async fn every_tab_and_csv_answers(app: Application) -> laravel::Result<()> {
         .assert_redirect();
     Ok(())
 }
+
+#[test]
+fn the_csv_writes_money_in_reais_and_says_so_in_the_header() {
+    use app::services::reports::{Column, TabReport, to_csv};
+    let report = TabReport {
+        metrics: Vec::new(),
+        columns: vec![
+            Column {
+                label: "Valor em aberto",
+                format: "brl",
+            },
+            Column {
+                label: "Títulos",
+                format: "int",
+            },
+        ],
+        rows: vec![vec![serde_json::json!(-123_405), serde_json::json!(2)]],
+    };
+    assert_eq!(
+        to_csv(&report),
+        "\"Valor em aberto (R$)\",\"Títulos\"\r\n\"-1234,05\",2\r\n"
+    );
+}

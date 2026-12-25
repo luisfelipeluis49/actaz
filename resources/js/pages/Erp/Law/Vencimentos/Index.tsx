@@ -38,7 +38,7 @@ function Groups({ rows, members }: { rows: ObligationRow[]; members: Member[] })
     const grouped = GROUP_ORDER.map((group) => ({ group, items: rows.filter((row) => row.group === group) })).filter(
         (section) => section.items.length > 0,
     );
-    if (grouped.length === 0) return <EmptyState title={t.empty} />;
+    if (grouped.length === 0) return <EmptyState title={t.empty}>{t.emptyHint}</EmptyState>;
     return grouped.map((section) => (
         <ObligationGroup key={section.group} group={section.group} items={section.items} members={members} />
     ));

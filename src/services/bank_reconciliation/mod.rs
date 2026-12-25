@@ -4,6 +4,7 @@ use laravel::db::FromRow;
 use serde::Serialize;
 
 mod actions;
+mod csv_layout;
 mod helpers;
 mod import;
 mod lines;
@@ -12,6 +13,7 @@ mod parse;
 mod summary;
 
 pub use actions::{LineCategory, confirm_match, create_from_line, ignore_line, unmatch};
+pub use csv_layout::CsvFaults;
 pub use import::import_statement;
 pub use lines::{reconciliation_entry, statement_lines, statement_lines_page};
 pub use parse::{has_multiple_statement_accounts, parse_statement};
@@ -23,6 +25,25 @@ pub const MAX_STATEMENT_LINES: usize = 5_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct StatementParseError;
+
+/// Why an uploaded statement was refused. An OFX file is written by the bank, so it gets no line by line answer.
+#[derive(Debug)]
+pub enum StatementError {
+    Ofx,
+    Csv(CsvFaults),
+}
+
+impl From<StatementParseError> for StatementError {
+    fn from(_: StatementParseError) -> Self {
+        Self::Ofx
+    }
+}
+
+impl From<CsvFaults> for StatementError {
+    fn from(faults: CsvFaults) -> Self {
+        Self::Csv(faults)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct StatementLine {

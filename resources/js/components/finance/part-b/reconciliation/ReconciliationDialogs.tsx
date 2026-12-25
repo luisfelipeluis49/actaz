@@ -44,6 +44,11 @@ function useImport({ page, onClose }: ImportProps) {
     return { form, check, submit, accounts };
 }
 
+/** A refused CSV answers with one line for each fault. */
+function faultsOf(text: string | undefined) {
+    return text ? <span className="whitespace-pre-line">{text}</span> : undefined;
+}
+
 function ImportDialog(props: ImportProps) {
     const { form, check, submit, accounts } = useImport(props);
     return (
@@ -65,7 +70,7 @@ function ImportDialog(props: ImportProps) {
             <FormField
                 label="Arquivo do banco"
                 hint="No CSV, a primeira linha é data;descricao;valor e as outras são como 05/12/2026;Tarifa;-25,90."
-                error={check.problem ?? form.errors.statement}
+                error={check.problem ?? faultsOf(form.errors.statement)}
                 className={WIDE}
             >
                 <FileDrop

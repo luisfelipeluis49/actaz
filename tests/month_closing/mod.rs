@@ -1,4 +1,4 @@
-//! Closing a month (#519, ADR 0099): the figures that it freezes, every write that a closed month refuses, late
+//! Closing a month (#519, ADR 0100): the figures that it freezes, every write that a closed month refuses, late
 //! corrections in the open month, and who closes and reopens. The clock stands in October 2027.
 
 use crate::common::finance::{category, member_id, user};

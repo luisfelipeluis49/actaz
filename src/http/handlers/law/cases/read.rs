@@ -213,6 +213,7 @@ fn people_in(log: &ActivityLog) -> (Option<i64>, Option<i64>) {
     match log.action.as_str() {
         "legal_case.member_added" | "legal_case.member_removed" => (id("user_id"), None),
         "legal_case.responsible_changed" => (id("to"), id("from")),
+        "legal_case.handed_over" => (id("to_user_id"), id("from_user_id")),
         _ => (None, None),
     }
 }
@@ -268,17 +269,18 @@ async fn insert_permissions(props: &mut Props, user: &User, firm: &crate::models
         "can_manage_portal",
         crate::models::PortalAccessPolicy::manage(user, firm_id).await,
     );
-    insert_ai_setting(props, firm);
+    insert_ai_setting(props, user, firm).await;
 }
 
-fn insert_ai_setting(props: &mut Props, firm: &crate::models::Firm) {
-    props.insert(
-        "ai_validation_enabled",
-        crate::services::agent_runtime::effective_erp_ai_enabled(
-            laravel::config().section::<crate::config::services::Gemini>(),
-            Some(firm),
-        ),
-    );
+async fn insert_ai_setting(props: &mut Props, user: &User, firm: &crate::models::Firm) {
+    let ai_off = crate::services::agent_runtime::erp_ai_off_notice(
+        user,
+        laravel::config().section::<crate::config::services::Gemini>(),
+        firm,
+    )
+    .await;
+    props.insert("ai_validation_enabled", ai_off.is_none());
+    props.insert("ai_off", ai_off);
 }
 
 /// The form fills in the client of the case, so it opens only for a person who may see contacts.

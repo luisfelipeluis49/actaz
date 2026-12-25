@@ -26,6 +26,8 @@ pub const ACTION_SIGNED_HASH: &str = "signed_hash";
 pub const ACTION_MNI_AUTH: &str = "mni_auth";
 pub const ACTION_RPA_AUTH: &str = "rpa_auth";
 pub const ACTION_REVOKED_PURGED: &str = "revoked_purged";
+/// A test petition to a court's test environment, never a real filing.
+pub const ACTION_HOMOLOGATION_TEST: &str = "homologation_test";
 
 pub const OUTCOME_OK: &str = "ok";
 pub const OUTCOME_DENIED: &str = "denied";
@@ -157,6 +159,7 @@ pub fn action_label(action: &str) -> &'static str {
         ACTION_MNI_AUTH => "Autenticação MNI",
         ACTION_RPA_AUTH => "Autenticação RPA",
         ACTION_REVOKED_PURGED => "Revogada e eliminada",
+        ACTION_HOMOLOGATION_TEST => "Teste em ambiente de homologação",
         _ => "Evento",
     }
 }

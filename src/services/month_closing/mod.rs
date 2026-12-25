@@ -1,4 +1,4 @@
-//! Closing a month of the finance module (#519, ADR 0099). A closed month is read-only for everybody; only an
+//! Closing a month of the finance module (#519, ADR 0100). A closed month is read-only for everybody; only an
 //! administrator reopens it, with a reason. The triggers of `finance_month_closures` refuse every other write.
 
 use laravel::crypt::{self, Encrypted};
