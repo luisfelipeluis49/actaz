@@ -1,10 +1,10 @@
 import { useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { type FormEvent, useState } from 'react';
 
 import { lgpdText } from '../../../i18n/lgpd';
 import { Badge, Button, buttonClasses, FormField, Input, Textarea } from '../../ui';
 import { Notice, SectionCard } from '../AdmUi';
-import type { LgpdContact, LgpdRequestDetail } from './types';
+import type { LgpdContact, LgpdRequestDetail, RestrictedCount } from './types';
 
 /** Action sections of an LGPD request: identity, export, correction, consent revocation, response. */
 
@@ -47,14 +47,36 @@ export function VerifySection({ request }: Request) {
     );
 }
 
-export function ExportSection({ request }: Request) {
+/** What the person approving the copy has to know before sending it: what is not in it. */
+function LeftOut({ counts }: { counts: RestrictedCount[] }) {
+    const some = counts.filter((entry) => entry.count > 0);
+    return (
+        <div className="mt-3 text-sm">
+            <p className="font-medium text-foreground">
+                {some.length > 0 ? lgpdText.leftOut.confidential : lgpdText.leftOut.noConfidential}
+            </p>
+            {some.length > 0 && (
+                <ul className="mt-1 list-disc pl-5">
+                    {some.map((entry) => (
+                        <li key={entry.kind}>
+                            {entry.label}: {entry.count}
+                        </li>
+                    ))}
+                </ul>
+            )}
+            <p className="mt-1 text-foreground-muted">{lgpdText.leftOut.sealed}</p>
+        </div>
+    );
+}
+
+export function ExportSection({ request, leftOut }: Request & { leftOut: RestrictedCount[] | null }) {
     const form = useForm({ expected_revision: request.revision });
     const submit = submitTo(form, request, 'exportar');
     const ready = request.export_status === 'ready';
     return (
         <SectionCard
             title="Pacote de exportação (JSON + resumo)"
-            description="Armazenado criptografado no Cofre com validade de 7 dias. Processos em segredo de justiça, credenciais e notas privilegiadas são excluídos automaticamente."
+            description="Armazenado criptografado no Cofre com validade de 7 dias. Processos em segredo de justiça, credenciais e notas privilegiadas ficam de fora, assim como os registros confidenciais contados abaixo. Pedidos de documentos de processos confidenciais e explicações deles publicadas no portal ainda entram na cópia: confira antes de enviar."
         >
             <div className="flex flex-wrap items-center gap-3">
                 {request.export_status && (
@@ -71,6 +93,7 @@ export function ExportSection({ request }: Request) {
                     </a>
                 )}
             </div>
+            {leftOut && <LeftOut counts={leftOut} />}
         </SectionCard>
     );
 }
@@ -130,9 +153,21 @@ export function RevokeSection({ request }: Request) {
     );
 }
 
-export function ResponseSection({ request }: Request) {
-    const form = useForm({ expected_revision: request.revision, response_text: request.response_text });
-    const submit = submitTo(form, request, 'resposta');
+/** The answer as the person typed it, or the saved or ready text that fits the current choice. */
+export function useAnswer(request: LgpdRequestDetail, decision?: string) {
+    const [typed, setTyped] = useState<string | null>(null);
+    const ready = (!request.response_saved && decision && request.response_templates?.[decision]) || null;
+    return { typed, setTyped, value: typed ?? ready ?? request.response_text };
+}
+
+export function ResponseSection({ request, answer }: Request & { answer: ReturnType<typeof useAnswer> }) {
+    const form = useForm({});
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        // Taken now, not when the section first appeared: another action on this page moves the revision.
+        form.transform(() => ({ expected_revision: request.revision, response_text: answer.value }));
+        form.post(`/adm/lgpd/${request.id}/resposta`, { preserveScroll: true });
+    };
     const hint =
         request.channel === 'client_portal'
             ? 'Será exibida diretamente na caixa do Portal do Cliente.'
@@ -143,8 +178,8 @@ export function ResponseSection({ request }: Request) {
                 <Textarea
                     aria-label="Resposta ao titular"
                     rows={4}
-                    value={form.data.response_text}
-                    onChange={(e) => form.setData('response_text', e.target.value)}
+                    value={answer.value}
+                    onChange={(e) => answer.setTyped(e.target.value)}
                     required
                 />
                 <Button type="submit" loading={form.processing}>

@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::models::{WhatsappConnection, WhatsappMessage, WhatsappThread, record_activity};
 
 use super::WhatsappClient;
+use super::assistant;
 use super::templates;
 
 mod rotation;
@@ -155,6 +156,8 @@ pub async fn send_manual_reply(
         template_name: None,
     };
     let message = store_outbound(firm_id, &thread, outbound, &now).await?;
+    // A person answered in this window: no fixed answer follows.
+    assistant::claim_window_answer(firm_id, thread_id, now.timestamp()).await?;
     update!(thread {
         last_message_at: Some(now),
         needs_human_attention: false,

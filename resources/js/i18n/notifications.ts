@@ -27,6 +27,7 @@ export const notificationKindLabels: Record<string, string> = {
     client_upload: 'Documento do cliente',
     lgpd_request: 'Pedido LGPD',
     website_contact: 'Contato do site',
+    whatsapp_waiting: 'WhatsApp aguarda resposta',
 };
 
 const KIND_TONES: Record<string, BadgeTone> = {
@@ -36,6 +37,7 @@ const KIND_TONES: Record<string, BadgeTone> = {
     deadline_soft_reminder: 'info',
     hearing_reminder: 'gold',
     examination_reminder: 'gold',
+    whatsapp_waiting: 'warning',
 };
 
 export function notificationKindLabel(kind: string): string {

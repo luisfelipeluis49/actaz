@@ -4,7 +4,7 @@ use laravel::db;
 use laravel::model::update;
 use serde_json::json;
 
-use super::document_requests::forget_announcements;
+use super::document_requests::{forget_announcements, withdraw_notice_without_requests};
 use super::record_audit;
 
 /// Disables portal visibility on a case and its child items when the case is sealed (Art. 189 CPC).
@@ -30,6 +30,14 @@ pub async fn disable_for_sealed_case(firm_id: i64, legal_case_id: i64) -> larave
     )
     .update()
     .await?;
+    // A notice about these requests may still wait in the outbox.
+    let client = db::query!("SELECT contact_id FROM legal_cases WHERE firm_id = {firm_id} AND id = {legal_case_id}")
+        .scalar::<Option<i64>>()
+        .await?
+        .flatten();
+    if let Some(contact_id) = client {
+        withdraw_notice_without_requests(firm_id, contact_id).await?;
+    }
     Ok(())
 }
 

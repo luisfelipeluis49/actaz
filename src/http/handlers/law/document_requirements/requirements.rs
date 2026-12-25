@@ -181,6 +181,7 @@ pub(super) async fn destroy(
         Ok(())
     })
     .await?;
+    portal::withdraw_notice_without_requests(ctx.firm.id, req.contact_id).await?;
 
     Ok(case_redirect(case_id))
 }

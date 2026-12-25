@@ -93,6 +93,39 @@ async fn a_withdrawn_release_or_a_suspension_stops_the_notice_until_it_is_true_a
     Ok(())
 }
 
+/// The request is gone in both ways, so the e-mail about it must be too.
+#[laravel::test]
+async fn sealing_the_case_or_deleting_the_request_stops_the_notice(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let at = Box::pin(released_case(&app)).await?;
+    let requirement_id = Box::pin(request_document(&app, &at.admin, &at.legal_case)).await?;
+    app.delete(format!(
+        "/erp/juridico/processos/{}/documentos-exigidos/{requirement_id}",
+        at.legal_case.id
+    ))
+    .acting_as(&at.admin)
+    .await
+    .assert_redirect();
+    deliver_outbox().await?;
+    assert!(request_mails(&at.mail).is_empty(), "deleted");
+
+    Box::pin(request_document(&app, &at.admin, &at.legal_case)).await?;
+    app.put(format!("/erp/juridico/cases/{}", at.legal_case.id))
+        .acting_as(&at.admin)
+        .json(json!({
+            "case_type": "judicial",
+            "status": "active",
+            "title": at.legal_case.title,
+            "contact_id": at.contact.id,
+            "is_sealed": true,
+        }))
+        .await
+        .assert_redirect();
+    deliver_outbox().await?;
+    assert!(request_mails(&at.mail).is_empty(), "sealed");
+    Ok(())
+}
+
 async fn save_request(app: &Application, at: &Released, requirement_id: i64, body: serde_json::Value) -> TestResponse {
     app.put(format!(
         "/erp/juridico/processos/{}/documentos-exigidos/{requirement_id}/portal",

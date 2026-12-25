@@ -4,6 +4,7 @@ use app::models::case_act_explanation::CaseActExplanation;
 use app::models::{Contact, PortalAccess};
 use app::services::agent_runtime::load_portal_visible_cases_for_contact;
 use app::services::case_act_explanations::export_for_contact;
+use app::services::lgpd_requests::export::restricted_counts;
 use laravel::model::{create, update};
 use laravel::queue;
 use laravel::testing::prelude::*;
@@ -112,6 +113,15 @@ async fn an_explanation_approved_again_belongs_to_the_next_client(app: Applicati
     Ok(())
 }
 
+/// How many explanations staff are told are not in the copy.
+async fn left_out(firm_id: i64, contact_id: i64) -> laravel::Result<i64> {
+    let counts = restricted_counts(firm_id, contact_id).await?;
+    Ok(counts
+        .iter()
+        .find(|entry| entry.kind == "case_act_explanations")
+        .map_or(0, |entry| entry.count))
+}
+
 /// The copy holds what the client reads in the portal, and nothing of a case in secrecy.
 #[laravel::test(app = app_with_gemini)]
 async fn the_lgpd_copy_has_the_explanations_the_client_can_read_now(app: Application) -> laravel::Result<()> {
@@ -124,12 +134,19 @@ async fn the_lgpd_copy_has_the_explanations_the_client_can_read_now(app: Applica
 
     update!(fix.legal_case { confidentiality_level: "confidencial".to_owned() }).await?;
     assert_eq!(copied().await?, 1, "released and published");
+    assert_eq!(left_out(firm_id, contact_id).await?, 0);
     update!(fix.legal_case { portal_enabled: false }).await?;
     assert_eq!(copied().await?, 0, "the client cannot read it now");
+    assert_eq!(
+        left_out(firm_id, contact_id).await?,
+        1,
+        "staff read that one is missing"
+    );
     update!(fix.legal_case { portal_enabled: true }).await?;
     let mut row = CaseActExplanation::find_or_fail(draft.id).await?;
     update!(row { portal_visible: false }).await?;
     assert_eq!(copied().await?, 0, "never published");
+    assert_eq!(left_out(firm_id, contact_id).await?, 1);
     update!(row { portal_visible: true }).await?;
     update!(fix.legal_case { confidentiality_level: "sigiloso".to_owned() }).await?;
     assert_eq!(copied().await?, 0);

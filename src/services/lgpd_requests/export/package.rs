@@ -7,6 +7,7 @@ use crate::services::channel_capture;
 use crate::services::whatsapp::retention::{self as whatsapp_retention};
 
 use super::personal::load_personal_records;
+use super::restricted::RESTRICTED_RECORDS_NOTICE;
 use super::types::{
     ExportPackage, ExportedConsent, ExportedContact, ExportedDocumentGeneration, ExportedDocumentRequirement,
     ExportedInteraction, ExportedLegalCase, ExportedNfseDocument, ExportedObligation, ExportedOpportunity,
@@ -60,6 +61,7 @@ pub async fn build_contact_export_package(firm_id: i64, contact_id: i64) -> lara
     Ok(ExportPackage {
         generated_at: laravel::now().timestamp().as_second(),
         firm_name: firm.name,
+        restricted_records_notice: RESTRICTED_RECORDS_NOTICE,
         contact,
         consents,
         interactions,
@@ -202,8 +204,44 @@ async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {
     Ok(firm)
 }
 
+#[derive(FromRow)]
+struct ContactRow {
+    id: i64,
+    name: String,
+    email: Option<String>,
+    phone: Option<String>,
+    contact_type: String,
+    is_simples_nacional: Option<bool>,
+    source: String,
+    subject: Option<Encrypted<String>>,
+    description: Option<Encrypted<String>>,
+    privacy_acknowledged_at: Option<i64>,
+    legal_basis: Option<String>,
+    created_at: i64,
+}
+
+impl From<ContactRow> for ExportedContact {
+    fn from(row: ContactRow) -> Self {
+        let opened = |value: Option<Encrypted<String>>| value.map(|text| text.as_str().to_string());
+        Self {
+            id: row.id,
+            name: row.name,
+            email: row.email,
+            phone: row.phone,
+            contact_type: row.contact_type,
+            is_simples_nacional: row.is_simples_nacional,
+            source: row.source,
+            subject: opened(row.subject),
+            description: opened(row.description),
+            privacy_acknowledged_at: row.privacy_acknowledged_at,
+            legal_basis: row.legal_basis,
+            created_at: row.created_at,
+        }
+    }
+}
+
 async fn load_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ExportedContact>> {
-    db::query!(
+    let row = db::query!(
         "SELECT id, name, email, phone, contact_type, is_simples_nacional, source, subject, description,
                 EXTRACT(EPOCH FROM privacy_acknowledged_at)::bigint AS privacy_acknowledged_at,
                 legal_basis,
@@ -211,8 +249,9 @@ async fn load_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Option<E
          FROM contacts
          WHERE firm_id = {firm_id} AND id = {contact_id} AND anonymized_at IS NULL"
     )
-    .select_one_as::<ExportedContact>()
-    .await
+    .select_one_as::<ContactRow>()
+    .await?;
+    Ok(row.map(ExportedContact::from))
 }
 
 async fn load_consents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedConsent>> {
@@ -308,11 +347,13 @@ async fn load_document_requirements(
     contact_id: i64,
 ) -> laravel::Result<Vec<ExportedDocumentRequirement>> {
     let rows = db::query!(
-        "SELECT id, label_encrypted, expected_kind, status, portal_requested, portal_due_on,
-                portal_instruction_encrypted, portal_client_message_encrypted
-         FROM document_requirements
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}
-         ORDER BY id ASC"
+        "SELECT r.id, r.label_encrypted, r.expected_kind, r.status, r.portal_requested, r.portal_due_on,
+                r.portal_instruction_encrypted, r.portal_client_message_encrypted
+         FROM document_requirements r
+         JOIN legal_cases lc ON lc.firm_id = r.firm_id AND lc.id = r.legal_case_id
+         WHERE r.firm_id = {firm_id} AND r.contact_id = {contact_id}
+           AND lc.is_sealed = FALSE AND lc.strict_seal = FALSE AND lc.confidentiality_level <> 'sigiloso'
+         ORDER BY r.id ASC"
     )
     .select_as::<DocumentRequirementRow>()
     .await?;
