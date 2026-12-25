@@ -157,7 +157,7 @@ async fn the_list_says_what_is_paid_and_what_is_late(app: Application) -> larave
         ("rascunho", &everything[0]),
     ] {
         let listed = books.listed(&app, &format!("status={state}")).await;
-        assert_eq!(listed, [expected.clone()], "{state}");
+        assert_eq!(listed, std::slice::from_ref(expected), "{state}");
     }
     assert_eq!(books.listed(&app, "status=emitida").await, everything[1..]);
 
