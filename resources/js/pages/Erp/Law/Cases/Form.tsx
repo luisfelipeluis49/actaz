@@ -6,7 +6,7 @@ import { Button, buttonClasses, Notice } from '@/components/ui';
 
 import { LeadLink } from '../../../../components/deadlines/surface';
 
-import type { CaseView } from '../../../../components/law/cases/CaseFormFields';
+import type { CaseSuggestion, CaseView } from '../../../../components/law/cases/CaseFormFields';
 import {
     CourtSection,
     IdentificationSection,
@@ -18,6 +18,7 @@ import ErpLayout from '../../../../layouts/ErpLayout';
 interface Props {
     firm: { id: number; name: string };
     legal_case: CaseView | null;
+    suggestion: CaseSuggestion | null;
     clients: { id: number; name: string }[];
     members: { id: number; name: string }[];
     practice_areas: { value: string; label: string }[];
@@ -54,8 +55,8 @@ interface BodyProps extends Omit<Props, 'firm'> {
     cancelHref: string;
 }
 
-function CaseFormBody({ legal_case, errors, processing, caseType, onCaseType, ...props }: BodyProps) {
-    const section = { legalCase: legal_case, errors };
+function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, onCaseType, ...props }: BodyProps) {
+    const section = { legalCase: legal_case, suggestion, errors };
     const judicial = caseType === 'judicial';
     return (
         <>

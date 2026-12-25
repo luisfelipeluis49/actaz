@@ -56,6 +56,7 @@ const PAGE = {
     assistant_manager_id: 1,
     opportunity_members: [],
     can_edit_opportunities: false,
+    can_create_cases: false,
     follow_ups: [],
     can_manage_conflicts: false,
     checklists: [],
@@ -188,4 +189,40 @@ await test('Contact: erasing the data waits for a second, deliberate step', asyn
     assert.deepEqual(visits(), []);
     await act(() => dialog().querySelector('button[type="submit"]').click());
     assert.deepEqual([visits()[0].method, visits()[0].url], ['post', '/erp/crm/contatos/3/eliminacao']);
+});
+
+const opportunity = (id, status) => ({
+    id,
+    title: `Assunto ${id}`,
+    practice_area: 'familia',
+    responsible_member_id: null,
+    assistant_membership_id: null,
+    responsible_name: null,
+    status,
+    loss_reason: null,
+    stage_name: 'Etapa',
+});
+
+/** Where "Cadastrar processo" leads in the menu of each opportunity. */
+async function caseLinks(can_create_cases) {
+    const opportunities = [opportunity(1, 'open'), opportunity(2, 'won'), opportunity(3, 'lost')];
+    await renderContact({ opportunities, can_create_cases, can_edit_opportunities: true });
+    const targets = [];
+    for (const { title } of opportunities) {
+        await press(`Ações de ${title}`);
+        const items = [...document.querySelectorAll('[role="menuitem"]')];
+        assert.ok(
+            items.some((item) => item.textContent === 'Editar oportunidade'),
+            'the menu is open',
+        );
+        const link = items.find((item) => item.textContent === 'Cadastrar processo');
+        targets.push(link?.getAttribute('href') ?? null);
+        await press(`Ações de ${title}`);
+    }
+    return targets;
+}
+
+await test('Opportunities: only a won one leads to a new case, and only for who may register cases', async () => {
+    assert.deepEqual(await caseLinks(true), [null, '/erp/juridico/processos/novo?oportunidade=2', null]);
+    assert.deepEqual(await caseLinks(false), [null, null, null]);
 });

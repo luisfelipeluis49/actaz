@@ -71,7 +71,8 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
             days: rule.days,
         })
         .collect();
-    rules.sort_by_key(|rule| (rule.practice_area.is_some(), rule.label.clone()));
+    // The firm default first, then in the order of the titles, which is the order of the slugs.
+    rules.sort_by(|one, next| one.practice_area.cmp(&next.practice_area));
     let practice_areas: Vec<AreaOption> = PRACTICE_AREAS
         .iter()
         .map(|(value, label)| AreaOption { value, label })

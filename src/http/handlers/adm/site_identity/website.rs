@@ -160,7 +160,12 @@ pub async fn save_website(
 
     db::transaction(async |tx| {
         let mut firm = locked_firm(tx, firm_id).await?;
-        let PublicSiteContent { revision, demo, .. } = firm.public_site_content.take().unwrap_or_default();
+        let PublicSiteContent {
+            revision,
+            demo,
+            practice_areas,
+            ..
+        } = firm.public_site_content.take().unwrap_or_default();
         if submitted_revision != Some(revision) {
             return Err(invalid("revision", WEBSITE_STALE_PT_BR));
         }
@@ -169,6 +174,7 @@ pub async fn save_website(
             public_site_content: Some(PublicSiteContent {
                 revision: revision.saturating_add(1),
                 demo,
+                practice_areas: keep_order(practice_areas, content.practice_areas),
                 ..content
             })
         })
@@ -178,6 +184,12 @@ pub async fn save_website(
     .await?;
 
     Ok(Redirect::to(SETTINGS_PATH).with("status", WEBSITE_SAVED_PT_BR))
+}
+
+/// A save that does not change the choice does not change its order either: the demo firm's pages have their own order.
+fn keep_order(saved: Vec<String>, chosen: Vec<String>) -> Vec<String> {
+    let is_same = saved.len() == chosen.len() && chosen.iter().all(|area| saved.contains(area));
+    if is_same { saved } else { chosen }
 }
 
 #[laravel::input]
