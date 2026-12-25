@@ -155,7 +155,7 @@
         "menu": "sidebar",
         "label": "Assinaturas",
         "href": "/erp/juridico/assinaturas",
-        "permissions": ["assinaturas.gerir"],
+        "permissions": [],
         "administratorOnly": false,
         "followUps": false
     },

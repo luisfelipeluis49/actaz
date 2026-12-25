@@ -30,6 +30,12 @@ struct Entry {
     site_identity: bool,
 }
 
+/// The follow-ups page opens for anyone who sees contacts, and is empty for a member who never receives one: the menu
+/// leaves it out for them on purpose.
+fn hidden_on_purpose(entry: &Entry, props: &Value) -> bool {
+    entry.follow_ups && props["auth"]["can_receive_follow_ups"] != true
+}
+
 /// The rule of `canSeeNavItem`, applied to the props the page gets.
 fn offered(entry: &Entry, props: &Value) -> bool {
     let auth = &props["auth"];
@@ -60,7 +66,7 @@ async fn mismatches(app: &Application, profile: &str, user: &User, entries: &[En
         let agrees = if offered {
             status == 200
         } else {
-            matches!(status, 403 | 404)
+            matches!(status, 403 | 404) || (status == 200 && hidden_on_purpose(entry, &props))
         };
         if !agrees {
             let Entry { menu, href, .. } = entry;

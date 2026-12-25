@@ -162,7 +162,8 @@ const LAW: NavSection = {
             children: [
                 { label: vaultPtBR.pageTitle, href: '/erp/juridico/documentos', permission: 'law.vault.view' },
                 { label: documentTemplatesPtBR.pageTitle, href: '/erp/juridico/modelos', permission: 'modelos.usar' },
-                { label: signaturesPtBR.pageTitle, href: '/erp/juridico/assinaturas', permission: 'assinaturas.gerir' },
+                // Every member may open it; the rows are the documents they may see.
+                { label: signaturesPtBR.pageTitle, href: '/erp/juridico/assinaturas' },
                 {
                     label: connectorsPtBR.pageTitle,
                     href: '/erp/juridico/arquivos-externos',
