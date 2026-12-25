@@ -17,7 +17,7 @@ export const invoicingText = {
         fields: {
             contribuicoes: {
                 label: 'PIS, COFINS e CSLL que o cliente vai reter (R$)',
-                hint: 'O ActaZ não calcula esta retenção: confirme o valor com o cliente ou com seu contador. Não some o IRRF, que já está calculado na prévia. Deixe em branco se não souber; zero quer dizer que o cliente não retém. Com um valor digitado aqui, mesmo zero, a NFS-e desta fatura não pode ser emitida pelo ActaZ: emita a nota no portal da prefeitura ou da NFS-e.',
+                hint: 'Até 28/02/2027 a regra de 2026 continua (STF, ADIs 8.053 e 8.071): a empresa retém 4,65% (CSLL 1%, COFINS 3% e PIS 0,65%), além do IRRF de 1,5%. O ActaZ não calcula esta retenção: confirme o valor com o cliente ou com seu contador. Não some o IRRF, que já está calculado na prévia. Deixe em branco se não souber; zero quer dizer que o cliente não retém. Com um valor digitado aqui, mesmo zero, a NFS-e desta fatura não pode ser emitida pelo ActaZ: emita a nota no portal da prefeitura ou da NFS-e.',
             },
             orgao_publico: {
                 label: 'IRRF, CSLL, PIS e COFINS que o órgão público vai reter (R$)',

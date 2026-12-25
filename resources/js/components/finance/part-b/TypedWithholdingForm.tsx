@@ -50,7 +50,7 @@ function useTypedAmount(invoiceId: number, field: TypedField, saved: string) {
 }
 
 /**
- * The federal tax that ActaZ does not calculate, on a draft. No amount or rate is ever suggested, not even as a
+ * The federal tax that ActaZ does not calculate, on a draft. No amount is ever calculated or filled in, not even as a
  * placeholder, and empty is not the same as zero. The server reads the text.
  */
 export function TypedWithholdingForm({ invoiceId, field, cents, inputRef, onUnsaved, stopped }: Props) {
