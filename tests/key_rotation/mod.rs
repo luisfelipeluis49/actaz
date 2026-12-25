@@ -10,6 +10,7 @@ use crate::common::members::seeded_firm;
 mod faults;
 mod losses;
 mod pages;
+mod schema;
 mod tables;
 
 const PREVIOUS_KEY: &str = "test-only-old-key-for-the-faults";
