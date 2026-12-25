@@ -10,6 +10,7 @@ use crate::models::{
     record_activity,
 };
 use crate::services::crm_funnel::field_error;
+use crate::services::portal;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -141,7 +142,8 @@ pub(super) async fn update_requirement(
 
     let contact = find_contact(ctx.firm.id, input.contact_id).await?;
     // The request in the portal was made to the person of before; staff ask the new one again.
-    let same_person = contact.id == req.contact_id;
+    let former_person = req.contact_id;
+    let same_person = contact.id == former_person;
 
     update!(req {
         label_encrypted: label,
@@ -151,6 +153,9 @@ pub(super) async fn update_requirement(
         portal_requested: req.portal_requested && same_person,
     })
     .await?;
+    if !same_person {
+        portal::withdraw_notice_without_requests(ctx.firm.id, former_person).await?;
+    }
 
     Ok(case_redirect(case_id))
 }
