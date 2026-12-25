@@ -7,6 +7,7 @@ import {
     AnswerAfterDecision,
     CorrectionSection,
     ExportSection,
+    InterimSection,
     ResponseSection,
     RevokeSection,
     useAnswer,
@@ -53,6 +54,7 @@ function RequestSummary({ request, contact }: { request: LgpdRequestDetail; cont
             <span className="mt-2 flex flex-wrap items-center gap-2">
                 {request.is_overdue && <Badge tone="danger">{lgpdText.overdueBadge}</Badge>}
                 <Badge>{lgpdText.statuses[request.status] ?? request.status}</Badge>
+                {request.awaits_answer && <Badge tone="warning">{lgpdText.answerMissing.badge}</Badge>}
             </span>
         </>
     );
@@ -105,7 +107,10 @@ function DeletionActions({ request, preview }: Pick<Actions, 'request' | 'previe
         <>
             <DeletionSection request={request} preview={preview} choice={choice} />
             {OPEN.includes(request.status) ? (
-                <AnswerAfterDecision request={request} answer={answer} />
+                <>
+                    <AnswerAfterDecision request={request} answer={answer} />
+                    <InterimSection request={request} />
+                </>
             ) : (
                 <ResponseSection request={request} answer={answer} />
             )}

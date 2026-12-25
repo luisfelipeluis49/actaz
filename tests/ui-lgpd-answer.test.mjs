@@ -22,6 +22,11 @@ const request = {
     response_saved: false,
     response_templates: { atendida: 'Mantido em parte', negada_parcial: 'Mantido em parte', negada: 'Recusada' },
     can_decide_deletion: true,
+    decides_alone: false,
+    awaits_answer: false,
+    interim_template: 'Recebemos o pedido',
+    interim_text: null,
+    interim_sent_at: null,
     revision: 3,
 };
 const preview = { can_erase_completely: false, requires_partial_anonymization: true, categories: [] };
@@ -101,4 +106,33 @@ await test('after the decision the answer can be sent', async () => {
     assert.doesNotMatch(container.textContent, /Falta a decisão/);
     await submit('Registrar e enviar resposta');
     assert.equal(posted().response_text, 'Texto de antes da decisão');
+});
+
+await test('an open deletion request can be answered for now, and the page says that it stays open', async () => {
+    const { container, submit, posted } = await open({ can_decide_deletion: false });
+    assert.match(container.textContent, /continua aberto até a decisão e a resposta final/);
+    assert.equal(container.querySelector('textarea').value, 'Recebemos o pedido');
+    await submit('Registrar e enviar resposta provisória');
+    assert.equal(posted().interim_text, 'Recebemos o pedido');
+    assert.equal(posted().expected_revision, 3);
+});
+
+await test('the only responsible person has to say why they decide alone', async () => {
+    const { container, submit, posted } = await open({ decides_alone: true });
+    assert.match(container.textContent, /Você decide sem uma segunda pessoa/);
+    const reason = container.querySelector('#del-alone');
+    await act(() => {
+        Reflect.set(Object.getPrototypeOf(reason), 'value', 'Trabalho sem sócios', reason);
+        reason.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await submit('Executar decisão de eliminação');
+    assert.equal(posted().alone_reason, 'Trabalho sem sócios');
+});
+
+await test('a decided request without an answer says that the person has heard nothing', async () => {
+    const waiting = { status: 'negada', response_templates: null, awaits_answer: true, interim_template: null };
+    const { container } = await open(waiting);
+    assert.match(container.textContent, /O titular ainda não recebeu a resposta/);
+    const answered = await open({ ...waiting, awaits_answer: false });
+    assert.doesNotMatch(answered.container.textContent, /ainda não recebeu a resposta/);
 });

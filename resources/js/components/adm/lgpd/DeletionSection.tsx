@@ -1,7 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { formatDateBr } from '../../../i18n/lgpd';
+import { formatDateBr, lgpdText } from '../../../i18n/lgpd';
 import {
     Button,
     FormField,
@@ -54,8 +54,44 @@ function DeletionMatrix({ preview }: { preview: DeletionPreview }) {
 /** The decision being prepared, and the answer text the person typed (`null` while they typed none). */
 type Choice = { decision: string; onDecision: (decision: string) => void; typedAnswer: string | null };
 
+/** Asked from the person who registered the request, when nobody else in the firm may decide it. */
+function AloneReason(props: { value: string; onChange: (value: string) => void; error?: string }) {
+    return (
+        <Notice tone="warning" title={lgpdText.alone.title}>
+            <p>{lgpdText.alone.text}</p>
+            <div className="mt-3">
+                <FormField id="del-alone" label={lgpdText.alone.label} required error={props.error}>
+                    <Input value={props.value} onChange={(e) => props.onChange(e.target.value)} />
+                </FormField>
+            </div>
+        </Notice>
+    );
+}
+
+function DecisionFields(props: { choice: Choice; reason: string; onReason: (value: string) => void }) {
+    const { choice, reason, onReason } = props;
+    return (
+        <div className="grid gap-3 sm:grid-cols-2">
+            <FormField id="del-status" label="Decisão">
+                <Select
+                    value={choice.decision}
+                    onChange={(e) => choice.onDecision(e.target.value)}
+                    options={DECISIONS}
+                />
+            </FormField>
+            <FormField id="del-reason" label="Motivo legal (obrigatório em retenção/recusa)">
+                <Input
+                    value={reason}
+                    onChange={(e) => onReason(e.target.value)}
+                    placeholder="Ex.: Processo em andamento (art. 7º, VI, e art. 16, I, LGPD)"
+                />
+            </FormField>
+        </div>
+    );
+}
+
 function DeletionForm({ request, choice }: { request: LgpdRequestDetail; choice: Choice }) {
-    const form = useForm({ reason: request.decision_reason ?? '' });
+    const form = useForm({ reason: request.decision_reason ?? '', alone_reason: '' });
     const submit = (e: FormEvent) => {
         e.preventDefault();
         // A ready text the person did not touch is not saved: the server writes the one that fits the outcome.
@@ -63,28 +99,25 @@ function DeletionForm({ request, choice }: { request: LgpdRequestDetail; choice:
             expected_revision: request.revision,
             status: choice.decision,
             reason: data.reason,
+            alone_reason: request.decides_alone ? data.alone_reason : null,
             response_text: choice.typedAnswer,
         }));
         form.post(`/adm/lgpd/${request.id}/decisao-eliminacao`, { preserveScroll: true });
     };
     return (
         <form onSubmit={submit} className="space-y-3 pt-2">
-            <div className="grid gap-3 sm:grid-cols-2">
-                <FormField id="del-status" label="Decisão">
-                    <Select
-                        value={choice.decision}
-                        onChange={(e) => choice.onDecision(e.target.value)}
-                        options={DECISIONS}
-                    />
-                </FormField>
-                <FormField id="del-reason" label="Motivo legal (obrigatório em retenção/recusa)">
-                    <Input
-                        value={form.data.reason}
-                        onChange={(e) => form.setData('reason', e.target.value)}
-                        placeholder="Ex.: Processo em andamento (art. 7º, VI, e art. 16, I, LGPD)"
-                    />
-                </FormField>
-            </div>
+            <DecisionFields
+                choice={choice}
+                reason={form.data.reason}
+                onReason={(value) => form.setData('reason', value)}
+            />
+            {request.decides_alone && (
+                <AloneReason
+                    value={form.data.alone_reason}
+                    onChange={(value) => form.setData('alone_reason', value)}
+                    error={form.errors.alone_reason}
+                />
+            )}
             <Button type="submit" variant="danger" loading={form.processing}>
                 Executar decisão de eliminação
             </Button>

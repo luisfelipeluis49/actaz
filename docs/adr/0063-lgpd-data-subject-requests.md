@@ -46,6 +46,7 @@ A new firm-scoped table `data_subject_requests` (with an append-only `data_subje
 | Finance & fiscal records | N/A | Retain until `finance_retention_until` (Art. 16 I) |
 
 - **Two-person rule (SoD):** The staff member who registered the request (`created_by_user_id`) cannot execute the deletion decision (`403`).
+- **Only one responsible person (#519):** when no other active member of the firm holds `lgpd.gerir`, the person who registered the request may decide it (`deletion::duties`). They must type why (at least 10 characters). The reason goes encrypted into the history of the request (`decided_alone`), and the activity log notes it without the text (`lgpd.request.decided_alone`), as for the invoice of a lawyer who works alone. The server checks at the moment of the decision, so a second member with the permission brings the rule of two back.
 - Partial anonymization and refusals require a recorded legal reason (`decision_reason_encrypted`) and set `negada_parcial` or `negada`. Deletion is idempotent, firm-scoped, and logged without personal data.
 
 ### 5. Correction, Consent Revocation & Response
@@ -54,12 +55,14 @@ A new firm-scoped table `data_subject_requests` (with an append-only `data_subje
 - **Consent revocation (`revogacao_consentimento`):** Revokes all active consents across `newsletter`, `service_sensitive_data` (clearing triage text unless proceedings ground exists), and `whatsapp_messaging` via `channel_capture::mirror_whatsapp_opt_out_tx`.
 - **Ready answers for deletion (#519):** while a deletion request is open, the page offers one ready text per decision. Executing the erasure and keeping records under retention both end as the data allows (complete or partial), so both say that; a refusal has its own text. The text changes with the choice until a person types in the box, and what was typed is kept. A decision saves a response text only when the person typed one.
 - **No answer before the deletion decision (#519):** while a deletion request has no decision, the server refuses to send an answer (error on `response_text`) and the request stays open. The answer used to close it as `atendida`: the person was told of an erasure nobody had executed, and the two-person rule was passed by. The page says that the decision is missing and shows no send button; who may decide can already write the answer, which is saved with the decision.
+- **Interim answer (#519):** a deletion request that waits for its decision can still be answered (`interim_text`, `POST /adm/lgpd/{id}/resposta-provisoria`). The answer goes out the way the final one does (portal or manual), the history keeps every one of them, and the request stays open: status, due date and `response_sent_at` do not change, and the page says so. The ready text says that nothing was erased yet. In the portal it is shown until the final answer is there.
+- **Decided is not answered (#519):** a deletion request that is decided but not answered stays at the top of the list as open (`Falta responder`) and can become overdue, because the person has heard nothing yet.
 - **Response:** Staff edit a templated pt-BR response (`response_text_encrypted`) and send it to the portal inbox (`response_channel = 'portal'`) for portal requests or record it for manual delivery (`manual`). No automated decisions are made without staff.
 
 ### 6. Retention of the Request Register & Security
 
 - `data_subject_requests` and `data_subject_request_events` are retained for **5 years** (`retention::purge` -> `lgpd_requests::purge_expired`), after which the request row is pseudonymized (`contact_id = NULL`, encrypted text fields cleared, `pseudonymized_at` set). *(5-year register retention to be validated by a lawyer before launch.)*
-- All encrypted columns (`identity_verification_method_encrypted`, `decision_reason_encrypted`, `response_text_encrypted`, `summary_encrypted`) are covered by `sealed:rotate-keys` with transaction-local GUC save/restore.
+- All encrypted columns (`identity_verification_method_encrypted`, `decision_reason_encrypted`, `response_text_encrypted`, `interim_response_encrypted`, `summary_encrypted`) are covered by `sealed:rotate-keys` with transaction-local GUC save/restore.
 - All ADM and Portal LGPD pages use `encrypt_history(true)` and `Cache-Control: private, no-store`.
 
 ### Amendment: confidential material is excluded from the export

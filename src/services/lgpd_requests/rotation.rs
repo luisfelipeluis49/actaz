@@ -32,6 +32,7 @@ struct RequestRotationRow {
     identity_verification_method_encrypted: Option<String>,
     decision_reason_encrypted: Option<String>,
     response_text_encrypted: Option<String>,
+    interim_response_encrypted: Option<String>,
 }
 
 /// Re-wraps all encrypted columns on `data_subject_requests` and `data_subject_request_events` (`sealed:rotate-keys`).
@@ -44,7 +45,8 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
 async fn rotate_request_rows() -> laravel::Result<u64> {
     let mut rotated = 0_u64;
     let requests = db::query!(
-        "SELECT id, identity_verification_method_encrypted, decision_reason_encrypted, response_text_encrypted
+        "SELECT id, identity_verification_method_encrypted, decision_reason_encrypted, response_text_encrypted,
+                interim_response_encrypted
          FROM data_subject_requests ORDER BY id"
     )
     .select_as::<RequestRotationRow>()
@@ -61,14 +63,16 @@ async fn rewrap_request_row(row: &RequestRotationRow) -> laravel::Result<bool> {
     let method = rewrap(TABLE, row.id, row.identity_verification_method_encrypted.as_deref())?;
     let reason = rewrap(TABLE, row.id, row.decision_reason_encrypted.as_deref())?;
     let response = rewrap(TABLE, row.id, row.response_text_encrypted.as_deref())?;
-    if method.is_none() && reason.is_none() && response.is_none() {
+    let interim = rewrap(TABLE, row.id, row.interim_response_encrypted.as_deref())?;
+    if [&method, &reason, &response, &interim].into_iter().all(Option::is_none) {
         return Ok(false);
     }
     db::query!(
         "UPDATE data_subject_requests
          SET identity_verification_method_encrypted = COALESCE({method}, identity_verification_method_encrypted),
              decision_reason_encrypted = COALESCE({reason}, decision_reason_encrypted),
-             response_text_encrypted = COALESCE({response}, response_text_encrypted)
+             response_text_encrypted = COALESCE({response}, response_text_encrypted),
+             interim_response_encrypted = COALESCE({interim}, interim_response_encrypted)
          WHERE id = {row.id}"
     )
     .update()
@@ -160,6 +164,7 @@ async fn pseudonymize_old_requests(today: Date) -> laravel::Result<u64> {
                      identity_verification_method_encrypted = NULL,
                      decision_reason_encrypted = NULL,
                      response_text_encrypted = NULL,
+                     interim_response_encrypted = NULL,
                      pseudonymized_at = COALESCE(pseudonymized_at, now()),
                      updated_at = now()
                  WHERE pseudonymized_at IS NULL

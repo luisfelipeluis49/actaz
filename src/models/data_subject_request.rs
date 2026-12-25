@@ -65,6 +65,10 @@ pub struct DataSubjectRequest {
     pub response_text_encrypted: Option<Encrypted<String>>,
     pub response_sent_at: Option<Timestamp>,
     pub response_channel: Option<String>,
+    /// An answer sent before the decision on a deletion request, which stays open (ADR 0063 §5).
+    #[serde(skip)]
+    pub interim_response_encrypted: Option<Encrypted<String>>,
+    pub interim_response_sent_at: Option<Timestamp>,
     pub export_vault_document_id: Option<i64>,
     pub export_status: Option<String>,
     pub export_expires_at: Option<Timestamp>,
@@ -92,6 +96,20 @@ impl DataSubjectRequest {
             self.request_type.as_str(),
             "eliminacao" | "anonimizacao_bloqueio_eliminacao"
         )
+    }
+
+    /// A deletion request nobody decided yet. Its final answer would say what was not done.
+    pub fn awaits_deletion_decision(&self) -> bool {
+        self.is_deletion_type() && self.is_open()
+    }
+
+    /// A deletion request that was decided, while the person still knows nothing. The legal term goes on. The list of
+    /// requests asks the same in SQL.
+    pub fn awaits_answer(&self) -> bool {
+        self.is_deletion_type()
+            && matches!(self.status.as_str(), "atendida" | "negada_parcial" | "negada")
+            && self.response_sent_at.is_none()
+            && self.pseudonymized_at.is_none()
     }
 }
 
