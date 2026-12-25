@@ -1,4 +1,5 @@
 pub mod assistant;
+pub mod connection;
 pub mod meta;
 pub mod opt_in;
 pub mod retention;
@@ -12,7 +13,6 @@ use std::sync::{Arc, Mutex};
 
 pub use meta::{
     MetaWhatsappClient, NoNetworkWhatsappTransport, ReqwestWhatsappTransport, WhatsappError, WhatsappTransport,
-    verify_phone_number_ownership,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
