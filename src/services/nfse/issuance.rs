@@ -225,6 +225,7 @@ async fn apply_emit_outcome(
             summary,
             raw_xml,
             names_a_note,
+            ..
         }) => {
             let texts = validated_texts(names_a_note);
             finalize_validated_only(firm_id, doc_id, rev, actor_id, &summary, texts, &raw_xml).await

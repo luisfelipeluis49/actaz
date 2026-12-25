@@ -9,6 +9,9 @@ use crate::services::nfse::errors::PlainRejection;
 /// The rate must be between 2% and 5%.
 pub(super) const RATE_REFUSED: &str = "225";
 
+/// Alert: the city uses its own rate instead of the one that was sent.
+pub(super) const OWN_RATE_USED: &str = "208";
+
 /// Message and certificate problems, common to every operation.
 const MESSAGE_REFUSALS: &[&str] = &[
     "1001", "1002", "1050", "1051", "1052", "1053", "1054", "1055", "1056", "1057", "1100", "1101", "1102", "1107",

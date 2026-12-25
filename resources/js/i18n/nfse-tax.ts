@@ -73,7 +73,7 @@ export const nfseTaxText = {
         rateHint: (date: string) =>
             `A prefeitura recusou a alíquota 0,00 em ${date}. Se aceitar outra forma, o ActaZ a guarda para as notas reais.`,
         rateUnset: 'Selecione',
-        rateFive: '0,05 (a prefeitura zera o ISS)',
+        rateFive: '0,05 (falta confirmar se a prefeitura zera o ISS)',
         rateZero: '0,00 (tentar de novo)',
     },
     /** Beside every field where a person types an agreed fee. */

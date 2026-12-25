@@ -45,7 +45,8 @@ pub(super) fn issue(check: &EmissionCheck<'_>) -> Option<String> {
     ))
 }
 
-/// The city accepts a late note, so the person only has to know what it can cost.
+/// The decree fines a late note and does not forbid it, so the person has to know what it can cost. How the web service
+/// answers a late day is not known yet.
 fn late_notice(check: &EmissionCheck<'_>) -> Option<String> {
     if issue(check).is_some() {
         return None;
@@ -55,7 +56,7 @@ fn late_notice(check: &EmissionCheck<'_>) -> Option<String> {
         return None;
     }
     let mut text = format!(
-        "O prazo para converter este RPS em nota terminou em {} (Decreto municipal 53.151/2012, art. 92). A prefeitura ainda aceita a nota, mas a conversão fora do prazo tem multa{}. Confira com seu contador.",
+        "O prazo para converter este RPS em nota terminou em {} (Decreto municipal 53.151/2012, art. 92). A conversão fora do prazo tem multa{}. Ainda não sabemos se o envio eletrônico da prefeitura aceita uma nota atrasada. Confira com seu contador.",
         br_date(&last_day),
         fine_text(check.fixed_iss)
     );

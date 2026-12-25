@@ -2,7 +2,7 @@
 
 For the owner of ActaZ and one law firm. The reasons and sources are in [ADR 0086](adr/0086-nfse-issuance.md).
 
-The city's **test method only checks the data**. It answers "valid" or gives error codes. It creates no note and returns no ISS amount. It runs on the city's real address, so the firm must agree to the test first.
+The city's **test method only checks the data**. It answers "valid" or gives error codes. It creates no note and returns no ISS amount. It runs on the city's real address, so the firm **and the owner of ActaZ** must agree in writing before the first request. ActaZ does not check this by itself.
 
 ## Who and what
 
@@ -22,14 +22,14 @@ The city's **test method only checks the data**. It answers "valid" or gives err
 
 ## Invoice
 
-Use a real invoice of the current month, already issued in ActaZ, for one client with a CNPJ in São Paulo, without withheld ISS and without an amount typed by hand. A fee of R$ 1.000,00 makes the comparison easy. Later repeat with a person (CPF), with withheld IRRF and CSLL, and with an invoice of the month before.
+Use a real invoice of the current month, already issued in ActaZ, for one client with a CNPJ in São Paulo, without withheld ISS and without an amount typed by hand. A fee of R$ 1.000,00 makes the comparison easy. Later repeat with a person (CPF), with withheld IRRF and CSLL, and, from April 2027, with an invoice of the month before (February is before the start of the new taxes).
 
 ## Steps
 
 1. Open "Prévia e emissão de NFS-e". It must say that the test creates no note. The accountant reads every line, also the warning that the city may calculate another ISS.
 2. For an invoice of an earlier month, type the real day of the service. After the 10th day the preview shows the last day of the term and the fine.
 3. Press "Confirmar validação em teste". Write down the result, the code and the text.
-4. **Fixed ISS:** the first test sends the rate 0,00. If the city answers 225, open the preview again, choose 0,05 and test once more. The settings then show which form was accepted, and when. Another CNPJ, registration or service code needs a new test.
+4. **Fixed ISS:** the first test sends the rate 0,00. If the city answers 225, open the preview again, choose 0,05 and test once more. The settings then show which form was accepted, and when. Another CNPJ, registration or service code needs a new test. If the answer is valid with alert **208**, the city used its own rate: ActaZ keeps no form, so stop and record the text.
 5. If the answer is "Transmissão incerta", or it names a note, stop. Look for the note on the city's portal before anything else.
 
 ## What to compare
@@ -56,8 +56,8 @@ If the note has another ISS than ActaZ, the invoice shows both. The note is vali
 
 ## What only the city can tell us
 
-- **Answered by the test:** the technical format (SOAP version, name of the test operation, layout 2), the rate for fixed ISS, and `ValorCSLL` with zero.
-- **Answered only by real use:** the reply to an RPS that does not exist (ActaZ expects code 1106; with any other reply it stops before sending), the ISS that the city calculates, and whether the series comes back as sent.
+- **Answered by the test:** the technical format (SOAP version, name of the test operation, layout 2). Probably also the rate for fixed ISS and `ValorCSLL` with zero, but the city does not say that the test applies every rule of the real service.
+- **Answered only by real use:** the reply to an RPS that does not exist (ActaZ expects code 1106; with any other reply it stops before sending), the ISS that the city calculates, whether it sets a fixed ISS to zero, whether it accepts a note after the 10th day, and whether the series comes back as sent.
 - **Codes still unclear:** 215, 216, 217, 218, 338, 372, 373 and 1110. ActaZ treats them as "uncertain" and never sends again by itself. Keep the text of each one.
 
 Put the results in [#459](https://github.com/luisfelipeluis49/actaz/issues/459): date, code, and what was different. The repository is public, so no names, CNPJ, CPF, XML or screenshots.

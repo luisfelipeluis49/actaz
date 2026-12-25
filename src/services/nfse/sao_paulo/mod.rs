@@ -110,6 +110,7 @@ impl SaoPauloNfseProvider {
             Ok(alerts) => EmitDpsOutcome::ValidatedOnly {
                 summary: validation_summary(&alerts, &reply.note_numbers()),
                 names_a_note: !reply.note_numbers().is_empty(),
+                alerts: alerts.iter().map(|alert| alert.code.clone()).collect(),
                 raw_xml: reply.raw_xml,
             },
             Err(refusal) => rejected(refusal),

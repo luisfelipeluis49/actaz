@@ -130,6 +130,8 @@ pub enum EmitDpsOutcome {
         raw_xml: String,
         /// The answer names a note although a validation creates none, so nobody may read "no note was created".
         names_a_note: bool,
+        /// Codes of the alerts beside the validation.
+        alerts: Vec<String>,
     },
     /// Provider explicitly rejected the submission with a business error (never duplicate/transport errors).
     Rejected { code: String, message: String },

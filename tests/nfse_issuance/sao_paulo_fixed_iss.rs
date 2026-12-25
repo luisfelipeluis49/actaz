@@ -1,7 +1,10 @@
 //! A partnership with a fixed ISS in São Paulo: how the city's answers to tests decide the rate of the note
 //! (#459, ADR 0086).
 
-use app::services::nfse::{self, FixedIssForm, FixedIssRecord, NfsePreview, UpdateNfseSettingsInput};
+use app::services::nfse::{
+    self, FirmNfseSettings, FixedIssForm, FixedIssLesson, FixedIssRecord, LotAnswer, NfsePreview, NfseProvider,
+    SaoPauloNfseProvider, UpdateNfseSettingsInput,
+};
 use laravel::db;
 use laravel::testing::prelude::*;
 
@@ -10,7 +13,8 @@ use super::lifecycle_and_http::NfseFixture;
 use super::recheck_high::emit_company_invoice_for_iss_test;
 use super::routing_and_xsd::assert_valid_xsd;
 use super::sao_paulo_city::{
-    MockCity, Note, Reply, city_client, found, lot_accepted, lot_refused, lot_reply, not_found, test_certificate,
+    MockCity, Note, Reply, city_client, found, lot_accepted, lot_alert, lot_refused, lot_reply, not_found,
+    test_certificate,
 };
 use super::sao_paulo_flow::{city_firm, client_of, issue, sao_paulo_city_settings};
 
@@ -187,6 +191,59 @@ async fn a_real_note_needs_the_accepted_form_and_shows_an_iss_that_is_not_zero(
         assert_eq!(doc.announced_iss_cents.as_deref(), Some("0"));
         assert_eq!(doc.differing_iss_cents.as_deref(), expected);
         new_invoice(&mut fx).await?;
+    }
+    Ok(())
+}
+
+/// Alert 208 says that the city used its own rate, so the test proves nothing about the form.
+#[laravel::test]
+async fn a_test_with_the_citys_own_rate_does_not_open_real_notes(app: Application) -> laravel::Result<()> {
+    let fx = partnership(&app, "homologacao").await?;
+    let (status, _, _) = send(&fx, &preview(&fx).await?, lot_reply(true, &lot_alert("208"))).await?;
+    assert_eq!(
+        (status.as_str(), learned(&fx).await?),
+        ("validada_teste", FixedIssRecord::default())
+    );
+    assert!(rate_line(&preview(&fx).await?).contains("ainda não confirmada"));
+    // Another alert says nothing about the rate.
+    send(&fx, &preview(&fx).await?, lot_reply(true, &lot_alert("207"))).await?;
+    assert_eq!(learned(&fx).await?.fixed_iss_form, Some(FixedIssForm::Zero));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_later_225_forgets_the_accepted_form(app: Application) -> laravel::Result<()> {
+    let fx = partnership(&app, "homologacao").await?;
+    send(&fx, &preview(&fx).await?, lot_reply(true, "")).await?;
+    assert_eq!(learned(&fx).await?.fixed_iss_form, Some(FixedIssForm::Zero));
+    send(&fx, &preview(&fx).await?, lot_refused(&["225"])).await?;
+    let record = learned(&fx).await?;
+    assert!(record.fixed_iss_form.is_none() && record.fixed_iss_form_accepted_on.is_none());
+    assert!(record.fixed_iss_zero_refused_on.is_some());
+    Ok(())
+}
+
+/// The settings can change while a request is on its way. Its answer is about the firm of the request.
+#[laravel::test]
+async fn an_answer_counts_only_for_the_settings_of_its_request(app: Application) -> laravel::Result<()> {
+    let fx = partnership(&app, "homologacao").await?;
+    let (_, _, lot) = send(&fx, &preview(&fx).await?, lot_reply(true, "")).await?;
+    let (city, answer) = (SaoPauloNfseProvider::new(), LotAnswer::Validated { alerts: Vec::new() });
+    let settings = nfse::get_settings(fx.firm.id).await?;
+    let same = city.fixed_iss_lesson(&lot, &settings, &answer);
+    assert_eq!(same, Some(FixedIssLesson::Accepted(FixedIssForm::Zero)));
+    let changes: [(&str, fn(&mut FirmNfseSettings)); 4] = [
+        ("CNPJ", |s| s.cnpj = Some("11444777000161".to_owned())),
+        ("registration", |s| {
+            s.municipal_registration = Some("87654321".to_owned())
+        }),
+        ("service code", |s| s.municipal_service_code = Some("03220".to_owned())),
+        ("regime", |s| s.reg_esp_trib = "0".to_owned()),
+    ];
+    for (what, change) in changes {
+        let mut changed = settings.clone();
+        change(&mut changed);
+        assert_eq!(city.fixed_iss_lesson(&lot, &changed, &answer), None, "{what}");
     }
     Ok(())
 }

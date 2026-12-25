@@ -111,8 +111,10 @@ fn in_test_mode(settings: &FirmNfseSettings) -> bool {
 
 /// The part of an answer that can teach something about the rate.
 pub enum LotAnswer {
-    /// A test found nothing wrong and created nothing.
-    Validated,
+    /// A test found nothing wrong and created nothing. It can still carry alerts.
+    Validated {
+        alerts: Vec<String>,
+    },
     Refused(String),
 }
 
@@ -120,17 +122,12 @@ impl LotAnswer {
     pub(super) fn read(reply: &Result<EmitDpsOutcome, NfseTransportError>) -> Option<Self> {
         match reply {
             Ok(EmitDpsOutcome::ValidatedOnly {
-                names_a_note: false, ..
-            }) => Some(Self::Validated),
+                names_a_note: false,
+                alerts,
+                ..
+            }) => Some(Self::Validated { alerts: alerts.clone() }),
             Ok(EmitDpsOutcome::Rejected { code, .. }) => Some(Self::Refused(code.clone())),
             _ => None,
-        }
-    }
-
-    pub(super) fn lesson(&self, form: FixedIssForm, is_rate_refusal: fn(&str) -> bool) -> Option<FixedIssLesson> {
-        match self {
-            Self::Validated => Some(FixedIssLesson::Accepted(form)),
-            Self::Refused(code) => is_rate_refusal(code).then_some(FixedIssLesson::Refused(form)),
         }
     }
 }

@@ -41,6 +41,12 @@ fn rps_day(shown: &NfsePreview) -> &str {
     &line.expect("date line").value
 }
 
+/// The rate and the reduction are those of today, which matters only for a month that is over.
+fn warns_about_settings(shown: &NfsePreview) -> bool {
+    let mut lines = shown.provider_lines.iter();
+    lines.any(|line| line.label == "Mês já encerrado" && line.value.contains("configurações de hoje"))
+}
+
 #[laravel::test]
 async fn the_day_stays_today_unless_a_person_types_an_earlier_one_of_the_month(
     app: Application,
@@ -54,6 +60,7 @@ async fn the_day_stays_today_unless_a_person_types_an_earlier_one_of_the_month(
     );
     assert!(!question.required && shown.can_issue);
     assert_eq!(rps_day(&shown), "05/03/2027");
+    assert!(!warns_about_settings(&shown));
     assert_eq!(rps_day(&on_day(&fx, "2027-03-02").await?), "02/03/2027");
     for wrong in [
         "2027-02-28",
@@ -99,6 +106,7 @@ async fn a_past_month_is_sent_with_the_real_day_and_never_a_proposed_one(app: Ap
     let question = shown.note_questions.service_date.clone().expect("question");
     assert_eq!((question.last.as_str(), question.required), ("2027-03-31", true));
     assert_eq!(rps_day(&shown), "Falta informar o dia do serviço");
+    assert!(warns_about_settings(&shown));
     assert!(!shown.can_issue && shown.answers.service_date.is_none());
 
     let lot = lot_sent_by_the_screen(&app, &fx, "2027-03-29").await?;
@@ -153,6 +161,7 @@ async fn a_late_note_warns_with_the_last_day_of_the_term(app: Application) -> la
         "terminou em 15/03/2027",
         "art. 92",
         "multa de 20% do ISS",
+        "Ainda não sabemos se o envio eletrônico",
         "só um teste",
     ] {
         assert!(same_month.contains(part), "{part}: {same_month}");

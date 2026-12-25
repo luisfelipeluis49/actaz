@@ -10,14 +10,14 @@ use crate::services::nfse::fixed_iss::{FixedIssForm, FixedIssLesson, LotAnswer, 
 use crate::services::nfse::settings::FirmNfseSettings;
 
 use super::note::party_document;
-use super::refusals::RATE_REFUSED;
+use super::refusals::{OWN_RATE_USED, RATE_REFUSED};
 use super::replies::{child_text, children};
 use super::rps_key::parse_registration;
 
 /// `regEspTrib` of a partnership of professionals.
 const PARTNERSHIP: &str = "6";
 
-const NEEDS_TEST: &str = "O escritório paga ISS fixo, e o manual da prefeitura não diz qual alíquota a nota deve levar. Antes da primeira nota real, faça um teste em Homologação: o ActaZ guarda a forma que a prefeitura aceitar.";
+const NEEDS_TEST: &str = "O escritório paga ISS fixo, e o manual da prefeitura não diz qual alíquota a nota deve levar. Antes da primeira nota real, faça um teste em Homologação: o ActaZ guarda a forma que a prefeitura aceitar. Uma resposta com o alerta 208 não conta, porque nela a prefeitura usa outra alíquota.";
 const CHOOSE_FORM: &str =
     "A prefeitura recusou a alíquota 0,00 para o ISS fixo (código 225). Escolha na prévia a forma do próximo teste.";
 const ZERO_FIRST: &str =
@@ -52,7 +52,12 @@ pub(super) fn sent_rate_text(check: &EmissionCheck<'_>) -> Option<String> {
 
 pub(super) fn lesson(signed_lot: &str, settings: &FirmNfseSettings, answer: &LotAnswer) -> Option<FixedIssLesson> {
     let form = requested_form(signed_lot, settings)?;
-    answer.lesson(form, |code| code == RATE_REFUSED)
+    match answer {
+        // With this alert the city did not use the form, so nobody knows which ISS a real note would have.
+        LotAnswer::Validated { alerts } if alerts.iter().any(|code| code == OWN_RATE_USED) => None,
+        LotAnswer::Validated { .. } => Some(FixedIssLesson::Accepted(form)),
+        LotAnswer::Refused(code) => (code == RATE_REFUSED).then_some(FixedIssLesson::Refused(form)),
+    }
 }
 
 /// The form in our own signed lot, when it is one of the firm as the settings describe it now.

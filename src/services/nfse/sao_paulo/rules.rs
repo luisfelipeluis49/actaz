@@ -149,6 +149,9 @@ fn unsupported_text(what: &str, city: &CityText, issues: &mut Vec<String>) {
     ));
 }
 
+/// An invoice keeps the ISS rate only when the client withholds it, and never the reduction.
+const TODAYS_SETTINGS: &str = "A nota usa o ISS e a redução de CBS e IBS das configurações de hoje. Confira com seu contador se eram os mesmos no mês do serviço.";
+
 /// Values ActaZ computes or changes before sending, shown before a human confirms.
 pub(super) fn preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
     if check.resends_stored_request {
@@ -166,6 +169,9 @@ pub(super) fn preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLine> {
         ),
         line("Tributação", "Tributado em São Paulo".to_owned()),
     ];
+    if check.service_date_question().is_some_and(|days| days.required) {
+        lines.push(line("Mês já encerrado", TODAYS_SETTINGS.to_owned()));
+    }
     if check.fixed_iss {
         fixed_iss_lines(check, &mut lines);
     }
