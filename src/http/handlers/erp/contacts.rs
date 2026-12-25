@@ -18,6 +18,7 @@ use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, Cap
 use crate::services::contact_intake::{self, ConsentChoices};
 use crate::services::portal;
 
+mod client_cases;
 mod merge;
 
 pub fn routes(route: &mut Router) {
@@ -260,11 +261,11 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     let consents = consent_summaries(&user, ctx.firm.id, contact.id).await?;
 
     user.authorize(ContactInteractionPolicy::view_any, ctx.firm.id).await?;
-    let member_id = ctx.membership.id;
-    let assisted_ids = assisted_opportunity_ids(ctx.firm.id, contact.id, member_id).await?;
+    let assisted_ids = assisted_opportunity_ids(ctx.firm.id, contact.id, ctx.membership.id).await?;
     let can_log_interactions = !assisted_ids.is_empty()
         || (ctx.membership.supervision_kind.is_none() && ContactInteractionPolicy::create(&user, ctx.firm.id).await);
-    let related = related_props(&user, &ctx, &contact, legal_triage, can_revoke).await?;
+    let mut related = related_props(&user, &ctx, &contact, legal_triage, can_revoke).await?;
+    related.extend(client_cases::case_props(&user, &contact).await?);
 
     let mut props = props! {
         firm => &ctx.firm,
@@ -279,7 +280,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
         legal_interactions => legal_triage || !assisted_ids.is_empty(),
         is_supervised => ctx.membership.supervision_kind.is_some(),
         assisted_ids => assisted_ids,
-        assistant_manager_id => member_id,
+        assistant_manager_id => ctx.membership.id,
         assistant_options => funnel::assistant_options(&user, ctx.firm.id).await?,
         can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
     };
