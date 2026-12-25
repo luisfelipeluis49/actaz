@@ -114,7 +114,8 @@ stop_app() {
 start_web() {
   local host code="" i
   host=$(env_value APP_URL "$ENV_FILE"); host=${host#https://}; host=${host%%/*}
-  systemctl reset-failed 'actaz-*.service' 2> /dev/null || true
+  # Only these four: the failure of a backup must stay visible in `actaz status`.
+  systemctl reset-failed actaz-{web,ssr,worker,scheduler}.service 2> /dev/null || true
   systemctl start actaz-ssr.service actaz-web.service || return 1
   for ((i = 0; i < 45; i++)); do
     code=$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$WEB_URL/up") || true
