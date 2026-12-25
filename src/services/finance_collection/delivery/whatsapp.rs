@@ -11,7 +11,7 @@ use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::services::channel_capture;
 use crate::services::whatsapp::meta::{MetaWhatsappClient, WhatsappError, WhatsappErrorKind};
 use crate::services::whatsapp::templates::{TEMPLATE_LANGUAGE_PT_BR, validate_template_send};
-use crate::services::whatsapp::webhook::normalize_whatsapp_phone;
+use crate::services::whatsapp::webhook::comparable_whatsapp_phone;
 use crate::services::whatsapp::{WhatsappTransport, retention};
 
 use super::super::window::{is_within_send_window, local_time, next_window_timestamp};
@@ -170,7 +170,7 @@ async fn load_opted_in_thread_tx(
     let Some(contact_phone) = row
         .contact_phone
         .as_deref()
-        .map(normalize_whatsapp_phone)
+        .map(comparable_whatsapp_phone)
         .filter(|p| !p.is_empty())
     else {
         return Ok(Err("contato_sem_canal"));
@@ -197,7 +197,7 @@ async fn load_opted_in_thread_tx(
     }
     match threads
         .into_iter()
-        .find(|t| normalize_whatsapp_phone(t.phone_encrypted.as_str()) == contact_phone)
+        .find(|t| comparable_whatsapp_phone(t.phone_encrypted.as_str()) == contact_phone)
     {
         Some(thread) => Ok(Ok(thread)),
         None => Ok(Err("destinatario_alterado")),

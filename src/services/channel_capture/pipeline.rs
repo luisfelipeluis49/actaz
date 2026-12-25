@@ -29,10 +29,12 @@ pub(super) struct CaptureCtx<'a> {
 }
 
 impl CaptureCtx<'_> {
+    /// Whether the channel proves who the person is, so that a match attaches to the contact by itself. What a member
+    /// types proves nothing: the member decides (#519).
     pub fn is_verified(&self) -> bool {
         match self.channel {
             CaptureChannel::ClientPortal => true,
-            CaptureChannel::Manual => self.payload.actor_user_id.is_some(),
+            CaptureChannel::Manual => false,
             CaptureChannel::Whatsapp | CaptureChannel::WebsiteForm | CaptureChannel::WebsiteChatbot => {
                 self.sender.phone_verified || self.sender.email_verified
             }

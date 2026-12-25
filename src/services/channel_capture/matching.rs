@@ -4,7 +4,7 @@ use laravel::db::{self, Transaction};
 use crate::models::contact_consent::normalize_email;
 use crate::services::contact_match_keys;
 use crate::support::blind_index::ContactMatchKind;
-use crate::support::br_phone::normalize_phone;
+use crate::support::br_phone::comparable_phone;
 
 use super::{CaptureSender, MatchedBy};
 
@@ -35,35 +35,18 @@ pub fn normalize_document(raw: &str) -> Option<String> {
     }
 }
 
-fn candidate_sql(open_leads_only: bool) -> &'static str {
-    if open_leads_only {
-        "SELECT c.id, c.email, c.phone, c.tax_document_encrypted,
-                fcd.document_encrypted AS finance_document_encrypted
-         FROM contacts c
-         LEFT JOIN finance_contact_documents fcd
-                ON fcd.firm_id = c.firm_id AND fcd.contact_id = c.id
-         WHERE c.firm_id = $1
-           AND c.id = ANY(string_to_array($2, ',')::bigint[])
-           AND c.anonymized_at IS NULL AND c.contact_type <> 'client'
-           AND EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'open')
-           AND NOT EXISTS (SELECT 1 FROM opportunities o WHERE o.firm_id = c.firm_id AND o.contact_id = c.id AND o.status = 'won')
-         ORDER BY COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
-             WHERE i.firm_id = c.firm_id AND i.contact_id = c.id), c.created_at) DESC, c.id"
-    } else {
-        "SELECT c.id, c.email, c.phone, c.tax_document_encrypted,
-                fcd.document_encrypted AS finance_document_encrypted
-         FROM contacts c
-         LEFT JOIN finance_contact_documents fcd
-                ON fcd.firm_id = c.firm_id AND fcd.contact_id = c.id
-         WHERE c.firm_id = $1
-           AND c.id = ANY(string_to_array($2, ',')::bigint[])
-           AND c.anonymized_at IS NULL
-         ORDER BY (c.contact_type = 'client') DESC,
-                  COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
-                      WHERE i.firm_id = c.firm_id AND i.contact_id = c.id), c.created_at) DESC,
-                  c.id"
-    }
-}
+const CANDIDATES_SQL: &str = "SELECT c.id, c.email, c.phone, c.tax_document_encrypted,
+        fcd.document_encrypted AS finance_document_encrypted
+     FROM contacts c
+     LEFT JOIN finance_contact_documents fcd
+            ON fcd.firm_id = c.firm_id AND fcd.contact_id = c.id
+     WHERE c.firm_id = $1
+       AND c.id = ANY(string_to_array($2, ',')::bigint[])
+       AND c.anonymized_at IS NULL
+     ORDER BY (c.contact_type = 'client') DESC,
+              COALESCE((SELECT max(i.occurred_at) FROM contact_interactions i
+                  WHERE i.firm_id = c.firm_id AND i.contact_id = c.id), c.created_at) DESC,
+              c.id";
 
 fn candidate_document_matches(candidate: &CandidateRow, target: &str) -> bool {
     let normalized = |enc: &Option<Encrypted<String>>| enc.as_ref().and_then(|e| normalize_document(e.as_str()));
@@ -75,13 +58,12 @@ async fn load_candidates(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     contact_ids: &[i64],
-    open_leads_only: bool,
 ) -> laravel::Result<Vec<CandidateRow>> {
     if contact_ids.is_empty() {
         return Ok(Vec::new());
     }
     let csv = contact_ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
-    tx.query(candidate_sql(open_leads_only))
+    tx.query(CANDIDATES_SQL)
         .bind(firm_id)
         .bind(csv)
         .select_as::<CandidateRow>()
@@ -93,51 +75,63 @@ async fn match_kind(
     firm_id: i64,
     kind: ContactMatchKind,
     target: &str,
-    open_leads_only: bool,
     predicate: impl Fn(&CandidateRow) -> bool,
 ) -> laravel::Result<Vec<i64>> {
     let hit_ids = contact_match_keys::lookup(tx, firm_id, kind, target).await?;
-    let candidates = load_candidates(tx, firm_id, &hit_ids, open_leads_only).await?;
+    let candidates = load_candidates(tx, firm_id, &hit_ids).await?;
     Ok(candidates.into_iter().filter(predicate).map(|row| row.id).collect())
 }
 
-async fn pick_winning_identifier(
+/// The contacts that match each identifier of the sender, in priority order. An identifier without a match is left out.
+async fn matches_by_identifier(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     sender: &CaptureSender,
-    open_leads_only: bool,
-) -> laravel::Result<Option<(MatchedBy, Vec<i64>)>> {
+) -> laravel::Result<Vec<(MatchedBy, Vec<i64>)>> {
+    let mut found = Vec::new();
     if let Some(target) = sender.email.as_deref().and_then(normalize_email) {
-        let ids = match_kind(tx, firm_id, ContactMatchKind::Email, &target, open_leads_only, |c| {
+        let ids = match_kind(tx, firm_id, ContactMatchKind::Email, &target, |c| {
             c.email.as_deref().and_then(normalize_email).as_deref() == Some(target.as_str())
         })
         .await?;
-        if !ids.is_empty() {
-            return Ok(Some((MatchedBy::Email, ids)));
-        }
+        found.push((MatchedBy::Email, ids));
     }
-    if let Some(target) = sender.phone.as_deref().and_then(normalize_phone) {
-        let ids = match_kind(tx, firm_id, ContactMatchKind::PhoneBr, &target, open_leads_only, |c| {
-            c.phone.as_deref().and_then(normalize_phone).as_deref() == Some(target.as_str())
+    if let Some(target) = sender.phone.as_deref().and_then(comparable_phone) {
+        let ids = match_kind(tx, firm_id, ContactMatchKind::PhoneBr, &target, |c| {
+            c.phone.as_deref().and_then(comparable_phone).as_deref() == Some(target.as_str())
         })
         .await?;
-        if !ids.is_empty() {
-            return Ok(Some((MatchedBy::Phone, ids)));
-        }
+        found.push((MatchedBy::Phone, ids));
     }
     if let Some(target) = sender.document.as_deref().and_then(normalize_document) {
-        let ids = match_kind(tx, firm_id, ContactMatchKind::Document, &target, open_leads_only, |c| {
+        let ids = match_kind(tx, firm_id, ContactMatchKind::Document, &target, |c| {
             candidate_document_matches(c, &target)
         })
         .await?;
-        if !ids.is_empty() {
-            return Ok(Some((MatchedBy::Document, ids)));
-        }
+        found.push((MatchedBy::Document, ids));
     }
-    Ok(None)
+    found.retain(|(_, ids)| !ids.is_empty());
+    Ok(found)
 }
 
-async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+/// Every contact with the e-mail or the phone that a member typed, for the question "is it this person?" (#519).
+pub async fn known_contacts(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    sender: &CaptureSender,
+) -> laravel::Result<Vec<(MatchedBy, i64)>> {
+    let mut known: Vec<(MatchedBy, i64)> = Vec::new();
+    for (matched_by, ids) in matches_by_identifier(tx, firm_id, sender).await? {
+        for id in ids {
+            if !known.iter().any(|(_, seen)| *seen == id) {
+                known.push((matched_by, id));
+            }
+        }
+    }
+    Ok(known)
+}
+
+pub(super) async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR UPDATE")
         .bind(firm_id)
         .bind(contact_id)
@@ -148,7 +142,7 @@ async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -
 }
 
 /// Finds matching contacts strictly within `firm_id` in priority order:
-/// 1) email, 2) normalized Brazilian phone, 3) CPF/CNPJ document.
+/// 1) email, 2) normalized Brazilian phone (with or without the ninth digit), 3) CPF/CNPJ document.
 ///
 /// Never matches on name alone. Returns `potential_duplicate = true` with all candidate IDs
 /// when more than one contact matches on the winning identifier.
@@ -157,10 +151,10 @@ pub async fn find_matches(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     sender: &CaptureSender,
-    open_leads_only: bool,
     lock_primary: bool,
 ) -> laravel::Result<Option<MatchOutcome>> {
-    let Some((matched_by, candidate_ids)) = pick_winning_identifier(tx, firm_id, sender, open_leads_only).await? else {
+    let found = matches_by_identifier(tx, firm_id, sender).await?;
+    let Some((matched_by, candidate_ids)) = found.into_iter().next() else {
         return Ok(None);
     };
 

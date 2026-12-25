@@ -208,18 +208,19 @@ async fn assert_same_name_does_not_match(firm_id: i64, existing_contact_id: i64)
     Ok(())
 }
 
-async fn assert_matches_by_document(firm_id: i64, admin_id: i64, contact_id: i64) -> laravel::Result<()> {
-    // Match by document (CPF) via verified staff entry
+async fn assert_matches_by_document(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    // Match by document (CPF) of a verified sender
     let by_doc = channel_capture::capture(
         firm_id,
-        CaptureChannel::Manual,
+        CaptureChannel::Whatsapp,
         CaptureSender {
             name: Some("Outra Pessoa".to_owned()),
             document: Some("12345678901".to_owned()),
+            phone_verified: true,
             ..Default::default()
         },
         CapturePayload {
-            actor_user_id: Some(admin_id),
+            external_id: Some("wamid.document".to_owned()),
             ..Default::default()
         },
     )
@@ -248,18 +249,18 @@ async fn assert_matches_by_phone(firm_id: i64, contact_id: i64) -> laravel::Resu
     Ok(())
 }
 
-async fn assert_matches_by_email(firm_id: i64, admin_id: i64, contact_id: i64) -> laravel::Result<()> {
-    // Match by verified email (staff manual entry)
+async fn assert_matches_by_email(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    // Match by verified email
     let by_email = channel_capture::capture(
         firm_id,
-        CaptureChannel::Manual,
+        CaptureChannel::Whatsapp,
         CaptureSender {
             email: Some("MARIA@example.test".to_owned()),
             email_verified: true,
             ..Default::default()
         },
         CapturePayload {
-            actor_user_id: Some(admin_id),
+            external_id: Some("wamid.email".to_owned()),
             ..Default::default()
         },
     )
@@ -270,13 +271,13 @@ async fn assert_matches_by_email(firm_id: i64, admin_id: i64, contact_id: i64) -
 
 #[laravel::test]
 async fn matches_by_email_phone_document_and_never_by_name_alone(_: Application) -> laravel::Result<()> {
-    let (firm, admin, _, _) = seed_firm_and_users().await?;
+    let (firm, _, _, _) = seed_firm_and_users().await?;
 
     let contact_id = seed_maria_contact(firm.id).await?;
     assert_same_name_does_not_match(firm.id, contact_id).await?;
-    assert_matches_by_document(firm.id, admin.id, contact_id).await?;
+    assert_matches_by_document(firm.id, contact_id).await?;
     assert_matches_by_phone(firm.id, contact_id).await?;
-    assert_matches_by_email(firm.id, admin.id, contact_id).await?;
+    assert_matches_by_email(firm.id, contact_id).await?;
 
     Ok(())
 }

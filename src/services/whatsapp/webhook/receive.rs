@@ -1,6 +1,6 @@
 use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::models::WhatsappConnection;
-use crate::support::br_phone::normalize_phone;
+use crate::support::br_phone::{comparable_phone, normalize_phone};
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt;
 use laravel::db;
@@ -18,6 +18,12 @@ pub fn normalize_whatsapp_phone(raw: &str) -> String {
         return normalized;
     }
     raw.chars().filter(char::is_ascii_digit).collect()
+}
+
+/// The form of [`comparable_phone`] to find the contact of a sender. A thread keeps the number as Meta sent it: its hash
+/// and every answer use [`normalize_whatsapp_phone`].
+pub fn comparable_whatsapp_phone(raw: &str) -> String {
+    comparable_phone(raw).unwrap_or_else(|| normalize_whatsapp_phone(raw))
 }
 
 pub fn phone_hash_for_firm(firm_id: i64, normalized_phone: &str) -> laravel::Result<String> {

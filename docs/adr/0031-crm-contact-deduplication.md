@@ -6,6 +6,8 @@ Repeat submissions created multiple leads and separate reminder series for the s
 
 ## Decision
 
+> **Changed in #519:** what a member types no longer attaches to a known contact by itself, see "Entries typed by a member" below. The website form and the chatbot never attached (ADR 0061).
+
 Intake uses the firm row lock from ADR 0023 to serialize matching and creation. A candidate belongs to the resolved firm, has an open opportunity and has neither been anonymized nor become a client by contact type or a won opportunity. Intake compares trimmed, lowercased email and Brazilian E.164 phone numbers against the existing plaintext contact fields. Email wins over phone, followed by latest interaction (falling back to contact creation) and ascending contact ID.
 
 A match records an encrypted inbound interaction on the most recently active open opportunity and uses the existing reply event to cancel reminders. Each opted-in consent gets a new evidence row. Public handlers return the same redirect and flash regardless of a match. The chatbot accepts an optional phone at confirmation.
@@ -17,3 +19,18 @@ Only the oldest open opportunity's reminder series can remain pending after merg
 Each consent preserves the normalized email submitted with the grant, even when a phone match attaches the intake to a contact with a different email. The migration backfills older evidence from the contact's email at migration time. The merge preserves this address. Senders must check the active grant for the exact recipient address, and staff newsletter revocation applies to all addresses on the contact.
 
 Repeat submissions keep the subject and message together in the encrypted interaction. As in retention, a merge checks linked case locks with `FOR SHARE SKIP LOCKED` and asks staff to retry if a case edit is in progress.
+
+### Entries typed by a member (#519)
+
+An entry with a known e-mail or phone was attached silently: the typed name was lost and the pending reminders of the other matter were cancelled, as if the person had replied. Now nothing is saved before the member decides:
+
+- The server refuses the entry with the error `known_contact`. The page keeps the form and asks. Clients and leads count, with or without an open opportunity.
+- Who has `crm.contacts.view` sees name, type and what matched, with a link to each contact. Who may only add contacts learns that one exists, without a name.
+- **Add the matter** (`existing_contact_id`): the contact gets a new opportunity and an internal note with everything typed, the different name included. The contact row does not change. An internal note is no reply, so the pending reminders of the other matters stay, and the new matter starts no second series: one person gets one series. The server accepts only a contact that has the typed e-mail or phone, and logs `crm.contact.matter_added` with IDs only.
+- **Another person** (`another_person`): a new contact, marked as a possible duplicate in the inbox.
+
+### One form for mobile numbers (#519)
+
+Meta still names many Brazilian accounts without the ninth digit (`553177770011`), while people type `(31) 97777-0011`. `comparable_phone` gives both the same form, for the match keys and for every comparison. A number of eight digits that starts with 6 to 9 is a mobile number and gets the 9; landlines start with 2 to 5 and stay as they are. The thread keeps the number exactly as Meta sent it, and answers go there.
+
+`contacts:backfill-match-keys` remakes the keys in batches. Doubles from before are not merged: the next entry of the person is marked as a possible duplicate of both, and staff may merge them.

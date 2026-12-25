@@ -3,6 +3,7 @@ pub mod matching;
 
 mod cap;
 mod consent;
+mod new_matter;
 mod pipeline;
 mod resolve;
 
@@ -77,10 +78,6 @@ impl CaptureChannel {
         Self::ALL.into_iter().find(|ch| ch.key() == value)
     }
 
-    fn matches_open_leads_only(self) -> bool {
-        matches!(self, Self::Manual)
-    }
-
     fn is_public_capture(self) -> bool {
         matches!(self, Self::WebsiteForm | Self::WebsiteChatbot | Self::Whatsapp)
     }
@@ -140,6 +137,9 @@ pub struct CapturePayload {
     pub consents: ConsentChoices,
     pub consent_channel: Option<String>,
     pub actor_user_id: Option<i64>,
+    /// The existing contact that a member chose for a new matter (`manual` only, #519). Without a choice a manual entry
+    /// is a new contact, marked as a possible duplicate when the firm knows the e-mail or the phone.
+    pub existing_contact_id: Option<i64>,
     pub whatsapp_thread_id: Option<i64>,
     pub whatsapp_opt_in: Option<bool>,
     pub portal_requirement_id: Option<i64>,
@@ -166,6 +166,7 @@ impl Default for CapturePayload {
             },
             consent_channel: None,
             actor_user_id: None,
+            existing_contact_id: None,
             whatsapp_thread_id: None,
             whatsapp_opt_in: None,
             portal_requirement_id: None,

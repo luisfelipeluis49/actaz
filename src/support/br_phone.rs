@@ -7,6 +7,28 @@ const DDDS: &[u8] = &[
 
 /// Accept domestic or country-code-prefixed Brazilian landlines and mobile numbers.
 pub fn normalize_phone(input: &str) -> Option<String> {
+    let national = national_digits(input)?;
+    let valid_number = matches!(
+        national.as_bytes().get(2..)?,
+        [b'2'..=b'5', _, _, _, _, _, _, _] | [b'9', _, _, _, _, _, _, _, _]
+    );
+    valid_number.then(|| format!("+55{national}"))
+}
+
+/// One form for a mobile number written with and without the ninth digit, `553177770011` and `(31) 97777-0011`. Only to
+/// compare numbers: Meta still names many Brazilian accounts without the digit, and a message goes to the number as Meta
+/// sent it. A landline starts with 2 to 5 and keeps its eight digits.
+pub fn comparable_phone(input: &str) -> Option<String> {
+    normalize_phone(input).or_else(|| {
+        let national = national_digits(input)?;
+        let (ddd, number) = national.split_at(2);
+        let is_old_mobile = number.len() == 8 && matches!(number.as_bytes()[0], b'6'..=b'9');
+        is_old_mobile.then(|| format!("+55{ddd}9{number}"))
+    })
+}
+
+/// The area code and the number, without the country code; `None` for anything that is no Brazilian number.
+fn national_digits(input: &str) -> Option<String> {
     let input = input.trim();
     let international = input.starts_with('+');
     let input = input.strip_prefix('+').unwrap_or(input);
@@ -24,12 +46,7 @@ pub fn normalize_phone(input: &str) -> Option<String> {
         &digits
     };
     let ddd = national.get(..2)?.parse::<u8>().ok()?;
-    let valid_number = matches!(
-        national.as_bytes().get(2..)?,
-        [b'2'..=b'5', _, _, _, _, _, _, _] | [b'9', _, _, _, _, _, _, _, _]
-    );
-
-    (DDDS.contains(&ddd) && valid_number).then(|| format!("+55{national}"))
+    DDDS.contains(&ddd).then(|| national.to_owned())
 }
 
 /// The national form for readers, `(11) 91234-5678`, of a number from [`normalize_phone`].
@@ -65,6 +82,37 @@ mod tests {
         assert_eq!(display_phone("+5511999876543"), "(11) 99987-6543");
         assert_eq!(display_phone("+555532345678"), "(55) 3234-5678");
         assert_eq!(display_phone("190"), "190");
+    }
+
+    #[test]
+    fn compares_a_mobile_number_with_and_without_the_ninth_digit() {
+        for input in [
+            "553177770011",
+            "+55 31 7777-0011",
+            "(31) 7777-0011",
+            "(31) 97777-0011",
+            "5531977770011",
+        ] {
+            assert_eq!(comparable_phone(input).as_deref(), Some("+5531977770011"), "{input}");
+        }
+        assert_eq!(comparable_phone("(31) 6123-4567").as_deref(), Some("+5531961234567"));
+        for landline in ["(31) 2345-6789", "553132345678", "(31) 5234-5678"] {
+            let form = comparable_phone(landline).unwrap();
+            assert_eq!((form.len(), Some(form)), (13, normalize_phone(landline)), "{landline}");
+        }
+        for invalid in [
+            "",
+            "55",
+            "3177770",
+            "(31) 1777-0011",
+            "+1 415 777 0011",
+            "317777001",
+            "(20) 7777-0011",
+        ] {
+            assert_eq!(comparable_phone(invalid), None, "{invalid}");
+        }
+        // The form of a stored number does not change: only the comparison knows the old one.
+        assert_eq!(normalize_phone("(31) 7777-0011"), None);
     }
 
     #[test]

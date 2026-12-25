@@ -23,6 +23,9 @@ pub(super) struct Resolved {
 }
 
 pub(super) async fn resolve_contact(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<Resolved> {
+    if let Some(contact_id) = ctx.payload.existing_contact_id {
+        return super::new_matter::add_matter(tx, ctx, contact_id).await;
+    }
     let is_verified = ctx.is_verified();
     let match_result = find_match(tx, ctx, is_verified).await?;
     match match_result {
@@ -37,8 +40,7 @@ async fn find_match(
     is_verified: bool,
 ) -> laravel::Result<Option<matching::MatchOutcome>> {
     if ctx.channel != CaptureChannel::ClientPortal {
-        let open_only = ctx.channel.matches_open_leads_only();
-        return matching::find_matches(tx, ctx.firm_id, ctx.sender, open_only, is_verified).await;
+        return matching::find_matches(tx, ctx.firm_id, ctx.sender, is_verified).await;
     }
     let cid = ctx.sender.contact_id.ok_or_else(|| laravel::abort(404))?;
     tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL FOR UPDATE")
@@ -67,11 +69,8 @@ async fn attach_to_match(
         .await?;
     lock_actor_membership(tx, ctx).await?;
     let opportunity_id = lock_open_opportunity(tx, ctx.firm_id, contact_id).await?;
-    if ctx.channel.matches_open_leads_only() && opportunity_id.is_none() {
-        return Err(laravel::abort(404));
-    }
     let interaction_id = if ctx.payload.record_interaction_on_match {
-        Some(record_match_interaction(ctx, &matched, opportunity_id).await?)
+        Some(record_match_interaction(ctx, contact_id, opportunity_id).await?)
     } else {
         None
     };
@@ -94,7 +93,7 @@ async fn attach_to_match(
     })
 }
 
-async fn lock_actor_membership(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<()> {
+pub(super) async fn lock_actor_membership(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<()> {
     let Some(user_id) = ctx.payload.actor_user_id else {
         return Ok(());
     };
@@ -174,10 +173,9 @@ async fn create_interaction(
 
 async fn record_match_interaction(
     ctx: &CaptureCtx<'_>,
-    matched: &matching::MatchOutcome,
+    contact_id: i64,
     opportunity_id: Option<i64>,
 ) -> laravel::Result<i64> {
-    let contact_id = matched.primary_contact_id;
     let interaction = create_interaction(ctx, contact_id, opportunity_id).await?;
     ContactInteractionLogged {
         firm_id: ctx.firm_id,
@@ -190,19 +188,10 @@ async fn record_match_interaction(
     }
     .dispatch()
     .await?;
-    if ctx.channel.matches_open_leads_only() {
-        let details = json!({
-            "contact_id": contact_id,
-            "opportunity_id": opportunity_id,
-            "interaction_id": interaction.id,
-            "matched_by": matched.matched_by.key(),
-        });
-        log_activity(ctx, "crm.contact.duplicate_attached", contact_id, details).await?;
-    }
     Ok(interaction.id)
 }
 
-async fn log_activity(
+pub(super) async fn log_activity(
     ctx: &CaptureCtx<'_>,
     action: &str,
     contact_id: i64,
