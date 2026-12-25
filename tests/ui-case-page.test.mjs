@@ -364,11 +364,13 @@ const PLACE = {
     name: null,
     answered: false,
     asks_place: true,
+    in_comarca: true,
     can_change: true,
     court: '8.26',
     units: [{ court_id: 1, court_unit_id: 12, code: '8.26/12', label: 'TJSP — Comarca de Santos — 8.26/12' }],
     counted_elsewhere: [],
 };
+const IN_SANTOS = { ...PLACE, code: '8.26/12', name: 'Comarca de Santos', answered: true, asks_place: false };
 const calendar = () => section('case-calendar');
 
 await test('the calendar of the deadlines: which comarca counts, who said it, and the way to change it', async () => {
@@ -394,8 +396,9 @@ await test('deadlines counted with another comarca are listed with both dates', 
         fatal_deadline: '2027-01-26',
         counted_with: null,
         fatal_date: '2027-01-27',
+        with_case_calendar: true,
     };
-    const place = { ...PLACE, code: '8.26/12', name: 'Comarca de Santos', answered: true, asks_place: false };
+    const place = IN_SANTOS;
     const listed = (can_correct) => ({ calendar_place: { ...place, counted_elsewhere: [{ ...row, can_correct }] } });
     await open(listed(true));
     assert.match(
@@ -406,6 +409,37 @@ await test('deadlines counted with another comarca are listed with both dates', 
     await open(listed(false));
     assert.equal($$('a[href*="correcao"]').length, 0);
     assert.equal($$('a[href="/erp/juridico/prazos/3"]').length, 1);
+});
+
+await test('the later date of the comarca is never on offer for an act that may come from elsewhere', async () => {
+    const row = {
+        id: 3,
+        title: 'Apelação',
+        fatal_deadline: '2027-01-26',
+        counted_with: null,
+        fatal_date: null,
+        with_case_calendar: false,
+        can_correct: true,
+    };
+    const text = () => document.body.textContent;
+    const list = (...rows) => open({ calendar_place: { ...IN_SANTOS, counted_elsewhere: rows } });
+    await list(row);
+    assert.match(text(), /sem comarca, prazo fatal 26\/01\/2027; confira o órgão/);
+    assert.doesNotMatch(text(), /27\/01\/2027/);
+    assert.equal($$('a[href="/erp/juridico/prazos/3/correcao"]').length, 1);
+
+    const santos = { counted_with: 'Comarca de Santos', fatal_deadline: '2027-01-27', fatal_date: '2027-01-26' };
+    await list({ ...row, ...santos });
+    assert.match(
+        text(),
+        /com Comarca de Santos, prazo fatal 27\/01\/2027; pelo órgão do ato, sem comarca, 26\/01\/2027/,
+    );
+});
+
+await test('a case on appeal is not asked for its comarca, and the page says why', async () => {
+    await open({ calendar_place: { ...PLACE, asks_place: false, in_comarca: false } });
+    assert.match(textOf(calendar()), /não está na primeira instância.*não entram no cálculo/);
+    assert.equal($$('button', calendar()).length, 0);
 });
 
 await test('a criminal case sends people to the form that asks for the kind of count', async () => {

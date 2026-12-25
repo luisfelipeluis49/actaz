@@ -1,8 +1,12 @@
 //! Criminal deadlines through the pages (#519): the form, the correction, the publication and the list of civil counts to
 //! review. The count itself, date by date: `tests/deadline_engine/criminal.rs`.
 
+mod acts;
+mod childhood;
 mod courts;
 mod examples;
+mod meanwhile;
+mod on_appeal;
 mod without_area;
 
 use app::models::{CourtUnit, Deadline, DeadlineChange, Firm, LegalCase, Publication, User};

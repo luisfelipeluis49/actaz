@@ -203,6 +203,7 @@ async fn sync(w: &World, today: civil::Date) {
 
 mod access_and_credentials;
 mod courts;
+mod criminal_citations;
 mod failures;
 mod kept_deadlines;
 mod listing_and_deadlines;

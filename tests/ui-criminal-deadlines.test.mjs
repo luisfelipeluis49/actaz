@@ -12,7 +12,10 @@ const React = await import('react');
 const h = React.createElement;
 const alias = { '@inertiajs/react': 'tests/support/inertia-visits-stub.mjs' };
 const DEADLINES = 'resources/js/components/deadlines';
-const { initialCreateData, withCase, withFormKind } = await bundle(`${DEADLINES}/create/options.ts`, 'ui-crim-options');
+const { initialCreateData, portalTriggers, withCase, withFormKind } = await bundle(
+    `${DEADLINES}/create/options.ts`,
+    'ui-crim-options',
+);
 const { presetsFor } = await bundle(`${DEADLINES}/create/presets.ts`, 'ui-crim-presets');
 const { CivilWithoutArea } = await bundle(`${DEADLINES}/CivilWithoutArea.tsx`, 'ui-crim-area', alias);
 const { CivilInCriminal } = await bundle(`${DEADLINES}/CivilInCriminal.tsx`, 'ui-crim-list', alias);
@@ -39,16 +42,22 @@ await test('the date of a citation never becomes the date of the gazette', () =>
     // Citation on Mon 01/03/2027, ten days: 11/03. Read as the gazette it would be 12/03.
     const citation = typed({ trigger_kind: 'electronic_citation_confirmed' });
     assert.deepEqual(start(withFormKind(citation, 'criminal')), ['manual', '2027-03-01']);
-    assert.equal(
-        withFormKind(typed({ alternate_trigger_kind: 'electronic_citation_confirmed' }), 'criminal')
-            .alternate_trigger_kind,
-        'intimation',
-    );
     for (const known of ['publication', 'availability', 'intimation', 'tacit_electronic', 'manual']) {
         assert.deepEqual(start(withFormKind(typed({ trigger_kind: known }), 'criminal')), [known, '2027-03-01']);
     }
     // A trigger that the other kind does not know takes its date away with it.
     assert.deepEqual(start(withFormKind(typed({ trigger_kind: 'unheard_of' }), 'criminal')), ['', '']);
+});
+
+/** Next to the gazette. Sat 06/03/2027, five days: 12/03, and 15/03 if it were an intimation read in a portal. */
+await test('a citation as the second date stays the day of the notice', () => {
+    const second = (form) => [form.alternate_trigger_kind, form.alternate_trigger_date];
+    const citation = { alternate_trigger_kind: 'electronic_citation_confirmed', alternate_trigger_date: '2027-03-06' };
+    const criminal = withFormKind(typed(citation), 'criminal');
+    assert.deepEqual(second(criminal), ['manual', '2027-03-06']);
+    assert.equal(portalTriggers('criminal').filter(({ value }) => value === 'manual').length, 1);
+    // A civil deadline has no such second date. The day stays, so nothing is saved until somebody says what it is.
+    assert.deepEqual(second(withFormKind(criminal, 'procedural')), ['', '2027-03-06']);
 });
 
 await test('the answers about one case do not go to another', () => {
@@ -93,7 +102,7 @@ await test('civil counts in cases without an area say so, and lead to the case',
 });
 
 await test('who may not correct a deadline gets no link to the correction', async () => {
-    const deadlines = [{ ...row(9), criminal_fatal_date: '2027-02-11' }];
+    const deadlines = [row(9)];
     const page = await show(h(CivilInCriminal, { deadlines, canCorrect: false }));
     assert.deepEqual(hrefs(page), ['/erp/juridico/prazos/9']);
     assert.match(page.textContent, /avise quem cuida/);

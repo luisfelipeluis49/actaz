@@ -122,3 +122,41 @@ async fn a_criminal_act_without_a_term_gets_two_days(app: Application) -> larave
     );
     Ok(())
 }
+
+/// Tacit on Thu 21/01/2027; four days, 22 to Mon 25/01, a holiday of the city of São Paulo, where the case is. An act of
+/// another comarca, such as in a carta precatória, does not get it, also when the name of the tribunal has the city.
+#[laravel::test]
+async fn an_act_of_another_comarca_does_not_get_the_holidays_of_the_case(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let mut case = criminal_case_in_santos(&w).await?;
+    update!(case {
+        district: Some("São Paulo".to_string())
+    })
+    .await?;
+    let organs = [
+        ("1ª Vara Criminal", date(2027, 1, 26)),
+        ("2ª Vara Criminal de Santos", date(2027, 1, 25)),
+        ("1ª Vara Criminal da Comarca de São Paulo", date(2027, 1, 26)),
+        (
+            "1ª Vara de Santos - Tribunal de Justiça de São Paulo",
+            date(2027, 1, 25),
+        ),
+    ];
+    let all = organs.map(|(organ, _)| sent(organ, "TJSP", "2027-01-11", 4));
+    let found = deadlines_of(&app, &w, &all, date(2027, 1, 22)).await?;
+    for (deadline, (organ, fatal)) in found.iter().zip(organs) {
+        assert_eq!(deadline.fatal_deadline, fatal, "{organ}");
+    }
+    Ok(())
+}
+
+/// A civil count for an act of the vara da infância is stored with its warning: the ECA counts calendar days.
+#[laravel::test]
+async fn an_act_of_the_vara_da_infancia_is_stored_with_a_warning(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let all = [sent("Vara da Infância e da Juventude", "TJSP", "2027-01-11", 5)];
+    let found = deadlines_of(&app, &w, &all, date(2027, 1, 22)).await?;
+    let stored = found[0].calculation.as_ref().expect("a stored count").to_string();
+    assert!(stored.contains("Art. 152, § 2º, da Lei 8.069/1990"), "{stored}");
+    Ok(())
+}

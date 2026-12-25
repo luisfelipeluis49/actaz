@@ -4,8 +4,8 @@
 use super::support::{Case, assert_cases};
 use crate::common::dates::d;
 use app::support::deadlines::{
-    Calculation, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest, DoubledReason, FixtureCalendar, LengthUnit,
-    NationalCalendar, NonWorkingKind, RecessRule, StepKind, TriggerKind, calculate,
+    AlternateTrigger, Calculation, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest, DoubledReason,
+    FixtureCalendar, LengthUnit, NationalCalendar, NonWorkingKind, RecessRule, StepKind, TriggerKind, calculate,
 };
 
 fn criminal(trigger_kind: TriggerKind, trigger: &str, length: u32) -> DeadlineRequest {
@@ -127,6 +127,30 @@ fn the_gazette_and_the_portal_give_the_notice_day() {
             ),
         ],
         &NationalCalendar,
+    );
+}
+
+/// A citation confirmed in a portal is the notice itself. Sat 06/03/2027, five days: the count starts on Mon 08/03, so 08 to
+/// Fri 12/03. The gazette of Fri 05/03 gives Mon 15/03, and the earlier date wins. Civil deadlines have no such second date.
+#[test]
+fn the_day_of_a_notice_counts_next_to_the_gazette() {
+    let notice = AlternateTrigger {
+        kind: TriggerKind::Manual,
+        date: d("2027-03-06"),
+    };
+    let both = DeadlineRequest {
+        alternate_trigger: Some(notice),
+        ..criminal(TriggerKind::Availability, "2027-03-05", 5)
+    };
+    assert_eq!(count(&both).fatal_date, d("2027-03-12"));
+    let civil = DeadlineRequest {
+        kind: DeadlineKind::Procedural,
+        unit: LengthUnit::BusinessDays,
+        ..both
+    };
+    assert_eq!(
+        calculate(&civil, &NationalCalendar),
+        Err(DeadlineError::InvalidAlternateTrigger)
     );
 }
 

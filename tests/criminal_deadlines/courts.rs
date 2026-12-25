@@ -10,16 +10,16 @@ use laravel::model::update;
 
 use super::*;
 
-const IN_SANTOS: &str = "2027-01-27";
-const AT_THE_SEAT: &str = "2027-01-26";
+pub(super) const IN_SANTOS: &str = "2027-01-27";
+pub(super) const AT_THE_SEAT: &str = "2027-01-26";
 
-async fn five_days(app: &Application, w: &World) -> Value {
+pub(super) async fn five_days(app: &Application, w: &World) -> Value {
     let form = and(facts(&w.criminal, "2027-01-21", CRIMINAL), "length", "5");
     preview(app, &w.admin, &form).await["fatal_date"].clone()
 }
 
 /// In the first instance in Santos, whatever the test did to the case before.
-async fn answered_santos(w: &World) -> laravel::Result<()> {
+pub(super) async fn answered_santos(w: &World) -> laravel::Result<()> {
     let mut case = w.criminal.clone();
     update!(case {
         district: Some("Santos".to_string()),
@@ -33,10 +33,10 @@ async fn answered_santos(w: &World) -> laravel::Result<()> {
     .await
 }
 
-type Change = (&'static str, &'static str);
+pub(super) type Change = (&'static str, &'static str);
 
 /// Saves the case form with one field changed.
-async fn save_case(app: &Application, w: &World, change: Change) {
+pub(super) async fn save_case(app: &Application, w: &World, change: Change) {
     let page = format!("/erp/juridico/cases/{}", w.criminal.id);
     let fields = [
         ("title", "Processo penal"),
@@ -60,7 +60,7 @@ async fn save_case(app: &Application, w: &World, change: Change) {
         .assert_redirect_to(&page);
 }
 
-async fn answer(w: &World) -> laravel::Result<Option<String>> {
+pub(super) async fn answer(w: &World) -> laravel::Result<Option<String>> {
     Ok(LegalCase::find_or_fail(w.criminal.id).await?.calendar_ref)
 }
 
@@ -132,7 +132,7 @@ async fn at_the_stj_the_holidays_of_the_state_do_not_count(app: Application) -> 
     Ok(())
 }
 
-async fn publication(
+pub(super) async fn publication(
     w: &World,
     tribunal: &str,
     organ: &str,
@@ -152,7 +152,7 @@ async fn publication(
     Ok(format!("/erp/juridico/publicacoes/{}", publication.id))
 }
 
-fn from_publication(days: &str) -> Form {
+pub(super) fn from_publication(days: &str) -> Form {
     [
         ("title", "Manifestação"),
         ("kind", "criminal"),
@@ -164,7 +164,7 @@ fn from_publication(days: &str) -> Form {
     .to_vec()
 }
 
-async fn newest() -> laravel::Result<Deadline> {
+pub(super) async fn newest() -> laravel::Result<Deadline> {
     Ok(Deadline::query()
         .order_by(Deadline::id.desc())
         .first()
@@ -259,7 +259,7 @@ async fn the_case_page_shows_and_changes_the_calendar(app: Application) -> larav
     Ok(())
 }
 
-async fn choose(app: &Application, w: &World, place: &str) -> laravel::testing::TestResponse {
+pub(super) async fn choose(app: &Application, w: &World, place: &str) -> laravel::testing::TestResponse {
     app.put(format!("/erp/juridico/cases/{}/calendario", w.criminal.id))
         .acting_as(&w.admin)
         .form([("case_place", place)])

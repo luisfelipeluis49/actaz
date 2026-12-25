@@ -17,7 +17,7 @@ pub(super) fn path(review: &PublicationReview) -> String {
 }
 
 /// 15 business days from Fri 04/09/2026, the count of before: fatal Tue 29/09.
-fn recalculate() -> Vec<(&'static str, String)> {
+pub(super) fn recalculate() -> Vec<(&'static str, String)> {
     [
         ("decision", "recalculate"),
         ("trigger_date", "2026-09-04"),

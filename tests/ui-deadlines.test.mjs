@@ -657,17 +657,21 @@ await test('the question about the suspension comes when the count meets it, and
     assert.deepEqual([sent.kind, sent.unit, sent.recess_rule], ['criminal', 'days', 'custody']);
 });
 
-await test('civil counts in criminal cases are listed, and open with the criminal count over the same facts', async () => {
+await test('civil counts in criminal cases are listed, and open with the criminal count and without a length', async () => {
     const row = { id: 9, title: 'Alegações', case_label: 'Ação penal', fatal_deadline: '2027-02-17' };
-    const page = await renderList({ civil_in_criminal: [{ ...row, criminal_fatal_date: '2027-02-11' }] });
-    assert.match(textOf(page), /prazo fatal 17\/02\/2027; em dias corridos, 11\/02\/2027/);
+    const page = await renderList({ civil_in_criminal: [row] });
+    assert.match(textOf(page), /prazo fatal 17\/02\/2027; confira a duração: no processo penal os prazos são outros/);
     assert.equal(page.querySelectorAll('a[href="/erp/juridico/prazos/9/correcao?contagem=penal"]').length, 1);
 
     const facts = { ...CORRECT.facts, trigger_kind: 'publication', length: 15, doubled_reason: 'public_treasury' };
     const props = { ...CORRECT, criminal_count: true, facts, legal_case: CRIMINAL_CASE };
     const corrected = await renderCreate({}, h(CorrectPage, props));
     assert.equal(pressed(corrected.page), 'Processual penal');
-    assert.equal(corrected.page.querySelector('#length').value, '15', 'the length of the act stays');
+    assert.equal(
+        corrected.page.querySelector('#length').value,
+        '',
+        'an appeal has 15 business days there, and 5 days here',
+    );
     assert.equal(corrected.page.querySelector('#trigger_kind').value, 'publication');
 });
 
