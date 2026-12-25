@@ -8,7 +8,7 @@ use laravel::testing::prelude::*;
 use super::app_with_previous_key;
 
 /// Encrypted columns whose name does not end in `_encrypted`. A new one of these must be added by hand.
-const OTHER_NAMES: [(&str, &str); 37] = [
+const OTHER_NAMES: [(&str, &str); 39] = [
     ("conflict_clearances", "justification"),
     ("contact_consents", "ip_address"),
     ("contact_consents", "user_agent"),
@@ -34,6 +34,8 @@ const OTHER_NAMES: [(&str, &str); 37] = [
     ("finance_entries", "description"),
     ("finance_titles", "description"),
     ("firm_certificates", "wrapped_dek"),
+    ("frequent_opposing_parties", "document"),
+    ("frequent_opposing_parties", "reason"),
     ("invoice_items", "description"),
     ("invoice_items", "member_name_snapshot"),
     ("invoices", "service_description"),

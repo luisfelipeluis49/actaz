@@ -26,6 +26,7 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/crm/contacts/{id}/opportunities", store);
     super::funnel_stages::routes(route);
     super::opportunity_conflicts::routes(route);
+    super::frequent_parties::routes(route);
 }
 
 #[derive(db::FromRow, Serialize)]

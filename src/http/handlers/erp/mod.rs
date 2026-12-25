@@ -16,6 +16,7 @@ pub mod expenses;
 pub mod finance;
 pub mod finance_books;
 pub mod follow_ups;
+pub mod frequent_parties;
 pub mod funnel;
 mod funnel_stages;
 mod home;
