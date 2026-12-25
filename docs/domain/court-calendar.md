@@ -143,7 +143,9 @@ When an entry becomes active (created, approved), is revised or is revoked, `rec
 
 The deadline itself is untouched. The **Prazos** page lists pending reviews to everyone with `law.cases.view`; a user
 with `law.cases.manage` accepts (the deadline gets the new dates and trail; `deadline.recalculation_accepted`) or
-dismisses (`deadline.recalculation_dismissed`). A proposal that moves the date earlier is highlighted.
+dismisses (`deadline.recalculation_dismissed`). An acceptance is refused when the deadline was filed or its date changed
+after the proposal, and it enters the history of the deadline. A deadline whose date was set by hand gets no proposal
+(#519, [ADR 0097](../adr/0097-changing-a-deadline.md)). A proposal that moves the date earlier is highlighted.
 
 Only fatal-date changes create reviews. A change that only moves the internal target leaves the deadline as it is.
 

@@ -1,4 +1,4 @@
-//! Who may be responsible for a deadline (#519, ADR 0094): one rule for every place that chooses a person, namely an
+//! Who may be responsible for a deadline (#519, ADR 0097): one rule for every place that chooses a person, namely an
 //! active member who may work on deadlines (`law.cases.manage`) and may see the case. Anyone else would get a 404 on
 //! the deadline and no notice, and nobody would do the work.
 //!
@@ -45,8 +45,10 @@ pub async fn can_take(user_id: i64, firm_id: i64, legal_case_id: i64) -> laravel
 }
 
 async fn may_work(user_id: i64, firm_id: i64) -> laravel::Result<bool> {
-    Ok(FirmUser::user_has_permission(user_id, firm_id, MANAGE_PERMISSION).await?
-        && FirmUser::user_has_permission(user_id, firm_id, VIEW_PERMISSION).await?)
+    Ok(
+        FirmUser::user_has_permission(user_id, firm_id, MANAGE_PERMISSION).await?
+            && FirmUser::user_has_permission(user_id, firm_id, VIEW_PERMISSION).await?,
+    )
 }
 
 /// The people to offer to `actor` for a deadline of this case, by name.

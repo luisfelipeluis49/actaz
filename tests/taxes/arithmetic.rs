@@ -1,5 +1,5 @@
 use super::date;
-use app::services::taxes::calc::{self, PresumidoRates};
+use app::services::taxes::calc::{self, PresumidoRates, PresumptionIncrease, Quarter};
 use app::services::taxes::{self};
 
 #[test]
@@ -56,8 +56,8 @@ fn presumido_rates() -> PresumidoRates {
 #[test]
 fn presumido_without_the_additional() {
     // R$ 50.000,00 of revenue: base 32 % = R$ 16.000,00, below the R$ 20.000,00 threshold.
-    let result = calc::presumido(5_000_000, &presumido_rates());
-    assert_eq!(result.base_cents, 1_600_000);
+    let result = calc::presumido(5_000_000, PresumptionIncrease::default(), &presumido_rates());
+    assert_eq!((result.irpj_base_cents, result.csll_base_cents), (1_600_000, 1_600_000));
     assert_eq!(result.irpj_cents, 240_000);
     assert_eq!(result.irpj_additional_cents, 0);
     assert_eq!(result.csll_cents, 144_000);
@@ -66,11 +66,93 @@ fn presumido_without_the_additional() {
 #[test]
 fn presumido_with_the_additional() {
     // R$ 100.000,00: base R$ 32.000,00; additional 10 % of the R$ 12.000,00 above R$ 20.000,00.
-    let result = calc::presumido(10_000_000, &presumido_rates());
-    assert_eq!(result.base_cents, 3_200_000);
+    let result = calc::presumido(10_000_000, PresumptionIncrease::default(), &presumido_rates());
+    assert_eq!(result.irpj_base_cents, 3_200_000);
     assert_eq!(result.irpj_cents, 480_000);
     assert_eq!(result.irpj_additional_cents, 120_000);
     assert_eq!(result.csll_cents, 288_000);
+}
+
+/// LC 239/2026, art. 15: 20% for IRPJ from 2027-01-01 (inciso II) and for CSLL from 2027-03-01 (inciso I).
+#[test]
+fn the_increase_of_20_percent_has_its_own_date_for_each_tax() {
+    for (day, irpj, csll) in [
+        (date(2026, 12, 31), 10, 10),
+        (date(2027, 1, 1), 20, 10),
+        (date(2027, 2, 28), 20, 10),
+        (date(2027, 3, 1), 20, 20),
+    ] {
+        let increase = PresumptionIncrease::on(day, 1);
+        assert_eq!((increase.irpj_percent, increase.csll_percent), (irpj, csll), "{day}");
+    }
+}
+
+/// R$ 1.500.000,00 in one month: R$ 250.000,00 above the quarter's R$ 1.250.000,00. That part has a presumption of
+/// 32% × 1,2 = 38,4%, or 35,2% while the CSLL still has 10%.
+#[test]
+fn the_part_above_the_limit_has_a_higher_presumption() {
+    let month = |day| {
+        calc::presumido(
+            150_000_000,
+            PresumptionIncrease::on(day, 25_000_000),
+            &presumido_rates(),
+        )
+    };
+    let february = month(date(2027, 2, 1));
+    assert_eq!(
+        (february.irpj_base_cents, february.csll_base_cents),
+        (49_600_000, 48_800_000)
+    );
+    assert_eq!(
+        (february.irpj_cents, february.irpj_additional_cents, february.csll_cents),
+        (7_440_000, 4_760_000, 4_392_000)
+    );
+    let march = month(date(2027, 3, 1));
+    assert_eq!((march.irpj_base_cents, march.csll_base_cents), (49_600_000, 49_600_000));
+    assert_eq!(march.csll_cents, 4_464_000);
+}
+
+/// IN RFB 2.305/2025, art. 15: the months fill the limit of the quarter in their order.
+#[test]
+fn the_months_of_a_quarter_fill_the_limit_in_order() {
+    let limit = calc::quarter_limit(&[]).limit_cents;
+    assert_eq!(limit, 125_000_000);
+    // R$ 1.000.000,00 a month: nothing in January, R$ 750.000,00 in February and all of March.
+    let shares = [(0, 100_000_000), (100_000_000, 200_000_000), (200_000_000, 300_000_000)]
+        .map(|(before, through)| calc::month_excess(limit, before, through, 100_000_000));
+    assert_eq!(shares, [0, 75_000_000, 100_000_000]);
+    // A reversal in a month never gives a negative part.
+    assert_eq!(calc::month_excess(limit, 200_000_000, 150_000_000, -50_000_000), 0);
+}
+
+fn quarter(revenue_cents: i64, known: bool) -> Quarter {
+    Quarter { revenue_cents, known }
+}
+
+/// Art. 15 §§ 2º-4º: what a quarter did not use goes on. §5º III: in the last quarter the part above the limit is what
+/// the year has above R$ 5.000.000,00 less the parts of the earlier quarters.
+#[test]
+fn the_unused_limit_goes_to_the_next_quarters() {
+    let first = [quarter(50_000_000, true)];
+    assert_eq!(calc::quarter_limit(&first).limit_cents, 200_000_000);
+    assert_eq!(
+        calc::quarter_limit(&[quarter(50_000_000, false)]).limit_cents,
+        125_000_000
+    );
+    // R$ 2.000.000,00, R$ 250.000,00 and R$ 2.500.000,00: R$ 750.000,00 and then R$ 250.000,00 above.
+    let three = [
+        quarter(200_000_000, true),
+        quarter(25_000_000, true),
+        quarter(250_000_000, true),
+    ];
+    let last = calc::quarter_limit(&three);
+    assert_eq!(
+        (last.limit_cents, last.earlier_excess_cents),
+        (125_000_000, 100_000_000)
+    );
+    // R$ 2.000.000,00 in the last quarter: the year has R$ 6.750.000,00, R$ 1.750.000,00 above the limit.
+    let share = calc::month_excess(last.limit_cents, 0, 200_000_000, 200_000_000);
+    assert_eq!(share, 175_000_000 - 100_000_000);
 }
 
 #[test]

@@ -254,7 +254,6 @@ async fn examination_views(scope: &Scope<'_>, labels: &Labels) -> laravel::Resul
 pub struct DossierSection {
     hearings: Vec<HearingView>,
     examinations: Vec<ExaminationView>,
-    members: Vec<MemberOption>,
     derived_rules: Vec<DerivedRuleOption>,
     /// Deadlines counted back from a hearing (#103, F4).
     hearing_rules: Vec<HearingRuleOption>,
@@ -319,7 +318,6 @@ pub async fn dossier_section(user: &User, legal_case: &LegalCase) -> laravel::Re
     Ok(DossierSection {
         hearings,
         examinations,
-        members: member_options(&labels),
         derived_rules: derived_rule_options(),
         hearing_rules: hearing_rule_options(),
         can_manage: can_see && ExpertExaminationPolicy::create(user, firm_id).await,

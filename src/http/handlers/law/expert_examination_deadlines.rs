@@ -37,7 +37,7 @@ pub struct DerivedDeadlineForm {
     pub trigger_date: civil::Date,
     pub doubled_reason: Option<DoubledReason>,
     pub assignee_id: Option<i64>,
-    #[default]
+    #[serde(default)]
     pub add_to_team: bool,
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,

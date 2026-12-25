@@ -58,7 +58,7 @@ fn deadline_routes(route: &mut Router) {
 }
 
 fn deadline_changes(route: &mut Router) {
-    // Correct, set the date by hand, cancel (#519, ADR 0094)
+    // Correct, set the date by hand, cancel (#519, ADR 0097)
     route.get("/erp/juridico/prazos/{id}/correcao", law::deadline_corrections::edit);
     route.put("/erp/juridico/prazos/{id}/correcao", law::deadline_corrections::update);
     route.get("/erp/juridico/prazos/{id}/data", law::deadline_dates::show);

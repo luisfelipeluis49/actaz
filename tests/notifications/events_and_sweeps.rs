@@ -103,7 +103,7 @@ async fn deadline_workflow_notifies_assign_file_and_return_without_reason(_app: 
     })
     .await?;
 
-    let deadline = deadline_workflow::assign(deadline, &legal_case, &admin, lawyer.id).await?;
+    let deadline = deadline_workflow::assign(deadline, &legal_case, &admin, lawyer.id, false).await?;
     assert_eq!(count_by_kind(firm.id, lawyer.id, "deadline_assigned").await?, 1);
     let deadline = deadline_workflow::start(deadline, &lawyer).await?;
     let filing = deadline_workflow::file(deadline, &legal_case, &lawyer, sample_filing_proof()).await?;

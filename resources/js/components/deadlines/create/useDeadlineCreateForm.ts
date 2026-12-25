@@ -1,5 +1,5 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 
 import { UNITS } from '../DeadlineFields';
 import {
@@ -66,9 +66,9 @@ function kindSetter(setPreset: (value: string) => void, setData: SetData) {
     };
 }
 
-/** State, derived court rules, live preview and submit of the "Novo prazo" form. */
-export function useDeadlineCreateForm(cases: CaseOption[]) {
-    const form = useForm<CreateData>(initialCreateData(cases));
+/** The facts of a deadline: state, derived court rules and live preview. "Novo prazo" and "Corrigir prazo" share it. */
+export function useDeadlineFacts(cases: CaseOption[], initial: CreateData) {
+    const form = useForm<CreateData>(initial);
     const { data, setData } = form;
     const [preset, setPreset] = useState('');
 
@@ -82,25 +82,31 @@ export function useDeadlineCreateForm(cases: CaseOption[]) {
     const missing = missingForPreview(data);
     const live = useLivePreview(missing === null ? createPreviewUrl(data, offersPortal) : null);
 
-    const submit = (event: FormEvent) => {
-        event.preventDefault();
-        form.transform((values) => createPayload(values, offersPortal, stf));
-        form.post('/erp/juridico/prazos');
-    };
-
     return {
         form,
         preset,
         choosePreset: presetChooser(setPreset, setData),
         setKind: kindSetter(setPreset, setData),
         selectedCase,
+        court: effectiveCourt,
         stf,
         triggers: triggerOptions(stf, data.personal_intimation),
         offersPortal,
         missing,
         live,
-        submit,
+        payload: (values: CreateData) => createPayload(values, offersPortal, stf),
     };
 }
 
-export type DeadlineCreateForm = ReturnType<typeof useDeadlineCreateForm>;
+export type DeadlineFactsForm = ReturnType<typeof useDeadlineFacts>;
+
+/** "Novo prazo", for the case it was opened from, if any. */
+export function useDeadlineCreateForm(cases: CaseOption[], caseId: number | null) {
+    const f = useDeadlineFacts(cases, initialCreateData(caseId));
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+        f.form.transform(f.payload);
+        f.form.post('/erp/juridico/prazos');
+    };
+    return { ...f, submit };
+}

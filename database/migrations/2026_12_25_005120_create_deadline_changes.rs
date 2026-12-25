@@ -1,6 +1,6 @@
 use laravel::db::Transaction;
 
-/// The history of a deadline's dates (#519, ADR 0094): who changed them, why, and what stood before.
+/// The history of a deadline's dates (#519, ADR 0097): who changed them, why, and what stood before.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     // Why the date of a deadline was set by hand; NULL while the date is the one the engine counted.
     tx.query(

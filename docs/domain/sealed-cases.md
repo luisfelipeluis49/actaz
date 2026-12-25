@@ -231,6 +231,13 @@ relaxes it.
   else changes) and the deletion of an expired row (the trigger re-checks the period). `legal_case_id` and `user_id`
   are plain ids, not foreign keys, so the log never blocks deleting a user or a case.
 
+## Deadlines of people without access (#519)
+
+- Nobody without access can become responsible for a deadline, a hearing or an examination of a sealed case, and no form adds
+  anyone to the allow-list on the way. The refusal has the same words for a member and for an unknown id.
+- When the responsible person of a deadline loses access, the people who may see the case are asked for someone else. The
+  notice does not say why, and the person who lost access gets none.
+
 ## Allow-list
 
 Dossier panel "Sigilo e credenciais" (`CaseConfidentialityPanel.tsx`). Everyone who can see the case sees the list;

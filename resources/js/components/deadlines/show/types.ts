@@ -11,10 +11,13 @@ export interface DeadlineDetail {
     case_number: string | null;
     assignee_id: number | null;
     assignee_name: string | null;
+    /** The responsible person can no longer do the work (#519). */
+    needs_assignee: boolean;
+    soft_offset_days: number;
     soft_deadline: string;
     fatal_deadline: string;
     workflow_status: WorkflowStatus;
-    /** #91: set when a lawyer cancelled the deadline after a publication review; it is then closed. */
+    /** Set when a lawyer cancelled the deadline (#91, #519); it is then closed. */
     cancelled_on: string | null;
     calculation: Calculation | null;
 }
@@ -41,6 +44,8 @@ export interface Abilities {
     start: boolean;
     file: boolean;
     check: boolean;
+    /** Correct it, set its date by hand, or cancel it. */
+    change: boolean;
     is_filer: boolean;
 }
 

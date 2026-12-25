@@ -1,0 +1,180 @@
+use app::models::{ActivityLog, Deadline, DeadlineChange, Firm, LegalCase, User};
+use laravel::db::query;
+use laravel::model::create;
+use laravel::testing::TestResponse;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
+
+use crate::common::members::{ADMIN_EMAIL, member_with_permissions, seeded_firm, seeded_user};
+
+pub(super) const LAWYER: [&str; 2] = ["law.cases.view", "law.cases.manage"];
+pub(super) const REASON: &str = "Publicação lida com a data errada, conforme certidão.";
+
+/// 01/09/2026, a Tuesday: before every date of these tests.
+const NOW: &str = "2026-09-01T15:00:00Z";
+
+pub(super) struct World {
+    pub(super) firm: Firm,
+    pub(super) admin: User,
+    /// Works on deadlines and sees cases that are not confidential.
+    pub(super) lawyer: User,
+    pub(super) case: LegalCase,
+}
+
+pub(super) async fn world(app: &Application) -> laravel::Result<World> {
+    app.travel_to(NOW.parse::<Timestamp>()?);
+    let firm = seeded_firm().await?;
+    let case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        title: "Ação de Cobrança A",
+        case_number: Some("0001234-56.2026.8.26.0100".to_string()),
+    })
+    .await?;
+    Ok(World {
+        admin: seeded_user(ADMIN_EMAIL).await?,
+        lawyer: member_with_permissions(&firm, &LAWYER).await?,
+        firm,
+        case,
+    })
+}
+
+/// 15 business days from Fri 04/09/2026: fatal Tue 29/09, internal Fri 25/09 (counted by hand in `tests/deadlines`).
+pub(super) fn facts(case_id: i64) -> Vec<(&'static str, String)> {
+    [
+        ("title", "Contestação"),
+        ("kind", "procedural"),
+        ("trigger_kind", "availability"),
+        ("trigger_date", "2026-09-04"),
+        ("length", "15"),
+        ("unit", "business_days"),
+        ("soft_offset_days", "2"),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name, value.to_string()))
+    .chain([("legal_case_id", case_id.to_string())])
+    .collect()
+}
+
+pub(super) fn with(
+    mut form: Vec<(&'static str, String)>,
+    name: &'static str,
+    value: &str,
+) -> Vec<(&'static str, String)> {
+    form.retain(|(field, _)| *field != name);
+    form.push((name, value.to_string()));
+    form
+}
+
+/// A deadline made through the form, by the administrator.
+pub(super) async fn counted(app: &Application, w: &World, assignee: Option<&User>) -> laravel::Result<Deadline> {
+    let mut form = facts(w.case.id);
+    if let Some(user) = assignee {
+        form = with(form, "assignee_id", &user.id.to_string());
+    }
+    app.post("/erp/juridico/prazos")
+        .acting_as(&w.admin)
+        .form(form)
+        .await
+        .assert_redirect_to("/erp/juridico/prazos");
+    Ok(Deadline::query()
+        .filter(Deadline::legal_case_id.eq(w.case.id))
+        .order_by(Deadline::id.desc())
+        .first()
+        .await?
+        .expect("stored deadline"))
+}
+
+pub(super) fn page(deadline: &Deadline) -> String {
+    format!("/erp/juridico/prazos/{}", deadline.id)
+}
+
+/// The corrected form: 10 days in place of 15, so fatal Tue 22/09/2026.
+pub(super) fn correction(w: &World) -> Vec<(&'static str, String)> {
+    let mut form = with(facts(w.case.id), "length", "10");
+    form.push(("current_fatal_deadline", "2026-09-29".to_string()));
+    form.push(("confirmed_fatal_deadline", "2026-09-22".to_string()));
+    form.push(("reason", REASON.to_string()));
+    form
+}
+
+pub(super) async fn correct(
+    app: &Application,
+    user: &User,
+    deadline: &Deadline,
+    form: Vec<(&'static str, String)>,
+) -> TestResponse {
+    app.put(format!("{}/correcao", page(deadline)))
+        .acting_as(user)
+        .from(&format!("{}/correcao", page(deadline)))
+        .form(form)
+        .await
+}
+
+/// The date of a decision that gives more time: Fri 09/10/2026.
+pub(super) fn new_date() -> Vec<(&'static str, String)> {
+    [
+        ("fatal_deadline", "2026-10-09"),
+        ("basis", "judge_extension"),
+        ("soft_offset_days", "2"),
+        ("current_fatal_deadline", "2026-09-29"),
+        ("reason", REASON),
+    ]
+    .into_iter()
+    .map(|(name, value)| (name, value.to_string()))
+    .collect()
+}
+
+pub(super) async fn set_date(
+    app: &Application,
+    user: &User,
+    deadline: &Deadline,
+    form: Vec<(&'static str, String)>,
+) -> TestResponse {
+    app.put(format!("{}/data", page(deadline)))
+        .acting_as(user)
+        .from(&page(deadline))
+        .form(form)
+        .await
+}
+
+pub(super) async fn cancel(app: &Application, user: &User, deadline: &Deadline, seen: &str) -> TestResponse {
+    app.post(format!("{}/cancelamento", page(deadline)))
+        .acting_as(user)
+        .from(&page(deadline))
+        .form([("current_fatal_deadline", seen), ("reason", REASON)])
+        .await
+}
+
+pub(super) async fn history(deadline: &Deadline) -> laravel::Result<Vec<DeadlineChange>> {
+    DeadlineChange::all_for(deadline).await
+}
+
+/// The reason is stored encrypted and is nowhere else: not in the log, not in a notice.
+pub(super) async fn assert_reason_is_only_in_the_history(deadline: &Deadline) -> laravel::Result<()> {
+    let id = deadline.id;
+    let stored = query!("SELECT reason_encrypted FROM deadline_changes WHERE deadline_id = {id}")
+        .scalar::<String>()
+        .await?
+        .expect("a stored reason");
+    assert!(!stored.contains("certidão"), "the reason is encrypted at rest");
+    let logs = ActivityLog::query()
+        .filter(ActivityLog::subject_id.eq(id))
+        .get()
+        .await?;
+    assert!(logs.iter().all(|log| !log.metadata.to_string().contains("certidão")));
+    let told = query!("SELECT count(*) FROM in_app_notifications WHERE body LIKE '%certidão%'")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(told, Some(0));
+    Ok(())
+}
+
+pub(super) async fn notices(user: &User, kind: &str) -> laravel::Result<i64> {
+    let id = user.id;
+    Ok(
+        query!("SELECT count(*) FROM in_app_notifications WHERE user_id = {id} AND kind = {kind}")
+            .scalar::<i64>()
+            .await?
+            .unwrap_or_default(),
+    )
+}

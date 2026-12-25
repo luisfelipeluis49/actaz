@@ -27,7 +27,8 @@ keyboard's focus.
 
 ## Lists
 
-- **Próximos prazos:** the six nearest open deadlines, overdue first. The urgency is the one of the Prazos page: "Fatal
+- **Próximos prazos:** the six nearest open deadlines, overdue first. One whose responsible person can no longer do the work
+  says "Precisa de novo responsável" (#519). The urgency is the one of the Prazos page: "Fatal
   em N dias" starts five business days before the fatal date, on the calendar of that court. The page never works out a
   date itself; the engine does ([deadlines.md](deadlines.md)).
 - **Intimações:** the first three rows of the inbox as it opens. The date is the *disponibilização*, not the legal

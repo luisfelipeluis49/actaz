@@ -294,6 +294,25 @@ async fn a_publication_decision_supersedes_a_pending_calendar_review(app: Applic
     Ok(())
 }
 
+/// Cancelling the deadline on its own page answers the open question about its publication too (#519, ADR 0097).
+#[laravel::test]
+async fn cancelling_the_deadline_closes_its_pending_review(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    import(w.firm_a.id, vec![cancelled()]).await?;
+    let review = pending(w.deadline.id).await?;
+    app.post(format!("/erp/juridico/prazos/{}/cancelamento", w.deadline.id))
+        .acting_as(&w.admin_a)
+        .form([
+            ("current_fatal_deadline", w.deadline.fatal_deadline.to_string()),
+            ("reason", "Publicação cancelada pelo tribunal.".to_string()),
+        ])
+        .await
+        .assert_redirect();
+    assert!(Deadline::find_or_fail(w.deadline.id).await?.cancelled_at.is_some());
+    assert_ne!(PublicationReview::find_or_fail(review.id).await?.status, "pending");
+    Ok(())
+}
+
 async fn recalculate_with_confirmed_date(
     app: &Application,
     w: &World,

@@ -1,4 +1,5 @@
 use super::{account, date, fixture, issue_invoice, issue_old_invoice, line, profile_update, set_regime, settle};
+use app::services::nfse::TaxStartOverride;
 use app::services::taxes::{self, TaxComputation};
 use laravel::db::query;
 use laravel::testing::prelude::*;
@@ -167,6 +168,73 @@ async fn a_quarter_above_the_limit_says_that_the_presumption_rises(app: Applicat
     for (month, warned) in [(5, false), (6, true), (7, false)] {
         let computed = taxes::compute(f.firm.id, date(2027, month, 1)).await?;
         assert_eq!(has(&computed, "presuncao_majorada"), warned, "{month}");
+        assert_eq!(computed.presumption_increase.is_some(), warned, "{month}");
     }
+    Ok(())
+}
+
+/// R$ 1.000.000,00 in each of January, February and March. LC 239/2026, art. 15: IRPJ has 20% from January and CSLL
+/// only from March. January and February count against the limit even when ActaZ does not calculate them.
+#[laravel::test]
+async fn the_first_quarter_of_2027_has_both_increases_of_the_csll(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
+    for issued_on in ["2027-01-10", "2027-02-10", "2027-03-10"] {
+        issue_invoice(&f, 100_000_000, issued_on).await?;
+    }
+    assert_quarter_month(f.firm.id, 3, Some(100_000_000), (5_760_000, 3_456_000)).await?;
+    app.resolve::<TaxStartOverride>().await.set("2027-01-01");
+    assert_quarter_month(f.firm.id, 1, None, (4_800_000, 2_880_000)).await?;
+    assert_quarter_month(f.firm.id, 2, Some(75_000_000), (5_520_000, 3_096_000)).await?;
+    Ok(())
+}
+
+async fn assert_quarter_month(
+    firm_id: i64,
+    month: i8,
+    excess_cents: Option<i64>,
+    (irpj, csll): (i64, i64),
+) -> laravel::Result<()> {
+    let computed = taxes::compute(firm_id, date(2027, month, 1)).await?;
+    let increase = computed.presumption_increase;
+    assert_eq!(increase.map(|i| i.excess_cents), excess_cents, "{month}");
+    assert_eq!(
+        (amounts(&computed, "irpj").0, amounts(&computed, "csll").0),
+        (irpj, csll),
+        "{month}"
+    );
+    Ok(())
+}
+
+async fn april_excess(firm_id: i64) -> laravel::Result<Option<i64>> {
+    let april = taxes::compute(firm_id, date(2027, 4, 1)).await?;
+    Ok(april.presumption_increase.map(|i| i.excess_cents))
+}
+
+/// R$ 500.000,00 in the first quarter and R$ 2.500.000,00 in April. The unused R$ 750.000,00 counts only when ActaZ has
+/// revenue from before the first quarter started.
+#[laravel::test]
+async fn an_unused_limit_counts_only_with_the_history_to_prove_it(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
+    issue_invoice(&f, 50_000_000, "2027-02-10").await?;
+    issue_invoice(&f, 250_000_000, "2027-04-10").await?;
+    assert_eq!(april_excess(f.firm.id).await?, Some(125_000_000));
+    issue_invoice(&f, 100, "2026-12-10").await?;
+    assert_eq!(april_excess(f.firm.id).await?, Some(50_000_000));
+    Ok(())
+}
+
+/// IN RFB 2.305/2025, art. 15 §5º: the last quarter checks the year. The estimate only says that increase can come back.
+#[laravel::test]
+async fn the_last_quarter_mentions_the_check_of_the_year(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
+    issue_invoice(&f, 200_000_000, "2027-02-10").await?;
+    issue_invoice(&f, 10_000_000, "2027-10-05").await?;
+    let march = taxes::compute(f.firm.id, date(2027, 3, 1)).await?;
+    let october = taxes::compute(f.firm.id, date(2027, 10, 1)).await?;
+    assert!(!has(&march, "presuncao_ajuste_anual"));
+    assert!(has(&october, "presuncao_ajuste_anual") && !has(&october, "presuncao_majorada"));
     Ok(())
 }

@@ -2,6 +2,7 @@ import { Head, Link } from '@inertiajs/react';
 
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
 import { DeadlineList, type DeadlineRow, deadlinesInWords } from '../../../../components/deadlines/DeadlineList';
+import { NeedsAssignee, type WaitingRow } from '../../../../components/deadlines/NeedsAssignee';
 import PendingReviews, { type DeadlineReviewRow } from '../../../../components/deadlines/PendingReviews';
 import PublicationReviews, { type PublicationReviewRow } from '../../../../components/deadlines/PublicationReviews';
 import { FlashStatus } from '../../../../components/deadlines/surface';
@@ -36,6 +37,7 @@ interface Props {
     };
     today: string;
     can_manage: boolean;
+    needs_assignee: WaitingRow[];
     reviews: DeadlineReviewRow[];
     publication_reviews: PublicationReviewRow[];
 }
@@ -112,6 +114,7 @@ export default function DeadlinesIndex(props: Props) {
             <Head title="Prazos — ActaZ" />
             <div className="space-y-5">
                 <FlashStatus className="" />
+                <NeedsAssignee deadlines={props.needs_assignee} />
                 <PendingReviews reviews={reviews} canManage={can_manage} />
                 <PublicationReviews reviews={publication_reviews} />
                 <DeadlineFilters filters={filters} cases={cases} members={members} today={today} />

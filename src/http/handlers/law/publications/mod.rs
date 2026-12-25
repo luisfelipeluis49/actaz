@@ -13,7 +13,7 @@ use laravel::prelude::*;
 use laravel::time::{Timestamp, civil};
 use serde::Serialize;
 
-use crate::http::handlers::deadlines::{MemberOption, firm_members};
+use crate::http::handlers::deadlines::MemberOption;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_PUBLICATION;
 use crate::models::{
@@ -201,10 +201,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
 
     let can_manage = PublicationPolicy::manage(&user, &publication).await;
     let can_create_deadline = can_manage && DeadlinePolicy::create(&user, ctx.firm.id).await;
-    let members = match can_create_deadline {
-        true => firm_members(ctx.firm.id).await?,
-        false => Vec::new(),
-    };
     let court_units = deadlines::court_choices(&publication, &cases, can_create_deadline).await?;
 
     Ok(inertia::render(
@@ -216,7 +212,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             cases => if can_manage { case_options } else { Vec::new() },
             suggested_user => suggested_user,
             deadlines => deadlines,
-            members => members,
             can_manage => can_manage,
             can_create_deadline => can_create_deadline,
             court_units => court_units,

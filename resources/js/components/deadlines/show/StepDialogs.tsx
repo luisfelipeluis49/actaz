@@ -4,6 +4,8 @@ import { formatTimestampBR } from '../../../i18n/cases';
 import { FormField, Input, Textarea } from '../../ui';
 import { FormDialog, WIDE } from '../FormDialog';
 import { choiceClass, InlineError } from '../surface';
+import { ChangeHistory } from './ChangeHistory';
+import type { ChangeRow } from './changes';
 import { ProofDownload } from './ProofList';
 import type { ProofRow } from './types';
 
@@ -104,8 +106,23 @@ function Receipt({ proof }: { proof: ProofRow }) {
     );
 }
 
+/** Whoever checks sees that the date is not the first one, and why. */
+function DateChanges({ changes }: { changes: ChangeRow[] }) {
+    if (changes.length === 0) return null;
+    return (
+        <fieldset className={`${WIDE} min-w-0 border-t border-border pt-4`}>
+            <legend className="float-left mb-3 text-sm font-semibold">A data deste prazo foi alterada</legend>
+            <div className="clear-both">
+                <ChangeHistory changes={changes} />
+            </div>
+        </fieldset>
+    );
+}
+
+type CheckDialogProps = StepDialogProps & { proof?: ProofRow; changes: ChangeRow[] };
+
 /** The double check, by someone other than who filed. */
-export function CheckDialog({ base, proof, onClose }: StepDialogProps & { proof?: ProofRow }) {
+export function CheckDialog({ base, proof, changes, onClose }: CheckDialogProps) {
     const form = useForm({ proof_matches: false });
     const error = form.errors.proof_matches;
     return (
@@ -118,6 +135,7 @@ export function CheckDialog({ base, proof, onClose }: StepDialogProps & { proof?
             submitLabel="Marcar como cumprido"
         >
             {proof && <Receipt proof={proof} />}
+            <DateChanges changes={changes} />
             <div className={WIDE}>
                 <label className="flex cursor-pointer items-start gap-2.5 text-sm">
                     <input

@@ -156,13 +156,13 @@ pub async fn index(
         props! {
             firm => ctx.firm,
             deadlines => rows,
+            needs_assignee => waiting_rows(waiting, &cases),
             cases => cases,
             members => members,
             filters => filters,
             today => today,
             can_manage => can_manage,
             reviews => reviews,
-            needs_assignee => waiting_rows(waiting, &cases),
             publication_reviews => publication_reviews,
         },
     )

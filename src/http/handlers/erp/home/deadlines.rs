@@ -6,6 +6,7 @@ use serde::Serialize;
 use super::{Viewer, case_label};
 use crate::http::handlers::deadlines::{Urgency, UrgencyScale};
 use crate::models::{Deadline, LegalCase};
+use crate::services::deadline_assignees::needs_new_assignee;
 use crate::services::stagnation::days_between;
 
 const LISTED: u64 = 6;
@@ -20,6 +21,8 @@ pub struct DeadlineEntry {
     /// Calendar days to the fatal date: 0 today, negative once it has passed.
     days_left: i64,
     state: State,
+    /// The responsible person can no longer do the work (#519).
+    needs_assignee: bool,
     href: String,
 }
 
@@ -75,7 +78,11 @@ pub async fn nearest(viewer: &Viewer<'_>) -> laravel::Result<Option<Vec<Deadline
     for deadline in deadlines {
         let state = scale.rate(&deadline).await?.into();
         let case = cases.get(&deadline.legal_case_id).map(case_ref);
-        entries.push(entry(deadline, case, state, viewer.today));
+        let needs_assignee = needs_new_assignee(&deadline).await?;
+        entries.push(DeadlineEntry {
+            needs_assignee,
+            ..entry(deadline, case, state, viewer.today)
+        });
     }
     Ok(Some(entries))
 }
@@ -90,6 +97,7 @@ fn entry(deadline: Deadline, case: Option<CaseRef>, state: State, today: civil::
         internal_date: deadline.soft_deadline,
         days_left: days_between(today, deadline.fatal_deadline),
         state,
+        needs_assignee: false,
     }
 }
 

@@ -45,6 +45,7 @@ date.
 | Data | Period | How |
 | --- | --- | --- |
 | Publication text linked to a case | 5 years after the case's final archiving | Daily job: `raw_text`, `raw_payload`, `sealed_content` and `source_url` are cleared, revisions are deleted, `content_purged_at` is set. The row stays (dates, tribunal, hash, case link), so deadlines and publication reviews keep their link. The publication page then shows "Texto eliminado: prazo de retenção de 5 anos após o arquivamento definitivo do processo (LGPD)." |
+| Reasons for changing a deadline (#519) | 5 years after the case's final archiving | Daily job: `deadline_changes.reason_encrypted` is cleared. The dates and who changed them stay. |
 | Manually entered STF texts (`source = stf_manual`, #92/#104, #81 H7) | 5 years after the case's final archiving | The same rule: it applies to every source. |
 | Publications that match nothing | 0 days | The import never stores them (#27). |
 | Court credentials | none | Hard delete on revocation (`DELETE /erp/juridico/cofre/{id}`) and when the holder (`holder_user_id`) is removed from the firm. |

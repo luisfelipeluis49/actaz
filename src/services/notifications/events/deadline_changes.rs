@@ -22,7 +22,15 @@ pub async fn notify_deadline_date_changed(
     } else {
         format!("Prazo fatal: de {} para {new}.", format_date_br(before.fatal_deadline))
     };
-    send(&people, deadline, legal_case, "deadline_changed", ("prazo alterado", &change), None).await
+    send(
+        &people,
+        deadline,
+        legal_case,
+        "deadline_changed",
+        ("prazo alterado", &change),
+        None,
+    )
+    .await
 }
 
 pub async fn notify_deadline_cancelled(

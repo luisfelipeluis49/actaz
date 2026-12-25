@@ -49,7 +49,7 @@ pub struct PublicationDeadlineInput {
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,
     pub assignee_id: Option<i64>,
-    #[default]
+    #[serde(default)]
     pub add_to_team: bool,
     #[validate(
         required.message("Informe a antecedência do prazo interno."),

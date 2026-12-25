@@ -1,4 +1,4 @@
-//! Correcting, re-dating and cancelling a deadline (#519, ADR 0094). Each change locks the deadline, checks that it is
+//! Correcting, re-dating and cancelling a deadline (#519, ADR 0097). Each change locks the deadline, checks that it is
 //! the one the person saw, writes the new dates with their trail, keeps the old ones in `deadline_changes` and closes
 //! what was proposed for the old dates. Handlers authorize the user (`DeadlinePolicy::change`) before they call these.
 
@@ -69,13 +69,11 @@ async fn apply_correction(
     calculation: &Calculation,
 ) -> laravel::Result<()> {
     let request = correction.request;
-    if deadline.hand_basis.is_none()
-        && deadline.title == correction.title
-        && deadline.fatal_deadline == calculation.fatal_date
-        && deadline.soft_deadline == calculation.soft_date
-        && request_for(deadline).as_ref() == Some(&request)
-    {
-        return Err(invalid("workflow", "Nada mudou neste prazo: altere algum dado antes de salvar."));
+    if is_unchanged(deadline, &correction.title, &request, calculation) {
+        return Err(invalid(
+            "workflow",
+            "Nada mudou neste prazo: altere algum dado antes de salvar.",
+        ));
     }
     let availability = (request.trigger_kind == TriggerKind::Availability).then_some(request.trigger_date);
     let nature = (request.kind == DeadlineKind::Substantive).then(|| request.substantive_nature.unwrap_or_default());
@@ -100,6 +98,14 @@ async fn apply_correction(
         calculation: Some(serde_json::to_value(calculation)?),
     })
     .await
+}
+
+fn is_unchanged(deadline: &Deadline, title: &str, request: &DeadlineRequest, calculation: &Calculation) -> bool {
+    deadline.hand_basis.is_none()
+        && deadline.title == title
+        && deadline.fatal_deadline == calculation.fatal_date
+        && deadline.soft_deadline == calculation.soft_date
+        && request_for(deadline).as_ref() == Some(request)
 }
 
 /// Puts the date of a decision in the place of the counted one.
@@ -136,23 +142,7 @@ pub async fn hand_calculation(
     legal_case: &LegalCase,
     hand: HandDate,
 ) -> laravel::Result<Calculation> {
-    let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
-    if hand.fatal < today {
-        return Err(invalid("fatal_deadline", "A nova data não pode estar no passado."));
-    }
-    if hand.fatal == deadline.fatal_deadline {
-        return Err(invalid("fatal_deadline", "Esta já é a data do prazo."));
-    }
-    if hand.fatal > today + 5.years() {
-        return Err(invalid("fatal_deadline", "Confira o ano: a data está a mais de 5 anos."));
-    }
-    if deadline.kind == kind_name(DeadlineKind::Substantive) && !hand.basis.applies_to(DeadlineKind::Substantive) {
-        return Err(invalid(
-            "basis",
-            "Este fundamento vale só para prazos processuais. Para um prazo material, escolha outro fundamento e \
-             explique no motivo.",
-        ));
-    }
+    hand_date_allowed(deadline, hand)?;
     let court = court_for(deadline.court_ref.as_deref(), legal_case);
     let from = hand.fatal.checked_sub(HAND_MARGIN_DAYS.days()).unwrap_or(hand.fatal);
     let calendar = court_calendar(deadline.firm_id, &court, from).await?;
@@ -162,6 +152,30 @@ pub async fn hand_calculation(
         .and_then(|stored| serde_json::from_value::<Calculation>(stored).ok());
     set_by_hand(counted, hand, &court, &calendar)
         .map_err(|error: DeadlineError| invalid("fatal_deadline", &error.to_string()))
+}
+
+fn hand_date_allowed(deadline: &Deadline, hand: HandDate) -> laravel::Result<()> {
+    let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
+    if hand.fatal < today {
+        return Err(invalid("fatal_deadline", "A nova data não pode estar no passado."));
+    }
+    if hand.fatal == deadline.fatal_deadline {
+        return Err(invalid("fatal_deadline", "Esta já é a data do prazo."));
+    }
+    if hand.fatal > today + 5.years() {
+        return Err(invalid(
+            "fatal_deadline",
+            "Confira o ano: a data está a mais de 5 anos.",
+        ));
+    }
+    if deadline.kind == kind_name(DeadlineKind::Substantive) && !hand.basis.applies_to(DeadlineKind::Substantive) {
+        return Err(invalid(
+            "basis",
+            "Este fundamento vale só para prazos processuais. Para um prazo material, escolha outro fundamento e \
+             explique no motivo.",
+        ));
+    }
+    Ok(())
 }
 
 /// Closes a deadline that should not exist. The row, its dates and its proofs stay.

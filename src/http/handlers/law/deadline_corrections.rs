@@ -65,10 +65,7 @@ struct Current {
     set_by_hand: bool,
 }
 
-pub async fn edit(
-    Authenticated(user): Authenticated<User>,
-    Params(deadline_id): Params<i64>,
-) -> laravel::Result<Page> {
+pub async fn edit(Authenticated(user): Authenticated<User>, Params(deadline_id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (deadline, legal_case) = find_visible(&user, ctx.firm.id, deadline_id).await?;
     user.authorize(DeadlinePolicy::change, &deadline).await?;
@@ -113,7 +110,10 @@ fn facts(deadline: &Deadline, own_court: Option<&str>) -> Facts {
         unit: deadline.unit,
         doubled_reason: deadline.doubled_reason,
         substantive_nature: deadline.substantive_nature,
-        court_ref: deadline.court_ref.clone().filter(|code| Some(code.as_str()) != own_court),
+        court_ref: deadline
+            .court_ref
+            .clone()
+            .filter(|code| Some(code.as_str()) != own_court),
         soft_offset_days: deadline.soft_offset_days,
         alternate_trigger_kind: deadline.alternate_trigger_kind,
         alternate_trigger_date: deadline.alternate_trigger_date,

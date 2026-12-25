@@ -239,6 +239,10 @@ fn schedule_notifications(schedule: &mut Schedule) {
         .daily_at("11:00")
         .on_one_runner()
         .without_overlapping_for(laravel::time::ToSpan::hours(1));
+    schedule_reports(schedule);
+}
+
+fn schedule_reports(schedule: &mut Schedule) {
     // Scheduled management reports (#222): 10:30 UTC = 07:30 in São Paulo.
     schedule
         .job(crate::jobs::SendScheduledReports)

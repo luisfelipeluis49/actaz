@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import type { WorkflowStatus } from '../../../i18n/deadlineWorkflow';
 import { Button } from '../../ui';
+import type { ChangeRow } from './changes';
 import { CheckDialog, FilingDialog, ReturnDialog } from './StepDialogs';
 import { type Abilities, type DeadlineDetail, deadlinePath, type ProofRow } from './types';
 
@@ -30,6 +31,7 @@ function useStart(id: number) {
 type NextStepProps = {
     deadline: DeadlineDetail;
     proofs: ProofRow[];
+    changes: ChangeRow[];
     abilities: Abilities;
     maxProofKilobytes: number;
     /** Assigning happens beside the current name, in the page. */
@@ -37,7 +39,7 @@ type NextStepProps = {
 };
 
 /** The page's main button: whoever may take the next step sees it named, and its label turns as the work goes on. */
-export function NextStep({ deadline, proofs, abilities, maxProofKilobytes, onAssign }: NextStepProps) {
+export function NextStep({ deadline, abilities, onAssign, ...props }: NextStepProps) {
     const [dialog, setDialog] = useState<'file' | 'check' | 'return' | null>(null);
     const { starting, start } = useStart(deadline.id);
     const next = NEXT[deadline.workflow_status];
@@ -55,8 +57,8 @@ export function NextStep({ deadline, proofs, abilities, maxProofKilobytes, onAss
                     {next.label}
                 </Button>
             )}
-            {dialog === 'file' && <FilingDialog {...shared} maxProofKilobytes={maxProofKilobytes} />}
-            {dialog === 'check' && <CheckDialog {...shared} proof={proofs[0]} />}
+            {dialog === 'file' && <FilingDialog {...shared} maxProofKilobytes={props.maxProofKilobytes} />}
+            {dialog === 'check' && <CheckDialog {...shared} proof={props.proofs[0]} changes={props.changes} />}
             {dialog === 'return' && <ReturnDialog {...shared} />}
         </>
     );

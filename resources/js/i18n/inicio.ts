@@ -96,6 +96,7 @@ export const inicioText = {
         empty: 'Nenhum prazo em aberto.',
         create: 'Novo prazo',
         sealed: 'Segredo de justiça',
+        needsAssignee: 'Precisa de novo responsável',
     },
     publications: {
         title: 'Intimações',

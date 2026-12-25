@@ -18,6 +18,8 @@ mod court_calendar_2027;
 mod court_calendar_engine;
 #[path = "../court_calendar_expanded.rs"]
 mod court_calendar_expanded;
+#[path = "../deadline_changes/mod.rs"]
+mod deadline_changes;
 #[path = "../deadline_engine/mod.rs"]
 mod deadline_engine;
 #[path = "../deadline_engine_corrections/mod.rs"]

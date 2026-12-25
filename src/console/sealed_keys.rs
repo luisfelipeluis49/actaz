@@ -150,7 +150,7 @@ async fn rotate_remaining_records() -> laravel::Result<String> {
     ))
 }
 
-/// The reasons in the history of deadlines (#519, ADR 0094).
+/// The reasons in the history of deadlines (#519, ADR 0097).
 async fn rotate_deadline_changes() -> laravel::Result<u64> {
     db::transaction(async |tx| {
         rotate_text_pairs(

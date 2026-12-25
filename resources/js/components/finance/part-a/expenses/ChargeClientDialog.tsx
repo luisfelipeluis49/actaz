@@ -28,6 +28,9 @@ function clientsOf(expenses: Expense[]): Client[] {
     return [...clients.values()].sort((a, b) => readyIds(b).length - readyIds(a).length);
 }
 
+/** With one client there is nothing to choose; among several the person says whose expenses these are. */
+const only = (clients: Client[]) => (clients.length === 1 ? clients[0] : undefined);
+
 function Line({ expense, checked, onToggle }: { expense: Expense; checked: boolean; onToggle: () => void }) {
     const ready = isReady(expense);
     return (
@@ -66,7 +69,7 @@ type ChargeProps = {
 function useCharge({ expenses, start, onSaved }: ChargeProps) {
     const clients = useMemo(() => clientsOf(expenses), [expenses]);
     const [client, setClient] = useState(
-        () => clients.find(({ id }) => id === String(start?.contact_id)) ?? clients.at(0),
+        () => clients.find(({ id }) => id === String(start?.contact_id)) ?? only(clients),
     );
     const form = useForm({ expense_ids: start && isReady(start) ? [start.id] : readyIds(client), due_on: '' });
     const choose = (id: string) => {
@@ -142,7 +145,8 @@ export function ChargeClientDialog(props: ChargeProps) {
         >
             <FormField label="Cliente">
                 <Select
-                    value={client?.id}
+                    value={client?.id ?? ''}
+                    placeholder="Selecione…"
                     onChange={(event) => charge.choose(event.target.value)}
                     options={clients.map(({ id, name }) => ({ value: id, label: name }))}
                 />
@@ -150,8 +154,8 @@ export function ChargeClientDialog(props: ChargeProps) {
             <FormField label="Vencimento" error={form.errors.due_on}>
                 <Input type="date" {...bind(form, 'due_on')} required />
             </FormField>
-            <Choice {...charge} />
-            <Total {...charge} />
+            {client && <Choice {...charge} />}
+            {client && <Total {...charge} />}
         </FormDialog>
     );
 }

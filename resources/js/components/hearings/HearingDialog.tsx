@@ -3,15 +3,14 @@ import { useForm } from '@inertiajs/react';
 import { FormField, Input, Textarea } from '@/components/ui';
 
 import { hearingModeLabels, hearingStatusLabels, hearingStrings as t, hearingTypeLabels } from '../../i18n/hearings';
-import { CaseSelectField, FormDialog, LabelSelectField, MemberSelectField, useCrudHandlers } from './form-parts';
-import type { CaseOption, HearingView, MemberOption } from './types';
+import { CaseSelectField, FormDialog, LabelSelectField, ResponsibleField, useCrudHandlers } from './form-parts';
+import type { CaseOption, HearingView } from './types';
 
 interface Props {
     hearing: HearingView | null;
     /** Fixed case (dossier) or `null` to let the user pick one from `cases`. */
     caseId: number | null;
     cases?: CaseOption[];
-    members: MemberOption[];
     onClose: () => void;
 }
 
@@ -135,13 +134,14 @@ function WhereFields({ data, errors, setField }: FieldsProps) {
     );
 }
 
-function OutcomeFields({ data, errors, setField, members }: FieldsProps & { members: MemberOption[] }) {
+function OutcomeFields({ data, errors, setField, hearing }: FieldsProps & { hearing: HearingView | null }) {
     return (
         <>
-            <MemberSelectField
+            <ResponsibleField
                 id="hearing-responsible"
                 label={t.fields.responsible}
-                members={members}
+                caseId={data.legal_case_id}
+                held={hearing}
                 value={data.responsible_user_id}
                 onChange={(value) => setField('responsible_user_id', value)}
                 error={errors.responsible_user_id}
@@ -158,7 +158,7 @@ function OutcomeFields({ data, errors, setField, members }: FieldsProps & { memb
 }
 
 /** Create (`hearing === null`) or edit a hearing. Times are São Paulo wall-clock times. */
-export default function HearingDialog({ hearing, caseId, cases = [], members, onClose }: Props) {
+export default function HearingDialog({ hearing, caseId, cases = [], onClose }: Props) {
     const form = useForm<HearingForm>(initialData(hearing, caseId));
     const { data, setData, errors, processing } = form;
     const fields: FieldsProps = { data, errors, setField: (field, value) => setData(field, value) };
@@ -193,7 +193,7 @@ export default function HearingDialog({ hearing, caseId, cases = [], members, on
             <TypeStatusFields {...fields} />
             <WhenFields {...fields} />
             <WhereFields {...fields} />
-            <OutcomeFields {...fields} members={members} />
+            <OutcomeFields {...fields} hearing={hearing} />
         </FormDialog>
     );
 }

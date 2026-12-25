@@ -6,7 +6,7 @@ use crate::services::notifications::sweeps;
 #[derive(Default, Queueable)]
 pub struct SweepStrandedDeadlines;
 
-#[job(name = "sweep_stranded_deadlines")]
+#[job(name = "deadlines.sweep_stranded", tries = 1)]
 impl SweepStrandedDeadlines {
     pub async fn handle(self) -> laravel::Result<()> {
         sweeps::sweep_stranded_deadlines().await?;

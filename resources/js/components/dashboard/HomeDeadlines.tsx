@@ -14,10 +14,11 @@ function toneOf({ state, internal_date }: HomeDeadline, today: string): Tone {
     return state === 'warning' || internal_date <= today ? 'warning' : 'neutral';
 }
 
-function CaseLine({ deadline: { case: legalCase } }: { deadline: HomeDeadline }) {
+function CaseLine({ deadline: { case: legalCase, needs_assignee } }: { deadline: HomeDeadline }) {
     if (!legalCase) return null;
     return (
         <>
+            {needs_assignee && <span className="font-medium text-warning-emphasis">{text.needsAssignee} · </span>}
             {legalCase.is_sealed && <span className="font-medium text-warning-emphasis">{text.sealed} · </span>}
             <span className="tabular-nums">{legalCase.label}</span>
         </>

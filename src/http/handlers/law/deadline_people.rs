@@ -1,8 +1,8 @@
 //! The people a form may offer for one case (#519): they can see it, and for a deadline they can do its work.
 
 use laravel::auth::Authenticated;
-use laravel::prelude::*;
 use laravel::prelude::Enum;
+use laravel::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::http::handlers::deadlines::find_firm_case;

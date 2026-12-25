@@ -7,9 +7,7 @@ use laravel::model::update;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
-use crate::models::deadline_workflow::{
-    WorkflowAction, WorkflowStatus, court_time_zone, filed_after, invalid,
-};
+use crate::models::deadline_workflow::{WorkflowAction, WorkflowStatus, court_time_zone, filed_after, invalid};
 use crate::models::filing_proof::{NewFilingProof, REVIEW_APPROVED, REVIEW_RETURNED};
 use crate::models::{Deadline, FilingProof, LegalCase, User, record_activity};
 use crate::services::deadline_assignees::{self, Choice};

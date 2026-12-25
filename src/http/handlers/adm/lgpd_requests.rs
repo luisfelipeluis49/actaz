@@ -51,7 +51,7 @@ struct EventView {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreLgpdRequestInput {
-    #[validate(required)]
+    #[validate(required.message("Selecione o titular dos dados."))]
     pub contact_id: i64,
     #[validate(required)]
     pub request_type: String,

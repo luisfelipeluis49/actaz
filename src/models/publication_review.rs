@@ -243,14 +243,8 @@ impl PublicationReview {
         DeadlineChange::record(kind, &before, &deadline, Some(actor.id), reason.as_deref()).await?;
         // A pending #25 proposal was computed from the old trigger date, so it no longer applies...
         supersede_pending(deadline.id).await?;
-        self.resolve(
-            STATUS_RECALCULATED,
-            actor,
-            reason,
-            Some(calculation.fatal_date),
-            Some(trigger_date),
-        )
-        .await?;
+        let (fatal, trigger) = (Some(calculation.fatal_date), Some(trigger_date));
+        self.resolve(STATUS_RECALCULATED, actor, reason, fatal, trigger).await?;
         self.log_recalculation(actor, &deadline, before.fatal_deadline, trigger_date, &calculation)
             .await?;
 

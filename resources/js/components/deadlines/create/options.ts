@@ -1,15 +1,12 @@
 /** Options and pure helpers of the "Novo prazo" form (Deadlines/Create). */
 
+import { courtArticles } from '../courtArticles';
+
 export interface CaseOption {
     id: number;
     title: string;
     case_number: string | null;
     court_ref: string | null;
-}
-
-export interface MemberOption {
-    id: number;
-    name: string;
 }
 
 export interface CourtOption {
@@ -30,16 +27,20 @@ export type CreateData = {
     doubled_reason: string;
     substantive_nature: string;
     assignee_id: string;
+    add_to_team: boolean;
     court_ref: string;
     soft_offset_days: string;
     alternate_trigger_kind: string;
     alternate_trigger_date: string;
     personal_intimation: boolean;
+    /** Why it changes; only a correction has one. */
+    reason: string;
 };
 
-export function initialCreateData(cases: CaseOption[]): CreateData {
+/** The case is the one the form was opened from, or none: a guess would put the deadline in the wrong case (#519). */
+export function initialCreateData(caseId: number | null): CreateData {
     return {
-        legal_case_id: cases[0]?.id ? String(cases[0].id) : '',
+        legal_case_id: caseId === null ? '' : String(caseId),
         title: '',
         kind: 'procedural',
         trigger_kind: 'availability',
@@ -49,11 +50,13 @@ export function initialCreateData(cases: CaseOption[]): CreateData {
         doubled_reason: '',
         substantive_nature: 'judicial',
         assignee_id: '',
+        add_to_team: false,
         court_ref: '',
         soft_offset_days: '2',
         alternate_trigger_kind: '',
         alternate_trigger_date: '',
         personal_intimation: false,
+        reason: '',
     };
 }
 
@@ -68,6 +71,9 @@ export const TRIGGERS = [
     { value: 'electronic_citation_confirmed', label: 'Citação eletrônica confirmada (Art. 231, IX, CPC)' },
     { value: 'manual', label: 'Dia do começo informado manualmente' },
 ];
+
+/** Only on a deadline counted back from a hearing; "Novo prazo" never offers it. */
+export const BACKWARD_TRIGGER = { value: 'backward_from_event', label: 'Dia da audiência (contagem regressiva)' };
 
 /** The portal intimation of the same act (#103, F3): only with a DJe/DJEN trigger; the earlier date wins. */
 export const PORTAL_TRIGGERS = [
@@ -98,10 +104,14 @@ export const PRESETS = [
     },
 ];
 
-export const KINDS = [
-    { value: 'procedural', label: 'Processual', hint: 'Dias úteis (art. 219 CPC).' },
-    { value: 'substantive', label: 'Material', hint: 'Dias corridos, meses ou anos (art. 132 CC).' },
-];
+/** The two kinds of deadline; the hint of the procedural one names the article of the chosen court (#429). */
+export function kindOptions(court: string | null) {
+    const article = courtArticles(court)?.businessDays.replace('Art.', 'art.');
+    return [
+        { value: 'procedural', label: 'Processual', hint: article ? `Dias úteis (${article}).` : 'Dias úteis.' },
+        { value: 'substantive', label: 'Material', hint: 'Dias corridos, meses ou anos (art. 132 CC).' },
+    ];
+}
 
 /** CNJ segment J = 1 (Supremo Tribunal Federal), from a `J.TR[/unit]` code. */
 export const isStfCode = (code: string | null | undefined) => (code ?? '').split('/')[0].split('.')[0] === '1';

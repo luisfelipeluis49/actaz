@@ -631,6 +631,12 @@
         appearance: base-select;
     }
 
+    /* Long names stop before the arrow, also with `truncate`: here the ellipsis does not apply to a select. */
+    [data-ui-app] select.appearance-none {
+        overflow: clip;
+        overflow-clip-margin: content-box;
+    }
+
     [data-ui-app] select::picker(select) {
         max-height: min(22rem, 60dvh);
         margin-block: 0.375rem;
@@ -665,12 +671,10 @@
     }
 
     @layer base {
-        /* One line, cut with an ellipsis, as the platform's own field does. */
+        /* One line, as the platform's own field does. */
         [data-ui-app] select.appearance-none {
             display: block;
             align-content: center;
-            overflow: hidden;
-            text-overflow: ellipsis;
             white-space: nowrap;
             cursor: pointer;
         }

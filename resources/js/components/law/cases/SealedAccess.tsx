@@ -144,7 +144,7 @@ function AddMember({
             {({ errors, processing }) => (
                 <>
                     <FormField id="case-member-user_id" label="Autorizar membro" error={errors.user_id}>
-                        <Select name="user_id" options={options} />
+                        <Select name="user_id" placeholder="Selecione…" options={options} />
                     </FormField>
                     <FormEnd onCancel={onDone}>
                         <Button type="submit" size="sm" loading={processing} loadingLabel="Autorizando…">

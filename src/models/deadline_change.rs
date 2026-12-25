@@ -1,4 +1,4 @@
-//! The history of a deadline's dates (#519, ADR 0094, `docs/domain/deadline-workflow.md`). Rows are only added: a
+//! The history of a deadline's dates (#519, ADR 0097, `docs/domain/deadline-workflow.md`). Rows are only added: a
 //! correction, a date set by hand and a cancellation each keep what stood before, who changed it and why.
 
 use laravel::crypt::Encrypted;

@@ -2,6 +2,9 @@ import { Head, usePage } from '@inertiajs/react';
 import { type ReactNode, useState } from 'react';
 
 import { AssigneeCard } from '../../../../components/deadlines/show/AssigneeCard';
+import { ChangeHistory } from '../../../../components/deadlines/show/ChangeHistory';
+import { ChangeMenu } from '../../../../components/deadlines/show/ChangeMenu';
+import type { ChangeRow, HandBasisOption } from '../../../../components/deadlines/show/changes';
 import {
     DeadlineCalculation,
     DeadlineContext,
@@ -12,6 +15,7 @@ import { ProofList } from '../../../../components/deadlines/show/ProofList';
 import { StepLine } from '../../../../components/deadlines/show/StepLine';
 import type { Abilities, DeadlineDetail, ProofRow } from '../../../../components/deadlines/show/types';
 import { FlashStatus, Notice } from '../../../../components/deadlines/surface';
+import type { People } from '../../../../components/deadlines/useCasePeople';
 import WorkflowStatusBadge from '../../../../components/deadlines/WorkflowStatusBadge';
 import { Badge, Section } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
@@ -20,7 +24,9 @@ interface Props {
     firm: { id: number; name: string };
     deadline: DeadlineDetail;
     proofs: ProofRow[];
-    assignable: { id: number; name: string }[];
+    changes: ChangeRow[];
+    hand_bases: HandBasisOption[];
+    assignable: People;
     abilities: Abilities;
     today: string;
     warning: string | null;
@@ -65,12 +71,19 @@ function Standing({ deadline }: Pick<Props, 'deadline'>) {
     );
 }
 
-function Details({ deadline, proofs, children }: Pick<Props, 'deadline' | 'proofs'> & { children: ReactNode }) {
+type DetailsProps = Pick<Props, 'deadline' | 'proofs' | 'changes'> & { children: ReactNode };
+
+function Details({ deadline, proofs, changes, children }: DetailsProps) {
     return (
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="space-y-5">
                 <DeadlineDates deadline={deadline} />
                 {deadline.calculation && <DeadlineCalculation calculation={deadline.calculation} />}
+                {changes.length > 0 && (
+                    <Section title="Histórico de alterações">
+                        <ChangeHistory changes={changes} />
+                    </Section>
+                )}
                 <Section title="Comprovantes de protocolo">
                     <ProofList proofs={proofs} />
                 </Section>
@@ -81,24 +94,29 @@ function Details({ deadline, proofs, children }: Pick<Props, 'deadline' | 'proof
 }
 
 export default function DeadlineShow(props: Props) {
-    const { firm, deadline, proofs, assignable, abilities, max_proof_kilobytes } = props;
+    const { firm, deadline, proofs, changes, assignable, abilities, max_proof_kilobytes } = props;
     const [assigning, setAssigning] = useState(false);
-    const nextStep = { deadline, proofs, abilities, maxProofKilobytes: max_proof_kilobytes };
+    const nextStep = { deadline, proofs, changes, abilities, maxProofKilobytes: max_proof_kilobytes };
     return (
         <ErpLayout
             firmName={firm.name}
             title={deadline.title}
             description={<Standing deadline={deadline} />}
-            actions={<NextStep {...nextStep} onAssign={() => setAssigning(true)} />}
+            actions={
+                <>
+                    {abilities.change && <ChangeMenu deadline={deadline} bases={props.hand_bases} />}
+                    <NextStep {...nextStep} onAssign={() => setAssigning(true)} />
+                </>
+            }
         >
             <Head title={`${deadline.title} — Prazo — ActaZ`} />
             <div className="space-y-5">
                 <Notices {...props} />
                 <StepLine status={deadline.workflow_status} cancelledOn={deadline.cancelled_on} />
-                <Details deadline={deadline} proofs={proofs}>
+                <Details deadline={deadline} proofs={proofs} changes={changes}>
                     <AssigneeCard
                         deadline={deadline}
-                        members={assignable}
+                        people={assignable}
                         canAssign={abilities.assign}
                         open={assigning}
                         onOpenChange={setAssigning}

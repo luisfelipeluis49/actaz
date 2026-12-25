@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { FormField, Input, Select } from '../ui';
+import { courtArticles } from './courtArticles';
 import type { CalculationPreview } from './useCalculationPreview';
 import CalculationTrail from './CalculationTrail';
 import { choiceClass, InlineError } from './surface';
@@ -24,19 +25,25 @@ export const DOUBLING = [
     { value: 'co_parties_distinct_counsel', label: 'Litisconsortes com procuradores distintos (Art. 229 CPC)' },
 ];
 
-const KINDS = [
-    { value: 'procedural', label: 'Processual (dias úteis, Art. 219 CPC)' },
-    { value: 'substantive', label: 'Material (Art. 132 CC)' },
-];
+function kindOptions(court: string | null | undefined) {
+    const article = courtArticles(court)?.businessDays;
+    return [
+        { value: 'procedural', label: `Processual (dias úteis${article ? `, ${article}` : ''})` },
+        { value: 'substantive', label: 'Material (Art. 132 CC)' },
+    ];
+}
 
 export const legendClass = 'block text-sm font-medium text-foreground';
 
 export function KindRadios({
     kind,
+    court,
     error,
     onChange,
 }: {
     kind: string;
+    /** The court chosen for the deadline, which names the article of the procedural option. */
+    court?: string | null;
     error?: string;
     onChange: (kind: string) => void;
 }) {
@@ -44,7 +51,7 @@ export function KindRadios({
         <fieldset>
             <legend className={legendClass}>Tipo de prazo</legend>
             <div className="mt-2 flex flex-wrap gap-6 text-sm text-foreground">
-                {KINDS.map((option) => (
+                {kindOptions(court).map((option) => (
                     <label key={option.value} className="flex items-center gap-2">
                         <input
                             type="radio"
@@ -128,33 +135,8 @@ export function SoftOffsetField({
     onChange: (value: string) => void;
 }) {
     return (
-        <FormField id="soft_offset_days" label="Prazo interno (dias úteis antes)" error={error}>
+        <FormField id="soft_offset_days" label="Prazo interno" error={error} hint="Dias úteis antes do prazo fatal.">
             <Input type="number" min={0} max={30} value={value} onChange={(e) => onChange(e.target.value)} />
-        </FormField>
-    );
-}
-
-export function AssigneeField({
-    value,
-    error,
-    members,
-    onChange,
-}: {
-    value: string;
-    error?: string;
-    members: { id: number; name: string }[];
-    onChange: (value: string) => void;
-}) {
-    return (
-        <FormField id="assignee_id" label="Responsável" error={error}>
-            <Select value={value} onChange={(e) => onChange(e.target.value)}>
-                <option value="">Sem responsável</option>
-                {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                        {m.name}
-                    </option>
-                ))}
-            </Select>
         </FormField>
     );
 }

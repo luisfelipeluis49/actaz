@@ -2,18 +2,19 @@ import type { ReactNode } from 'react';
 
 import { Reveal, Swap } from '../../motion';
 import { FormField, Input, Notice, Section, Segmented, Select } from '../../ui';
-import { UNITS } from '../DeadlineFields';
+import { AssigneePicker } from '../AssigneePicker';
+import { SoftOffsetField, UNITS } from '../DeadlineFields';
 import { WIDE } from '../FormDialog';
 import { choiceClass, InlineError } from '../surface';
-import { type CaseOption, type CourtOption, KINDS, type MemberOption, NATURES, PRESETS } from './options';
+import { type CaseOption, type CourtOption, kindOptions, NATURES, PRESETS } from './options';
 import { RareFields } from './RareFields';
-import type { DeadlineCreateForm } from './useDeadlineCreateForm';
+import type { DeadlineFactsForm } from './useDeadlineCreateForm';
 
 /** The three questions of "Novo prazo", each bound to the shared form hook. */
 
-type Props = { f: DeadlineCreateForm };
+type Props = { f: DeadlineFactsForm };
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
+export function Group({ title, children }: { title: string; children: ReactNode }) {
     return (
         <Section variant="plain" title={title} className="p-5 not-first:border-t not-first:border-border sm:p-6">
             <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">{children}</div>
@@ -23,13 +24,14 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 
 function KindField({ f }: Props) {
     const { data, errors } = f.form;
-    const hint = KINDS.find(({ value }) => value === data.kind)?.hint;
+    const kinds = kindOptions(f.court);
+    const hint = kinds.find(({ value }) => value === data.kind)?.hint;
     return (
         <div className="flex flex-col items-start gap-1.5">
             <span aria-hidden="true" className="text-sm font-medium">
                 Tipo de prazo
             </span>
-            <Segmented label="Tipo de prazo" value={data.kind} options={KINDS} onChange={f.setKind} />
+            <Segmented label="Tipo de prazo" value={data.kind} options={kinds} onChange={f.setKind} />
             <p className="text-sm text-foreground-muted">
                 <Swap value={hint}>{hint}</Swap>
             </p>
@@ -100,22 +102,30 @@ function NatureField({ f }: Props) {
     );
 }
 
-export function WhatItIs({ f, cases }: Props & { cases: CaseOption[] }) {
+export function CaseField({ f, cases }: Props & { cases: CaseOption[] }) {
+    const { data, setData, errors } = f.form;
+    return (
+        <FormField id="legal_case_id" label="Processo" error={errors.legal_case_id} required className={WIDE}>
+            <Select
+                value={data.legal_case_id}
+                onChange={(e) => setData('legal_case_id', e.target.value)}
+                placeholder="Selecione…"
+                className="truncate"
+                options={cases.map((c) => ({
+                    value: String(c.id),
+                    label: c.case_number ? `${c.case_number} — ${c.title}` : c.title,
+                }))}
+            />
+        </FormField>
+    );
+}
+
+/** `children` stands where the case is chosen. */
+export function WhatItIs({ f, children }: Props & { children: ReactNode }) {
     const { data, setData, errors } = f.form;
     return (
         <Group title="O que é">
-            <FormField id="legal_case_id" label="Processo" error={errors.legal_case_id} required className={WIDE}>
-                <Select
-                    value={data.legal_case_id}
-                    onChange={(e) => setData('legal_case_id', e.target.value)}
-                    placeholder="Selecione…"
-                    className="truncate"
-                    options={cases.map((c) => ({
-                        value: String(c.id),
-                        label: c.case_number ? `${c.case_number} — ${c.title}` : c.title,
-                    }))}
-                />
-            </FormField>
+            {children}
             <FormField id="title" label="Título" error={errors.title} required className={WIDE}>
                 <Input value={data.title} onChange={(e) => setData('title', e.target.value)} maxLength={255} />
             </FormField>
@@ -212,32 +222,31 @@ export function CountsFrom({ f, courts }: Props & { courts: CourtOption[] }) {
     );
 }
 
-export function WhoCares({ f, members }: Props & { members: MemberOption[] }) {
+export function InternalOffsetField({ f }: Props) {
+    const { data, setData, errors } = f.form;
+    return (
+        <SoftOffsetField
+            value={data.soft_offset_days}
+            error={errors.soft_offset_days}
+            onChange={(value) => setData('soft_offset_days', value)}
+        />
+    );
+}
+
+export function WhoCares({ f }: Props) {
     const { data, setData, errors } = f.form;
     return (
         <Group title="Quem cuida">
-            <FormField id="assignee_id" label="Responsável" error={errors.assignee_id}>
-                <Select
-                    value={data.assignee_id}
-                    onChange={(e) => setData('assignee_id', e.target.value)}
-                    placeholder="Sem responsável"
-                    options={members.map(({ id, name }) => ({ value: String(id), label: name }))}
-                />
-            </FormField>
-            <FormField
-                id="soft_offset_days"
-                label="Prazo interno"
-                error={errors.soft_offset_days}
-                hint="Dias úteis antes do prazo fatal."
-            >
-                <Input
-                    type="number"
-                    min={0}
-                    max={30}
-                    value={data.soft_offset_days}
-                    onChange={(e) => setData('soft_offset_days', e.target.value)}
-                />
-            </FormField>
+            <AssigneePicker
+                caseId={data.legal_case_id}
+                value={data.assignee_id}
+                addToTeam={data.add_to_team}
+                error={errors.assignee_id}
+                onChange={(assignee_id, add_to_team) =>
+                    setData((current) => ({ ...current, assignee_id, add_to_team }))
+                }
+            />
+            <InternalOffsetField f={f} />
         </Group>
     );
 }

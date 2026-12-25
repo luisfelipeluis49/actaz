@@ -14,7 +14,7 @@ pub struct AssignmentInput {
     #[validate(required.message("Selecione o advogado responsável."))]
     pub assignee_id: i64,
     /// Put the person on the case's team in the same step (#519); only for a case that is not sealed.
-    #[default]
+    #[serde(default)]
     pub add_to_team: bool,
 }
 

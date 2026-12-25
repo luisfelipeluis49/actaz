@@ -79,7 +79,7 @@ export function StepLine({ status, cancelledOn }: { status: WorkflowStatus; canc
     const current = WORKFLOW_STATUSES.indexOf(status);
     const stageOf = (index: number): Stage => (index < current ? 'done' : index === current ? 'current' : 'ahead');
     const hint = cancelledOn
-        ? `Prazo cancelado em ${formatPlainDateBR(cancelledOn)}, após a revisão da publicação de origem. Não admite mais andamento.`
+        ? `Prazo cancelado em ${formatPlainDateBR(cancelledOn)}. Não admite mais andamento; o motivo está no histórico.`
         : workflowStepHints[status];
     return (
         <section

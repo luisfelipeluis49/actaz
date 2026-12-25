@@ -71,6 +71,8 @@ pending ──keep────────► kept          (deadline unchanged)
     soft and fatal dates, and the new trail. Logged as `deadline.publication_review_recalculated` with the previous
     and new fatal dates, the court reference and the rule version.
   - Deadlines created before the engine (no stored rule) can only be kept or cancelled.
+- **History (#519):** a recalculation and a cancellation enter `deadline_changes`. A filed deadline is not recalculated or
+  cancelled. Cancelling the deadline on its own page closes its pending review.
 - **Cancel:** a reason is required. Sets `deadlines.cancelled_at`, `cancelled_by_id` and `cancellation_reason`.
   Logged as `deadline.cancelled`. The reason is free text and may describe a sealed case, so it is stored on the
   deadline and the review but **not** copied into the log.

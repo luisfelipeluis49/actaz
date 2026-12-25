@@ -161,6 +161,7 @@ async fn seeded(key: &str) -> laravel::Result<CalendarEntry> {
 }
 
 mod entries;
+mod labour;
 mod scoping;
 
 fn tjsp_closure(court_id: i64, title: &str) -> EntryFields {

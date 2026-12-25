@@ -1,6 +1,5 @@
 //! The facts of a deadline as the forms send them, and the engine request they make ("Novo prazo" and a correction).
 
-use laravel::prelude::*;
 use laravel::time::civil;
 use laravel::validation::InvalidInput;
 
@@ -45,7 +44,7 @@ pub struct StoreDeadlineInput {
     pub personal_intimation: Option<bool>,
     pub assignee_id: Option<i64>,
     /// Put the responsible person on the case's team in the same step (#519).
-    #[default]
+    #[serde(default)]
     pub add_to_team: bool,
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,

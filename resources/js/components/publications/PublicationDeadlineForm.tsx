@@ -4,8 +4,8 @@ import type { FormEvent } from 'react';
 import { courtUnitStrings } from '../../i18n/publications';
 import { formatPlainDateBR } from '../deadlines/CalculationTrail';
 import { CourtUnitField, type CourtUnits } from '../deadlines/CourtUnitField';
+import { AssigneePicker } from '../deadlines/AssigneePicker';
 import {
-    AssigneeField,
     DoublingField,
     KindRadios,
     LengthUnitFields,
@@ -18,8 +18,6 @@ import { type CalculationPreview, useCalculationPreview } from '../deadlines/use
 import { Reveal } from '../motion';
 import { Button, FormField, Input } from '../ui';
 import type { CaseSummary, PublicationView } from './PublicationDetails';
-
-type Members = { id: number; name: string }[];
 
 /** The units of the case's court, and the one the publication's organ names exactly (#430). */
 export interface PublicationCourt extends CourtUnits {
@@ -34,6 +32,7 @@ type DeadlineData = {
     doubled_reason: string;
     court_ref: string;
     assignee_id: string;
+    add_to_team: boolean;
     soft_offset_days: string;
 };
 
@@ -72,6 +71,7 @@ function usePublicationDeadlineForm(
         doubled_reason: '',
         court_ref: suggestedUnit,
         assignee_id: suggestedUserId ? String(suggestedUserId) : '',
+        add_to_team: false,
         soft_offset_days: '2',
     });
     const setKind = (kind: string) =>
@@ -113,14 +113,16 @@ function UnitField({ d, court }: { d: ReturnType<typeof usePublicationDeadlineFo
     );
 }
 
-function DeadlineFormFields({ d, members }: { d: ReturnType<typeof usePublicationDeadlineForm>; members: Members }) {
+type FieldsProps = { d: ReturnType<typeof usePublicationDeadlineForm>; caseId: number; court: string | null };
+
+function DeadlineFormFields({ d, caseId, court }: FieldsProps) {
     const { data, setData, errors } = d.form;
     return (
         <>
             <FormField id="title" label="Título" error={errors.title}>
                 <Input maxLength={255} value={data.title} onChange={(e) => setData('title', e.target.value)} />
             </FormField>
-            <KindRadios kind={data.kind} error={errors.kind} onChange={d.setKind} />
+            <KindRadios kind={data.kind} court={data.court_ref || court} error={errors.kind} onChange={d.setKind} />
             <LengthUnitFields data={data} errors={errors} onChange={(key, value) => setData(key, value)} />
             {data.kind === 'procedural' && (
                 <Reveal>
@@ -137,11 +139,14 @@ function DeadlineFormFields({ d, members }: { d: ReturnType<typeof usePublicatio
                     error={errors.soft_offset_days}
                     onChange={(value) => setData('soft_offset_days', value)}
                 />
-                <AssigneeField
+                <AssigneePicker
+                    caseId={caseId}
                     value={data.assignee_id}
+                    addToTeam={data.add_to_team}
                     error={errors.assignee_id}
-                    members={members}
-                    onChange={(value) => setData('assignee_id', value)}
+                    onChange={(assignee_id, add_to_team) =>
+                        setData((current) => ({ ...current, assignee_id, add_to_team }))
+                    }
                 />
             </div>
         </>
@@ -164,14 +169,12 @@ export function PublicationDeadlineForm({
     action,
     publication,
     legalCase,
-    members,
     suggestedUserId,
     court,
 }: {
     action: string;
     publication: PublicationView;
     legalCase: CaseSummary;
-    members: Members;
     suggestedUserId: number | null;
     court: PublicationCourt;
 }) {
@@ -189,7 +192,7 @@ export function PublicationDeadlineForm({
                     </p>
                     <InlineError id="legal_case_id-error" error={caseError} role="alert" />
                     <UnitField d={d} court={court} />
-                    <DeadlineFormFields d={d} members={members} />
+                    <DeadlineFormFields d={d} caseId={legalCase.id} court={court.court} />
                     <Button type="submit" disabled={d.form.processing}>
                         Salvar prazo
                     </Button>

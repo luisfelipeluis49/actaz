@@ -14,7 +14,8 @@ import ErasureRequest from './ErasureRequest';
 /** The server offers no deadline for a case in one of these states. */
 const ENDED = ['closed', 'archived'];
 
-export const newDeadlinePath = '/erp/juridico/prazos/novo';
+/** "Novo prazo" with this case already chosen. */
+export const newDeadlinePath = (caseId: number) => `/erp/juridico/prazos/novo?processo=${caseId}`;
 
 /** Whether a deadline can be added to this case, by this person. */
 export function useCanAddDeadline(status: string): boolean {
@@ -103,7 +104,7 @@ export function CaseActions({
                 </Link>
             )}
             {canAddDeadline && (
-                <Link href={newDeadlinePath} className={buttonClasses('primary')}>
+                <Link href={newDeadlinePath(id)} className={buttonClasses('primary')}>
                     Novo prazo
                 </Link>
             )}

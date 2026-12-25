@@ -10,14 +10,13 @@ use super::deadline_history::change_rows;
 use crate::http::handlers::deadlines::{MemberOption, firm_members};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::deadline_workflow::{
-    FIRM_TIMEZONE, WorkflowAction, WorkflowStatus, court_time_zone, filed_after, find_visible,
-    is_filer,
+    FIRM_TIMEZONE, WorkflowAction, WorkflowStatus, court_time_zone, filed_after, find_visible, is_filer,
 };
 use crate::models::filing_proof::{FilingProofView, MAX_PROOF_KILOBYTES};
 use crate::models::sealed_case_view::SURFACE_DEADLINE;
 use crate::models::{Deadline, DeadlinePolicy, FilingProof, LegalCase, SealedCaseView, User};
 use crate::services::deadline_assignees::{Candidates, candidates, needs_new_assignee};
-use crate::support::deadlines::{DeadlineKind, HAND_BASES, HandBasis, SubstantiveNature};
+use crate::support::deadlines::{CourtRef, DeadlineKind, HAND_BASES, HandBasis, SubstantiveNature};
 use crate::support::legal_notes::shown_calculation;
 
 #[derive(Serialize)]
@@ -81,18 +80,14 @@ pub async fn show(
     let proofs = FilingProof::all_for(&deadline).await?;
     let proof_rows = proof_rows(&user, &deadline, &legal_case, &proofs, &members).await?;
     let abilities = abilities(&user, &deadline, proofs_filed_by(&proofs, &user)).await;
-    let assignable = if abilities.assign {
-        candidates(&user, &legal_case).await?
-    } else {
-        Candidates::default()
+    let assignable = match abilities.assign {
+        true => candidates(&user, &legal_case).await?,
+        false => Candidates::default(),
     };
     let changes = change_rows(&deadline, &members).await?;
     let needs_assignee = needs_new_assignee(&deadline).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
-    let warning = request
-        .session()
-        .ok()
-        .and_then(|session| session.get::<String>("warning"));
+    let warning = flashed_warning(&request);
 
     Ok(inertia::render(
         "Erp/Law/Deadlines/Show",
@@ -110,6 +105,10 @@ pub async fn show(
         },
     )
     .without_ssr())
+}
+
+fn flashed_warning(request: &Request) -> Option<String> {
+    request.session().ok()?.get::<String>("warning")
 }
 
 /// Whether the user filed the pending proof (the double-check then needs someone else).
@@ -205,13 +204,18 @@ struct HandBasisOption {
 
 fn hand_bases(deadline: &Deadline) -> Vec<HandBasisOption> {
     let substantive = deadline.kind == "substantive";
+    let court = deadline
+        .court_ref
+        .as_deref()
+        .and_then(CourtRef::parse)
+        .unwrap_or_default();
     HAND_BASES
         .into_iter()
         .filter(|basis| !substantive || basis.applies_to(DeadlineKind::Substantive))
         .map(|value| HandBasisOption {
             value,
             label: value.label(),
-            legal_basis: value.legal_basis(),
+            legal_basis: value.legal_basis(&court),
         })
         .collect()
 }

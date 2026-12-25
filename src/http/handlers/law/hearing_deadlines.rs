@@ -32,7 +32,7 @@ pub struct HearingDeadlineForm {
     )]
     pub title: String,
     pub assignee_id: Option<i64>,
-    #[default]
+    #[serde(default)]
     pub add_to_team: bool,
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,

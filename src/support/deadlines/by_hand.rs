@@ -1,4 +1,4 @@
-//! A fatal date that comes from a decision, not from a count (#519, ADR 0094): the judge gives more time, accepts just
+//! A fatal date that comes from a decision, not from a count (#519, ADR 0097): the judge gives more time, accepts just
 //! cause, suspends the time, or fixes a date. The count that stood before stays in the trail, and the new date enters
 //! with the article that allows it. Texts read at planalto.gov.br (`docs/domain/legal-references.md`).
 
@@ -6,8 +6,8 @@ use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Calculation, CourtRef, DeadlineError, DeadlineKind, NonWorkingDays, RULE_VERSION, StepKind, TrailStep, Warning, format_date_br,
-    soft_target,
+    Calculation, CourtRef, DeadlineError, DeadlineKind, NonWorkingDays, RULE_VERSION, StepKind, TrailStep, Warning,
+    format_date_br, soft_target,
 };
 
 /// Why the date is not the counted one.
@@ -55,13 +55,31 @@ impl HandBasis {
         }
     }
 
-    pub fn legal_basis(self) -> &'static str {
+    /// In a labour court the CLT comes first where it has its own rule (art. 775 §1º I and §2º: the court extends the
+    /// time it finds necessary); the CPC enters through CLT art. 769 (#429).
+    pub fn legal_basis(self, court: &CourtRef) -> &'static str {
+        if court.is_labour_justice() {
+            return self.labour_basis();
+        }
         match self {
             Self::JudgeExtension => "Art. 139, VI e parágrafo único, CPC",
             Self::JustCause => "Art. 223, §§ 1º e 2º, CPC",
             Self::Suspension => "Art. 221 CPC",
             Self::JudgeFixed => "Art. 218, § 1º, CPC",
             Self::AgreedCalendar => "Art. 191 CPC",
+            Self::Other => "Fundamento no motivo da alteração",
+        }
+    }
+
+    fn labour_basis(self) -> &'static str {
+        match self {
+            Self::JudgeExtension => {
+                "Art. 775, § 1º, I, e § 2º, CLT; Art. 139, VI e parágrafo único, CPC c/c art. 769 CLT"
+            }
+            Self::JustCause => "Art. 223, §§ 1º e 2º, CPC c/c art. 769 CLT",
+            Self::Suspension => "Art. 221 CPC c/c art. 769 CLT",
+            Self::JudgeFixed => "Art. 218, § 1º, CPC c/c art. 769 CLT",
+            Self::AgreedCalendar => "Art. 191 CPC c/c art. 769 CLT",
             Self::Other => "Fundamento no motivo da alteração",
         }
     }
@@ -89,7 +107,7 @@ pub fn set_by_hand(
         date: hand.fatal,
         kind: StepKind::Fatal,
         description: format!("prazo fatal definido à mão — {}", hand.basis.label()),
-        legal_basis: Some(hand.basis.legal_basis().to_string()),
+        legal_basis: Some(hand.basis.legal_basis(court).to_string()),
     });
     trail.push(TrailStep {
         date: soft_date,
@@ -136,9 +154,10 @@ fn warnings(
     court: &CourtRef,
     calendar: &dyn NonWorkingDays,
 ) -> Vec<Warning> {
-    let mut message = "Data definida à mão, sem contagem: confira a decisão nos autos. Mudanças do calendário forense não \
+    let mut message =
+        "Data definida à mão, sem contagem: confira a decisão nos autos. Mudanças do calendário forense não \
          propõem nova data para este prazo."
-        .to_string();
+            .to_string();
     if let Some(counted) = counted.filter(|c| c.fatal_date < hand.fatal) {
         message.push_str(&format!(
             " Ela é posterior à data anterior ({}).",
@@ -167,9 +186,7 @@ fn warnings(
 mod tests {
     use laravel::time::civil::date;
 
-    use super::super::{
-        DeadlineRequest, FixtureCalendar, LengthUnit, NationalCalendar, TriggerKind, calculate,
-    };
+    use super::super::{DeadlineRequest, FixtureCalendar, LengthUnit, NationalCalendar, TriggerKind, calculate};
     use super::*;
 
     fn counted(calendar: &dyn NonWorkingDays) -> Calculation {
@@ -214,7 +231,11 @@ mod tests {
             (after.fatal_date, after.soft_date),
             (date(2026, 10, 9), date(2026, 10, 7))
         );
-        assert_eq!(after.trail.len(), steps_before + 1, "one new due date, one new internal date");
+        assert_eq!(
+            after.trail.len(),
+            steps_before + 1,
+            "one new due date, one new internal date"
+        );
         let fatal: Vec<_> = after.trail.iter().filter(|s| s.kind == StepKind::Fatal).collect();
         assert_eq!(fatal.len(), 1);
         assert_eq!(
@@ -242,9 +263,11 @@ mod tests {
     }
 
     #[test]
-    fn every_ground_has_words_and_an_article() {
+    fn every_ground_has_an_article_and_a_labour_court_names_the_clt() {
+        let labour = CourtRef::parse("5.02").expect("a labour court");
         for basis in HAND_BASES {
-            assert!(!basis.label().is_empty() && !basis.legal_basis().is_empty());
+            assert!(!basis.label().is_empty() && !basis.legal_basis(&CourtRef::unknown()).contains("CLT"));
+            assert_eq!(basis.legal_basis(&labour).contains("CLT"), basis != HandBasis::Other);
         }
     }
 }
