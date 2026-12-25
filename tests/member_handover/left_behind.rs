@@ -66,7 +66,7 @@ async fn only_an_administrator_and_only_the_work_of_somebody_who_left(app: Appli
         .assert_invalid(&["member"]);
     removed_long_ago(&w).await?;
     hand_over(&app, &w, &w.lawyer, &answers).await.assert_forbidden();
-    let elsewhere = create!(Firm::factory()).await?;
+    let elsewhere = create!(Firm::factory() {}).await?;
     let stranger = member_with_permissions(&elsewhere, &["adm.users.manage"]).await?;
     hand_over(&app, &w, &stranger, &answers).await.assert_not_found();
     assert_eq!(w.deadline_now().await?.assignee_id, Some(w.leaver.id));
