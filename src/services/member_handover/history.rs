@@ -8,7 +8,7 @@ use super::WorkKind;
 use super::successors::Successor;
 use super::work::OpenWork;
 use crate::models::{FirmUser, record_activity};
-use crate::services::notifications::events::active_users_with_permission;
+use crate::services::notifications::events::team_managers;
 use crate::services::notifications::{NotificationCategory, NotifyPayload, notify_users};
 
 /// End of every action that a hand-over logs. `services::stagnation` leaves these rows out: a new responsible person is
@@ -137,7 +137,7 @@ async fn tell(actor_id: i64, member: &FirmUser, user_id: i64, counts: &Counts) -
 
 /// Some hidden work has no person any more. The people who manage the team cannot see it, so this names nothing.
 pub(super) async fn tell_that_work_is_left(member: &FirmUser) -> laravel::Result<()> {
-    let mut managers = active_users_with_permission(member.firm_id, "adm.users.manage").await?;
+    let mut managers = team_managers(member.firm_id).await?;
     managers.retain(|user_id| *user_id != member.user_id);
     let payload = NotifyPayload {
         firm_id: member.firm_id,

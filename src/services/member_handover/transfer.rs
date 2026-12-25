@@ -122,7 +122,7 @@ async fn ensure_access(
             format!("{name} não tem acesso a {cases}. Dê o acesso na página do processo ou escolha outra pessoa.");
         return Err(field_error(kind.as_str(), &message));
     }
-    if items.iter().any(|item| !sight.covers(item)) {
+    if items.iter().any(|item| !sight.covers_document(item)) {
         let message = format!("{name} não pode ver um dos documentos deste trabalho. Escolha outra pessoa.");
         return Err(field_error(kind.as_str(), &message));
     }

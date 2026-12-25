@@ -296,5 +296,6 @@ async fn a_code_of_the_administrator_works_once(app: Application) -> laravel::Re
     w.reset(&app, w.lawyer_membership, "password", &code)
         .await
         .assert_invalid(&["code"]);
-    w.assert_still_protected().await
+    assert!(user_has_enabled_2fa(w.lawyer.id).await?);
+    Ok(())
 }

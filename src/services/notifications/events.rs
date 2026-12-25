@@ -2,6 +2,7 @@ use laravel::db;
 
 use crate::models::deadline_workflow::DOUBLE_CHECK_PERMISSION;
 use crate::models::legal_case::SEALED_TITLE;
+use crate::models::profile::MANAGE_TEAM_PERMISSION;
 use crate::models::{
     Deadline, DeadlineReview, LEVEL_SIGILOSO, LegalCase, Publication, PublicationReview, StagnationAlert,
 };
@@ -217,8 +218,17 @@ pub async fn notify_deadline_without_person(deadline: &Deadline, legal_case: &Le
         "Um prazo com data fatal em {fatal}, em um processo de acesso restrito, está sem responsável. Peça a quem vê \
          todos os processos que escolha alguém."
     );
-    let managers = active_users_with_permission(deadline.firm_id, "adm.users.manage").await?;
+    let managers = team_managers(deadline.firm_id).await?;
     notify_users(&managers, &payload).await
+}
+
+/// The active members who may manage the team; the page of the team opens with either permission.
+pub async fn team_managers(firm_id: i64) -> laravel::Result<Vec<i64>> {
+    let mut managers = active_users_with_permission(firm_id, "adm.users.manage").await?;
+    managers.extend(active_users_with_permission(firm_id, MANAGE_TEAM_PERMISSION).await?);
+    managers.sort_unstable();
+    managers.dedup();
+    Ok(managers)
 }
 
 fn deadline_assigned_copy(deadline: &Deadline, legal_case: &LegalCase) -> (String, String) {
