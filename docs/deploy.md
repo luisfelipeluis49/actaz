@@ -97,6 +97,14 @@ This keeps the firm and its records, but it also closes an account whose passwor
 - **Hosts:** ActaZ answers for the host of `APP_URL` and its subdomains, the marketing host, and the domain of every firm. Any other host gets 400, except for `/up`, so a monitor can ask `http://127.0.0.1:<port>/up`. The domains are kept in memory for a minute: a new firm works at once or a second later, and a domain that a firm gives up is served for up to a minute. `www.<firm domain>` is not served: redirect it in the proxy.
 - **`APP_URL`** must be `https`. The session cookies are `Secure` because of it, not because of the proxy headers.
 
+## Old servers that do not answer (#491)
+
+ActaZ offers a post-quantum key exchange to every server it calls. Its first message is about 1.2 kB longer, and some old servers and firewalls, for example of a court or a city, drop it. **Sign:** a timeout or a reset for this one server, not a certificate error, while other servers answer.
+
+- **`TLS_CLASSICAL_KEY_EXCHANGE`**: default `false`; leave it unset. With `true`, ActaZ offers the older key exchange only, to all servers. Restart every ActaZ process afterwards: web server, workers and scheduler. Certificates are checked as before. Connections to object storage and SQS do not follow it.
+- While it is on, production logs a warning at each start. A value other than `true` or `false` stops the start.
+- Background: [ADR 0093](adr/0093-aws-lc-rs.md).
+
 ## Required setup for website intake (#115)
 
 **After upgrading, each existing firm must complete ADM → Identificação pública do site before its contact form, booking form, and assistant reopen.** An Administrator must save the responsible lawyer's or society's name, at least one OAB registration with UF, and a public email or phone that receives requests to revoke consent. The public Privacy page lists the configured channels. The migration leaves this setting empty. Verify the published details and all three intake surfaces after saving. See [ADR 0026](adr/0026-public-site-identity-gate.md).

@@ -60,8 +60,8 @@ pub fn warn(config: &Config, args: &[String]) {
     }
     if config.section::<Deployment>().tls_classical_key_exchange {
         tracing::warn!(
-            "TLS_CLASSICAL_KEY_EXCHANGE is on, so no connection has post-quantum protection; turn it off when every \
-             server accepts the new key exchange"
+            "TLS_CLASSICAL_KEY_EXCHANGE is on, so only the connections to object storage and SQS have post-quantum \
+             protection; turn it off when every server accepts the new key exchange"
         );
     }
     if serves_http(args) {

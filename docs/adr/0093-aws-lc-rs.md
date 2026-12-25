@@ -5,7 +5,7 @@
 - **Issue:** [#491](https://github.com/luisfelipeluis49/actaz/issues/491)
 - **Related:** [ADR 0092](0092-laravel-rust-0-5-0-upgrade.md) (laravel-rust 0.5.0), [ADR 0086](0086-nfse-issuance.md) (mutual TLS with the tax authority)
 
-> **For the deploy guide:** if a government server does not answer at all (a timeout or a reset, not a certificate error), set `TLS_CLASSICAL_KEY_EXCHANGE=true` for the web server **and** the workers and restart both. laravel-rust 0.5.0 (ADR 0092) goes out only together with this change.
+> **For the deploy guide:** if a government server does not answer at all (a timeout or a reset, not a certificate error), set `TLS_CLASSICAL_KEY_EXCHANGE=true` and restart every ActaZ process: web server, workers and scheduler ([deploy.md](../deploy.md#old-servers-that-do-not-answer-491)). laravel-rust 0.5.0 (ADR 0092) goes out only together with this change.
 
 ## Context
 
@@ -20,6 +20,8 @@
 ### Switch to the classical key exchange
 
 `aws-lc-rs` offers X25519MLKEM768 first. The first message of a connection becomes about 1.2 kB longer and no longer fits into one network packet. A correct server without this group picks another one from the same message. Some old servers and firewalls drop the message instead, and the connection fails before any certificate is seen.
+
+ActaZ writes the order down itself: X25519MLKEM768, X25519, P-256, P-384. The default of `rustls` changes between small versions: 0.23.49 moved P-384 before X25519, and the first message has a key share only for the post-quantum group and for the first classical one. A server that allows X25519 and P-256 only would then need a second round, which old software sometimes handles badly.
 
 `TLS_CLASSICAL_KEY_EXCHANGE=true` offers only X25519, P-256 and P-384, as ActaZ did with `ring`.
 

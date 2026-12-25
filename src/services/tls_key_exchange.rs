@@ -2,7 +2,8 @@
 //!
 //! aws-lc-rs offers the post-quantum X25519MLKEM768 first. It makes the first message of a connection about 1.2 kB
 //! longer, and some old servers and firewalls drop it instead of answering with an older group. `reqwest` takes the
-//! provider of the process, so the switch counts for every connection that ActaZ opens, not for one server.
+//! provider of the process, so the switch counts for all connections together, not for one server. Only the S3 and SQS
+//! clients bring a provider of their own and do not follow it.
 
 use laravel::config::Env;
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
@@ -10,12 +11,17 @@ use rustls::crypto::{CryptoProvider, aws_lc_rs};
 /// `true` offers the classical groups only. `Deployment` reads the same variable, so a wrong value stops the start.
 pub const CLASSICAL_KEY_EXCHANGE: &str = "TLS_CLASSICAL_KEY_EXCHANGE";
 
-/// The provider of aws-lc-rs, without its post-quantum groups if `classical_only`.
+/// The provider of aws-lc-rs, without the post-quantum group if `classical_only`.
+///
+/// The order is written down here, because the default of rustls changes: 0.23.49 moved P-384 before X25519. The first
+/// message carries a key share for the post-quantum group and for the first classical one, so X25519 stays first.
 pub fn provider(classical_only: bool) -> CryptoProvider {
+    use aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519, X25519MLKEM768};
+
     let mut provider = aws_lc_rs::default_provider();
-    if classical_only {
-        use aws_lc_rs::kx_group::{SECP256R1, SECP384R1, X25519};
-        provider.kx_groups = vec![X25519, SECP256R1, SECP384R1];
+    provider.kx_groups = vec![X25519, SECP256R1, SECP384R1];
+    if !classical_only {
+        provider.kx_groups.insert(0, X25519MLKEM768);
     }
     provider
 }
@@ -69,10 +75,10 @@ mod tests {
     }
 
     #[test]
-    fn the_post_quantum_group_is_offered_first() {
-        let groups = offered_groups(false);
-        assert_eq!(groups[0], NamedGroup::X25519MLKEM768);
-        assert!(CLASSICAL.iter().all(|group| groups.contains(group)), "{groups:?}");
+    fn the_post_quantum_group_is_offered_before_the_classical_ones() {
+        let mut expected = vec![NamedGroup::X25519MLKEM768];
+        expected.extend(CLASSICAL);
+        assert_eq!(offered_groups(false), expected);
     }
 
     #[test]
