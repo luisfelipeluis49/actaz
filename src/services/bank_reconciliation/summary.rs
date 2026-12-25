@@ -1,6 +1,5 @@
-use laravel::crypt::Encrypted;
+use laravel::db;
 use laravel::db::FromRow;
-use laravel::{crypt, db};
 use serde::Serialize;
 
 use super::Summary;

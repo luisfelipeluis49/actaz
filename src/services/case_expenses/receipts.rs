@@ -1,4 +1,4 @@
-use laravel::crypt::{Cipher, Encrypted, Encrypter};
+use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::Transaction;
 use laravel::http::UploadedFile;
 use laravel::{crypt, db, storage};
