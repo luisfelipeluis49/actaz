@@ -60,7 +60,7 @@ async fn cash_blocks(firm_id: i64, today: Date) -> laravel::Result<(Value, Value
     let from = shifted(today, -FLOW_PAST_DAYS)?.to_string();
     let until = shifted(today, FLOW_AHEAD_DAYS)?.to_string();
     let rows = finance_collection::cash_flow(firm_id, &from, &until, "day", None).await?;
-    let held = finance_collection::current_account_balance(firm_id, None)
+    let held = finance_collection::current_account_balance(firm_id, None, today)
         .await?
         .to_string();
     let forecast = rows

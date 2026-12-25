@@ -29,6 +29,8 @@ type DashboardProps = {
     first_steps: FirstStep[] | null;
     kpis: Kpis;
     deadlines: HomeDeadline[] | null;
+    /** Open deadlines without anybody who can answer for them. */
+    deadlines_waiting: number | null;
     publications: HomePublication[] | null;
     agenda: HomeAgendaItem[] | null;
     agenda_span: AgendaSpan;
@@ -44,14 +46,19 @@ function usePermission() {
 }
 
 /** Deadlines beside what arrived and who can help; one column when only one side has something to show. */
-function Lists({ deadlines, publications, today }: DashboardProps) {
+function Lists({ deadlines, deadlines_waiting, publications, today }: DashboardProps) {
     const may = usePermission();
     const canAsk = may('agentes.usar');
     const aside = canAsk || publications !== null;
     return (
         <div className={cn('grid gap-4', deadlines && aside && 'xl:grid-cols-[3fr_2fr]')}>
             {deadlines && (
-                <HomeDeadlines deadlines={deadlines} today={today.date} canCreate={may('law.cases.manage')} />
+                <HomeDeadlines
+                    deadlines={deadlines}
+                    waiting={deadlines_waiting ?? 0}
+                    today={today.date}
+                    canCreate={may('law.cases.manage')}
+                />
             )}
             {aside && (
                 <div className="flex min-w-0 flex-col gap-4">

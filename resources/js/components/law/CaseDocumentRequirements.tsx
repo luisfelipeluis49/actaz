@@ -83,12 +83,12 @@ interface Props {
 type AddProps = Pick<Props, 'caseId' | 'expectedKinds' | 'contacts' | 'clientId'> & { onDone: () => void };
 
 function AddRequirementForm({ caseId, expectedKinds, contacts, clientId, onDone }: AddProps) {
-    const holder = contacts.find(({ id }) => id === clientId) ?? contacts[0];
+    const client = contacts.find(({ id }) => id === clientId);
     const form = useForm<RequirementData>({
         label: '',
         expected_kind: expectedKinds[0]?.value ?? 'rg_cnh',
         max_age_days: '',
-        contact_id: holder ? String(holder.id) : '',
+        contact_id: client ? String(client.id) : '',
     });
     const add = (event: FormEvent) => {
         event.preventDefault();

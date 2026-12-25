@@ -1,7 +1,6 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import { BlockedWork } from '../../../components/finance/part-b/BlockedWork';
-import { IssSettingsForm } from '../../../components/finance/part-b/InvoicingForms';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
 import {
     chosenOf,
@@ -11,13 +10,12 @@ import {
     type Selection,
 } from '../../../components/finance/part-b/InvoicingQueue';
 import { NoReceivingAccount } from '../../../components/finance/part-b/NoReceivingAccount';
-import { NfseSettingsCard } from '../../../components/finance/part-b/NfseSettingsCard';
+import { TaxSettingsLinks } from '../../../components/finance/part-b/TaxSettingsLinks';
 import type {
     BlockedItem,
     DraftItem,
     ExpenseQueueItem,
     FeeQueueItem,
-    FirmCertificateSummary,
     FirmNfseSettings,
     Invoice,
     InvoicePages,
@@ -25,13 +23,13 @@ import type {
     InvoicingFilters,
     IssSettings,
     NfseDocumentSummary,
-    ProviderRoute,
     QueueItem,
     RestrictedBlocked,
     RestrictedExpenseRow,
     RestrictedRow,
     WithholdingPreview,
 } from '../../../components/finance/part-b/invoicing-types';
+import { RulesStart } from '../../../components/finance/part-b/useSimplesHint';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { invoicingText as text } from '../../../i18n/invoicing';
 
@@ -61,16 +59,11 @@ type Props = {
     legal_form: string;
     tax_regime: string;
     iss_settings: IssSettings;
-    iss_rate_options: number[];
     filters: InvoicingFilters;
     nfse_settings: FirmNfseSettings;
-    nfse_route: ProviderRoute;
-    nfse_cert_custody_enabled: boolean;
-    firm_certificates: FirmCertificateSummary[];
     nfse_documents: Record<number, NfseDocumentSummary>;
     nfse_test_documents?: Record<number, NfseDocumentSummary>;
     nfse_rules_start: string;
-    nfse_production_notice: string | null;
 };
 
 const toggle =
@@ -183,26 +176,17 @@ function PageErrorsBanner() {
     );
 }
 
-function TaxSettings(props: Props) {
+/** What to know or to solve before billing. */
+function BeforeQueue(props: Props) {
     return (
         <>
-            {props.can_manage && (
-                <IssSettingsForm
-                    settings={props.iss_settings}
-                    rateOptions={props.iss_settings.iss_fixo ? [] : props.iss_rate_options}
-                    isAdmin={props.is_admin}
-                />
-            )}
-            {props.is_admin && (
-                <NfseSettingsCard
-                    settings={props.nfse_settings}
-                    route={props.nfse_route}
-                    certCustodyEnabled={props.nfse_cert_custody_enabled}
-                    certificates={props.firm_certificates}
-                    rulesStart={props.nfse_rules_start}
-                    productionNotice={props.nfse_production_notice}
-                />
-            )}
+            {props.can_manage && !props.has_receiving_account && <NoReceivingAccount isAdmin={props.is_admin} />}
+            {props.can_manage && <TaxSettingsLinks nfse={props.is_admin ? props.nfse_settings : undefined} />}
+            <BlockedWork
+                rows={props.blocked}
+                restricted={props.restricted_blocked}
+                canMakeClient={props.can_make_client}
+            />
         </>
     );
 }
@@ -212,35 +196,31 @@ export default function InvoicingPage(props: Props) {
     return (
         <ErpLayout firmName={props.firm.name} title={text.title} description={text.subtitle}>
             <Head title={text.title} />
-            <div className="grid gap-6">
-                <PageErrorsBanner />
-                {props.can_manage && !props.has_receiving_account && <NoReceivingAccount isAdmin={props.is_admin} />}
-                <TaxSettings {...props} />
-                <BlockedWork
-                    rows={props.blocked}
-                    restricted={props.restricted_blocked}
-                    canMakeClient={props.can_make_client}
-                />
-                {props.can_manage && (
-                    <QueueSection
-                        queue={props.queue}
-                        expenseQueue={props.expense_queue}
-                        restricted={props.restricted}
-                        restrictedExpenses={props.restricted_expenses}
-                        feeQueue={props.fee_queue}
-                        restrictedFees={props.restricted_fees}
-                        legalForm={props.legal_form}
-                        taxRegime={props.tax_regime}
-                        issFixo={props.iss_settings.iss_fixo}
-                        canAddManual={props.can_add_manual}
-                        create={create}
-                        selection={selection}
-                        creating={creating}
-                        onCreate={submitDraft}
-                    />
-                )}
-                <InvoiceList props={props} />
-            </div>
+            <RulesStart value={props.nfse_rules_start}>
+                <div className="grid gap-6">
+                    <PageErrorsBanner />
+                    <BeforeQueue {...props} />
+                    {props.can_manage && (
+                        <QueueSection
+                            queue={props.queue}
+                            expenseQueue={props.expense_queue}
+                            restricted={props.restricted}
+                            restrictedExpenses={props.restricted_expenses}
+                            feeQueue={props.fee_queue}
+                            restrictedFees={props.restricted_fees}
+                            legalForm={props.legal_form}
+                            taxRegime={props.tax_regime}
+                            issFixo={props.iss_settings.iss_fixo}
+                            canAddManual={props.can_add_manual}
+                            create={create}
+                            selection={selection}
+                            creating={creating}
+                            onCreate={submitDraft}
+                        />
+                    )}
+                    <InvoiceList props={props} />
+                </div>
+            </RulesStart>
         </ErpLayout>
     );
 }

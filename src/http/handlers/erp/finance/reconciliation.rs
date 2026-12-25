@@ -322,6 +322,9 @@ struct CategoryTarget {
 #[validate(authenticated)]
 struct CategoryTargetInput {
     category_id: i64,
+    /// Money out on an income category: the person confirms that it gives income back.
+    #[serde(default)]
+    income_refund: bool,
 }
 
 pub(super) async fn create_reconciliation_entry(
@@ -338,7 +341,11 @@ pub(super) async fn create_reconciliation_entry(
     }
     let input: CategoryTargetInput = request.validate().await?;
     let account_id = statement_line_account(ctx.firm.id, id).await?;
-    bank_reconciliation::create_from_line(ctx.firm.id, id, input.category_id, ctx.membership.id, user.id).await?;
+    let category = bank_reconciliation::LineCategory {
+        id: input.category_id,
+        income_refund: input.income_refund,
+    };
+    bank_reconciliation::create_from_line(ctx.firm.id, id, category, ctx.membership.id, user.id).await?;
     Ok(Redirect::to(format!("{PATH}/conciliacao?account_id={account_id}")))
 }
 

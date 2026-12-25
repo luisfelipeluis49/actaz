@@ -403,7 +403,7 @@ async fn tenant_isolation_and_double_workers_never_send_twice(app: Application) 
         provider: "fake".to_string(),
         app_secret: None,
         verify_token: None,
-        graph_base_url: "https://graph.facebook.com/v21.0".to_string(),
+        graph_base_url: "https://graph.facebook.com/v25.0".to_string(),
     };
     let transport = std::sync::Arc::new(app::services::whatsapp::NoNetworkWhatsappTransport);
     let (r1, r2) = tokio::join!(

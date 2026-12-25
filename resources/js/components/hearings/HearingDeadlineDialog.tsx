@@ -4,11 +4,12 @@ import type { FormEvent } from 'react';
 import { FormField, Input, Select } from '@/components/ui';
 
 import { formatPlainDate } from '../agenda/dates';
+import { AssigneePicker } from '../deadlines/AssigneePicker';
 import { courtArticles } from '../deadlines/courtArticles';
 import { hearingStrings } from '../../i18n/hearings';
 import { PreviewSection, ruleChooser, useDeadlinePreview } from './deadline-preview';
-import { FormDialog, MemberSelectField } from './form-parts';
-import type { HearingRule, HearingView, MemberOption } from './types';
+import { FormDialog } from './form-parts';
+import type { HearingRule, HearingView } from './types';
 
 const t = hearingStrings.backward;
 const FORM_ID = 'hearing-deadline-form';
@@ -16,7 +17,6 @@ const FORM_ID = 'hearing-deadline-form';
 interface Props {
     hearing: HearingView;
     rules: HearingRule[];
-    members: MemberOption[];
     onClose: () => void;
 }
 
@@ -25,10 +25,11 @@ type BackwardForm = {
     title: string;
     court_ref: string;
     assignee_id: string;
+    add_to_team: boolean;
     soft_offset_days: string;
 };
 
-type SetField = (field: keyof BackwardForm, value: string) => void;
+type SetField = (field: Exclude<keyof BackwardForm, 'add_to_team'>, value: string) => void;
 
 function previewQuery(hearing: HearingView, rule: HearingRule | undefined, data: BackwardForm): string | null {
     if (!rule) return null;
@@ -49,10 +50,10 @@ interface FieldsProps {
     hearing: HearingView;
     rules: HearingRule[];
     rule: HearingRule | undefined;
-    members: MemberOption[];
     data: BackwardForm;
     errors: Partial<Record<keyof BackwardForm, string>>;
     setField: SetField;
+    chooseAssignee: (id: string, addToTeam: boolean) => void;
     chooseRule: (code: string) => void;
 }
 
@@ -86,7 +87,7 @@ function RuleFields({ hearing, rules, rule, data, errors, setField, chooseRule }
     );
 }
 
-function DetailFields({ members, data, errors, setField }: FieldsProps) {
+function DetailFields({ hearing, data, errors, setField, chooseAssignee }: FieldsProps) {
     return (
         <>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -97,12 +98,13 @@ function DetailFields({ members, data, errors, setField }: FieldsProps) {
                         maxLength={40}
                     />
                 </FormField>
-                <MemberSelectField
+                <AssigneePicker
                     id="hearing-deadline-assignee"
                     label={t.assignee}
-                    members={members}
+                    caseId={hearing.legal_case_id}
                     value={data.assignee_id}
-                    onChange={(value) => setField('assignee_id', value)}
+                    addToTeam={data.add_to_team}
+                    onChange={chooseAssignee}
                     error={errors.assignee_id}
                 />
             </div>
@@ -123,17 +125,26 @@ function Intro({ court }: { court: string | null }) {
     return <p className="text-sm text-foreground">{t.intro(courtArticles(court)?.recess)}</p>;
 }
 
-function useBackwardForm(hearing: HearingView, rules: HearingRule[]) {
+function useBackwardForm({ hearing, rules, onClose }: Props) {
     const first = rules[0];
     const form = useForm<BackwardForm>({
         rule: first?.code ?? '',
         title: first?.title ?? '',
         court_ref: '',
         assignee_id: hearing.responsible_user_id ? String(hearing.responsible_user_id) : '',
+        add_to_team: false,
         soft_offset_days: '2',
     });
     const rule = rules.find((r) => r.code === form.data.rule) ?? first;
-    return { form, rule, chooseRule: ruleChooser<BackwardForm>(rules, form.setData) };
+    const submit = (event: FormEvent) => {
+        event.preventDefault();
+        form.post(`/erp/juridico/audiencias/${hearing.id}/prazos`, { preserveScroll: true, onSuccess: onClose });
+    };
+    const setField: SetField = (field, value) => form.setData(field, value);
+    const chooseAssignee = (assignee_id: string, add_to_team: boolean) =>
+        form.setData((current) => ({ ...current, assignee_id, add_to_team }));
+    const chooseRule = ruleChooser<BackwardForm>(rules, form.setData);
+    return { form, rule, submit, setField, chooseAssignee, chooseRule };
 }
 
 /**
@@ -141,17 +152,12 @@ function useBackwardForm(hearing: HearingView, rules: HearingRule[]) {
  * fixes the length and citation, the hearing gives the event date, and the server's deadline engine computes every
  * date; the preview uses the hearing's local day (the server recomputes it in the court's time zone on save).
  */
-export default function HearingDeadlineDialog({ hearing, rules, members, onClose }: Props) {
-    const { form, rule, chooseRule } = useBackwardForm(hearing, rules);
-    const { data, setData, errors, processing } = form;
+export default function HearingDeadlineDialog(props: Props) {
+    const { hearing, rules, onClose } = props;
+    const { form, rule, submit, ...change } = useBackwardForm(props);
+    const { data, errors, processing } = form;
     const preview = useDeadlinePreview(previewQuery(hearing, rule, data), false);
-    const setField: SetField = (field, value) => setData(field, value);
-    const fields = { hearing, rules, rule, members, data, errors, setField, chooseRule };
-
-    const submit = (event: FormEvent) => {
-        event.preventDefault();
-        form.post(`/erp/juridico/audiencias/${hearing.id}/prazos`, { preserveScroll: true, onSuccess: onClose });
-    };
+    const fields = { hearing, rules, rule, data, errors, ...change };
 
     return (
         <FormDialog

@@ -34,18 +34,18 @@ async fn fee_entry(
 async fn seed_non_matching_entries(
     firm_id: i64,
     (account_id, other_account): (i64, i64),
-    fee: i64,
+    (fee, cost): (i64, i64),
     (member, admin_id): (i64, i64),
 ) -> laravel::Result<()> {
-    for (account, direction, date, description) in [
-        (account_id, "entrada", "2027-04-07", "Fora da janela"),
-        (account_id, "saida", "2027-04-03", "Direção diferente"),
-        (other_account, "entrada", "2027-04-03", "Conta diferente"),
+    for (account, category_id, direction, date, description) in [
+        (account_id, fee, "entrada", "2027-04-07", "Fora da janela"),
+        (account_id, cost, "saida", "2027-04-03", "Direção diferente"),
+        (other_account, fee, "entrada", "2027-04-03", "Conta diferente"),
     ] {
         entry(
             firm_id,
             account,
-            fee,
+            category_id,
             123_456,
             direction,
             date,
@@ -77,7 +77,8 @@ async fn suggestions_require_same_account_direction_amount_and_three_days(_: App
         "Candidato",
     )
     .await?;
-    seed_non_matching_entries(firm.id, (account_id, other_account), fee, (member, admin.id)).await?;
+    let cost = category(firm.id, "software").await?;
+    seed_non_matching_entries(firm.id, (account_id, other_account), (fee, cost), (member, admin.id)).await?;
     let rows = reconciliation::statement_lines(firm.id, account_id, "pendente").await?;
     let selected = rows.iter().find(|line| line.id == line_id).unwrap();
     assert_eq!(selected.suggestions.len(), 1);

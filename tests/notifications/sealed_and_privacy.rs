@@ -111,7 +111,7 @@ async fn trigger_sealed_events(
         bytes: b"%PDF-1.4\n%sealed\n".to_vec(),
     };
     let filing = deadline_workflow::file(deadline, sealed_case, allowed, proof).await?;
-    deadline_workflow::return_to_work(filing.deadline, admin, SECRET_REASON.to_string()).await?;
+    deadline_workflow::return_to_work(filing.deadline, admin, Some(filing.proof.id), SECRET_REASON.to_string()).await?;
     Ok(())
 }
 

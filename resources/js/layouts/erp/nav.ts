@@ -8,7 +8,7 @@ import { whatsappText } from '../../i18n/whatsapp';
 import { vaultPtBR } from '../../i18n/vault';
 import { documentTemplatesPtBR } from '../../i18n/document-templates';
 import { signaturesPtBR } from '../../i18n/signatures';
-import { impostosPtBR } from '../../i18n/impostos';
+import { impostosPtBR, TAX_SETTINGS } from '../../i18n/impostos';
 import { memoryPtBR } from '../../i18n/memory';
 import { connectorsPtBR } from '../../i18n/connectors';
 import { publicApiText } from '../../i18n/publicApi';
@@ -298,6 +298,11 @@ const FINANCE: NavSection = {
                 },
                 { label: 'Exportação contábil', href: '/erp/financeiro/exportacao', administratorOnly: true },
                 { label: impostosPtBR.pageTitle, href: '/erp/adm/impostos', permission: 'impostos.ver' },
+                {
+                    label: impostosPtBR.configTitle,
+                    href: TAX_SETTINGS,
+                    permission: ['impostos.gerir', 'finance.manage'],
+                },
                 { label: collectionText.indices, href: '/erp/financeiro/indices', permission: 'finance.view' },
                 { label: 'Retenção documental', href: '/erp/financeiro/retencao', permission: 'finance.view' },
             ],

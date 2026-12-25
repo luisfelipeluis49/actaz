@@ -115,7 +115,7 @@ fn resolve_payload_iss_rate(configured: Option<i32>, iss_retained: bool) -> lara
     if iss_retained && configured.is_none_or(|r| r <= 0) {
         return Err(invalid(
             "iss_rate_bps",
-            "Informe a alíquota de ISS na \"Configuração de ISS\" do faturamento quando houver ISS retido.",
+            "Informe a alíquota de ISS na \"Configuração de ISS\", em Configurações fiscais, quando houver ISS retido.",
         ));
     }
     Ok(configured)

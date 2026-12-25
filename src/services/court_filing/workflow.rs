@@ -7,7 +7,7 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
     ATTACHMENT_ROLES, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_DRAFT, STATUS_READY_FOR_CONFIRMATION,
 };
-use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, LegalCase, User};
+use crate::models::{Deadline, FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, LegalCase, User};
 use crate::services::court_filing::checklist::{compute_confirmed_manifest_sha256, evaluate_preflight};
 
 use super::workflow_guards::{load_confirmed_attachments_tx, lock_case_and_package_checking_blockers_tx};
@@ -172,18 +172,25 @@ pub async fn run_preflight(package: &FilingPackage, actor: &User) -> laravel::Re
     FilingPackage::find_or_fail(package.id).await
 }
 
+/// A cancelled deadline gets no receipt (#519), so the report must not promise it.
+async fn linked_deadline_stands(package: &FilingPackage) -> laravel::Result<bool> {
+    let Some(deadline_id) = package.deadline_id else {
+        return Ok(false);
+    };
+    Deadline::query()
+        .filter(Deadline::id.eq(deadline_id) & Deadline::firm_id.eq(package.firm_id) & Deadline::cancelled_at.is_null())
+        .exists()
+        .await
+}
+
 async fn run_preflight_tx(tx: &mut Transaction<'_>, firm_id: i64, package_id: i64) -> laravel::Result<bool> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     reject_terminal(&locked)?;
     reject_submitting(&locked)?;
     let meta = locked.resolved_metadata()?;
     let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
-    let report = evaluate_preflight(
-        &meta.cnj_number,
-        &locked.petition_kind,
-        &attachments,
-        locked.deadline_id.is_some(),
-    );
+    let has_deadline = linked_deadline_stands(&locked).await?;
+    let report = evaluate_preflight(&meta.cnj_number, &locked.petition_kind, &attachments, has_deadline);
     let next_status = if report.passed {
         STATUS_READY_FOR_CONFIRMATION
     } else {

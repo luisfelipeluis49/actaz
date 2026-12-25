@@ -2,6 +2,8 @@ use app::models::{Firm, ProfilePermission, User};
 use app::services::finance;
 use laravel::db::{self, query};
 use laravel::model::create;
+use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 
 mod access;
 mod accounts;
@@ -11,6 +13,12 @@ mod receiving;
 mod settings;
 
 const PATH: &str = "/erp/financeiro";
+
+/// With the clock after the movements of the test: a later one would be forecast.
+async fn setup_on(app: &Application, day: &str) -> laravel::Result<(Firm, User, User, User, User)> {
+    app.travel_to(format!("{day}T15:00:00Z").parse::<Timestamp>()?);
+    setup().await
+}
 
 async fn setup() -> laravel::Result<(Firm, User, User, User, User)> {
     let firm = Firm::query()

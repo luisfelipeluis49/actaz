@@ -5,7 +5,7 @@ use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
-async fn grant(profile_user: &User, firm_id: i64, key: &str) -> laravel::Result<()> {
+pub(super) async fn grant(profile_user: &User, firm_id: i64, key: &str) -> laravel::Result<()> {
     let profile_id =
         query!("SELECT profile_id FROM firm_user WHERE firm_id = {firm_id} AND user_id = {profile_user.id}")
             .scalar::<i64>()

@@ -9,6 +9,7 @@ import {
     DocumentsSection,
     LinkSection,
     OpenSection,
+    type LinkedDeadline,
 } from '../../../../components/domicilio/CommunicationSections';
 import { Toast, type CommunicationRow } from '../../../../components/domicilio/shared';
 import ErpLayout from '../../../../layouts/ErpLayout';
@@ -19,7 +20,7 @@ interface Props {
     client: CompanySummary;
     details: CommunicationDetails;
     content: { links: string[]; additional_links: string[] } | null;
-    deadline: { id: number; title: string; fatal_deadline: string } | null;
+    deadline: LinkedDeadline | null;
     confirmation_text: string;
     open_blockers: string[];
     cases: { id: number; title: string }[];

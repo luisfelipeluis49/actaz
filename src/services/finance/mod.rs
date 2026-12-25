@@ -31,6 +31,11 @@ pub use title_settle_provider::*;
 pub use titles::*;
 pub use types::*;
 
+/// Today in São Paulo. The clock of the application, so that a test can set it.
+pub fn today() -> laravel::Result<laravel::time::civil::Date> {
+    Ok(laravel::now().in_tz("America/Sao_Paulo")?.date())
+}
+
 struct AuditEvent<'a> {
     firm_id: i64,
     user_id: i64,

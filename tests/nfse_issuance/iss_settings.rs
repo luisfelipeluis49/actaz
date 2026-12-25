@@ -199,12 +199,12 @@ async fn the_page_shows_both_old_rates_until_one_is_chosen(app: Application) -> 
         .await?;
     let options = async || {
         let page = app
-            .get("/erp/financeiro/faturamento")
+            .get("/erp/adm/impostos/config")
             .acting_as(&fx.admin)
             .await
             .assert_ok()
             .assert_inertia();
-        page.prop("iss_rate_options").expect("options").clone()
+        page.prop("iss.rate_options").expect("options").clone()
     };
     assert_eq!(options().await, json!([500, 200]));
     app.patch(SETTINGS)

@@ -1,8 +1,10 @@
 use super::*;
 
 #[laravel::test]
-async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(_: Application) -> laravel::Result<()> {
+async fn sucumbencia_ownership_uses_relationship_and_agreed_bps(app: Application) -> laravel::Result<()> {
     let (firm, admin, legal_case, _, opposing_id) = setup().await?;
+    // The movements below have happened: a later one would be forecast.
+    app.travel_to("2027-04-05T15:00:00Z".parse::<Timestamp>()?);
     let account_id = account(firm.id, &admin).await?;
     let admin_member = member(firm.id, admin.id).await?;
     let case_id = legal_case.id;

@@ -14,6 +14,7 @@ const PAGES = 'resources/js/pages/Erp/Law/Deadlines';
 const { default: IndexPage } = await bundle(`${PAGES}/Index.tsx`, 'ui-deadlines-index', alias);
 const { default: ShowPage } = await bundle(`${PAGES}/Show.tsx`, 'ui-deadlines-show', alias);
 const { default: CreatePage } = await bundle(`${PAGES}/Create.tsx`, 'ui-deadlines-create', alias);
+const { default: CorrectPage } = await bundle(`${PAGES}/Correct.tsx`, 'ui-deadlines-correct', alias);
 const { runsOf, dateRange } = await bundle('resources/js/components/deadlines/calculation.ts', 'ui-deadlines-trail');
 
 const step = (date, kind, description, legal_basis = null) => ({ date, kind, description, legal_basis });
@@ -48,6 +49,7 @@ const deadline = (id, urgency, extra = {}) => ({
     case_title: 'Souza x Banco Azul',
     case_number: '0008123-89.2025.8.26.9999',
     assignee_name: 'Helena Duarte',
+    needs_assignee: false,
     soft_deadline: '2026-12-10',
     fatal_deadline: '2026-12-14',
     urgency,
@@ -61,9 +63,10 @@ const LIST = {
     deadlines: [deadline(1, 'overdue'), deadline(2, 'today'), deadline(3, 'upcoming'), deadline(4, 'later')],
     cases: [{ id: 71, title: 'Souza x Banco Azul', case_number: '0008123-89.2025.8.26.9999' }],
     members: [{ id: 5, name: 'Helena Duarte' }],
-    filters: { assignee_id: null, legal_case_id: null, workflow_status: null },
+    filters: { assignee_id: null, legal_case_id: null, workflow_status: null, needs_assignee: null },
     today: '2026-12-14',
     can_manage: true,
+    needs_assignee: { total: 0, nearest: [] },
     reviews: [],
     publication_reviews: [],
 };
@@ -179,6 +182,7 @@ const REVIEW = {
     proposed_soft_deadline: '2026-12-10',
     reason: 'Expediente normal em 15/12/2026.',
     calculation: null,
+    awaits_check: false,
 };
 
 await test('a proposed date asks before it is accepted or dismissed', async () => {
@@ -217,18 +221,36 @@ const PROOF = {
     download_url: '/erp/juridico/prazos/1/comprovantes/9',
     after_fatal_deadline: false,
 };
-const NOTHING_ALLOWED = { assign: false, start: false, file: false, check: false, is_filer: false };
+const NOTHING_ALLOWED = { assign: false, start: false, file: false, check: false, change: false, is_filer: false };
+const HELENA = { id: 5, name: 'Helena Duarte' };
+const RAFAEL = { id: 6, name: 'Rafael Moura' };
+const BASES = [
+    { value: 'judge_extension', label: 'Prazo ampliado pelo juiz', legal_basis: 'Art. 139, VI, CPC' },
+    { value: 'other', label: 'Outro', legal_basis: 'Fundamento no motivo da alteração' },
+];
 
 /** One deadline at a step, seen by someone who may do `allowed`. */
-function renderShow(workflow_status, allowed = {}, { proofs = [], ...extra } = {}) {
+function renderShow(
+    workflow_status,
+    allowed = {},
+    { proofs = [], changes = [], pending = [], addable = [], ...extra } = {},
+) {
     const props = {
         firm: LIST.firm,
-        deadline: { ...deadline(1, 'later'), assignee_id: 5, cancelled_on: null, workflow_status, ...extra },
+        deadline: {
+            ...deadline(1, 'later'),
+            assignee_id: 5,
+            soft_offset_days: 2,
+            revision: 'rev-1',
+            cancelled_on: null,
+            workflow_status,
+            ...extra,
+        },
         proofs,
-        assignable: [
-            { id: 5, name: 'Helena Duarte' },
-            { id: 6, name: 'Rafael Moura' },
-        ],
+        changes,
+        pending,
+        hand_bases: BASES,
+        assignable: { eligible: [HELENA, RAFAEL], addable },
         abilities: { ...NOTHING_ALLOWED, ...allowed },
         today: LIST.today,
         warning: null,
@@ -270,7 +292,7 @@ await test('starting the work is one press; assigning unfolds beside the name', 
     const options = [...page.querySelectorAll('#assignee_id option')].map((option) => textOf(option));
     assert.deepEqual(options, ['Selecione…', 'Helena Duarte', 'Rafael Moura']);
     await press(buttonNamed(page, 'Salvar responsável'));
-    assert.deepEqual(calls(), [['post', '/erp/juridico/prazos/1/atribuicao', { assignee_id: '' }]]);
+    assert.deepEqual(calls(), [['post', '/erp/juridico/prazos/1/atribuicao', { assignee_id: '', add_to_team: false }]]);
 });
 
 const openDialog = () => document.querySelector('dialog[open]');
@@ -291,9 +313,30 @@ await test('filing, checking and returning a protocol are forms that open from t
     await press(buttonNamed(page, 'Devolver para correção'));
     await answer('Devolver protocolo');
     assert.deepEqual(calls(), [
-        ['post', '/erp/juridico/prazos/1/conclusao', { proof_matches: false }],
-        ['post', '/erp/juridico/prazos/1/devolucao', { reason: '' }],
+        ['post', '/erp/juridico/prazos/1/conclusao', { proof_matches: false, proof_id: PROOF.id }],
+        ['post', '/erp/juridico/prazos/1/devolucao', { reason: '', proof_id: PROOF.id }],
     ]);
+});
+
+await test('an open question about the date is on the page and in the check', async () => {
+    const pending = [
+        { kind: 'publication_changed', fatal_deadline: null, href: '/erp/juridico/prazos/revisoes-publicacao/7' },
+        { kind: 'calendar_proposal', fatal_deadline: '2026-12-15', href: '/erp/juridico/prazos' },
+        { kind: 'portal_date', fatal_deadline: '2026-12-11', href: null },
+    ];
+    const page = await renderShow('filed', { check: true }, { proofs: [PROOF], pending });
+    assert.equal(textOf(page).split('Falta uma decisão sobre a data deste prazo').length, 2);
+    await press(buttonNamed(page, 'Conferir protocolo'));
+    const dialog = textOf(openDialog());
+    assert.match(dialog, /Falta uma decisão sobre a data deste prazo/);
+    assert.match(dialog, /publicação que gerou este prazo foi alterada/);
+    assert.match(dialog, /novo prazo fatal é 15\/12\/2026/);
+    assert.match(dialog, /ciência no portal\. Contado também por ela, o prazo fatal seria 11\/12\/2026/);
+    assert.match(dialog, /em vigor: 14\/12\/2026\. Depois da conferência a data não muda mais/);
+    assert.equal(openDialog().querySelectorAll('a[href="/erp/juridico/prazos/revisoes-publicacao/7"]').length, 1);
+
+    const clear = await renderShow('filed', { check: true }, { proofs: [PROOF] });
+    assert.equal(textOf(clear).includes('Falta uma decisão'), false);
 });
 
 await test('who filed is told that someone else checks, and a cancelled deadline says so', async () => {
@@ -307,7 +350,7 @@ await test('who filed is told that someone else checks, and a cancelled deadline
 const NEW = {
     firm: LIST.firm,
     cases: [{ id: 71, title: 'Souza x Banco Azul', case_number: '0008123-89.2025.8.26.9999', court_ref: '8.26' }],
-    members: LIST.members,
+    selected_case_id: 71,
     courts: [
         { court_id: 1, court_unit_id: null, code: '8.26', label: 'TJSP — 8.26' },
         { court_id: 4, court_unit_id: null, code: '1.00', label: 'STF — 1.00' },
@@ -315,15 +358,21 @@ const NEW = {
 };
 
 /** The form, with a deadline engine that answers only when told to. */
-async function renderCreate() {
-    const page = await render('/erp/juridico/prazos/novo', h(CreatePage, NEW));
-    const asked = [];
+async function renderCreate(overrides = {}, element = h(CreatePage, { ...NEW, ...overrides })) {
+    const [asked, people] = [[], []];
     globalThis.fetch = (url, { signal }) =>
         new Promise((resolve, reject) => {
             const answer = (body) => act(async () => resolve({ ok: true, json: async () => body }));
-            asked.push({ url: new URL(url, 'http://erp.test'), signal, answer, fail: () => act(async () => reject()) });
+            const request = {
+                url: new URL(url, 'http://erp.test'),
+                signal,
+                answer,
+                fail: () => act(async () => reject()),
+            };
+            (request.url.pathname.endsWith('/responsaveis') ? people : asked).push(request);
         });
-    return { page, asked, dates: page.querySelector('[aria-live="polite"]') };
+    const page = await render('/erp/juridico/prazos/novo', element);
+    return { page, asked, people, dates: page.querySelector('[aria-live="polite"]') };
 }
 
 /** Longer than the pause the form makes while someone types. */
@@ -387,4 +436,213 @@ await test('rare fields stay folded until someone asks or they matter', async ()
     assert.equal(page.querySelector('#doubled_reason') === null, true, 'substantive time is never doubled');
     assert.equal(page.querySelectorAll('input[name="substantive_nature"]').length, 2);
     assert.equal(page.querySelector('#unit').value, 'days');
+});
+
+const TWO_CASES = [...NEW.cases, { id: 72, title: 'Lima x Porto', case_number: null, court_ref: null }];
+
+await test('the case is the one the form came from; from anywhere else the person chooses', async () => {
+    const fromCase = await renderCreate({ cases: TWO_CASES, selected_case_id: 72 });
+    assert.equal(fromCase.page.querySelector('#legal_case_id').value, '72');
+    const { page, asked, people, dates } = await renderCreate({ cases: TWO_CASES, selected_case_id: null });
+    assert.equal(page.querySelector('#legal_case_id').value, '');
+    await choose(page.querySelector('#trigger_date'), '2026-12-04');
+    await pause();
+    assert.equal(asked.length + people.length, 0, 'nothing is counted for a case nobody chose');
+    assert.match(textOf(dates), /Informe o processo\./);
+    assert.equal(page.querySelector('#assignee_id').disabled, true);
+});
+
+await test('only people of the chosen case are offered, and an outsider can join its team', async () => {
+    const { page, people } = await renderCreate({ cases: TWO_CASES });
+    const select = page.querySelector('#assignee_id');
+    assert.equal(people[0].url.search, '?legal_case_id=71&purpose=deadline');
+    await people[0].answer({ eligible: [HELENA], addable: [RAFAEL] });
+    assert.deepEqual(
+        [...select.querySelectorAll('option')].map((option) => textOf(option)),
+        ['Sem responsável', 'Helena Duarte', 'Rafael Moura'],
+    );
+    assert.equal(page.querySelector('#assignee_id-add_to_team') === null, true);
+    await choose(select, '6');
+    await press(page.querySelector('#assignee_id-add_to_team'));
+    await act(() => page.querySelector('form').requestSubmit());
+    const [, , sent] = calls()[0];
+    assert.deepEqual([sent.assignee_id, sent.add_to_team, sent.legal_case_id], [6, true, 71]);
+
+    await choose(page.querySelector('#legal_case_id'), '72');
+    assert.equal(select.disabled, true, 'nobody is offered until the other case has answered');
+    await people[1].answer({ eligible: [HELENA], addable: [] });
+    assert.equal(select.value, '', 'the choice belonged to the other case');
+});
+
+await test('when the people cannot be loaded the form says so and tries again', async () => {
+    const { page, people } = await renderCreate();
+    await people[0].fail();
+    assert.match(textOf(page.querySelector('[role="alert"]')), /Não foi possível carregar as pessoas/);
+    await press(buttonNamed(page, 'Tentar de novo'));
+    await people[1].answer({ eligible: [HELENA], addable: [] });
+    assert.equal(page.querySelector('#assignee_id').disabled, false);
+});
+
+const CHANGE = {
+    id: 3,
+    kind: 'corrected',
+    changed_at: '2026-12-10T12:00:00Z',
+    changed_by_name: 'Rafael Moura',
+    reason: 'Data lida errada na certidão.',
+    previous_fatal_deadline: '2026-12-16',
+    fatal_deadline: '2026-12-14',
+    previous_soft_deadline: '2026-12-14',
+    soft_deadline: '2026-12-10',
+};
+
+await test('the history shows old and new date, who and why, also to who double-checks', async () => {
+    const page = await renderShow('filed', { check: true }, { proofs: [PROOF], changes: [CHANGE] });
+    const history = /Prazo corrigido.*Rafael Moura.*16\/12\/2026 → 14\/12\/2026.*Motivo: Data lida errada/;
+    assert.match(textOf(page), history);
+    await press(buttonNamed(page, 'Conferir protocolo'));
+    assert.match(textOf(openDialog()), history);
+    const untouched = await renderShow('assigned');
+    assert.equal(textOf(untouched).includes('Histórico de alterações'), false);
+});
+
+const chooseItem = async (page, label) => {
+    await press(buttonNamed(page, 'Alterar'));
+    const item = [...document.querySelectorAll('[role="menuitem"]')].find((entry) => textOf(entry) === label);
+    await press(item);
+};
+
+await test('a date by hand and a cancellation send the reason and the revision on the screen', async () => {
+    let page = await renderShow('assigned', { change: true });
+    await chooseItem(page, 'Alterar data por decisão…');
+    await choose(openDialog().querySelector('#fatal_deadline'), '2027-02-10');
+    await choose(openDialog().querySelector('#basis'), 'judge_extension');
+    await choose(openDialog().querySelector('#reason'), 'Decisão de 11/12.');
+    await answer('Alterar data');
+    const sent = {
+        fatal_deadline: '2027-02-10',
+        basis: 'judge_extension',
+        soft_offset_days: 2,
+        reason: 'Decisão de 11/12.',
+        seen_revision: 'rev-1',
+    };
+    assert.deepEqual(calls(), [['put', '/erp/juridico/prazos/1/data', sent]]);
+
+    page = await renderShow('assigned', { change: true });
+    await chooseItem(page, 'Cancelar prazo…');
+    await choose(openDialog().querySelector('#reason'), 'Processo errado.');
+    await answer('Cancelar prazo');
+    const cancelled = { reason: 'Processo errado.', seen_revision: 'rev-1' };
+    assert.deepEqual(calls(), [['post', '/erp/juridico/prazos/1/cancelamento', cancelled]]);
+    const reader = await renderShow('filed');
+    assert.equal(buttonNamed(reader, 'Alterar'), undefined);
+});
+
+const CORRECT = {
+    firm: LIST.firm,
+    current: {
+        id: 1,
+        fatal_deadline: '2026-12-16',
+        soft_deadline: '2026-12-14',
+        set_by_hand: true,
+        revision: 'rev-1',
+    },
+    refusal: null,
+    facts: {
+        title: 'Réplica',
+        kind: 'procedural',
+        trigger_kind: 'backward_from_event',
+        trigger_date: '2026-12-04',
+        length: 10,
+        unit: 'business_days',
+        doubled_reason: null,
+        substantive_nature: null,
+        court_ref: null,
+        soft_offset_days: 1,
+        alternate_trigger_kind: null,
+        alternate_trigger_date: null,
+        personal_intimation: false,
+    },
+    courts: NEW.courts,
+    legal_case: NEW.cases[0],
+};
+
+await test('a correction starts from the stored facts and saves only the date on the screen', async () => {
+    const { page, asked } = await renderCreate({}, h(CorrectPage, CORRECT));
+    assert.equal(page.querySelector('#trigger_kind').value, 'backward_from_event');
+    assert.equal(page.querySelector('#length').value, '10');
+    assert.match(textOf(page), /Prazo fatal em vigor: 16\/12\/2026.*informada manualmente/);
+    await pause();
+    const submit = () => act(() => page.querySelector('form').requestSubmit());
+    await submit();
+    assert.equal(calls()[0][2].confirmed_fatal_deadline, null, 'no date is confirmed before it is shown');
+    await asked[0].answer(result('2026-12-14'));
+    assert.match(textOf(page), /Ao salvar, passa para 14\/12\/2026/);
+    await submit();
+    const [method, url, sent] = calls()[1];
+    assert.deepEqual([method, url], ['put', '/erp/juridico/prazos/1/correcao']);
+    assert.deepEqual(
+        [sent.seen_revision, sent.confirmed_fatal_deadline, sent.legal_case_id, sent.soft_offset_days],
+        ['rev-1', '2026-12-14', 71, 1],
+    );
+    const filed = await renderCreate({}, h(CorrectPage, { ...CORRECT, refusal: 'Este prazo já foi protocolado.' }));
+    assert.equal(filed.page.querySelector('form') === null, true);
+});
+
+await test('deadlines without a person who can do the work are named first', async () => {
+    const waiting = { id: 4, title: 'Prazo 4', case_label: 'Souza x Banco Azul', fatal_deadline: '2026-12-14' };
+    const page = await renderList({
+        needs_assignee: { total: 1, nearest: [waiting] },
+        deadlines: [deadline(4, 'later', { needs_assignee: true })],
+    });
+    assert.match(textOf(page), /1 prazo precisa de responsável/);
+    assert.equal(page.querySelectorAll('a[href="/erp/juridico/prazos/4"]').length, 2);
+    const shown = await renderShow('assigned', { assign: true }, { needs_assignee: true });
+    await press(buttonNamed(shown, 'Trocar'));
+    assert.equal(shown.querySelector('#assignee_id').value, '', 'nobody is chosen yet');
+});
+
+await test('a confirmed electronic citation is on offer, at the Supremo only with the prerogative', async () => {
+    const offered = (page) => [...page.querySelectorAll('#trigger_kind option')].map((option) => option.value);
+    const { page } = await renderCreate();
+    assert.equal(offered(page).includes('electronic_citation_confirmed'), true);
+    await choose(page.querySelector('#trigger_kind'), 'electronic_citation_confirmed');
+    await choose(page.querySelector('#trigger_date'), '2026-12-04');
+    assert.equal(page.querySelector('#trigger_kind').value, 'electronic_citation_confirmed');
+
+    await press(buttonNamed(page, 'Mais opçõestribunal, prazo em dobro, portal'));
+    await choose(page.querySelector('#court_ref'), '1.00');
+    assert.equal(offered(page).includes('electronic_citation_confirmed'), false);
+    await press(page.querySelector('#personal_intimation'));
+    assert.equal(offered(page).includes('electronic_citation_confirmed'), true);
+});
+
+const { correctionData } = await bundle('resources/js/components/deadlines/create/correction.ts', 'ui-deadlines-facts');
+
+await test('a correction leaves a missing fact empty and guesses nothing', () => {
+    const missing = {
+        title: 'Prazo antigo',
+        kind: 'procedural',
+        trigger_kind: null,
+        trigger_date: null,
+        length: null,
+        unit: null,
+        doubled_reason: null,
+        substantive_nature: null,
+        court_ref: null,
+        soft_offset_days: 0,
+        alternate_trigger_kind: null,
+        alternate_trigger_date: null,
+        personal_intimation: false,
+    };
+    const { trigger_kind, trigger_date, length, unit, soft_offset_days } = correctionData(71, missing);
+    assert.deepEqual(
+        { trigger_kind, trigger_date, length, unit, soft_offset_days },
+        { trigger_kind: '', trigger_date: '', length: '', unit: '', soft_offset_days: '0' },
+    );
+    const stored = { ...missing, trigger_kind: 'publication', trigger_date: '2026-12-07', length: 5, unit: 'days' };
+    const kept = correctionData(71, stored);
+    assert.deepEqual(
+        [kept.trigger_kind, kept.trigger_date, kept.length, kept.unit],
+        ['publication', '2026-12-07', '5', 'days'],
+    );
 });

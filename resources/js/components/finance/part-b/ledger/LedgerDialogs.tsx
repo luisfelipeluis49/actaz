@@ -1,7 +1,6 @@
 import type { LedgerPage } from '../ledger-types';
 import { BookDialog } from './BookDialog';
 import { EditCategoryDialog, NewCategoryDialog } from './CategoryDialogs';
-import { FiscalDialog } from './FiscalDialog';
 import { NewAccountDialog } from './NewAccountDialog';
 import { NewEntryDialog } from './NewEntryDialog';
 import { ReceivingDialog } from './ReceivingDialog';
@@ -14,7 +13,6 @@ export type LedgerTask =
     | 'transfer'
     | 'account'
     | 'category'
-    | 'fiscal'
     | 'book'
     | { edit: number }
     | { reverse: number }
@@ -35,7 +33,7 @@ type LedgerDialogsProps = {
 export function LedgerDialogs({ task, page, onClose, onAdded }: LedgerDialogsProps) {
     if (task === null) return null;
     if (typeof task === 'object') return <RecordDialog task={task} page={page} onClose={onClose} />;
-    const { accounts, fiscal } = page;
+    const { accounts } = page;
     const added = (tab: LedgerTab) => ({ onClose, onSaved: () => onAdded(tab) });
     switch (task) {
         case 'entry':
@@ -46,8 +44,6 @@ export function LedgerDialogs({ task, page, onClose, onAdded }: LedgerDialogsPro
             return <NewAccountDialog {...added('accounts')} />;
         case 'category':
             return <NewCategoryDialog {...added('categories')} />;
-        case 'fiscal':
-            return <FiscalDialog fiscal={fiscal} onClose={onClose} />;
         case 'book':
             return <BookDialog onClose={onClose} />;
     }

@@ -1,4 +1,4 @@
-use super::{PATH, account, category_id, member_id, new_entry, setup};
+use super::{PATH, account, category_id, member_id, new_entry, setup, setup_on};
 use app::http::handlers::erp::finance::csv_text_cell;
 use app::models::Firm;
 use app::services::finance;
@@ -320,7 +320,7 @@ async fn rule_20_csv_formula_prefixes_are_neutralized(app: Application) -> larav
     for prefix in ['=', '+', '-', '@', '\t', '\r'] {
         assert_eq!(csv_text_cell(&format!("{prefix}value")), format!("\"'{prefix}value\""));
     }
-    let (firm, admin, _, _, _) = setup().await?;
+    let (firm, admin, _, _, _) = setup_on(&app, "2027-05-01").await?;
     let account_id = account(firm.id, "Conta CSV", 0).await?;
     let member = member_id(firm.id, admin.id).await?;
     let category_id = finance::create_category(firm.id, "formula", "=2+2", "receita", admin.id).await?;

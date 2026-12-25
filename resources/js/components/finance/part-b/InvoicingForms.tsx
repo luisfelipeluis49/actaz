@@ -14,6 +14,7 @@ import {
 } from './invoicing-types';
 import { CancelInvoiceSection, NsfeRecordSection } from './InvoiceRecordDialogs';
 import { isConflict, isLateConflictClosed, isNoteSeen } from './nfse-notes';
+import { useSimplesHint } from './useSimplesHint';
 
 const checkbox = 'ax-focus-ring size-5 accent-primary';
 
@@ -92,6 +93,7 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
 
 /** Inline selector on a draft invoice so staff can answer whether a company client is Simples Nacional. */
 export function ClientSimplesForm({ clientId, value }: { clientId: number; value: boolean | null }) {
+    const hint = useSimplesHint();
     const form = useForm({ is_simples_nacional: value === null ? '' : String(value) });
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -104,11 +106,7 @@ export function ClientSimplesForm({ clientId, value }: { clientId: number; value
     }
     return (
         <form className="grid gap-2 rounded-control border border-border bg-surface-subtle p-3" onSubmit={submit}>
-            <FormField
-                label={text.clientSimplesLabel}
-                hint={text.clientSimplesHint}
-                error={form.errors.is_simples_nacional}
-            >
+            <FormField label={text.clientSimplesLabel} hint={hint} error={form.errors.is_simples_nacional}>
                 <Select
                     value={form.data.is_simples_nacional}
                     onChange={(event) => form.setData('is_simples_nacional', event.target.value)}

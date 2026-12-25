@@ -409,6 +409,14 @@
     },
     {
         "menu": "sidebar",
+        "label": "Configurações fiscais",
+        "href": "/erp/adm/impostos/config",
+        "permissions": ["impostos.gerir", "finance.manage"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
         "label": "Índices econômicos",
         "href": "/erp/financeiro/indices",
         "permissions": ["finance.view"],
