@@ -145,6 +145,10 @@ const COMPANIES: &[(&str, &str)] = &[
     ("Ação Contra a Fome contra João Carlos Pereira", "acao contra a fome"),
     ("João Carlos Pereira. Café Brasileiro", "cafe brasileiro"),
     ("Café Brasileiro. João Carlos Pereira", "cafe brasileiro"),
+    (
+        "João Carlos Pereira 123.456.789-00 Portador Logística",
+        "portador logistica",
+    ),
     ("João Carlos Pereira e CPFL Energia", "cpfl energia"),
     ("CPFL Paulista, João Carlos Pereira", "cpfl paulista"),
     ("João Carlos Pereira CPF 123.456.789-00 e CPFL Energia", "cpfl energia"),
@@ -312,4 +316,32 @@ fn a_title_is_taken_off_a_text_that_is_one_name() {
         assert_eq!(person_names(normalize_name(text)), party_names(text, None), "{text}");
     }
     assert_eq!(person_names("joao lima".into()), ["joao lima"]);
+}
+
+/// A stored text that panics would stop every check of the firm.
+#[test]
+fn no_text_panics() {
+    const PIECES: &str = "João|Lima.|Ana|CPF|CNPJ|RG|OAB/SP|123.456.789-00|12.345.678/0001-90|99|1)|2.|1.João/Ana|a)|(|)|/|\\|\
+        &|+|-|–|.|,|;|:|·|*|_|>|\t|\n|\u{301}|\u{301}\u{303}|\u{200b}|\u{a0}|ª|nº|İ|ß|ﬁ|😀|e|ou|x|v.|V.|c/|c/c|s/m|S/A|Ltda.|de|do|\
+        Filhos|sua|seu|esposa|sócio|contra|casado|filho|inscrito|portador|representado|representado(a)|por|Espólio|Sr.|SSP/SP";
+    for text in ["/e \u{301} ", "Ana \u{301}", "\u{301}", "\u{301}) Ana", "CPF \u{301}"] {
+        party_names(text, None);
+    }
+    let pieces: Vec<_> = PIECES.split('|').chain(["|"]).collect();
+    // xorshift with a fixed seed: the same texts in every run.
+    let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |below: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        (random >> 33) as usize % below
+    };
+    for _ in 0..6_000 {
+        let count = 1 + next(8);
+        let text: String = (0..count)
+            .map(|_| format!("{}{}", pieces[next(pieces.len())], ["", " "][next(2)]))
+            .collect();
+        let names = party_names(&text, None);
+        assert!(names.iter().all(|name| !name.is_empty()), "{text:?}: {names:?}");
+    }
 }

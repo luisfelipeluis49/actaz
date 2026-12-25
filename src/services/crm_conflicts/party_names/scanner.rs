@@ -367,12 +367,13 @@ impl Scanner<'_> {
         let is_mark = matches!(word, ":" | "-") && digits(next) > 0 && count == 0;
         let is_state = word.len() == 2 && (before == "ssp" || is_card(before));
         let is_card_here = is_card(word) && (digits(next) > 0 || next == ":" || is_in(LINKS, next) || next.len() == 2);
+        let is_holder_here = is_holder(word) && (is_in(LINKS, next) || is_label(next) || is_card(next));
         let is_link =
             count < 11 && (is_in(LINKS, word) || word.starts_with("ssp/") || (word == "/" && is_in(LINKS, next)));
         is_number
             || is_document(word)
             || is_label(word)
-            || is_holder(word)
+            || is_holder_here
             || is_card_here
             || is_mark
             || is_state
@@ -382,7 +383,7 @@ impl Scanner<'_> {
     /// "representado por seu sócio", "na pessoa de", "sua esposa", "et al.": the token after the phrase, and the one after
     /// the relation that follows it.
     fn phrase(&self, at: usize) -> Option<(usize, usize)> {
-        let first = self.word(at).as_bytes()[0];
+        let first = *self.word(at).as_bytes().first()?;
         for phrase in PHRASES {
             if phrase.as_bytes()[0] == first
                 && let Some(end) = self.phrase_end(at, phrase)
