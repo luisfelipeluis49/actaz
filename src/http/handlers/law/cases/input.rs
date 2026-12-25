@@ -97,6 +97,9 @@ pub struct CaseInput {
     /// Another case of the firm has the same CNJ number, and that is right: an appeal or an incident (#519).
     #[serde(default)]
     pub confirm_same_number: bool,
+    /// The case's `updated_at` when the edit page was opened, so that an old tab does not overwrite newer values.
+    #[validate(max_length(64))]
+    pub updated_at: Option<String>,
 }
 
 impl ValidatesRequest for CaseInput {

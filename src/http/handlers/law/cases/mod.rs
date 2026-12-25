@@ -46,6 +46,7 @@ mod level;
 mod missing_closing_dates;
 mod read;
 mod same_number;
+mod stale;
 mod views;
 mod write;
 use attributes::*;

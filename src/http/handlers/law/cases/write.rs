@@ -1,4 +1,5 @@
 use super::same_number::UnconfirmedNumber;
+use super::stale::ensure_current;
 use super::*;
 use crate::services::member_handover::RESPONSIBLE_CHANGED;
 
@@ -180,6 +181,8 @@ pub async fn update(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
+    let opened_with = input.updated_at.clone();
+    ensure_current(&legal_case, opened_with.as_deref())?;
 
     let sealed = sealed_after(&user, &legal_case, input.is_sealed).await?;
     ensure_may_hand_over(&user, &legal_case, input.responsible_user_id).await?;
@@ -189,6 +192,8 @@ pub async fn update(
     let before = legal_case.clone();
     db::transaction(async |tx| {
         let firm_id = ctx.firm.id;
+        // Again on the locked row: another save may have ended since the case was read above.
+        ensure_current(&LegalCase::lock(firm_id, case_id).await?, opened_with.as_deref())?;
         apply_attributes(&mut legal_case, attrs, sealed).await?;
         let user_id = user.id;
         reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;

@@ -182,6 +182,15 @@ see the case again when that changes.
 - `case_members` holds the team and also the allow-list of a sealed case. A team stays when the case is sealed, and an
   allow-list becomes the team when the secrecy is lifted.
 
+### An edit page that is no longer current (#519)
+
+The edit page sends back the `updated_at` of the case it was opened with. `update` compares it with the stored one, first
+when it reads the case and again on the locked row, and refuses the save on the field `updated_at` when somebody else, a
+hand-over or a job changed the case in between: saving would put back the older value of every field. The page keeps what
+was typed, says so and links to the current version in another tab. It goes on sending the version it was opened with,
+although a refused save brings fresh values, so pressing "Salvar" again doesn't overwrite either. A request without the
+field isn't compared. (`revision` is another check, for the outcome only.)
+
 ### Two cases with one CNJ number (#519)
 
 An appeal or an incident can share the number of the main case, so ActaZ warns and lets the person confirm. The form asks
