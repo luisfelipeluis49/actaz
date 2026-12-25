@@ -78,6 +78,10 @@ impl LotReply {
         Err(self.header.unclear("A prefeitura não confirmou a validação do lote."))
     }
 
+    pub(super) fn note_numbers(&self) -> Vec<String> {
+        self.issued.iter().map(|(_, number)| number.to_string()).collect()
+    }
+
     pub(super) fn settle_issue(&self, key: &RpsKey) -> Result<LotOutcome, NfseTransportError> {
         if let Some(refusal) = self.header.refusal(is_issue_refusal)
             && self.issued.is_empty()

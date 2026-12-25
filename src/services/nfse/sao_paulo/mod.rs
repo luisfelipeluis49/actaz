@@ -8,6 +8,7 @@ mod address;
 mod channel;
 mod messages;
 mod note;
+mod note_xml;
 mod printable;
 pub mod refusals;
 mod release;
@@ -103,7 +104,8 @@ impl SaoPauloNfseProvider {
         let reply = channel.validate_lot(request.cert, request.signed_xml).await?;
         Ok(match reply.settle_validation()? {
             Ok(alerts) => EmitDpsOutcome::ValidatedOnly {
-                summary: validation_summary(&alerts),
+                summary: validation_summary(&alerts, &reply.note_numbers()),
+                names_a_note: !reply.note_numbers().is_empty(),
                 raw_xml: reply.raw_xml,
             },
             Err(refusal) => rejected(refusal),
@@ -239,8 +241,16 @@ fn rejected(refusal: CityEvent) -> EmitDpsOutcome {
     }
 }
 
-fn validation_summary(alerts: &[CityEvent]) -> String {
-    let mut summary = "A prefeitura de São Paulo validou o envio. Nenhuma nota foi criada.".to_owned();
+/// The test operation never creates a note (manual, pp. 60 and 61). Its reply has the shape of the real one, whose key
+/// is optional, so a key is not expected and is never hidden behind "no note was created".
+fn validation_summary(alerts: &[CityEvent], numbers: &[String]) -> String {
+    let mut summary = match numbers {
+        [] => "A prefeitura de São Paulo validou o envio. Nenhuma nota foi criada.".to_owned(),
+        _ => format!(
+            "A prefeitura de São Paulo validou o envio, mas a resposta do teste cita a nota nº {}.",
+            numbers.join(", ")
+        ),
+    };
     for alert in alerts {
         summary.push_str(&format!(" Alerta {}: {}", alert.code, alert.text));
     }

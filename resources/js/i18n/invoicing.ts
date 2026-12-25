@@ -353,6 +353,7 @@ export const invoicingText = {
         notFoundLine: 'A consulta não encontrou a nota.',
         rejectedLine: (code: string | null) => (code ? `Rejeitada pela autoridade (${code}).` : 'Rejeitada.'),
         validatedLine: 'Nenhuma nota foi emitida.',
+        validatedWithNoteLine: 'A resposta do teste cita uma nota. Confira no portal da autoridade fiscal.',
         details: 'Ver detalhes',
         rejectionDetails: 'Ver motivo e como corrigir',
         closeDetails: 'Fechar',

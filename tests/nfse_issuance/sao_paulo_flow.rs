@@ -198,6 +198,53 @@ async fn a_note_that_is_not_ours_becomes_a_conflict_and_nothing_is_sent(app: App
     Ok(())
 }
 
+/// The same day and the same amount in another notation are not another note. As a conflict, an administrator could
+/// answer "not ours", and a second note would follow.
+#[laravel::test]
+async fn our_note_in_another_notation_is_still_ours(app: Application) -> laravel::Result<()> {
+    for (rps_date, amount) in [
+        ("2027-03-05T00:00:00", "1000.0"),
+        ("2027-03-05-03:00", "1000.00"),
+        ("2027-03-05Z", "01000"),
+    ] {
+        let fx = city_firm(&app, "producao").await?;
+        let note = Note {
+            rps_date,
+            amount,
+            ..Note::default()
+        };
+        let (_pfx, city) = city(vec![found(&[note])]).await;
+        let doc = issue(&fx, &city.released()).await?;
+        assert_eq!(
+            doc.status, "autorizada",
+            "{rps_date} {amount}: {:?}",
+            doc.rejection_message
+        );
+    }
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_test_reply_with_a_note_number_asks_for_a_check(app: Application) -> laravel::Result<()> {
+    let fx = city_firm(&app, "homologacao").await?;
+    let (_pfx, city) = city(vec![lot_accepted(1, 321)]).await;
+    let doc = issue(&fx, &city.unreleased()).await?;
+    assert_eq!(doc.status, "validada_teste");
+    assert_eq!(doc.rejection_code.as_deref(), Some("TESTE_COM_NOTA"));
+    assert!(
+        doc.rejection_message
+            .as_deref()
+            .is_some_and(|text| text.contains("nº 321"))
+    );
+    assert!(
+        doc.rejection_guidance
+            .as_deref()
+            .is_some_and(|text| text.contains("Confira o número no portal"))
+    );
+    assert_eq!(invoice_mirror(&fx).await?, (None, None));
+    Ok(())
+}
+
 #[laravel::test]
 async fn an_accepted_lot_without_confirmation_is_recovered_by_a_lookup(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "producao").await?;

@@ -6,6 +6,7 @@ use app::services::nfse::{
     self, CancelNfseOutcome, CancellationOutcome, FakeNfseProvider, NfseDocumentSummary, NfseTransportError,
     QueryCancellationOutcome, install_test_provider_for_firm,
 };
+use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -96,6 +97,40 @@ async fn a_refusal_keeps_its_reason_until_it_is_confirmed(app: Application) -> l
         assert_refusal_is_shown(&look_up(&fx).await?);
     }
     assert_eq!(fake.recorded_cancels().len(), 1);
+    Ok(())
+}
+
+/// Nothing was sent by the retry, so the document still tells the story of the request that was refused.
+#[laravel::test]
+async fn a_retry_that_cannot_be_prepared_keeps_the_earlier_refusal(app: Application) -> laravel::Result<()> {
+    let (fx, fake, _guard) = production_firm(&app).await?;
+    issue(&fx, &fake).await?;
+    fake.push_cancel(Ok(CancelNfseOutcome::Rejected {
+        code: "E9999".to_owned(),
+        message: REFUSED.to_owned(),
+    }));
+    fake.push_cancel_query(Err(NfseTransportError::Timeout));
+    request(&fx).await?;
+    let refused = current(&fx).await?;
+
+    five_minutes_later(fx.invoice_id).await?;
+    fake.push_cancel_query(Ok(QueryCancellationOutcome::NotFound));
+    fake.push_cancel(Err(NfseTransportError::Config("missing key".to_owned())));
+    let other = "Outro motivo que nunca foi enviado";
+    let retry = nfse::request_cancellation(fx.firm.id, fx.invoice_id, "2", other, &fx.admin).await;
+    assert!(retry.is_err_and(|error| error.to_string().contains("nada foi transmitido")));
+
+    let doc = current(&fx).await?;
+    assert_refusal_is_shown(&doc);
+    assert_eq!(doc.rejection_guidance, refused.rejection_guidance);
+    assert!(doc.is_stale, "the wait counts from the request that was sent");
+    let (code, reason) = db::query!(
+        "SELECT cancellation_reason_code, cancellation_reason_encrypted FROM nfse_documents WHERE id = {doc.id}"
+    )
+    .select_one_as::<(String, Encrypted<String>)>()
+    .await?
+    .expect("document");
+    assert_eq!((code.as_str(), reason.as_str()), ("1", WHY));
     Ok(())
 }
 

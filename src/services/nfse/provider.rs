@@ -122,7 +122,12 @@ pub enum EmitDpsOutcome {
     /// Provider issued and authorized a note (either in Sandbox or Produção).
     Authorized(AuthorizedNote),
     /// Provider test mode validated the submission without creating a note (e.g. São Paulo `TesteEnvioLoteRPS`).
-    ValidatedOnly { summary: String, raw_xml: String },
+    ValidatedOnly {
+        summary: String,
+        raw_xml: String,
+        /// The answer names a note although a validation creates none, so nobody may read "no note was created".
+        names_a_note: bool,
+    },
     /// Provider explicitly rejected the submission with a business error (never duplicate/transport errors).
     Rejected { code: String, message: String },
 }

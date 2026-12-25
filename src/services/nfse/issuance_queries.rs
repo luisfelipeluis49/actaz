@@ -2,7 +2,6 @@
 
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
-use laravel::time::Timestamp;
 
 use crate::models::deadline_workflow::invalid;
 
@@ -30,7 +29,6 @@ pub(super) struct StoredDocRow {
     pub nfse_number: Option<String>,
     pub rejection_code: Option<String>,
     pub nothing_sent: bool,
-    pub last_request_at: Option<Timestamp>,
     pub revision: i64,
     /// More than `STALE_INFLIGHT_SECS` since the last request that was sent.
     pub is_stale: bool,
@@ -134,7 +132,7 @@ async fn load_reconcilable_doc_by_id(firm_id: i64, invoice_id: i64, doc_id: i64)
     let doc = db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
                 issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted,
-                access_key, nfse_number, rejection_code, nothing_sent, last_request_at, revision,
+                access_key, nfse_number, rejection_code, nothing_sent, revision,
                 (COALESCE(last_request_at, updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND id = {doc_id}"
@@ -155,7 +153,7 @@ async fn load_latest_reconcilable_doc(firm_id: i64, invoice_id: i64) -> laravel:
     db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
                 issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted,
-                access_key, nfse_number, rejection_code, nothing_sent, last_request_at, revision,
+                access_key, nfse_number, rejection_code, nothing_sent, revision,
                 (COALESCE(last_request_at, updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id}
@@ -177,7 +175,7 @@ pub(super) async fn load_authorized_doc_for_cancel(firm_id: i64, invoice_id: i64
     let doc = db::query!(
         "SELECT id, provider, environment, status, dps_series, dps_number, dps_id,
                 issuer_cnpj, taker_document_encrypted, service_gross_cents, dps_xml_encrypted,
-                access_key, nfse_number, rejection_code, nothing_sent, last_request_at, revision,
+                access_key, nfse_number, rejection_code, nothing_sent, revision,
                 (COALESCE(last_request_at, updated_at) < NOW() - make_interval(secs => {STALE_INFLIGHT_SECS}::double precision)) AS is_stale
          FROM nfse_documents
          WHERE firm_id = {firm_id} AND invoice_id = {invoice_id} AND status IN ('autorizada', 'cancelando')

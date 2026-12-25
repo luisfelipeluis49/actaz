@@ -21,6 +21,7 @@ use super::provider::{
     NfseTransportError,
 };
 use super::settings::{FirmNfseSettings, get_settings};
+use super::state_notes::validated_texts;
 use super::tax_start::tax_start;
 
 /// Snapshot echoed by the human confirmation form to prove it matches the preview shown (H5).
@@ -201,8 +202,13 @@ async fn apply_emit_outcome(
             let expected = expected_from_claimed(claimed, sent.signed_xml);
             store_returned_note(attempt, actor_id, &expected, &note, provider).await
         }
-        Ok(EmitDpsOutcome::ValidatedOnly { summary, raw_xml }) => {
-            finalize_validated_only(firm_id, doc_id, rev, actor_id, &summary, &raw_xml).await
+        Ok(EmitDpsOutcome::ValidatedOnly {
+            summary,
+            raw_xml,
+            names_a_note,
+        }) => {
+            let texts = validated_texts(names_a_note);
+            finalize_validated_only(firm_id, doc_id, rev, actor_id, &summary, texts, &raw_xml).await
         }
         Ok(EmitDpsOutcome::Rejected { code, message }) => apply_refusal(attempt, actor_id, sent, &code, &message).await,
         Err(NfseTransportError::NotSent(cause)) => {

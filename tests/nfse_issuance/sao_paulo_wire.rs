@@ -243,6 +243,20 @@ fn note(number: u64, status: &'static str) -> Note {
     }
 }
 
+fn dated(rps_date: &'static str) -> Note {
+    Note {
+        rps_date,
+        ..Note::default()
+    }
+}
+
+fn priced(amount: &'static str) -> Note {
+    Note {
+        amount,
+        ..Note::default()
+    }
+}
+
 fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
     let undated = Note {
         issued_at: "",
@@ -259,6 +273,13 @@ fn lookup_answers() -> Vec<(&'static str, Reply, &'static str)> {
         ("empty success", found(&[]), UNCLEAR),
         ("not found beside another code", mixed, "unclear:1106"),
         ("note without a date", found(&[undated]), SEEN_321),
+        (
+            "note with an unreadable RPS date",
+            found(&[dated("05/03/2027")]),
+            SEEN_321,
+        ),
+        ("note without an RPS date", found(&[dated("")]), SEEN_321),
+        ("note with an unreadable amount", found(&[priced("1.000,00")]), SEEN_321),
         ("note of another RPS", found(&[foreign]), SEEN),
         ("two valid notes", found(&[note(1, "N"), note(2, "N")]), SEEN),
         ("cancelled and valid", found(&[note(5, "C"), note(4, "N")]), "note:4"),
@@ -353,6 +374,65 @@ async fn test_mode_reaches_only_the_validation_operation() {
         assert!(matches!(event, Err(NfseTransportError::Config(_))));
         assert_eq!(city.actions(), [TEST_SEND; 3]);
     }
+}
+
+/// The test operation creates no note, and its reply may carry a key all the same (manual, pp. 60 and 61). ActaZ then
+/// repeats the number and does not say that no note exists.
+#[tokio::test]
+async fn a_test_reply_that_names_a_note_is_never_called_empty() {
+    let (pfx, cert) = test_certificate().await;
+    let city = MockCity::start(&pfx, vec![lot_accepted(1, 321)]).await;
+    let Ok(EmitDpsOutcome::ValidatedOnly {
+        summary, names_a_note, ..
+    }) = emit(&city.unreleased(), TEST, &cert).await
+    else {
+        panic!("a valid lot stays a validation");
+    };
+    assert!(names_a_note && summary.contains("cita a nota nº 321"), "{summary}");
+    assert!(!summary.contains("Nenhuma nota"), "{summary}");
+}
+
+/// The stored note is cut out of the reply and must still mean the same: a prefix or a default namespace declared
+/// on an outer element goes with it, and one of the note's own is not declared twice.
+#[tokio::test]
+async fn a_note_keeps_the_namespaces_declared_outside_it() {
+    let (pfx, cert) = test_certificate().await;
+    let plain = Note::default().xml();
+    let own = plain.replacen(
+        "<NFe xmlns=\"\">",
+        "<NFe a = '1' xmlns:n=\"urn:inner\"><n:Extra n:b=\"2\"/><c:Extra/>",
+        1,
+    );
+    let reply = |note: &str| {
+        Reply::Message(format!(
+            "<RetornoConsulta xmlns=\"urn:city\" xmlns:c=\"urn:a&amp;b\" xmlns:n=\"urn:outer\"><Cabecalho><Sucesso>true</Sucesso></Cabecalho>{note}</RetornoConsulta>"
+        ))
+    };
+    for (note, start) in [
+        (
+            own.as_str(),
+            "<NFe xmlns=\"urn:city\" xmlns:c=\"urn:a&amp;b\" a = '1' xmlns:n=\"urn:inner\">",
+        ),
+        (
+            plain.as_str(),
+            "<NFe xmlns:c=\"urn:a&amp;b\" xmlns:n=\"urn:outer\" xmlns=\"\">",
+        ),
+    ] {
+        let city = MockCity::start(&pfx, vec![reply(note)]).await;
+        let Ok(QueryDpsOutcome::Found(stored)) = look_up(&city.released(), REAL, &cert).await else {
+            panic!("the note is readable");
+        };
+        assert!(stored.xml.starts_with(start), "{}", &stored.xml[..160]);
+        let (_, sent_rest) = note.split_once('>').expect("start tag");
+        assert!(stored.xml.ends_with(sent_rest), "only the start tag changes");
+        roxmltree::Document::parse(&stored.xml).expect("a document of its own");
+    }
+    // The usual reply declares nothing that the note lacks, so not one byte changes.
+    let city = MockCity::start(&pfx, vec![found(&[Note::default()])]).await;
+    let Ok(QueryDpsOutcome::Found(stored)) = look_up(&city.released(), REAL, &cert).await else {
+        panic!("the note is readable");
+    };
+    assert_eq!(stored.xml, plain);
 }
 
 /// The last barrier: the provider a firm gets refuses to create or cancel before it connects.
