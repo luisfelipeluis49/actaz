@@ -15,6 +15,7 @@ mod corrections;
 mod figures;
 mod history;
 mod page;
+mod records;
 mod refusals;
 
 const PAGE: &str = "/erp/financeiro/fechamento";

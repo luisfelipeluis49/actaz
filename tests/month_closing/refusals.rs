@@ -91,6 +91,8 @@ async fn nobody_issues_or_cancels_an_invoice_of_a_closed_month(app: Application)
     assert_closed("draft of june", "issued_on", emit(&office, june.draft, NOW).await);
     let cancelled = invoicing::cancel(office.firm.id, june.invoice, "Erro na fatura", office.admin.id).await;
     assert_closed("cancelled invoice", "reason", cancelled);
+    // A draft is in no figure, so it can still be deleted.
+    invoicing::delete_draft(office.firm.id, june.draft, office.admin.id).await?;
     assert_eq!(office.books("2027-06").await?, before);
     Ok(())
 }

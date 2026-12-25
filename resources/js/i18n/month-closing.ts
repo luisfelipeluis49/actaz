@@ -44,7 +44,7 @@ export const closingText = {
         `${months.length === 1 ? 'Um mês anterior com movimento continua aberto' : `${months.length} meses anteriores com movimento continuam abertos`} (o mais recente é ${monthName(months[0] ?? '')}). Uma mudança neles ainda altera o saldo inicial, a receita de 12 meses do Simples e o limite do trimestre, e a estimativa guardada aqui pode ficar desatualizada.`,
     allClear: 'Nenhuma pendência encontrada neste mês.',
     whatCloses:
-        'Ao fechar, ninguém altera mais lançamentos, baixas, faturas e títulos deste mês, e a estimativa de impostos fica guardada como está.',
+        'Ao fechar, ninguém altera mais lançamentos, baixas, faturas e títulos deste mês, e o resultado e a estimativa de impostos ficam guardados como estão.',
     close: 'Fechar mês',
     closeTitle: (month: string) => `Fechar ${monthName(month)}?`,
     closeBody:
@@ -53,7 +53,7 @@ export const closingText = {
         'Para fechar o mês, é preciso poder gerir o financeiro e, quando o escritório tem impostos, também os impostos.',
     isClosed: (month: string) => `${capital(monthName(month))} está fechado.`,
     lateCorrection:
-        'Para corrigir algo deste mês, registre o lançamento em um mês aberto e informe em “Corrige um mês fechado” que ele se refere a este.',
+        'A página mostra os valores guardados no fechamento. Para corrigir algo deste mês, registre o lançamento em um mês aberto e informe em “Corrige um mês fechado” que ele se refere a este.',
     reopen: 'Reabrir mês',
     reopenTitle: (month: string) => `Reabrir ${monthName(month)}`,
     reopenBody:

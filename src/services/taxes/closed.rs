@@ -26,7 +26,7 @@ pub async fn estimate(firm_id: i64, month: Date) -> laravel::Result<Estimate> {
 }
 
 /// `None` while the month is open, and for a month closed when no estimate applied to the firm.
-async fn stored_estimate(firm_id: i64, month: Date) -> laravel::Result<Option<TaxComputation>> {
+pub(crate) async fn stored_estimate(firm_id: i64, month: Date) -> laravel::Result<Option<TaxComputation>> {
     let month = month.to_string();
     let stored = db::query!(
         "SELECT COALESCE(c.computed, t.computed)::text FROM finance_month_closures c

@@ -18,11 +18,15 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 
 const TABLES: [&str; 6] = [
     "ALTER TABLE tax_period_confirmations ADD CONSTRAINT tax_period_confirmations_firm_id_id_unique UNIQUE (firm_id, id)",
+    // The result is stored, because it depends on settings of the firm that may change later (basis, legal form).
     // `computed` is the estimate of a month that ActaZ does not calculate, which is never "conferido".
     "CREATE TABLE finance_month_closures (
         id BIGSERIAL PRIMARY KEY,
         firm_id BIGINT NOT NULL REFERENCES firms(id) ON DELETE RESTRICT,
         month DATE NOT NULL CHECK (extract(day FROM month) = 1),
+        recognition VARCHAR(16) NOT NULL CHECK (recognition IN ('caixa', 'competencia')),
+        income_cents BIGINT NOT NULL,
+        expense_cents BIGINT NOT NULL,
         tax_confirmation_id BIGINT,
         computed JSONB,
         closed_by_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,

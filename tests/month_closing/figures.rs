@@ -34,12 +34,42 @@ async fn closing_keeps_the_figures_that_the_person_saw(app: Application) -> lara
     query!("UPDATE firms SET iss_rate_bps=200 WHERE id={office.firm.id}")
         .update()
         .await?;
+    let (csv, _) = taxes::month_csv(office.firm.id, june()).await?;
     let changed = taxes::compute(office.firm.id, june()).await?;
     assert_ne!(changed.digest(), live.digest());
     assert_eq!(estimate_digest(&office).await?, (live.digest(), true));
+    assert!(csv.contains("conferido #1") && !csv.contains("alterado"), "{csv}");
     let revision = taxes::profile(office.firm.id).await?.revision;
     let again = taxes::confirm(office.firm.id, office.admin.id, june(), revision, &changed.digest()).await;
     assert_eq!(status_of(again), 409, "nothing new to confirm in a closed month");
+    Ok(())
+}
+
+/// The basis of the firm decides the result of a month, and a firm may change it later.
+#[laravel::test]
+async fn a_closed_month_keeps_its_result_when_the_firm_changes_the_basis(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let firm = office.firm.id;
+    office.title("receber", 80_000, "2027-06-01").await?;
+    office.close_june().await?;
+    query!("UPDATE firms SET revenue_recognition='caixa' WHERE id={firm}")
+        .update()
+        .await?;
+    assert_eq!(office.books("2027-06").await?.0, "0", "nothing was received in June");
+    let shown = month_closing::review(firm, june()).await?;
+    let result = shown.result;
+    assert_eq!(
+        (
+            result.recognition.as_str(),
+            result.income_cents.as_str(),
+            result.result_cents.as_str()
+        ),
+        ("competencia", "80000", "80000")
+    );
+    query!("UPDATE firms SET tax_regime=NULL,legal_form='autonomo_pf' WHERE id={firm}")
+        .update()
+        .await?;
+    assert_eq!(month_closing::review(firm, june()).await?.digest, shown.digest);
     Ok(())
 }
 

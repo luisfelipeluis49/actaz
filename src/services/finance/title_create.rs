@@ -8,6 +8,8 @@ use crate::support::civil_periods::add_months_cc132;
 
 pub async fn create_titles(firm_id: i64, input: NewTitle<'_>) -> laravel::Result<Vec<i64>> {
     db::transaction(async |tx| {
+        // The strong lock first: two people who already hold the weak one of the check would wait for each other.
+        lock_firm_update_tx(tx, firm_id).await?;
         ensure_open_tx(tx, firm_id, "competence_month", input.competence_month).await?;
         create_titles_tx(tx, firm_id, input).await
     })

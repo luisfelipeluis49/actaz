@@ -95,7 +95,8 @@ async fn a_closing_of_one_firm_leaves_the_others_alone(app: Application) -> lara
     let other = Firm::factory().create().await?;
     let admin = office.admin.id;
     query!(
-        "INSERT INTO finance_month_closures(firm_id,month,closed_by_user_id) VALUES({other.id},'2027-06-01',{admin})"
+        "INSERT INTO finance_month_closures(firm_id,month,recognition,income_cents,expense_cents,closed_by_user_id)
+         VALUES({other.id},'2027-06-01','caixa',0,0,{admin})"
     )
     .insert()
     .await?;

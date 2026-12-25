@@ -28,6 +28,13 @@ title or a new tax rate from changing that month. A firm that sent June to its a
 - The page is "Fechamento do mês" (`/erp/financeiro/fechamento`), in the finance menu, so a self-employed lawyer, who
   has no tax page, reaches it too.
 
+### The result
+
+The closing stores the basis (cash or accrual), the income and the expense of the month, and the page shows these for a
+closed month. The books calculate from the ledger, which no longer changes, but on the basis that the firm uses now: a
+firm that changes from cash to accrual sees another result for the same entries there. So the closing is the record of
+what the person saw.
+
 ### The tax estimate
 
 Closing computes the figures again in its transaction and refuses when they differ from what the person saw. A calculated
@@ -67,7 +74,8 @@ month is closed, the tax page and its CSV show this stored estimate, so a new ra
 - **Services** check first, and answer in Portuguese at the field of the form with the way out.
 - **Order:** closing takes `FOR UPDATE` on the firm, then on its tax profile. Every checked write holds at least
   `FOR KEY SHARE` on the firm before it reads the closings. So a write is in the figures that are closed, or it sees the
-  closing.
+  closing. A write that needs `FOR UPDATE` on the firm takes it before this check, so two writes do not wait for each
+  other.
 
 ### Jobs
 

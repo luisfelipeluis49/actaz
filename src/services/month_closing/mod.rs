@@ -38,7 +38,7 @@ pub async fn close(firm_id: i64, user_id: i64, month: Date, expected: &str) -> l
                 "Os valores mudaram desde que você abriu a página. Confira os novos valores e feche de novo.",
             ));
         }
-        store_closing_tx(tx, firm_id, user_id, (&day, figures.computation.as_ref())).await
+        store_closing_tx(tx, firm_id, user_id, (&day, &figures)).await
     })
     .await
 }
@@ -78,23 +78,28 @@ async fn store_closing_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     user_id: i64,
-    (month, computation): (&str, Option<&taxes::TaxComputation>),
+    (month, figures): (&str, &overview::Figures),
 ) -> laravel::Result<i64> {
     let (mut confirmation_id, mut computed) = (None, None);
-    if let Some(computation) = computation {
+    if let Some(computation) = &figures.computation {
         if computation.not_calculated.is_none() {
             confirmation_id = Some(taxes::confirm_closing_tx(tx, firm_id, user_id, month, computation).await?);
         } else {
             computed = Some(serde_json::to_string(computation).map_err(|_| laravel::abort(500))?);
         }
     }
+    let result = &figures.result;
     let id = tx
         .query(
-            "INSERT INTO finance_month_closures (firm_id, month, tax_confirmation_id, computed, closed_by_user_id, closed_at)
-             VALUES ($1, $2::date, $3, $4::jsonb, $5, $6) RETURNING id",
+            "INSERT INTO finance_month_closures (firm_id, month, recognition, income_cents, expense_cents,
+                 tax_confirmation_id, computed, closed_by_user_id, closed_at)
+             VALUES ($1, $2::date, $3, $4::bigint, $5::bigint, $6, $7::jsonb, $8, $9) RETURNING id",
         )
         .bind(firm_id)
         .bind(month)
+        .bind(&result.recognition)
+        .bind(stored_cents(&result.income_cents)?)
+        .bind(stored_cents(&result.expense_cents)?)
         .bind(confirmation_id)
         .bind(computed)
         .bind(user_id)
@@ -104,6 +109,10 @@ async fn store_closing_tx(
         .ok_or_else(|| laravel::abort(500))?;
     record(firm_id, user_id, "finance.month.closed", id, month).await?;
     Ok(id)
+}
+
+fn stored_cents(value: &str) -> laravel::Result<i64> {
+    value.parse().map_err(|_| laravel::abort(500))
 }
 
 /// Opens a closed month again. The caller has checked that the user is an administrator of the firm.

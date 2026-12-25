@@ -110,6 +110,31 @@ pub(super) async fn figures(firm_id: i64, month: Date) -> laravel::Result<Figure
     })
 }
 
+/// The figures of a closed month as they were closed; `None` while the month is open.
+async fn stored_figures(firm_id: i64, month: Date) -> laravel::Result<Option<Figures>> {
+    let day = month.to_string();
+    let stored = db::query!(
+        "SELECT recognition, income_cents, expense_cents FROM finance_month_closures
+         WHERE firm_id = {firm_id} AND month = {day}::date AND reopened_at IS NULL"
+    )
+    .select_one_as::<(String, i64, i64)>()
+    .await?;
+    let Some((recognition, income, expense)) = stored else {
+        return Ok(None);
+    };
+    let result = MonthResult {
+        month: taxes::month_label(month),
+        recognition,
+        income_cents: income.to_string(),
+        expense_cents: expense.to_string(),
+        result_cents: (i128::from(income) - i128::from(expense)).to_string(),
+    };
+    Ok(Some(Figures {
+        result,
+        computation: taxes::stored_estimate(firm_id, month).await?,
+    }))
+}
+
 /// The last twelve ended months, newest first.
 pub async fn months(firm_id: i64) -> laravel::Result<Vec<MonthRow>> {
     let closed = crate::services::finance::closed_months(firm_id).await?;
@@ -127,8 +152,12 @@ pub async fn months(firm_id: i64) -> laravel::Result<Vec<MonthRow>> {
 
 pub async fn review(firm_id: i64, month: Date) -> laravel::Result<MonthReview> {
     let day = month.to_string();
-    let figures = figures(firm_id, month).await?;
-    let closed = crate::services::finance::closed_months(firm_id).await?.contains(&day);
+    let stored = stored_figures(firm_id, month).await?;
+    let closed = stored.is_some();
+    let figures = match stored {
+        Some(figures) => figures,
+        None => figures(firm_id, month).await?,
+    };
     let (pending_lines, drafts) = db::query!(
         "SELECT (SELECT count(*) FROM bank_statement_lines WHERE firm_id = {firm_id} AND status = 'pendente'
                  AND posted_on >= {day}::date AND posted_on < {day}::date + interval '1 month'),
