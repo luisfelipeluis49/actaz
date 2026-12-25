@@ -51,7 +51,7 @@ pub async fn create_package(
     input: CreatePackageInput,
 ) -> laravel::Result<FilingPackage> {
     validate_create_input(legal_case, &input).await?;
-    let cnj_raw = resolve_cnj_input(legal_case, input.cnj_number.as_deref());
+    let cnj_raw = resolve_cnj_input(legal_case, input.cnj_number.as_deref())?;
     let (normalized_cnj, court_code, court_system) = classify_cnj_fields(&cnj_raw);
     let stored = prepare_stored_metadata(legal_case.is_sealed, &input, &normalized_cnj)?;
 

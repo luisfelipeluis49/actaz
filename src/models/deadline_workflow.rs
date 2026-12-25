@@ -163,9 +163,10 @@ pub fn status_condition(status: WorkflowStatus) -> laravel::db::Condition {
     }
 }
 
-/// The court's local zone for a deadline (#103, G1): its court reference, or the case's CNJ number.
+/// The court's local zone for a deadline (#103, G1): its court reference, or the case's CNJ number. Not knowing the
+/// court never stops the proof of a filing, so a number that cannot be read counts like a case without one.
 pub async fn court_time_zone(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<String> {
-    let court = crate::models::deadline::court_for(deadline.court_ref.as_deref(), legal_case);
+    let court = crate::models::deadline::court_for(deadline.court_ref.as_deref(), legal_case).unwrap_or_default();
     crate::models::court::time_zone_for(&court).await
 }
 

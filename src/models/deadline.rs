@@ -154,13 +154,27 @@ pub fn request_for(deadline: &Deadline) -> Option<DeadlineRequest> {
     })
 }
 
+pub const UNREADABLE_COURT: &str = "Não foi possível ler o número deste processo, que diz qual é o tribunal. Informe o \
+     tribunal no prazo ou fale com o suporte.";
+
 /// Court for a deadline: the explicit `J.TR` reference, or the one embedded in the case's CNJ number
 /// (read through `LegalCase::text`, since a sealed case's number is encrypted, #28).
-pub fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> CourtRef {
-    explicit
+///
+/// A number that no key opens is refused, not left out: the calendar of another court gives another fatal date (#519).
+pub fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> laravel::Result<CourtRef> {
+    if let Some(court) = explicit.and_then(CourtRef::parse) {
+        return Ok(court);
+    }
+    let text = legal_case.real_text().map_err(|_| {
+        let mut errors = InvalidInput::new();
+        errors.add("court_ref", UNREADABLE_COURT);
+        errors
+    })?;
+    Ok(text
+        .case_number
+        .as_deref()
         .and_then(CourtRef::parse)
-        .or_else(|| legal_case.text().case_number.as_deref().and_then(CourtRef::parse))
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 /// Runs the engine and turns rule violations into pt-BR validation errors on the matching form field.

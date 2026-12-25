@@ -111,7 +111,11 @@ function TokenFields({ form, connection }: { form: ConnectionForm; connection: C
                 form={form}
                 name="verify_token"
                 label={whatsappText.fields.verifyToken}
-                hint={whatsappText.setup.verifyTokenHint}
+                hint={
+                    connection?.verify_token_unreadable
+                        ? whatsappText.hints.verifyTokenUnreadable
+                        : whatsappText.setup.verifyTokenHint
+                }
                 type="password"
                 autoComplete="new-password"
                 placeholder={connection?.has_verify_token ? saved : ''}

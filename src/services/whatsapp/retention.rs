@@ -44,7 +44,7 @@ async fn ensure_connection_active(firm_id: i64) -> laravel::Result<()> {
         .filter(WhatsappConnection::firm_id.eq(firm_id))
         .first()
         .await?
-        && (conn.status != "connected" || conn.access_token_encrypted.as_str().is_empty())
+        && conn.live_token().is_none()
     {
         return Err(laravel::abort_with(422, "A conexão do WhatsApp está desconectada."));
     }

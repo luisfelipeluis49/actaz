@@ -13,14 +13,14 @@ use std::sync::{Arc, Mutex};
 
 use super::{deliver_webhook, seed_user_with_permission, webhook_payload};
 
-const WABA: &str = "100000000000001";
-const NUMBER: &str = "200000000000002";
+pub(super) const WABA: &str = "100000000000001";
+pub(super) const NUMBER: &str = "200000000000002";
 
 /// Meta's next answer, or `None` for a call that never got one.
-type Answer = Option<(u16, Value)>;
+pub(super) type Answer = Option<(u16, Value)>;
 
 #[derive(Default)]
-struct Meta {
+pub(super) struct Meta {
     answers: Mutex<VecDeque<Answer>>,
     calls: Mutex<Vec<String>>,
 }
@@ -47,7 +47,7 @@ impl Meta {
         })
     }
 
-    fn calls(&self) -> Vec<String> {
+    pub(super) fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
 }
@@ -71,7 +71,7 @@ impl WhatsappTransport for Meta {
     }
 }
 
-fn answering(app: &Application, answers: impl IntoIterator<Item = Answer>) -> Arc<Meta> {
+pub(super) fn answering(app: &Application, answers: impl IntoIterator<Item = Answer>) -> Arc<Meta> {
     let meta = Arc::new(Meta::default());
     meta.answers.lock().unwrap().extend(answers);
     app.swap(WhatsappTransportOverride(Some(meta.clone())));
@@ -79,7 +79,7 @@ fn answering(app: &Application, answers: impl IntoIterator<Item = Answer>) -> Ar
 }
 
 /// The replies to incoming messages go here: the test queue runs each job at once.
-fn replies(app: &Application) -> Arc<FakeWhatsappClient> {
+pub(super) fn replies(app: &Application) -> Arc<FakeWhatsappClient> {
     let client = Arc::new(FakeWhatsappClient::new("verify-secret"));
     app.swap(WhatsappClientOverride(Some(client.clone())));
     client
@@ -121,24 +121,24 @@ fn refused(status: u16, code: i64) -> Answer {
     ))
 }
 
-fn accepted() -> [Answer; 3] {
+pub(super) fn accepted() -> [Answer; 3] {
     [full_token(), numbers("CONNECTED"), subscribed()]
 }
 
-fn meta_app() -> Application {
+pub(super) fn meta_app() -> Application {
     app::testing::configure()
         .with_env("WHATSAPP_APP_SECRET", "meta-app-secret-123")
         .with_env("WHATSAPP_PROVIDER", "meta")
         .create()
 }
 
-async fn firm_and_admin() -> laravel::Result<(Firm, User)> {
+pub(super) async fn firm_and_admin() -> laravel::Result<(Firm, User)> {
     let firm = create!(Firm::factory() {}).await?;
     let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
     Ok((firm, admin))
 }
 
-async fn save(app: &Application, firm: &Firm, admin: &User, access_token: &str) {
+pub(super) async fn save(app: &Application, firm: &Firm, admin: &User, access_token: &str) {
     let revision = connection_of(firm.id).await.map(|c| c.revision);
     app.post(format!("/adm/whatsapp/{}", firm.id))
         .acting_as(admin)
@@ -153,14 +153,14 @@ async fn save(app: &Application, firm: &Firm, admin: &User, access_token: &str) 
         .assert_status(302);
 }
 
-async fn check_again(app: &Application, firm: &Firm, admin: &User) {
+pub(super) async fn check_again(app: &Application, firm: &Firm, admin: &User) {
     app.post(format!("/adm/whatsapp/{}/check", firm.id))
         .acting_as(admin)
         .await
         .assert_status(302);
 }
 
-async fn connection_of(firm_id: i64) -> Option<WhatsappConnection> {
+pub(super) async fn connection_of(firm_id: i64) -> Option<WhatsappConnection> {
     WhatsappConnection::query()
         .filter(WhatsappConnection::firm_id.eq(firm_id))
         .first()
@@ -169,12 +169,12 @@ async fn connection_of(firm_id: i64) -> Option<WhatsappConnection> {
 }
 
 /// The status and the reason of the firm's connection.
-async fn state(firm: &Firm) -> (String, Option<String>) {
+pub(super) async fn state(firm: &Firm) -> (String, Option<String>) {
     let conn = connection_of(firm.id).await.unwrap();
     (conn.status, conn.last_error_code)
 }
 
-async fn queued_events(firm: &Firm) -> u64 {
+pub(super) async fn queued_events(firm: &Firm) -> u64 {
     WhatsappWebhookEvent::query()
         .filter(WhatsappWebhookEvent::firm_id.eq(firm.id))
         .count()
@@ -247,7 +247,7 @@ async fn every_refusal_keeps_the_data_and_names_the_reason(app: Application) -> 
 
         assert_eq!(state(&firm).await, ("error".to_string(), Some(reason.to_string())));
         let conn = connection_of(firm.id).await.unwrap();
-        assert_eq!(conn.access_token_encrypted.as_str(), "system-user-token", "{reason}");
+        assert_eq!(conn.read_access_token(), Ok(Some("system-user-token")), "{reason}");
         assert!(meta.answers.lock().unwrap().is_empty(), "{reason}: calls left over");
         app.get("/adm/whatsapp").acting_as(&admin).await.assert_status(200);
         disconnect(&app, &firm, &admin).await;

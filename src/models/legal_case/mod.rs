@@ -1,7 +1,6 @@
 use std::fmt;
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::db::{self, Builder, Condition};
 use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::time::{Timestamp, civil};
@@ -13,6 +12,7 @@ use crate::models::{
 };
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::CnjNumber;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 /// A judicial or extrajudicial matter (processo). See `docs/domain/cases.md`.
 #[model]
@@ -43,8 +43,9 @@ pub struct LegalCase {
     pub secrecy_lifted_by_user_id: Option<i64>,
     /// The decision that lifted the secrecy, encrypted with `APP_KEY` (entered while the case is sealed; it stays
     /// encrypted after the release). Never logged.
+    #[default]
     #[serde(skip)]
-    pub secrecy_lift_decision: Option<Encrypted<String>>,
+    pub secrecy_lift_decision: LenientEncrypted<String>,
     /// One of [`CASE_STATUSES`]. Kept as text so other modules' factories stay source compatible.
     pub status: String,
     pub contracted_fee_cents: Option<i64>,
@@ -66,8 +67,9 @@ pub struct LegalCase {
     pub description: Option<String>,
     /// The real [`CaseText`] of a sealed case, encrypted with `APP_KEY`. The plain columns then hold
     /// [`SEALED_TITLE`] and `NULL`s. Read text through [`LegalCase::text`], never the columns.
+    #[default]
     #[serde(skip)]
-    pub sealed_text: Option<Encrypted<CaseText>>,
+    pub sealed_text: LenientEncrypted<CaseText>,
     /// Blind index of the CNJ number (`support::blind_index::cnj_index`), set for every numbered case.
     #[serde(skip)]
     pub case_number_index: Option<String>,
@@ -82,8 +84,9 @@ pub struct LegalCase {
     pub plaintiff_pending_since: Option<civil::Date>,
     #[default]
     pub portal_enabled: bool,
+    #[default]
     #[serde(skip)]
-    pub portal_status_summary_encrypted: Option<Encrypted<String>>,
+    pub portal_status_summary_encrypted: LenientEncrypted<String>,
     /// Client's side (polo) on the case (#198, ADR 0071): one of [`CLIENT_POLOS`], or `None`.
     pub client_polo: Option<String>,
     /// Outcome from the client's side (#71, ADR 0071): one of [`OUTCOMES`], or `None` while undecided.
@@ -98,8 +101,9 @@ pub struct LegalCase {
     pub sealed_monitoring_opted_in: bool,
     pub sealed_monitoring_opted_in_at: Option<Timestamp>,
     pub sealed_monitoring_opted_in_by: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub sealed_monitoring_reason_encrypted: Option<Encrypted<String>>,
+    pub sealed_monitoring_reason_encrypted: LenientEncrypted<String>,
     pub sealed_monitoring_revoked_at: Option<Timestamp>,
     pub sealed_monitoring_revoked_by: Option<i64>,
     /// Outcome of the last conflict check (#519, ADR 0025): one of the `CONFLICT_*` values. `None` means that nobody
@@ -189,24 +193,6 @@ impl LegalCase {
             LEVEL_SIGILOSO
         } else {
             &self.confidentiality_level
-        }
-    }
-
-    /// The case's real free text: decrypted for a sealed case, the plain columns otherwise.
-    /// Only call it on a case the user may see (see [`LegalCase::visible_to`]).
-    pub fn text(&self) -> CaseText {
-        if self.is_sealed
-            && let Some(sealed) = &self.sealed_text
-        {
-            return (**sealed).clone();
-        }
-
-        CaseText {
-            title: self.title.clone(),
-            case_number: self.case_number.clone(),
-            subject: self.subject.clone(),
-            opposing_party: self.opposing_party.clone(),
-            description: self.description.clone(),
         }
     }
 }

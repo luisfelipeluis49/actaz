@@ -125,14 +125,14 @@ impl Subject<'_> {
     }
 
     /// Whether the case has a text for the opposing party that names nobody. The rows of an opportunity say it
-    /// themselves ([`Party::is_unknown`]).
+    /// themselves ([`Party::is_unknown`]). A text that cannot be read counts as one that names nobody known.
     pub(super) fn has_unnamed_party(self) -> bool {
         match self {
             Self::Opportunity(_) | Self::Contact(_) => false,
-            Self::Case(legal_case) => legal_case
-                .text()
-                .opposing_party
-                .is_some_and(|text| !text.trim().is_empty() && !names_somebody(&text)),
+            Self::Case(legal_case) => legal_case.real_text().map_or(true, |text| {
+                text.opposing_party
+                    .is_some_and(|text| !text.trim().is_empty() && !names_somebody(&text))
+            }),
         }
     }
 
@@ -185,7 +185,7 @@ async fn opportunity_parties(opportunity: &Opportunity, max: i64) -> laravel::Re
 }
 
 fn case_party(legal_case: &LegalCase) -> Option<Party> {
-    let text = legal_case.text().opposing_party?;
+    let text = legal_case.real_text().ok()?.opposing_party?;
     names_somebody(&text).then(|| Party {
         id: CASE_PARTY,
         name_keys: party_names(&text, None),

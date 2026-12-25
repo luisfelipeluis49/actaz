@@ -206,7 +206,7 @@ async fn assert_disconnect_refuses_replies(app: &Application, firm_id: i64, admi
         .first_or_fail()
         .await?;
     assert_eq!(conn.status, "disconnected");
-    assert!(conn.access_token_encrypted.as_str().is_empty());
+    assert_eq!(conn.read_access_token(), Ok(None));
 
     let thread = create!(WhatsappThread {
         firm_id: firm_id,

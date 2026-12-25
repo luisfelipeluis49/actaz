@@ -7,6 +7,8 @@ export interface CaseView {
     id: number;
     case_type: string;
     title: string;
+    /** No key opens the text of the case, so its five fields come empty (#519). */
+    has_unreadable_text: boolean;
     status: string;
     case_number: string | null;
     court: string | null;

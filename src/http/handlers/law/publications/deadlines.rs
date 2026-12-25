@@ -157,7 +157,7 @@ async fn deadline_request(
 }
 
 /// The court of the publication's case number, or of the linked case when the publication has none.
-fn publication_court(publication: &Publication, legal_case: &LegalCase) -> CourtRef {
+fn publication_court(publication: &Publication, legal_case: &LegalCase) -> laravel::Result<CourtRef> {
     court_for(publication.real_case_number().as_deref(), legal_case)
 }
 
@@ -167,7 +167,7 @@ async fn chosen_court(
     legal_case: &LegalCase,
     chosen: Option<&str>,
 ) -> laravel::Result<CourtRef> {
-    let court = publication_court(publication, legal_case);
+    let court = publication_court(publication, legal_case)?;
     let Some(code) = chosen.map(str::trim).filter(|code| !code.is_empty()) else {
         return Ok(court);
     };
@@ -205,7 +205,10 @@ pub async fn court_choices(
     let Some(legal_case) = linked.filter(|_| can_create) else {
         return Ok(PublicationCourt::default());
     };
-    let court = publication_court(publication, legal_case);
+    // The page opens without the choice of a unit; the form refuses to count without a court.
+    let Ok(court) = publication_court(publication, legal_case) else {
+        return Ok(PublicationCourt::default());
+    };
     let suggested = match publication.court_unit.as_deref() {
         Some(organ) => unit_named(&court, organ).await?.map(|code| SuggestedUnit {
             code,

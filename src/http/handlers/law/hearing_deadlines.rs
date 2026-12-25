@@ -95,7 +95,7 @@ async fn deadline_request(
     legal_case: &LegalCase,
     explicit_court: Option<&str>,
 ) -> laravel::Result<DeadlineRequest> {
-    let court = court_for(explicit_court, legal_case);
+    let court = court_for(explicit_court, legal_case)?;
     let zone = time_zone_for(&court).await?;
     Ok(DeadlineRequest {
         kind: DeadlineKind::Procedural,

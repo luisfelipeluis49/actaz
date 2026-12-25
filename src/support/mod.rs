@@ -8,6 +8,7 @@ pub mod file_name;
 pub mod i18n;
 pub mod key_rotation;
 pub mod legal_notes;
+pub mod lenient_encrypted;
 pub mod local_time;
 pub mod model_tier;
 pub mod money;

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::deadlines::{alternate_trigger, find_firm_case, stf_channel_error};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline::{calendar_for, court_for};
+use crate::models::deadline::{UNREADABLE_COURT, calendar_for, court_for};
 use crate::models::{DeadlinePolicy, User};
 use crate::support::deadlines::{
     AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH,
@@ -113,7 +113,9 @@ pub async fn show(
         return Ok(rejection);
     }
 
-    let court = court_for(explicit_court, &legal_case);
+    let Ok(court) = court_for(explicit_court, &legal_case) else {
+        return Ok(Json(json!({ "ready": true, "error": UNREADABLE_COURT })));
+    };
     let alternate_trigger = match checked_alternate(&query, &court, trigger_kind) {
         Ok(alternate) => alternate,
         Err(rejection) => return Ok(rejection),

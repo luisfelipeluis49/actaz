@@ -119,6 +119,7 @@ const pageProps = (extra = {}) => ({
     can_manage_portal: true,
     portal_enabled: false,
     portal_status_summary: null,
+    portal_summary_unreadable: false,
     portal_publications: [],
     ...extra,
 });
@@ -446,4 +447,24 @@ await test('conflicts: a check that fails or finds nobody to compare is told, an
     globalThis.__HTTP__ = { [`post ${CHECK}`]: { status: null, report: null } };
     await press('Verificar conflitos');
     assert.match(textOf(section('case-conflicts')), /Informe o cliente ou a parte contrária/);
+});
+
+await test('unreadable text: the page says so where the value would be, and never that there is none', async () => {
+    const lost = 'Texto ilegível: fale com o suporte';
+    await open({
+        legal_case: { ...legalCase, title: lost, has_unreadable_text: true, case_number: null, opposing_party: null },
+        portal_summary_unreadable: true,
+    });
+    assert.equal(textOf($('h1')), lost);
+    const page = document.body.textContent;
+    assert.match(page, /O texto deste processo está ilegível/);
+    assert.match(page, /Número CNJ ilegível/);
+    assert.doesNotMatch(page, /Sem número CNJ/);
+    assert.match(textOf(section('case-parties')), /Texto ilegível/);
+
+    // The form of the summary starts empty: the words about the fault are nothing to save.
+    await press('Configurar portal');
+    const summary = $('#portal-status-summary');
+    assert.equal(summary.value, '');
+    assert.match(document.body.textContent, /Deixe em branco para mantê-lo/);
 });

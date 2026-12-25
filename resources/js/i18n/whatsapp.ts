@@ -21,6 +21,8 @@ export const whatsappText = {
             'Um número ligado à API deixa de funcionar no aplicativo do WhatsApp no celular (o comum e o Business). Ligações e SMS continuam. Nunca use o seu número pessoal: use um número só do escritório, ou o número de teste da Meta.',
         tokenHidden:
             'Por segurança, os tokens salvos nunca são exibidos novamente. Preencha apenas se desejar substituí-los.',
+        verifyTokenUnreadable:
+            'O token de verificação guardado está ilegível. Digite outro aqui e use o mesmo na configuração do webhook na Meta.',
         lastWebhook: 'Último webhook recebido',
         configuredBy: 'Última atualização por',
         providerNotConfigured: 'Provedor WhatsApp não configurado (modo simulado ativo).',
@@ -44,6 +46,8 @@ export const whatsappText = {
             `Em ${when} chegou uma mensagem sem número de telefone, de um contato que usa nome de usuário no WhatsApp. O ActaZ ainda não registra essas mensagens: ela não aparece em CRM > WhatsApp.`,
         /* One sentence for each reason kept by the server (`CheckFailure::code`, and `not_checked` before the check). */
         reasons: {
+            token_unreadable:
+                'O token guardado está ilegível e não pode ser usado. Cole o token do usuário do sistema de novo e salve. Nada é enviado até lá.',
             not_checked: 'A Meta ainda não respondeu sobre estes dados. Use “Verificar de novo”.',
             token_invalid:
                 'A Meta recusou o token: ele está errado, venceu ou foi revogado. Gere um token novo no usuário do sistema, salve-o aqui e verifique de novo.',

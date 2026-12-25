@@ -6,6 +6,7 @@ import { type ConsentPurpose, consentPurposeLabels, contactStatuses, crm, retent
 import { clientFormText, contactKindText } from '../../../i18n/crm-client';
 import { contactText as text, portalMailLabels } from '../../../i18n/crm-contact';
 import { portalStrings } from '../../../i18n/portal';
+import { unreadableText } from '../../../i18n/unreadable';
 import { Badge, type BadgeTone, Button, Facts, Menu, Notice, Section, useConfirm } from '../../ui';
 
 export interface Contact {
@@ -51,10 +52,18 @@ export interface Identity {
     address: string | null;
 }
 
-type DataProps = { contact: Contact; identity: Identity; subject: string | null; description: string | null };
+type DataProps = {
+    contact: Contact;
+    identity: Identity;
+    subject: string | null;
+    description: string | null;
+    /** `subject` and `description`, when the stored text cannot be opened (#519). */
+    unreadable: string[];
+};
 
 /** How to reach the person and what they asked for. */
-export function ContactData({ contact, identity, subject, description }: DataProps) {
+export function ContactData({ contact, identity, subject, description, unreadable }: DataProps) {
+    const lost = (field: string) => unreadable.includes(field) && unreadableText.placeholder;
     const { email, phone, status } = contact;
     const { document, document_to_review, address } = identity;
     return (
@@ -75,10 +84,12 @@ export function ContactData({ contact, identity, subject, description }: DataPro
                     },
                     { label: text.address, value: address },
                     { label: crm.status, value: contactStatuses[status] ?? status },
-                    { label: crm.subject, value: subject },
+                    { label: crm.subject, value: lost('subject') || subject },
                     {
                         label: crm.description,
-                        value: description && <span className="whitespace-pre-wrap">{description}</span>,
+                        value:
+                            lost('description') ||
+                            (description && <span className="whitespace-pre-wrap">{description}</span>),
                     },
                 ]}
             />

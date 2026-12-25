@@ -46,11 +46,9 @@ async fn assert_lift_is_recorded(app: &Application, f: &Fixture) -> laravel::Res
     let case = LegalCase::find_or_fail(f.sealed.id).await?;
     assert!(case.is_sealed);
     assert_eq!(case.secrecy_lifted_on, Some(civil::date(2026, 11, 30)));
-    assert_eq!(
-        case.secrecy_lift_decision.as_deref().map(String::as_str),
-        Some(DECISION)
-    );
     let case_id = case.id;
+    let decision = case.secrecy_lift_decision.read("legal_cases", case_id);
+    assert_eq!(decision, Ok(Some(&DECISION.to_string())));
     let raw: Option<String> = db::query!("SELECT secrecy_lift_decision FROM legal_cases WHERE id = {case_id}")
         .scalar()
         .await?;

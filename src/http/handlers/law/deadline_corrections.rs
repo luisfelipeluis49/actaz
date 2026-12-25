@@ -76,7 +76,7 @@ pub async fn edit(Authenticated(user): Authenticated<User>, Params(deadline_id):
     SealedCaseView::record(user.id, &legal_case, SURFACE_DEADLINE).await?;
 
     let text = legal_case.text();
-    let own_court = court_for(None, &legal_case).code();
+    let own_court = court_for(None, &legal_case).ok().and_then(|court| court.code());
     Ok(inertia::render(
         "Erp/Law/Deadlines/Correct",
         props! {

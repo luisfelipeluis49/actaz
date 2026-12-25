@@ -104,7 +104,7 @@ async fn settle(
     actor_id: Option<i64>,
 ) -> laravel::Result<Applied> {
     let legal_case = linked_case(&communication).await?;
-    let court = court_of(&communication, legal_case.as_ref());
+    let court = court_of(&communication, legal_case.as_ref())?;
     let zone = time_zone_for(&court).await?;
     let from = communication
         .sent_on
@@ -407,13 +407,13 @@ fn kept_alert(communication: &DomicilioCommunication) -> Option<String> {
 }
 
 /// The court of a communication: its own `J.TR` (from the CNJ number), else the linked case's.
-pub fn court_of(communication: &DomicilioCommunication, legal_case: Option<&LegalCase>) -> CourtRef {
-    communication
-        .court_ref
-        .as_deref()
-        .and_then(CourtRef::parse)
-        .or_else(|| legal_case.map(|c| court_for(None, c)))
-        .unwrap_or_default()
+pub fn court_of(communication: &DomicilioCommunication, legal_case: Option<&LegalCase>) -> laravel::Result<CourtRef> {
+    let own = communication.court_ref.as_deref().and_then(CourtRef::parse);
+    match (own, legal_case) {
+        (Some(court), _) => Ok(court),
+        (None, Some(legal_case)) => court_for(None, legal_case),
+        (None, None) => Ok(CourtRef::default()),
+    }
 }
 
 pub async fn linked_case(communication: &DomicilioCommunication) -> laravel::Result<Option<LegalCase>> {

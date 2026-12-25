@@ -8,6 +8,7 @@ use crate::models::legal_case::{
     CONFLICT_CLEAR, CONFLICT_INCOMPLETE, CONFLICT_PARTIAL, CONFLICT_POSSIBLE, CONFLICT_RELEASED,
 };
 use crate::models::{LegalCase, User, record_activity};
+use crate::support::lenient_encrypted::Unreadable;
 
 use super::party_words::names_somebody;
 use super::{Report, screen};
@@ -32,8 +33,11 @@ impl Report {
 /// Compares the client and the opposing party of the case and keeps the outcome on the case. `None` when it names
 /// neither: nothing was compared, so the case has no status. Needs the firm lock (`crm_funnel::lock_funnel`).
 pub async fn check_case(legal_case: &LegalCase, actor: &User) -> laravel::Result<Option<Report>> {
-    let opposing_party = legal_case.text().opposing_party;
-    let named = opposing_party.is_some_and(|text| names_somebody(&text));
+    let named = match legal_case.real_text() {
+        Ok(text) => text.opposing_party.is_some_and(|text| names_somebody(&text)),
+        // Nobody knows whether it names somebody, so the case may not look unchecked or clear (#519).
+        Err(Unreadable) => true,
+    };
     if legal_case.contact_id.is_none() && !named {
         save_status(legal_case, None).await?;
         return Ok(None);

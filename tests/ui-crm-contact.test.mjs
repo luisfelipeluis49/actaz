@@ -42,6 +42,7 @@ const PAGE = {
     contact: CONTACT,
     subject: null,
     description: null,
+    unreadable_texts: [],
     consents: [],
     can_revoke: false,
     can_erase: true,
@@ -271,4 +272,15 @@ await test('Contact: a refused invitation says why, next to the button', async (
     assert.equal(visits().at(-1).url, '/erp/crm/contacts/3/portal/convite');
     await act(() => answerVisit('onError', { portal: 'O convite não foi enviado.' }));
     assert.equal(document.querySelector('[role="alert"]').textContent.trim(), 'O convite não foi enviado.');
+});
+
+await test('Contact: a text that no key opens is named, and the triage starts with an empty field', async () => {
+    await renderContact({ unreadable_texts: ['subject'], description: 'Relato', assisted_ids: [8] });
+    assert.match(document.body.textContent, /Texto ilegível: fale com o suporte/);
+    await press('Mais');
+    const triage = [...document.querySelectorAll('[role="menuitem"]')].find((i) => i.textContent === 'Editar triagem');
+    await act(() => triage.click());
+    assert.equal(dialog().querySelector('input[name="subject"]').value, '');
+    assert.equal(dialog().querySelector('textarea[name="description"]').value, 'Relato');
+    assert.equal(dialog().textContent.match(/Deixe em branco para mantê-lo/g).length, 1);
 });

@@ -302,13 +302,11 @@ async fn can_generate_documents(user: &User, legal_case: &LegalCase) -> bool {
 /// Client-portal settings and the publications shown there (never for sealed cases).
 async fn insert_portal(props: &mut Props, firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {
     props.insert("portal_enabled", legal_case.portal_enabled);
-    props.insert(
-        "portal_status_summary",
-        legal_case
-            .portal_status_summary_encrypted
-            .as_ref()
-            .map(|s| s.as_str().to_string()),
-    );
+    let summary = legal_case
+        .portal_status_summary_encrypted
+        .read("legal_cases", legal_case.id);
+    props.insert("portal_summary_unreadable", summary.is_err());
+    props.insert("portal_status_summary", summary.ok().flatten().cloned());
     let publications = if legal_case.is_sealed {
         Vec::new()
     } else {

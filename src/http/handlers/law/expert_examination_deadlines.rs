@@ -65,7 +65,7 @@ pub async fn store(
         DerivedDeadlineRule::parse(&form.rule).ok_or_else(|| field_error("rule", "Selecione um prazo válido."))?;
     let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;
 
-    let request = deadline_request(&form, rule, &legal_case, explicit_court);
+    let request = deadline_request(&form, rule, &legal_case, explicit_court)?;
     let new_deadline = NewDeadline {
         title: cited_title(&form.title, rule),
         assignee_id: form.assignee_id,
@@ -112,8 +112,8 @@ fn deadline_request(
     rule: DerivedDeadlineRule,
     legal_case: &LegalCase,
     explicit_court: Option<&str>,
-) -> DeadlineRequest {
-    DeadlineRequest {
+) -> laravel::Result<DeadlineRequest> {
+    Ok(DeadlineRequest {
         kind: rule.kind(),
         trigger_kind: form.trigger_kind,
         trigger_date: form.trigger_date,
@@ -121,10 +121,10 @@ fn deadline_request(
         unit: rule.unit(),
         doubled_reason: form.doubled_reason,
         substantive_nature: None,
-        court: court_for(explicit_court, legal_case),
+        court: court_for(explicit_court, legal_case)?,
         soft_offset_days: form.soft_offset_days,
         alternate_trigger: None,
-    }
+    })
 }
 
 /// The deadline title always carries the statute it comes from.

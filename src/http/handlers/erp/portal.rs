@@ -271,7 +271,10 @@ async fn update_case_portal(
         ));
     }
 
-    let summary_encrypted = non_blank(input.portal_status_summary.as_deref());
+    let summary_encrypted = legal_case
+        .portal_status_summary_encrypted
+        .after_form(non_blank(input.portal_status_summary.as_deref()))
+        .await?;
 
     update!(legal_case {
         portal_enabled: input.portal_enabled,

@@ -17,6 +17,7 @@ import {
 import { retentionIsOver, useOldClosingDate } from '../../../../components/law/cases/oldClosingDate';
 import type { OpenLevel } from '../../../../i18n/case-access';
 import { dayInSaoPaulo } from '../../../../i18n/cases';
+import { unreadableText } from '../../../../i18n/unreadable';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -53,6 +54,16 @@ function StaleNotice({ message, editHref }: { message: string; editHref: string 
 function OpenedVersion({ legalCase }: { legalCase: CaseView }) {
     const [updatedAt] = useState(legalCase.updated_at);
     return <input type="hidden" name="updated_at" value={updatedAt} />;
+}
+
+/** Tells the server that the empty fields of the text are no mistake, and the person what filling them in does. */
+function UnreadableNotice() {
+    return (
+        <Notice tone="warning" title={unreadableText.caseTitle}>
+            <input type="hidden" name="keeps_unreadable_text" value="1" />
+            {unreadableText.caseForm}
+        </Notice>
+    );
 }
 
 function ErrorSummary() {
@@ -104,6 +115,7 @@ function CaseFormBody({ legal_case, suggestion, errors, processing, caseType, on
     return (
         <>
             <FormNotice legalCase={legal_case} errors={errors} />
+            {legal_case?.has_unreadable_text && <UnreadableNotice />}
             <IdentificationSection
                 {...section}
                 caseType={caseType}

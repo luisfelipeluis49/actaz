@@ -11,6 +11,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, LegalCasePolicy, SealedCaseView, User};
 use crate::services::finance::FinanceTitle;
 use crate::services::{crm_funnel::field_error, finance, finance_collection};
+use crate::support::lenient_encrypted::is_placeholder;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -173,6 +174,30 @@ fn title_totals(titles: &[finance::FinanceTitle], settlements: &[finance::TitleS
     Ok(json!({"open_cents":open_total,"overdue_cents":overdue_total,"paid_period_cents":paid_total}))
 }
 
+/// One line of the file. The words of the page about an unreadable case are not its number (#519).
+fn csv_line(title: &FinanceTitle) -> String {
+    let case_reference = match title.case_reference.as_deref() {
+        Some(reference) if is_placeholder(reference) => "Não pôde ser lido",
+        reference => reference.unwrap_or(""),
+    };
+    format!(
+        "{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        title.id,
+        csv_text_cell(&title.kind),
+        csv_text_cell(&title.category_name),
+        csv_text_cell(&title.description),
+        csv_text_cell(title.document_number.as_deref().unwrap_or("")),
+        title.due_on,
+        title.competence_month,
+        title.amount_cents,
+        title.paid_cents,
+        title.outstanding_cents,
+        csv_text_cell(&title.status),
+        csv_text_cell(title.contact_name.as_deref().unwrap_or("")),
+        csv_text_cell(case_reference)
+    )
+}
+
 pub(super) async fn export_titles(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -184,24 +209,7 @@ pub(super) async fn export_titles(
     let (titles, _) = filtered_titles(&user, ctx.firm.id, &kind, &filters).await?;
     let row_count = titles.len();
     let mut csv = vec!["id,tipo,categoria,descricao,documento,vencimento,competencia,valor_centavos,pago_centavos,saldo_centavos,status,contato,processo".to_owned()];
-    for title in titles {
-        csv.push(format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
-            title.id,
-            csv_text_cell(&title.kind),
-            csv_text_cell(&title.category_name),
-            csv_text_cell(&title.description),
-            csv_text_cell(title.document_number.as_deref().unwrap_or("")),
-            title.due_on,
-            title.competence_month,
-            title.amount_cents,
-            title.paid_cents,
-            title.outstanding_cents,
-            csv_text_cell(&title.status),
-            csv_text_cell(title.contact_name.as_deref().unwrap_or("")),
-            csv_text_cell(title.case_reference.as_deref().unwrap_or(""))
-        ));
-    }
+    csv.extend(titles.iter().map(csv_line));
     crate::services::export_guard::record_export(ctx.firm.id, user.id, "finance_titles_csv", row_count).await?;
     let body = csv.join("\r\n") + "\r\n";
     Ok(Download::new("contas-financeiras.csv", body.into_bytes())

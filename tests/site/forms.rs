@@ -275,10 +275,7 @@ async fn chatbot_lead_is_saved_with_acknowledgment_and_chatbot_source(app: Appli
         .first()
         .await?
         .unwrap();
-    assert_eq!(
-        lead.description.as_deref().map(|text| text.as_str()),
-        Some("Gostaria de conversar com a equipe.")
-    );
+    assert_eq!(lead.read_description(), Ok(Some("Gostaria de conversar com a equipe.")));
     assert!(lead.privacy_acknowledged_at.is_some());
 
     Ok(())

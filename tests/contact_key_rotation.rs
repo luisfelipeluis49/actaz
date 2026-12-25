@@ -43,9 +43,10 @@ fn assert_rotated_fields(
     grant: &ContactConsent,
     evidence: &serde_json::Value,
 ) -> laravel::Result<()> {
+    assert_eq!(contact.read_subject(), Ok(Some("Private subject")));
+    assert_eq!(contact.read_description(), Ok(Some("Private description")));
+    assert!(!contact.subject.uses_previous_key() && !contact.description.uses_previous_key());
     for (field, plaintext) in [
-        (contact.subject.clone().unwrap(), "Private subject"),
-        (contact.description.clone().unwrap(), "Private description"),
         (grant.ip_address.clone().unwrap(), "192.0.2.10"),
         (grant.user_agent.clone().unwrap(), "CRM rotation test"),
     ] {

@@ -25,7 +25,7 @@ pub async fn is_number_claimed(firm_id: i64, phone_number_id: &str) -> laravel::
         .is_some())
 }
 
-/// Asks Meta about the connection and records what it answered. `true` when the connection is up afterwards.
+/// Asks Meta about the connection and records what it answered. Never for one whose token cannot be read. `true` when the connection is up afterwards.
 pub async fn check_connection(
     conn: &WhatsappConnection,
     user_id: i64,
@@ -51,7 +51,7 @@ async fn ask_meta(conn: &WhatsappConnection, transport: &dyn WhatsappTransport, 
         graph_base_url,
         waba_id: &conn.waba_id,
         phone_number_id: &conn.phone_number_id,
-        access_token: conn.access_token_encrypted.as_str(),
+        access_token: conn.read_access_token().ok().flatten().unwrap_or_default(),
     };
     tokio::time::timeout(CHECK_TIMEOUT, check_at_meta(transport, &target))
         .await

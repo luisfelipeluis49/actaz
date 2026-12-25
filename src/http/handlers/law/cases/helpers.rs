@@ -19,7 +19,7 @@ pub(super) async fn render_form(
         "Erp/Law/Cases/Form",
         props! {
             firm => ctx.firm.clone(),
-            legal_case => legal_case.map(CaseView::from),
+            legal_case => legal_case.map(CaseView::for_form),
             suggestion => suggestion,
             clients => clients,
             members => members,

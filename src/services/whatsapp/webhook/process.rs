@@ -209,7 +209,7 @@ async fn ready_firm(firm_id: i64) -> laravel::Result<Option<Firm>> {
         .filter(WhatsappConnection::firm_id.eq(firm_id))
         .first()
         .await?;
-    let unusable = conn.is_some_and(|c| c.status != "connected" || c.access_token_encrypted.as_str().is_empty());
+    let unusable = conn.is_some_and(|conn| conn.live_token().is_none());
     Ok((!unusable).then_some(firm))
 }
 

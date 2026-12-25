@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { Avatar, Section } from '@/components/ui';
 
 import { clientPoloLabels, labelFor } from '../../../i18n/cases';
+import { unreadableText } from '../../../i18n/unreadable';
 import { textLinkClass } from './links';
 import { useMay } from './useMay';
 
@@ -75,10 +76,13 @@ function ClientParty({ client, polo }: { client: CaseClient; polo: string | null
 export default function CaseParties({
     client,
     opposingParty,
+    unreadable = false,
     polo,
 }: {
     client: CaseClient | null;
     opposingParty: string | null;
+    /** A name is stored, but no key opens it (#519). */
+    unreadable?: boolean;
     polo: string | null;
 }) {
     return (
@@ -92,7 +96,9 @@ export default function CaseParties({
                 {opposingParty ? (
                     <Party side="Parte contrária" name={opposingParty} role={opposingParty} />
                 ) : (
-                    <Unknown side="Parte contrária">Não informada.</Unknown>
+                    <Unknown side="Parte contrária">
+                        {unreadable ? unreadableText.placeholder : 'Não informada.'}
+                    </Unknown>
                 )}
             </div>
         </Section>

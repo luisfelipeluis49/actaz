@@ -348,6 +348,7 @@ async fn portal_visible_case(
     legal_case: LegalCase,
 ) -> laravel::Result<PortalVisibleCase> {
     let text = legal_case.text();
+    let portal_status_summary = legal_case.summary_for_client();
     let movements = portal_movements(firm_id, legal_case.id).await?;
     let deadlines = portal_deadlines(firm_id, legal_case.id).await?;
     let open_document_requests = portal_document_requests(firm_id, contact_id, legal_case.id).await?;
@@ -357,10 +358,7 @@ async fn portal_visible_case(
         case_number: text.case_number,
         status: legal_case.status,
         court: legal_case.court,
-        portal_status_summary: legal_case
-            .portal_status_summary_encrypted
-            .as_ref()
-            .map(|s| s.as_str().to_string()),
+        portal_status_summary,
         movements,
         deadlines,
         open_document_requests,

@@ -290,8 +290,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     let mut props = props! {
         firm => &ctx.firm,
         contact => &contact,
-        subject => contact.subject.as_deref().filter(|_| legal_triage || !assisted_ids.is_empty()),
-        description => contact.description.as_deref().filter(|_| legal_triage || !assisted_ids.is_empty()),
         consents => consents,
         can_revoke => can_revoke,
         can_erase => ContactPolicy::erase(&user, &contact).await,
@@ -299,17 +297,38 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
         can_log_interactions => can_log_interactions,
         legal_interactions => legal_triage || !assisted_ids.is_empty(),
         is_supervised => ctx.membership.supervision_kind.is_some(),
-        assisted_ids => assisted_ids,
+        assisted_ids => &assisted_ids,
         assistant_manager_id => ctx.membership.id,
         assistant_options => funnel::assistant_options(&user, ctx.firm.id).await?,
         can_manage_conflicts => OpportunityPolicy::manage_conflicts(&user, ctx.firm.id).await,
     };
+    props.extend(triage_texts(&contact, legal_triage || !assisted_ids.is_empty()));
     props.extend(related);
     props.extend(portal_props(&user, ctx.firm.id, contact.id).await?);
     Ok(inertia::render("Erp/Crm/ContactDetail", props)
         .without_ssr()
         .encrypt_history(true)
         .with_header("cache-control", "private, no-store"))
+}
+
+/// What the client asked for, for those who may read it. A text that no key opens is `null` and named in
+/// `unreadable_texts`, so that the form shows an empty field and not the words about the fault (#519).
+fn triage_texts(contact: &Contact, may_read: bool) -> Props {
+    let texts = [
+        ("subject", contact.read_subject()),
+        ("description", contact.read_description()),
+    ];
+    let mut props = Props::new();
+    let mut unreadable = Vec::new();
+    for (name, text) in texts {
+        let text = if may_read { text } else { Ok(None) };
+        if text.is_err() {
+            unreadable.push(name);
+        }
+        props.insert(name, text.ok().flatten());
+    }
+    props.insert("unreadable_texts", unreadable);
+    props
 }
 
 /// Consent summaries for the detail page; only consents the viewer may see are listed.
@@ -431,9 +450,12 @@ async fn triage_contact(user: &User, firm_id: i64, id: i64, request: Request) ->
         return Err(laravel::abort(403));
     }
     let input: TriageInput = request.validate().await?;
+    let typed = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
+    let subject = contact.subject.after_form(typed(input.subject)).await?;
+    let description = contact.description.after_form(typed(input.description)).await?;
     update!(contact {
-        subject: input.subject.filter(|value| !value.trim().is_empty()),
-        description: input.description.filter(|value| !value.trim().is_empty()),
+        subject: subject,
+        description: description,
     })
     .await?;
     // The audit records that triage changed, never its content (rule 6, LGPD minimization).

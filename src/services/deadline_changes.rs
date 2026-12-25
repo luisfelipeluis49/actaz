@@ -143,7 +143,7 @@ pub async fn hand_calculation(
     hand: HandDate,
 ) -> laravel::Result<Calculation> {
     hand_date_allowed(deadline, hand)?;
-    let court = court_for(deadline.court_ref.as_deref(), legal_case);
+    let court = court_for(deadline.court_ref.as_deref(), legal_case)?;
     let from = hand.fatal.checked_sub(HAND_MARGIN_DAYS.days()).unwrap_or(hand.fatal);
     let calendar = court_calendar(deadline.firm_id, &court, from).await?;
     let counted = deadline

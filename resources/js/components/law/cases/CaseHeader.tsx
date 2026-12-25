@@ -5,6 +5,7 @@ import { Badge, Button, buttonClasses, Menu } from '@/components/ui';
 
 import { levelLabels, type OpenLevel } from '../../../i18n/case-access';
 import { caseTypeLabels, labelFor } from '../../../i18n/cases';
+import { unreadableText } from '../../../i18n/unreadable';
 import CaseStatusBadge from '../../erp/CaseStatusBadge';
 import type { Confidentiality } from '../CaseConfidentialityPanel';
 import SealedBadge from '../SealedBadge';
@@ -24,7 +25,8 @@ export function useCanAddDeadline(status: string): boolean {
     return court_events?.can_create_deadlines === true && !ENDED.includes(status);
 }
 
-function CaseNumber({ number }: { number: string | null }) {
+function CaseNumber({ number, unreadable = false }: { number: string | null; unreadable?: boolean }) {
+    if (unreadable) return <span>{unreadableText.caseNumber}</span>;
     if (!number) return <span>Sem número CNJ</span>;
     return (
         <span className="inline-flex items-center gap-0.5 font-mono text-foreground tabular-nums">
@@ -36,7 +38,7 @@ function CaseNumber({ number }: { number: string | null }) {
 
 /** What tells this case from any other: its state, its number, whose it is. */
 export function CaseIdentity({
-    legalCase: { status, case_type, case_number },
+    legalCase: { status, case_type, case_number, has_unreadable_text },
     sealed,
     level,
     client,
@@ -53,7 +55,7 @@ export function CaseIdentity({
             {sealed && <SealedBadge />}
             {level === 'confidencial' && <Badge tone="info">{levelLabels.confidencial}</Badge>}
             {case_type === 'judicial' ? (
-                <CaseNumber number={case_number} />
+                <CaseNumber number={case_number} unreadable={has_unreadable_text} />
             ) : (
                 <span>{labelFor(caseTypeLabels, case_type)}</span>
             )}

@@ -33,6 +33,8 @@ export interface ConnectionProp {
     app_name: string | null;
     has_access_token: boolean;
     has_verify_token: boolean;
+    /** The stored word cannot be opened, so Meta cannot verify the webhook again until somebody types another (#519). */
+    verify_token_unreadable: boolean;
 }
 
 function formatTs(ts: number | null): string {

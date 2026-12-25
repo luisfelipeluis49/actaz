@@ -37,10 +37,10 @@ pub struct CaseInput {
     )]
     pub case_type: String,
     #[validate(
-        required.message("Informe o título do caso."),
+        required_unless(keeps_unreadable_text, true).message("Informe o título do caso."),
         max_length(255).message("Use no máximo :max caracteres.")
     )]
-    pub title: String,
+    pub title: Option<String>,
     #[validate(
         required.message("Escolha a situação do caso."),
         one_of(["active", "suspended", "closed", "archived"]).message("Escolha uma situação válida.")
@@ -69,10 +69,7 @@ pub struct CaseInput {
     pub practice_area: Option<String>,
     #[validate(one_of(["ativo", "passivo", "terceiro"]).message("Escolha um polo válido."))]
     pub client_polo: Option<String>,
-    #[validate(
-        required_if(case_type, "extrajudicial").message("Informe o assunto do caso extrajudicial."),
-        max_length(255).message("Use no máximo :max caracteres.")
-    )]
+    #[validate(ExtrajudicialSubjectRule, max_length(255).message("Use no máximo :max caracteres."))]
     pub subject: Option<String>,
     #[validate(max_length(255).message("Use no máximo :max caracteres."))]
     pub opposing_party: Option<String>,
@@ -97,6 +94,10 @@ pub struct CaseInput {
     /// Another case of the firm has the same CNJ number, and that is right: an appeal or an incident (#519).
     #[serde(default)]
     pub confirm_same_number: bool,
+    /// The edit page showed that no key opens the text of the case, so its fields are empty (#519). It only lets them
+    /// pass here: `CaseAttributes::resolve` looks at the stored case before it accepts an empty text.
+    #[serde(default)]
+    pub keeps_unreadable_text: bool,
     /// The case's `updated_at` when the edit page was opened, so that an old tab does not overwrite newer values.
     #[validate(max_length(64))]
     pub updated_at: Option<String>,
@@ -133,6 +134,34 @@ impl ValidationRule for CnjNumberRule {
                     .reject("Número CNJ inválido: o dígito verificador não confere (Res. CNJ 65/2008, Anexo VIII)."))
             }
         }
+    }
+}
+
+pub(super) const SUBJECT_MISSING: &str = "Informe o assunto do caso extrajudicial.";
+
+/// An extrajudicial case has no number, so it needs a subject.
+pub(super) struct ExtrajudicialSubjectRule;
+
+impl ValidationRule for ExtrajudicialSubjectRule {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let typed = field
+            .value
+            .and_then(|v| v.as_str())
+            .is_some_and(|text| !text.trim().is_empty());
+        let extrajudicial = field.get("case_type").and_then(|v| v.as_str()) == Some(CASE_TYPE_EXTRAJUDICIAL);
+        // `true` from JSON, `1` from the hidden field of the form.
+        let kept = field
+            .get("keeps_unreadable_text")
+            .is_some_and(|v| v.as_bool() == Some(true) || matches!(v.as_str(), Some("1" | "true")));
+        if extrajudicial && !typed && !kept {
+            return Err(field.reject(SUBJECT_MISSING));
+        }
+        Ok(())
+    }
+
+    /// It checks a missing and an empty field too.
+    fn implicit(&self) -> bool {
+        true
     }
 }
 

@@ -8,6 +8,8 @@ pub(super) struct CaseView {
     pub(super) confidentiality_level: String,
     pub(super) case_type: String,
     pub(super) title: String,
+    /// No key opens the text of the case (#519): the title says so, and the other fields of the text are empty.
+    pub(super) has_unreadable_text: bool,
     pub(super) status: String,
     pub(super) case_number: Option<String>,
     pub(super) court: Option<String>,
@@ -36,10 +38,22 @@ pub(super) struct CaseView {
     pub(super) updated_at: Timestamp,
 }
 
+impl CaseView {
+    /// For the edit form: the words about an unreadable text are nothing to edit and to save.
+    pub(super) fn for_form(legal_case: LegalCase) -> Self {
+        let mut view = Self::from(legal_case);
+        if view.has_unreadable_text {
+            view.title.clear();
+        }
+        view
+    }
+}
+
 impl From<LegalCase> for CaseView {
     fn from(c: LegalCase) -> Self {
         let text = c.text();
         Self {
+            has_unreadable_text: c.has_unreadable_text(),
             is_sealed: c.is_sealed,
             confidentiality_level: c.effective_confidentiality_level().to_string(),
             cause_value: c

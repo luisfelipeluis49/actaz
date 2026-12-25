@@ -123,8 +123,10 @@ async fn is_same_person(ctx: &CaptureCtx<'_>, contact_id: i64) -> laravel::Resul
         .first_or_fail()
         .await?;
     let (sender, payload) = (ctx.sender, ctx.payload);
-    let subject = contact.subject.as_ref().map(|text| text.as_str());
-    let description = contact.description.as_ref().map(|text| text.as_str());
+    // A text that nobody can read is not the one that was typed.
+    let (Ok(subject), Ok(description)) = (contact.read_subject(), contact.read_description()) else {
+        return Ok(false);
+    };
     let is_same_text = contact.name == lead_name(sender)
         && (&contact.email, &contact.phone) == (&sender.email, &sender.phone)
         && (subject, description) == (payload.subject.as_deref(), payload.description.as_deref());

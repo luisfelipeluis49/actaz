@@ -192,7 +192,7 @@ impl CourtStamp {
 
 async fn court_zone(communication: &DomicilioCommunication) -> laravel::Result<String> {
     let legal_case = outcomes::linked_case(communication).await?;
-    let court = outcomes::court_of(communication, legal_case.as_ref());
+    let court = outcomes::court_of(communication, legal_case.as_ref())?;
     time_zone_for(&court).await
 }
 

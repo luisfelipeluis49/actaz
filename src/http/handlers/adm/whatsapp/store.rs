@@ -8,6 +8,7 @@ use serde_json::json;
 use super::{ConnectionFields, WhatsappConnectionInput, record_connection_activity};
 use crate::models::{User, WhatsappConnection};
 use crate::services::crm_funnel;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub(super) struct Save<'a> {
     pub user: &'a User,
@@ -53,17 +54,33 @@ fn filled(value: &Option<String>) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Blank tokens keep the stored values, so the form never has to re-send secrets.
-fn resolve_update_tokens(
+/// Blank tokens keep the stored values, so the form never has to re-send secrets. An access token that no key opens has
+/// to be typed again (#519); such a word for the webhook stays as it is until somebody types another.
+async fn resolve_update_tokens(
     conn: &WhatsappConnection,
     form: &WhatsappConnectionInput,
-) -> laravel::Result<(String, String)> {
-    let stored = || Some(conn.access_token_encrypted.as_str().to_string()).filter(|s| !s.is_empty());
-    let access_token = filled(&form.access_token)
-        .or_else(stored)
-        .ok_or_else(|| crm_funnel::field_error("access_token", "Informe o token de acesso do System User."))?;
-    let verify_token = filled(&form.verify_token).unwrap_or_else(|| conn.verify_token_encrypted.as_str().to_string());
-    Ok((access_token, verify_token))
+) -> laravel::Result<(LenientEncrypted<String>, LenientEncrypted<String>)> {
+    let (access_token, verify_token) = (filled(&form.access_token), filled(&form.verify_token));
+    if access_token.is_none() && !matches!(conn.read_access_token(), Ok(Some(_))) {
+        return Err(crm_funnel::field_error(
+            "access_token",
+            "Informe o token de acesso do System User.",
+        ));
+    }
+    Ok((
+        after_save(&conn.access_token_encrypted, access_token).await?,
+        after_save(&conn.verify_token_encrypted, verify_token).await?,
+    ))
+}
+
+async fn after_save(
+    stored: &LenientEncrypted<String>,
+    typed: Option<String>,
+) -> laravel::Result<LenientEncrypted<String>> {
+    match typed {
+        Some(typed) => stored.after_form(Some(typed)).await,
+        None => Ok(stored.clone()),
+    }
 }
 
 /// What the row keeps of the earlier check.
@@ -74,9 +91,14 @@ struct Carried {
     error_code: Option<String>,
 }
 
-fn carried(conn: &WhatsappConnection, fields: &ConnectionFields, access_token: &str, asks_meta: bool) -> Carried {
+fn carried(
+    conn: &WhatsappConnection,
+    fields: &ConnectionFields,
+    access_token: &LenientEncrypted<String>,
+    asks_meta: bool,
+) -> Carried {
     let same_number = conn.waba_id == fields.waba_id && conn.phone_number_id == fields.phone_number_id;
-    let same_token = same_number && conn.access_token_encrypted.as_str() == access_token;
+    let same_token = same_number && is_same_token(conn, access_token);
     let (status, error_code) = if !asks_meta {
         ("connected".to_string(), None)
     } else if same_token {
@@ -92,9 +114,16 @@ fn carried(conn: &WhatsappConnection, fields: &ConnectionFields, access_token: &
     }
 }
 
+/// A stored token that cannot be read is never the one that was typed.
+fn is_same_token(conn: &WhatsappConnection, access_token: &LenientEncrypted<String>) -> bool {
+    let new = access_token.read("whatsapp_connections", conn.id);
+    conn.read_access_token()
+        .is_ok_and(|old| new == Ok(old.map(str::to_owned).as_ref()))
+}
+
 async fn update_connection(save: Save<'_>, mut conn: WhatsappConnection) -> laravel::Result<()> {
     check_expected_revision(&conn, save.form)?;
-    let (access_token, verify_token) = resolve_update_tokens(&conn, save.form)?;
+    let (access_token, verify_token) = resolve_update_tokens(&conn, save.form).await?;
     let kept = carried(&conn, &save.fields, &access_token, save.asks_meta);
     let number = |at: Option<Timestamp>| at.filter(|_| kept.same_number);
     let (verified_at, subscribed_at) = (number(conn.number_verified_at), number(conn.subscribed_at));
