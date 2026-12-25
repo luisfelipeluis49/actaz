@@ -63,7 +63,7 @@ date.
 | IP address and browser name of a website submission with an optional authorization (`contact_consents`, #510), Art. 7º IX | 6 months after the submission | Daily job `ApplyRetention`: both columns become `NULL`, in batches of 500, for every firm. The consent evidence (purpose, status, text version and hash, date, channel) does not change. See the exception below. |
 | Portal sessions (`portal_sessions`): encrypted IP address and browser name of clients, Art. 7º V and VI | 24h after expiry (8h) or revocation | Daily job `SweepPortal`; contact erasure clears the two values at once. |
 | Portal audit log (`portal_audit_logs`): encrypted IP address and browser name of clients, and of members who act on a client's access, Art. 7º V and VI | 5 years after each entry | Daily job `SweepPortal`; contact erasure deletes the rows or clears the two values. |
-| Request limits: IP address in the key of a cache counter, Art. 7º IX | The window of the limit, one hour at most, or a little longer | The cache expires the key (memory, or Redis in production). |
+| Request limits: IP address in the key of a cache counter, Art. 7º IX | The window of the limit, one hour at most, or a little longer | The cache expires the key. The store is set by `CACHE_STORE` (memory, Redis as [deploy.md](../deploy.md) says for production, or the database): in the `cache` table an expired row stays until the next prune, which runs hourly while the cache is in use. |
 | Hourly counters of the capture channels (`channel_capture_hourly_caps`): SHA-256 of firm and IP address, Art. 7º IX | **No end date** (open, §6) | Nothing deletes them. |
 | Failed logins (`login_attempts`): SHA-256 of e-mail and IP address, Art. 46 | **No end date** unless the same pair later signs in (open, §6) | A successful login deletes the pair's row. |
 | Firm member invitations (`firm_user.invite_token_hash`) | 7 days (expiry) or until accepted/cancelled | SHA-256 hash cleared on acceptance or cancellation ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
@@ -82,7 +82,8 @@ act under investigation, or that is evidence for a contract, may stay longer on 
 I). ActaZ has no hold that covers a consent record: the legal hold (ADR 0065) is for Vault documents, and the incident
 register (ADR 0064) has no link to a contact. **The daily job does not skip such a row.** Before the six months end,
 the firm must keep the two values somewhere else, for example in the containment notes of the incident. No screen
-shows them, so the operator of the database has to read them for the firm.
+shows them and they are encrypted with the application key (`APP_KEY`), so ActaZ, which runs the application, has to
+decrypt them at the firm's request.
 
 **Publications stored as `unmatched`** (an active member's OAB pair matched, but no firm case has the CNJ number) are
 stored for triage. They are not "publications that match nothing": an intimation to one of the firm's own lawyers has

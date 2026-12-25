@@ -30,7 +30,9 @@ profiling or decisions about the person, and no screen of the ERP shows them.
 
 - Encrypted at rest; each firm's records are separate.
 - Erased six months after the submission by a daily job. The consent evidence stays.
-- The database refuses any other change or removal of the consent record, except the erasure of the whole contact.
+- The database refuses other changes and removals of the consent record. The exceptions: erasing the whole contact,
+  merging two contacts (the record moves to the other one) and rotating the encryption key (the two values are
+  encrypted again).
 - Longer keeping only for a security incident or illegal act under investigation, or as evidence for a contract, on
   another basis. The daily job does not skip such rows: the firm must copy the two values before the six months end.
 - Objection (art. 18 §2, when the processing does not comply with the LGPD) through the firm's privacy channels.
