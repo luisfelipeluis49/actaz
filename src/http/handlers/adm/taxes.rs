@@ -140,6 +140,7 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
     Ok(inertia::render(
         "Erp/Adm/Impostos/Index",
         props! {
+            unreceived_2026 => taxes::unreceived_2026(ctx.firm.id, &fiscal, month).await?,
             firm => ctx.firm,
             month => taxes::month_label(month),
             current_month => taxes::month_label(taxes::current_month()?),

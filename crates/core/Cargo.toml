@@ -31,6 +31,7 @@ rc2.workspace = true
 regex.workspace = true
 roxmltree.workspace = true
 rsa.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1.workspace = true
@@ -48,7 +49,6 @@ xmlparser.workspace = true
 axum.workspace = true
 p12-keystore.workspace = true
 rcgen.workspace = true
-rustls.workspace = true
 rustls-pki-types.workspace = true
 tokio-rustls.workspace = true
 
