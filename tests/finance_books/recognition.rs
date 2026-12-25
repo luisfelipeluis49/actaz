@@ -124,18 +124,9 @@ async fn the_budget_has_the_unpaid_bills_and_invoices_of_the_accrual_book(_: App
 #[laravel::test]
 async fn titles_of_clients_money_stay_out_of_the_book_and_the_budget(_: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
-    query!("UPDATE firms SET tax_regime='lucro_presumido',revenue_recognition='competencia' WHERE id={firm.id}")
-        .update()
-        .await?;
-    let held = category(firm.id, "valores_terceiros").await?;
-    let member = member_id(firm.id, admin.id).await?;
-    let description = laravel::crypt::encrypt_string("Repasse")?;
-    query!(
-        "INSERT INTO finance_titles(firm_id,kind,category_id,description,issued_on,due_on,competence_month,amount_cents,created_by)
-         VALUES({firm.id},'pagar',{held},{description},'2027-02-12','2027-03-01','2027-02-01',9000,{member})"
-    )
-    .insert()
-    .await?;
+    recognize_by(&firm, "competencia").await?;
+    let held = category(firm.id, "sucumbencia_devida_advogado").await?;
+    title(&firm, &admin, "pagar", held, 9_000).await?;
     assert_eq!(budgeted(firm.id, held).await?, 0);
     assert_eq!(book_result(&firm, &admin).await?, 0);
     Ok(())
