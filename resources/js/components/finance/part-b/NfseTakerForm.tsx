@@ -2,9 +2,9 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
-import { nfseTaxText as tax } from '../../../i18n/nfse-tax';
 import { Button, FormField, Input, Select } from '../../ui';
 import type { NfseClientAddress, NfseClientDetails, NfseClientQuestions } from './invoicing-types';
+import { PayerFields, payerChoice, yesOrNo } from './PayerForm';
 
 const t = text.nfse;
 
@@ -55,12 +55,12 @@ const ADDRESS_FIELDS: { key: keyof NfseClientAddress; maxLength: number; optiona
     { key: 'state', maxLength: 2 },
 ];
 
-const answer = (value: boolean | null) => (value === null ? '' : value ? 'sim' : 'nao');
-
-function useClientDetailsForm({ address, personal_use, public_body_level }: NfseClientDetails) {
+function useClientDetailsForm(details: NfseClientDetails) {
+    const { address, personal_use, csll_agreement } = details;
     return useForm({
-        personal_use: answer(personal_use),
-        public_body_level: public_body_level ?? '',
+        personal_use: yesOrNo(personal_use),
+        public_body_level: payerChoice(details),
+        csll_agreement: yesOrNo(csll_agreement),
         address_street: address?.street ?? '',
         address_number: address?.number ?? '',
         address_complement: address?.complement ?? '',
@@ -106,22 +106,15 @@ function PersonalUseField({ form }: { form: DetailsForm }) {
     );
 }
 
-function PublicBodyField({ form }: { form: DetailsForm }) {
+function PayerQuestion({ form }: { form: DetailsForm }) {
     return (
-        <FormField label={tax.publicBody.label} hint={tax.publicBody.hint} error={form.errors.public_body_level}>
-            <Select
-                required
-                value={form.data.public_body_level}
-                onChange={(e) => form.setData('public_body_level', e.target.value)}
-            >
-                <option value="">{tax.publicBody.unset}</option>
-                {tax.publicBody.levels.map(({ value, label }) => (
-                    <option key={value} value={value}>
-                        {label}
-                    </option>
-                ))}
-            </Select>
-        </FormField>
+        <PayerFields
+            payer={form.data.public_body_level}
+            agreement={form.data.csll_agreement}
+            onPayer={(value) => form.setData((data) => ({ ...data, public_body_level: value, csll_agreement: '' }))}
+            onAgreement={(value) => form.setData('csll_agreement', value)}
+            errors={{ payer: form.errors.public_body_level, agreement: form.errors.csll_agreement }}
+        />
     );
 }
 
@@ -138,7 +131,7 @@ function ClientDetailsForm({ invoiceId, details, questions, onSaved }: DetailsPr
     return (
         <form className="grid gap-2" onSubmit={submit}>
             {questions.personal_use && <PersonalUseField form={form} />}
-            {questions.public_body && <PublicBodyField form={form} />}
+            {questions.public_body && <PayerQuestion form={form} />}
             {questions.address && <ClientAddressFields form={form} />}
             <Button type="submit" variant="secondary" disabled={form.processing}>
                 {t.saveClientDetails}

@@ -12,6 +12,8 @@ use serde_json::json;
 use crate::models::deadline_workflow::invalid;
 use crate::models::record_activity;
 
+use super::xml::TakerData;
+
 /// Postal address of a client in Brazil.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientAddress {
@@ -137,88 +139,126 @@ pub struct ClientDetails {
     pub personal_use: Option<bool>,
     /// `0` not a public-law body, `1` Union, `2` state, `3` Federal District, `4` city (`tpEnteGov`).
     pub public_body_level: Option<String>,
+    /// Whether the Union controls this company (level `0`). It withholds as a federal body does (#479).
+    pub federal_state_company: Option<bool>,
+    /// Whether this state or city (levels `2` to `4`) has the agreement with the Union to withhold CSLL (#479).
+    pub csll_agreement: Option<bool>,
 }
 
+/// The choice of a form for a company that the Union controls.
+const FEDERAL_STATE_COMPANY: &str = "estatal_federal";
+
 impl ClientDetails {
-    /// Reads the stored columns. An unreadable address counts as missing, so the user fills it in again.
-    pub(super) fn from_columns(
-        address: Option<Encrypted<String>>,
-        personal_use: Option<bool>,
-        public_body_level: Option<String>,
-    ) -> Self {
-        Self {
-            address: address.and_then(|raw| serde_json::from_str(raw.as_str()).ok()),
-            personal_use,
-            public_body_level,
+    /// Sets who pays from one choice of a form: a level from `0` to `4`, or `estatal_federal`. Blank is no answer.
+    pub fn set_payer(&mut self, choice: Option<&str>, csll_agreement: Option<bool>) -> laravel::Result<()> {
+        let Some(choice) = choice.map(str::trim).filter(|choice| !choice.is_empty()) else {
+            return Ok(());
+        };
+        let state_company = choice == FEDERAL_STATE_COMPANY;
+        let level = if state_company { "0" } else { choice };
+        if !matches!(level, "0" | "1" | "2" | "3" | "4") {
+            return Err(invalid(
+                "public_body_level",
+                "Responda se o cliente é um órgão público e de qual ente.",
+            ));
         }
+        self.public_body_level = Some(level.to_owned());
+        self.federal_state_company = (level == "0").then_some(state_company);
+        self.csll_agreement = csll_agreement.filter(|_| matches!(level, "2" | "3" | "4"));
+        Ok(())
+    }
+
+    fn has_no_answer(&self) -> bool {
+        *self == Self::default()
     }
 }
 
 /// Stores the details of a client whose CPF/CNPJ is already saved. Blank values keep what is stored, so
-/// a form without the address never erases it.
+/// a form without the address never erases it. The two answers about the payer come with the level: a form that says who
+/// pays replaces them, also with no answer.
 pub async fn save_client_details(
     firm_id: i64,
     contact_id: i64,
     actor_id: i64,
     details: ClientDetails,
 ) -> laravel::Result<()> {
-    let ClientDetails {
-        address,
-        personal_use,
-        public_body_level,
-    } = checked_details(details)?;
-    if address.is_none() && personal_use.is_none() && public_body_level.is_none() {
+    let details = checked_details(details)?;
+    if details.has_no_answer() {
         return Ok(());
     }
-    let encrypted = match &address {
+    db::transaction(async |tx| update_client_details_tx(tx, firm_id, contact_id, &details).await).await?;
+    record_client_update(firm_id, contact_id, actor_id, &details).await
+}
+
+pub(crate) async fn update_client_details_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    details: &ClientDetails,
+) -> laravel::Result<()> {
+    let encrypted = match &details.address {
         Some(address) => Some(crypt::encrypt_string(&serde_json::to_string(address)?)?),
         None => None,
     };
-    let updated = db::query!(
-        "UPDATE finance_contact_documents
-         SET address_encrypted = COALESCE({encrypted}, address_encrypted),
-             personal_use = COALESCE({personal_use}, personal_use),
-             public_body_level = COALESCE({public_body_level}, public_body_level), updated_at = NOW()
-         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
-    )
-    .update()
-    .await?;
+    let updated = tx
+        .query(
+            "UPDATE finance_contact_documents
+             SET address_encrypted = COALESCE($3, address_encrypted),
+                 personal_use = COALESCE($4, personal_use),
+                 federal_state_company = CASE WHEN $5::text IS NULL THEN federal_state_company ELSE $6 END,
+                 csll_agreement = CASE WHEN $5::text IS NULL THEN csll_agreement ELSE $7 END,
+                 public_body_level = COALESCE($5, public_body_level), updated_at = NOW()
+             WHERE firm_id = $1 AND contact_id = $2",
+        )
+        .bind(firm_id)
+        .bind(contact_id)
+        .bind(encrypted)
+        .bind(details.personal_use)
+        .bind(details.public_body_level.as_deref())
+        .bind(details.federal_state_company)
+        .bind(details.csll_agreement)
+        .update()
+        .await?;
     if updated == 0 {
         return Err(invalid("document", "Informe primeiro o CPF ou CNPJ do cliente."));
     }
-    // Which answers changed, never the answers themselves.
-    let answered = json!({
-        "address": address.is_some(),
-        "personal_use": personal_use.is_some(),
-        "public_body_level": public_body_level.is_some(),
-    });
-    record_client_update(firm_id, contact_id, actor_id, answered).await
+    Ok(())
 }
 
+/// Which answers changed, never the answers themselves.
+fn answered(details: &ClientDetails) -> serde_json::Value {
+    json!({
+        "address": details.address.is_some(),
+        "personal_use": details.personal_use.is_some(),
+        "public_body_level": details.public_body_level.is_some(),
+        "federal_state_company": details.federal_state_company.is_some(),
+        "csll_agreement": details.csll_agreement.is_some(),
+    })
+}
+
+/// Drops an answer about the payer that does not belong to the level it came with.
 fn checked_details(details: ClientDetails) -> laravel::Result<ClientDetails> {
-    if details
-        .public_body_level
-        .as_deref()
-        .is_some_and(|level| !matches!(level, "0" | "1" | "2" | "3" | "4"))
-    {
-        return Err(invalid(
-            "public_body_level",
-            "Responda se o cliente é um órgão público e de qual ente.",
-        ));
-    }
+    let mut payer = ClientDetails::default();
+    payer.set_payer(details.public_body_level.as_deref(), details.csll_agreement)?;
+    let company_level = payer.public_body_level.as_deref() == Some("0");
     let address = details
         .address
         .map(ClientAddress::normalized)
         .transpose()?
         .filter(|a| !a.is_blank());
-    Ok(ClientDetails { address, ..details })
+    Ok(ClientDetails {
+        address,
+        personal_use: details.personal_use,
+        federal_state_company: details.federal_state_company.filter(|_| company_level),
+        ..payer
+    })
 }
 
-async fn record_client_update(
+pub(crate) async fn record_client_update(
     firm_id: i64,
     contact_id: i64,
     actor_id: i64,
-    answered: serde_json::Value,
+    details: &ClientDetails,
 ) -> laravel::Result<()> {
     record_activity(
         Some(firm_id),
@@ -226,7 +266,7 @@ async fn record_client_update(
         "finance.nfse.client_details_updated",
         Some("Contact"),
         Some(contact_id),
-        answered,
+        answered(details),
     )
     .await?;
     Ok(())
@@ -235,23 +275,43 @@ async fn record_client_update(
 /// The stored details for the client's own data export (LGPD).
 pub async fn export_client_details(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ClientDetails>> {
     let row = db::query!(
-        "SELECT address_encrypted, personal_use, public_body_level FROM finance_contact_documents
+        "SELECT document_kind, document_encrypted, address_encrypted, personal_use, public_body_level,
+                federal_state_company, csll_agreement
+         FROM finance_contact_documents
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}
            AND (address_encrypted IS NOT NULL OR personal_use IS NOT NULL OR public_body_level IS NOT NULL)"
     )
-    .select_one_as::<(Option<Encrypted<String>>, Option<bool>, Option<String>)>()
+    .select_one_as::<ClientRow>()
     .await?;
-    Ok(row.map(|(address, personal_use, level)| ClientDetails::from_columns(address, personal_use, level)))
+    Ok(row.map(ClientRow::into_details))
 }
 
-/// Row used to rebuild the client inside a transaction.
-pub(super) type ClientRow = (
-    String,
-    Encrypted<String>,
-    Option<Encrypted<String>>,
-    Option<bool>,
-    Option<String>,
-);
+/// The client's number and answers as they are stored.
+#[derive(db::FromRow)]
+pub(super) struct ClientRow {
+    pub(super) document_kind: String,
+    pub(super) document_encrypted: Encrypted<String>,
+    address_encrypted: Option<Encrypted<String>>,
+    personal_use: Option<bool>,
+    public_body_level: Option<String>,
+    federal_state_company: Option<bool>,
+    csll_agreement: Option<bool>,
+}
+
+impl ClientRow {
+    /// An unreadable address counts as missing, so the user fills it in again.
+    pub(super) fn into_details(self) -> ClientDetails {
+        ClientDetails {
+            address: self
+                .address_encrypted
+                .and_then(|raw| serde_json::from_str(raw.as_str()).ok()),
+            personal_use: self.personal_use,
+            public_body_level: self.public_body_level,
+            federal_state_company: self.federal_state_company,
+            csll_agreement: self.csll_agreement,
+        }
+    }
+}
 
 pub(super) async fn client_row_tx(
     tx: &mut Transaction<'_>,
@@ -259,11 +319,45 @@ pub(super) async fn client_row_tx(
     contact_id: i64,
 ) -> laravel::Result<Option<ClientRow>> {
     tx.query(
-        "SELECT document_kind, document_encrypted, address_encrypted, personal_use, public_body_level
+        "SELECT document_kind, document_encrypted, address_encrypted, personal_use, public_body_level,
+                federal_state_company, csll_agreement
          FROM finance_contact_documents WHERE firm_id = $1 AND contact_id = $2",
     )
     .bind(firm_id)
     .bind(contact_id)
     .select_one_as::<ClientRow>()
     .await
+}
+
+pub(crate) async fn load_taker_data(
+    firm_id: i64,
+    contact_id: i64,
+    name: &str,
+    email: Option<&str>,
+) -> laravel::Result<Option<TakerData>> {
+    let row = db::query!(
+        "SELECT document_kind, document_encrypted, address_encrypted, personal_use, public_body_level,
+                federal_state_company, csll_agreement
+         FROM finance_contact_documents
+         WHERE firm_id = {firm_id} AND contact_id = {contact_id}"
+    )
+    .select_one_as::<ClientRow>()
+    .await?;
+    Ok(row.map(|row| taker_from_row(row, name, email)))
+}
+
+pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> TakerData {
+    let (document_kind, document_digits) = (row.document_kind.clone(), row.document_encrypted.as_str().to_owned());
+    let details = row.into_details();
+    TakerData {
+        document_kind,
+        document_digits,
+        name: name.to_owned(),
+        email: email.map(str::to_owned),
+        address: details.address,
+        personal_use: details.personal_use,
+        public_body_level: details.public_body_level,
+        federal_state_company: details.federal_state_company,
+        csll_agreement: details.csll_agreement,
+    }
 }

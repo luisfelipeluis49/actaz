@@ -21,10 +21,10 @@ use super::sao_paulo_city::city_client;
 const DPS_XSD: &str = "tests/fixtures/nfse/xsd/1.02/DPS_v1.02.xsd";
 
 /// What the national system calculates for a service value, as the printed note shows it.
-struct Calculated {
-    iss: &'static str,
-    cbs: &'static str,
-    ibs: &'static str,
+pub(super) struct Calculated {
+    pub(super) iss: &'static str,
+    pub(super) cbs: &'static str,
+    pub(super) ibs: &'static str,
 }
 
 struct Case {
@@ -80,7 +80,7 @@ const CASES: [Case; 2] = [
 ];
 
 /// A company that answered every question of the note, and a draft invoice for it.
-async fn company_draft(fx: &NfseFixture, fee_cents: i64, competence: &str) -> laravel::Result<i64> {
+pub(super) async fn company_draft(fx: &NfseFixture, fee_cents: i64, competence: &str) -> laravel::Result<i64> {
     company_draft_with_regime(fx, fee_cents, competence, Some(false)).await
 }
 
@@ -122,7 +122,7 @@ async fn company_draft_with_regime(
     invoicing::create_draft(firm_id, client.id, &[entry], competence, false, None, None, admin_id).await
 }
 
-async fn emit(fx: &NfseFixture, draft: i64, issued_on: &str) -> laravel::Result<String> {
+pub(super) async fn emit(fx: &NfseFixture, draft: i64, issued_on: &str) -> laravel::Result<String> {
     let category = finance::category(fx.firm.id, "honorarios_contratuais").await?;
     invoicing::emit(fx.firm.id, draft, category, "2027-12-30", issued_on, fx.admin.id).await
 }
@@ -180,7 +180,11 @@ async fn an_ordinary_invoice_to_a_company_becomes_a_note_that_asks_for_the_same_
 
 /// Sends the note, whose answer gets lost, and finds it with the values the national system calculated. Returns the
 /// request.
-async fn issue_and_find(fx: &NfseFixture, shown: &NfsePreview, taxes: &Calculated) -> laravel::Result<String> {
+pub(super) async fn issue_and_find(
+    fx: &NfseFixture,
+    shown: &NfsePreview,
+    taxes: &Calculated,
+) -> laravel::Result<String> {
     let fake = FakeNfseProvider::new();
     fake.push_emit(Err(NfseTransportError::Timeout));
     let _guard = nfse::install_test_provider_for_firm(fx.firm.id, std::sync::Arc::new(fake.clone()));
@@ -215,7 +219,7 @@ fn authorized(dps_id: &str, request: &str, taxes: &Calculated) -> AuthorizedNote
     note
 }
 
-async fn assert_printed(fx: &NfseFixture, amounts: &[&str]) -> laravel::Result<()> {
+pub(super) async fn assert_printed(fx: &NfseFixture, amounts: &[&str]) -> laravel::Result<()> {
     let renderer = FakePdfRenderer::new();
     let printable = nfse::printable_document_for_invoice(fx.firm.id, fx.invoice_id).await?;
     pdf::render(&*renderer, printable).await?;
@@ -468,6 +472,8 @@ async fn public_body_level_sets_warning_in_nfse_preview(app: Application) -> lar
     details.public_body_level = Some("1".to_owned());
     nfse::save_client_details(fx.firm.id, client_id, fx.admin.id, details).await?;
     let shown = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;
-    assert!(shown.public_body_payer);
+    assert!(shown.public_body_payer && shown.withholding_notes.is_empty());
+    let issues = shown.blocking_issues.join("\n");
+    assert!(issues.contains("cancele a fatura e emita outra"), "{issues}");
     Ok(())
 }

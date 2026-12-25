@@ -7,7 +7,7 @@ use subtle::ConstantTimeEq;
 
 use crate::models::deadline_workflow::invalid;
 
-use super::client_details::client_row_tx;
+use super::client_details::{client_row_tx, taker_from_row};
 use super::contract::EmissionCheck;
 use super::issuance::{PreviewConfirmation, build_emission_payload, current_sao_paulo_iso};
 use super::issuance_history::refuse_second_note_tx;
@@ -15,7 +15,6 @@ use super::issuance_locks::share_firm_tx;
 use super::issuance_queries::{STALE_INFLIGHT_SECS, promote_stale_sending_tx};
 use super::preview::{
     InvoiceForNfse, compute_taker_digest, emission_check, nfse_status_label_pt_br, resolved_service_description,
-    taker_from_row,
 };
 use super::provider::{NfseEmissionPayload, NfseProvider};
 use super::settings::FirmNfseSettings;

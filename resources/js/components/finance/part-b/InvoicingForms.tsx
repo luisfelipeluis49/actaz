@@ -63,6 +63,7 @@ function FederalNote({ preview }: { preview: WithholdingPreview }) {
 
 export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview }) {
     const labels = text.withholdingPreview;
+    const notes = preview.withholding_notes ?? [];
     return (
         <section
             aria-label={labels.title}
@@ -75,12 +76,13 @@ export function WithholdingPreviewBox({ preview }: { preview: WithholdingPreview
                 {preview.missing_answer === null && <WithheldAmounts preview={preview} />}
             </dl>
             {preview.missing_answer !== null && <p className="mt-2 text-warning-emphasis">{preview.missing_answer}</p>}
-            {preview.public_body_payer && (
-                <p className="mt-2 text-warning-emphasis">
-                    {preview.contributions_from !== null
-                        ? text.publicPayerLegacyClientNotice
-                        : text.publicPayerClientNotice}
+            {notes.map((note) => (
+                <p key={note} className="mt-2">
+                    {note}
                 </p>
+            ))}
+            {preview.public_body_payer && notes.length === 0 && (
+                <p className="mt-2 text-warning-emphasis">{text.publicPayerClientNotice}</p>
             )}
             <FederalNote preview={preview} />
             <p className="mt-2 text-xs text-foreground-muted">{labels.note}</p>

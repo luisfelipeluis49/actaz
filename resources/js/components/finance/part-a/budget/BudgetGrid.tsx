@@ -1,7 +1,7 @@
 import type { Dispatch, FormEvent, SetStateAction } from 'react';
 
 import { Button, Input, TableBody, TableHead, TableHeaderCell, TableRow } from '../../../ui';
-import { FinanceTable } from '../shared';
+import { FieldError, FinanceTable } from '../shared';
 import { type Category, keyFor, months } from './budget-math';
 
 type Values = Record<string, string>;
@@ -12,25 +12,26 @@ type CellProps = {
     values: Values;
     setValues: Dispatch<SetStateAction<Values>>;
     canManage: boolean;
-    unclear: string[];
+    /** Why each cell was not saved, by cell key. */
+    problems: Values;
 };
 
-const UNCLEAR_ID = 'budget-unclear';
 export const cellId = (key: string) => `budget-${key}`;
 
 /** One planned-amount cell. Plain `Input` (no FormField provider) to keep the 12×N grid cheap. */
-function BudgetCell({ category, month, monthNumber, values, setValues, canManage, unclear }: CellProps) {
+function BudgetCell({ category, month, monthNumber, values, setValues, canManage, problems }: CellProps) {
     const cellKey = keyFor(category.id, monthNumber);
-    const wrong = unclear.includes(cellKey);
+    const problem = problems[cellKey];
+    const problemId = `${cellId(cellKey)}-error`;
     return (
-        <td className="p-2">
+        <td className="p-2 align-top">
             <label className="sr-only" htmlFor={cellId(cellKey)}>
                 {category.name} — {month} — valor planejado em reais
             </label>
             <Input
                 id={cellId(cellKey)}
-                aria-invalid={wrong || undefined}
-                aria-describedby={wrong ? UNCLEAR_ID : undefined}
+                aria-invalid={problem ? true : undefined}
+                aria-describedby={problem ? problemId : undefined}
                 type="text"
                 inputMode="decimal"
                 value={values[cellKey] ?? '0,00'}
@@ -38,6 +39,11 @@ function BudgetCell({ category, month, monthNumber, values, setValues, canManage
                 onChange={(event) => setValues((current) => ({ ...current, [cellKey]: event.target.value }))}
                 className="w-28! px-2! text-right tabular-nums"
             />
+            {problem && (
+                <p id={problemId} className="mt-1 w-28 text-xs font-medium text-danger">
+                    {problem}
+                </p>
+            )}
         </td>
     );
 }
@@ -74,13 +80,25 @@ type GridProps = {
     values: Values;
     setValues: Dispatch<SetStateAction<Values>>;
     canManage: boolean;
-    /** Cells whose text is no amount, marked after a try to save. */
-    unclear: string[];
+    problems: Values;
+    /** Refusals that belong to no cell on screen. */
+    loose: string[];
+    saving: boolean;
+    /** Another save or copy is running. */
+    blocked: boolean;
     onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
+function Refusals({ problems, loose }: Pick<GridProps, 'problems' | 'loose'>) {
+    const marked = Object.keys(problems).length > 0;
+    if (!marked && loose.length === 0) return null;
+    const words = ['O orçamento não foi salvo.', ...(marked ? ['Corrija os campos marcados.'] : []), ...loose];
+    return <FieldError message={words.join(' ')} />;
+}
+
 /** Editable monthly budget grid (category × month). Solid surface, sticky first column. */
-export function BudgetGrid({ year, rows, values, setValues, canManage, unclear, onSubmit }: GridProps) {
+export function BudgetGrid(props: GridProps) {
+    const { year, rows, values, setValues, canManage, problems, loose, saving, blocked, onSubmit } = props;
     return (
         <form onSubmit={onSubmit} className="space-y-4">
             <FinanceTable
@@ -98,17 +116,17 @@ export function BudgetGrid({ year, rows, values, setValues, canManage, unclear, 
                             values={values}
                             setValues={setValues}
                             canManage={canManage}
-                            unclear={unclear}
+                            problems={problems}
                         />
                     ))}
                 </TableBody>
             </FinanceTable>
-            {unclear.length > 0 && (
-                <p id={UNCLEAR_ID} role="alert" className="text-sm font-medium text-danger">
-                    O orçamento não foi salvo. Corrija os campos marcados: escreva o valor em reais, como 1.500,00.
-                </p>
+            <Refusals problems={problems} loose={loose} />
+            {canManage && (
+                <Button type="submit" loading={saving} loadingLabel="Salvando" disabled={blocked}>
+                    Salvar orçamento
+                </Button>
             )}
-            {canManage && <Button type="submit">Salvar orçamento</Button>}
         </form>
     );
 }

@@ -1,6 +1,6 @@
 use super::{issue_invoice, reports::lucro_presumido_client_case, setup};
-use crate::common::finance::category;
-use app::services::finance_books;
+use crate::common::finance::{category, member_id};
+use app::services::{finance_books, nfse, payments};
 use laravel::testing::prelude::*;
 
 /// An invoice whose contributions were not calculated is listed as such, in the books and in the file.
@@ -29,5 +29,34 @@ async fn the_books_say_which_invoices_have_no_calculated_contributions(_: Applic
     );
     assert!(lines[1].ends_with(",50000,0,,0,0,50000,"), "{csv}");
     assert!(lines[2].ends_with(",1000000,15000,10000,0,0,975000,"), "{csv}");
+    Ok(())
+}
+
+/// The books and the accountant's file have the amounts of the rule of a public body (#479).
+#[laravel::test]
+async fn the_books_carry_what_a_public_body_withheld(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup().await?;
+    let (client_id, case_id) = lucro_presumido_client_case(&firm, "Autarquia Pagadora", "Consultoria").await?;
+    let member = member_id(firm.id, admin.id).await?;
+    payments::save_payer_document(firm.id, client_id, "cnpj", "99999999000191", member, admin.id).await?;
+    let mut details = nfse::ClientDetails::default();
+    details.set_payer(Some("1"), None)?;
+    nfse::save_client_details(firm.id, client_id, admin.id, details).await?;
+    let revenue = category(firm.id, "honorarios_contratuais").await?;
+    issue_invoice(firm.id, &admin, client_id, case_id, revenue, "2027-06-05", 1_000_000).await?;
+
+    let report = finance_books::books_report(firm.id, admin.id, "2027-06", "2027-06").await?;
+    let row = &report.withholding[0];
+    assert_eq!(
+        (
+            row.irrf_cents.as_deref(),
+            row.csll_cents.as_deref(),
+            row.total_cents.as_str()
+        ),
+        (Some("48000"), Some("10000"), "58000")
+    );
+    assert_eq!(report.withholding_totals[0].total_cents, "58000");
+    let csv = finance_books::accountant_csv(firm.id, admin.id, "withholding", "2027-06", "2027-06").await?;
+    assert!(csv.trim_end().ends_with(",1000000,48000,10000,0,0,942000,"), "{csv}");
     Ok(())
 }

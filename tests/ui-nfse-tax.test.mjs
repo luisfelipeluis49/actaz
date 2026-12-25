@@ -118,12 +118,14 @@ await test('a public body is asked for its government and the note for the kind 
     const questions = { address: false, personal_use: false, public_body: true, purchase: false };
     const unknown = { address: null, personal_use: null, public_body_level: null };
     const dialog = await openPreview(view, { client_details: unknown, client_questions: questions });
-    assert.match(dialog.textContent, /Empresas estatais.*não contam/);
+    assert.match(dialog.textContent, /ou estatal de estado ou município/);
     assert.equal(Boolean(field(dialog, 'O serviço é para uso')), false);
-    const level = field(dialog, 'O cliente é um órgão público?');
+    const level = field(dialog, 'Quem paga');
     await change(level, '4');
+    await change(field(dialog, 'Tem convênio com a União'), 'nao');
     await submit(level.closest('form'));
     assert.equal(lastCall()[2].public_body_level, '4');
+    assert.equal(lastCall()[2].csll_agreement, 'nao');
     await view.unmount();
 
     const known = await render();

@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::*;
+use crate::models::deadline_workflow::invalid;
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct BudgetSummary {
@@ -147,7 +148,7 @@ async fn insert_budget_lines(
     budget_id: i64,
     lines: &[(i64, i16, i64)],
 ) -> laravel::Result<()> {
-    for (category_id, month, cents) in lines {
+    for (index, (category_id, month, cents)) in lines.iter().enumerate() {
         let category = tx
             .query("SELECT nature FROM finance_categories WHERE firm_id=$1 AND id=$2 FOR SHARE")
             .bind(firm_id)
@@ -159,7 +160,8 @@ async fn insert_budget_lines(
             category.as_str(),
             "transferencia" | "passivo_terceiros" | "despesa_pessoal"
         ) {
-            return Err(laravel::abort(422));
+            let field = format!("lines.{index}.planned_cents");
+            return Err(invalid(&field, "Esta categoria não aceita orçamento."));
         }
         tx.query(
             "INSERT INTO finance_budget_lines (firm_id,budget_id,category_id,month,planned_cents)
@@ -177,6 +179,23 @@ async fn insert_budget_lines(
     Ok(())
 }
 
+/// Refuses a copy before anything is read, each problem under the field the person filled in.
+fn check_copy_request(from_year: i16, to_year: i16, adjustment_bps: i32) -> laravel::Result<()> {
+    if !(1900..=2200).contains(&from_year) {
+        return Err(invalid("from_year", "Escolha um ano com orçamento salvo."));
+    }
+    if !(1900..=2200).contains(&to_year) {
+        return Err(invalid("to_year", "Informe um ano entre 1900 e 2200."));
+    }
+    if from_year == to_year {
+        return Err(invalid("to_year", "Escolha um ano diferente do ano copiado."));
+    }
+    if !(-10_000..=100_000).contains(&adjustment_bps) {
+        return Err(invalid("adjustment_bps", "Informe um ajuste entre -100% e 1.000%."));
+    }
+    Ok(())
+}
+
 pub async fn copy_budget(
     firm_id: i64,
     from_year: i16,
@@ -185,20 +204,15 @@ pub async fn copy_budget(
     created_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<i64> {
-    if from_year == to_year
-        || !(1900..=2200).contains(&from_year)
-        || !(1900..=2200).contains(&to_year)
-        || !(-10_000..=100_000).contains(&adjustment_bps)
-    {
-        return Err(laravel::abort(422));
-    }
+    check_copy_request(from_year, to_year, adjustment_bps)?;
     db::transaction(async |tx| {
         lock_firm(tx, firm_id).await?;
         let source = tx.query("SELECT id FROM finance_budgets WHERE firm_id=$1 AND year=$2 FOR SHARE")
-            .bind(firm_id).bind(from_year).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
+            .bind(firm_id).bind(from_year).scalar::<i64>().await?
+            .ok_or_else(|| invalid("from_year", "Não há orçamento salvo nesse ano."))?;
         if tx.query("SELECT EXISTS(SELECT 1 FROM finance_budgets WHERE firm_id=$1 AND year=$2)")
             .bind(firm_id).bind(to_year).scalar::<bool>().await?.unwrap_or(false) {
-            return Err(laravel::abort(422));
+            return Err(invalid("to_year", "Esse ano já tem um orçamento. Escolha outro ano."));
         }
         let target = tx.query("INSERT INTO finance_budgets (firm_id,year,created_by) VALUES ($1,$2,$3) RETURNING id")
             .bind(firm_id).bind(to_year).bind(created_by).scalar::<i64>().await?;
@@ -208,7 +222,8 @@ pub async fn copy_budget(
         for (category_id, month, planned) in lines {
             let numerator = i128::from(planned) * (10_000 + i128::from(adjustment_bps));
             let adjusted = (numerator + 5_000) / 10_000;
-            let adjusted = i64::try_from(adjusted).map_err(|_| laravel::abort(422))?;
+            let adjusted = i64::try_from(adjusted)
+                .map_err(|_| invalid("adjustment_bps", "Com esse ajuste, um valor fica alto demais."))?;
             tx.query("INSERT INTO finance_budget_lines (firm_id,budget_id,category_id,month,planned_cents) VALUES ($1,$2,$3,$4,$5)")
                 .bind(firm_id).bind(target).bind(category_id).bind(month).bind(adjusted).insert().await?;
         }

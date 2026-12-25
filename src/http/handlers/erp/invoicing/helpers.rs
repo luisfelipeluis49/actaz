@@ -10,6 +10,16 @@ pub(super) fn value_i64(value: &Value) -> Option<i64> {
         .or_else(|| value.as_str().and_then(|raw| raw.trim().parse().ok()))
 }
 
+/// A radio answer of a form; `None` when it is blank.
+pub(super) fn yes_or_no(field: &str, answer: Option<&str>) -> laravel::Result<Option<bool>> {
+    match answer.map(str::trim) {
+        Some("sim") => Ok(Some(true)),
+        Some("nao") => Ok(Some(false)),
+        None | Some("") => Ok(None),
+        Some(_) => Err(field_error(field, "Responda sim ou não.")),
+    }
+}
+
 /// A typed percentage in basis points; `None` for an empty field.
 pub(super) fn parse_optional_rate(raw: Option<&str>, field: &str) -> laravel::Result<Option<i32>> {
     let Some(raw) = raw.map(str::trim).filter(|v| !v.is_empty()) else {

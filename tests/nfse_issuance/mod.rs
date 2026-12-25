@@ -14,6 +14,7 @@ mod national_tax;
 mod note_total;
 mod notes_seen;
 mod production_release;
+mod public_payer;
 mod recheck2_data;
 mod recheck2_fixes;
 mod recheck_high;
