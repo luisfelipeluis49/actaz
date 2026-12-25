@@ -11,6 +11,8 @@ use super::connection::{
 };
 
 const PIN: &str = "048213";
+/// What the page accepts. `json()` alone would get the errors as JSON, and no session.
+const HTML: &str = "text/html, application/xhtml+xml";
 
 fn not_registered() -> [Answer; 4] {
     [
@@ -47,6 +49,7 @@ async fn register(app: &Application, firm: &Firm, user: &User, pin: Value) -> Te
         .acting_as(user)
         .header("x-inertia", "true")
         .json(json!({ "pin": pin, "expected_revision": revision }))
+        .header("accept", HTML)
         .await
 }
 
@@ -82,10 +85,14 @@ async fn assert_pin_is_nowhere(app: &Application, firm: &Firm, admin: &User) {
     assert!(!page.text().contains(PIN));
 }
 
-/// The messages of a refusal, which never repeat the PIN.
+/// The messages of a refusal. The form comes back as old input, but without the PIN.
 fn refused_with(response: &TestResponse) -> String {
     response.assert_invalid(&["pin"]);
     response.assert_session_missing("_old_input.pin");
+    assert!(
+        response.session("_old_input.expected_revision").is_some(),
+        "the form is flashed"
+    );
     let errors = response.session("errors").expect("errors in the session").to_string();
     assert!(!errors.contains("4821"), "{errors}");
     errors
@@ -248,21 +255,13 @@ async fn nothing_is_sent_without_six_digits_or_for_another_state(app: Applicatio
         refused_with(&register(&app, &firm, &admin, wrong).await);
     }
 
-    // A classic form comes back as old input, but without the PIN.
-    let classic = app
-        .post(format!("/adm/whatsapp/{}/register", firm.id))
-        .acting_as(&admin)
-        .form([("pin", PIN), ("expected_revision", "99")])
-        .await;
-    refused_with(&classic);
-    assert!(classic.session("_old_input.expected_revision").is_some());
-
     // Another tab has saved the connection since: the PIN could go to another number.
     let stale = app
         .post(format!("/adm/whatsapp/{}/register", firm.id))
         .acting_as(&admin)
         .header("x-inertia", "true")
         .json(json!({ "pin": PIN, "expected_revision": 99 }))
+        .header("accept", HTML)
         .await;
     assert!(refused_with(&stale).contains("não foi enviado"));
     laravel::db::query!("UPDATE whatsapp_connections SET last_error_code = 'wrong_id' WHERE firm_id = {firm.id}")

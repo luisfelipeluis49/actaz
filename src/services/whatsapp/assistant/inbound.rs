@@ -1,7 +1,7 @@
 use crate::config::services::Gemini;
 use crate::models::{Contact, Firm, WhatsappThread};
 use crate::services::agent_routing::{self, FirmMonthlyUsage, FirmRoutingSettings, RoutingFeatures, RoutingPurpose};
-use crate::services::agent_runtime::{effective_erp_ai_enabled, load_cases_told_on_whatsapp};
+use crate::services::agent_runtime::{effective_erp_ai_enabled, load_cases_told_on_whatsapp, whatsapp_scope};
 use crate::services::agents::{
     AgentMessage, AgentTurn, CompletionOptions, CompletionRequest, LlmProvider, MessageRole, ModelTier,
 };
@@ -16,7 +16,7 @@ use super::intake::{
     build_portal_context_prompt, ensure_intake_lead, intake_response_schema, known_client_response_schema,
     record_known_contact_capture,
 };
-use super::kept_apart::{Scope, asks_for_a_person, portal_note};
+use super::kept_apart::{allowed_answer, asks_for_a_person, portal_note};
 use super::replies::{
     claim_hourly_assistant_turn, create_handover_task, deterministic_fallback_message, deterministic_privacy_notice,
     send_assistant_reply,
@@ -295,14 +295,14 @@ impl Inbound<'_> {
             confidence: "low".to_string(),
         });
         // Read after the answer is there: a case may have changed its level while the model was writing.
-        let scope = Scope::read(self.firm.id, contact.id).await?;
+        let scope = whatsapp_scope(self.firm.id, contact.id).await?;
         let by_keyword = scope.keeps_cases_apart && asks_for_a_person(self.text);
         let needs_human = parsed.handover || parsed.confidence == "low" || by_keyword;
         record_known_contact_capture(self.firm.id, thread, contact, self.wamid, self.text, needs_human).await?;
         if needs_human {
             create_handover_task(self.firm.id, thread, KNOWN_CLIENT_HANDOVER).await?;
         }
-        let reply = scope.allowed(&cases, parsed.reply);
+        let reply = allowed_answer(&scope, &cases, parsed.reply);
         if !scope.keeps_cases_apart {
             return self.send_ai_reply(thread, reply).await;
         }

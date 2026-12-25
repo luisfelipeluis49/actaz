@@ -329,6 +329,31 @@ pub async fn load_cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> larav
     .await
 }
 
+/// Which released cases of a contact WhatsApp may speak about at this moment.
+#[derive(Default)]
+pub struct WhatsappScope {
+    pub told: Vec<i64>,
+    /// The client can open a case in the portal that is not told on WhatsApp. Never which, nor how many.
+    pub keeps_cases_apart: bool,
+}
+
+/// Empty without access to the portal: a hint at the portal would give away that a case exists.
+pub async fn whatsapp_scope(firm_id: i64, contact_id: i64) -> laravel::Result<WhatsappScope> {
+    let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
+    if !access.is_some_and(|access| access.is_login_allowed()) {
+        return Ok(WhatsappScope::default());
+    }
+    let released = LegalCase::query()
+        .filter(LegalCase::released_to_client(firm_id, contact_id))
+        .get()
+        .await?;
+    let (told, apart): (Vec<_>, Vec<_>) = released.into_iter().partition(LegalCase::may_be_told_on_whatsapp);
+    Ok(WhatsappScope {
+        told: told.into_iter().map(|legal_case| legal_case.id).collect(),
+        keeps_cases_apart: !apart.is_empty(),
+    })
+}
+
 async fn cases_told_on_whatsapp(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
     LegalCase::query()
         .filter(LegalCase::told_on_whatsapp(firm_id, contact_id))

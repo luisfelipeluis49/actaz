@@ -43,7 +43,7 @@ export function RegisterNumber({ firmId, connection }: { firmId: number; connect
         <form
             onSubmit={register}
             aria-labelledby="whatsapp-register-title"
-            className="mt-5 space-y-4 border-t border-border pt-5"
+            className="mt-5 space-y-4 border-y border-border py-5"
         >
             <div>
                 <h3 id="whatsapp-register-title" className="text-sm font-semibold text-foreground">
