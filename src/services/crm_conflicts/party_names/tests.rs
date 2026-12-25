@@ -145,6 +145,27 @@ const COMPANIES: &[(&str, &str)] = &[
     ("Ação Contra a Fome contra João Carlos Pereira", "acao contra a fome"),
     ("João Carlos Pereira. Café Brasileiro", "cafe brasileiro"),
     ("Café Brasileiro. João Carlos Pereira", "cafe brasileiro"),
+    ("João Carlos Pereira e CPFL Energia", "cpfl energia"),
+    ("CPFL Paulista, João Carlos Pereira", "cpfl paulista"),
+    ("João Carlos Pereira CPF 123.456.789-00 e CPFL Energia", "cpfl energia"),
+    ("João Carlos Pereira e CNH Industrial", "cnh industrial"),
+    ("Igreja Filho de Deus e João Carlos Pereira", "igreja filho de deus"),
+    (
+        "Médico Residente Cursos, João Carlos Pereira",
+        "medico residente cursos",
+    ),
+    (
+        "João Carlos Pereira CPF 123.456.789-00 Sob Medida Móveis",
+        "sob medida moveis",
+    ),
+    (
+        "João Carlos Pereira bem como Mãe Terra Alimentos",
+        "mae terra alimentos",
+    ),
+    (
+        "João Carlos Pereira e Inventariante Dias Souza",
+        "inventariante dias souza",
+    ),
     ("Maria D'Ávila. João Carlos Pereira", "maria d avila"),
     ("Café Brasileiro, João Carlos Pereira", "cafe brasileiro"),
     (
@@ -271,4 +292,24 @@ fn no_name_of_a_long_list_is_dropped() {
         );
         assert!(names.len() <= 1 + 3 * people.len());
     }
+}
+
+#[test]
+fn a_title_is_taken_off_a_text_that_is_one_name() {
+    for (text, person) in [
+        ("Espólio de João Lima", "joao lima"),
+        ("Espólio do Sr. João Lima", "joao lima"),
+        ("Massa falida de Aurora Peças Ltda", "aurora pecas"),
+        ("Sr. João Lima", "joao lima"),
+        ("Dra. Ana Reis", "ana reis"),
+        ("Herdeiros de Ana Reis", "ana reis"),
+    ] {
+        assert_eq!(
+            party_names(text, None),
+            [normalize_name(text), person.to_owned()],
+            "{text}"
+        );
+        assert_eq!(person_names(normalize_name(text)), party_names(text, None), "{text}");
+    }
+    assert_eq!(person_names("joao lima".into()), ["joao lima"]);
 }

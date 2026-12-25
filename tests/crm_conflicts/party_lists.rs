@@ -83,6 +83,32 @@ async fn a_list_is_split_wherever_it_is_stored(app: Application) -> laravel::Res
     Ok(())
 }
 
+/// "Espólio de João Lima" is João Lima, on either side and without anybody else in the text.
+#[laravel::test]
+async fn a_title_before_the_only_name_hides_nobody(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    for (of_client, of_party) in [
+        ("Ana Reis Quevedo", "Herdeiros de Ana Reis Quevedo"),
+        ("Espólio de Úrsula Gusmão Leite", "Úrsula Gusmão Leite"),
+        ("Cerâmica Jatobá Ltda.", "Massa falida de Cerâmica Jatobá Ltda"),
+    ] {
+        let known = client(firm.id, of_client).await?;
+        let case = register(&app, &admin, form(of_party)).await?;
+        let checked = check(&app, &admin, &case).await;
+        assert_eq!(clients_in(&checked.json()["report"]["hits"]), [known.id], "{of_party}");
+    }
+    for (stored, lead) in [
+        ("Espólio de Tomé Brandão Quevedo", "Tomé Brandão Quevedo"),
+        ("Noêmia Valverde Rocha", "Espólio de Noêmia Valverde Rocha"),
+    ] {
+        case_of(firm.id, None, stored).await?;
+        let (_, id) = opportunity(firm.id, lead).await?;
+        let hits = report(&app, &admin, id).await["hits"].clone();
+        assert_eq!(hits[0]["source"], "case_opponent", "{lead}");
+    }
+    Ok(())
+}
+
 /// As the erasure of a lead stores it: the names in one encrypted list, in the order of the keys.
 async fn former_lead_against(firm_id: i64, party: &str) -> laravel::Result<()> {
     let subject = laravel::crypt::encrypt_string("Noêmia Valverde Rocha")?;

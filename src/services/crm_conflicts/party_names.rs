@@ -20,10 +20,8 @@ pub(super) fn party_names(text: &str, key: Option<String>) -> Vec<String> {
     if !is_somebody(text, &whole) {
         return Vec::new();
     }
-    let mut names = Names {
-        text,
-        found: vec![whole],
-    };
+    let found = person_names(whole);
+    let mut names = Names { text, found };
     let cuts = cuts_of(text);
     if !cuts.is_empty() {
         names.split(
@@ -35,25 +33,45 @@ pub(super) fn party_names(text: &str, key: Option<String>) -> Vec<String> {
     names.found
 }
 
+/// One normalized name, and the same without its title: a contact or a party "Espólio de João Lima" is João Lima too.
+pub(super) fn person_names(name: String) -> Vec<String> {
+    let mut person = name.as_str();
+    while let Some(rest) = TITLES.iter().find_map(|title| person.strip_prefix(title)) {
+        person = rest;
+    }
+    let person = (person.len() < name.len()).then(|| person.to_owned());
+    [Some(name), person].into_iter().flatten().collect()
+}
+
 struct Names<'t> {
     text: &'t str,
     found: Vec<String>,
 }
 
 /// Words before a name that belong to the matter and not to the person.
-const TITLES: [&str; 12] = [
+const TITLES: [&str; 22] = [
     "espolio de ",
     "espolio do ",
     "espolio da ",
+    "herdeiro de ",
+    "herdeira de ",
     "herdeiros de ",
+    "herdeiros do ",
+    "herdeiros da ",
     "sucessores de ",
+    "sucessores do ",
+    "sucessores da ",
     "massa falida de ",
     "massa falida da ",
     "massa falida do ",
+    "massa falida ",
     "sr ",
     "sra ",
+    "srta ",
     "dr ",
     "dra ",
+    "exmo ",
+    "exma ",
 ];
 
 impl Names<'_> {
@@ -112,8 +130,7 @@ impl Names<'_> {
         if !is_somebody(text, &name) || !is_kept(&name) {
             return;
         }
-        let person = TITLES.iter().find_map(|title| name.strip_prefix(title));
-        for name in [person.map(str::to_owned), Some(name)].into_iter().flatten().rev() {
+        for name in person_names(name) {
             if !self.found.contains(&name) {
                 self.found.push(name);
             }

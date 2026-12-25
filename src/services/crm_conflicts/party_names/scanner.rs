@@ -13,13 +13,13 @@ pub(super) enum Separator {
     List,
     /// "1)", "2.", "a)".
     Item,
-    /// `,`, `/`, a bracket, "e/ou", "vs", "representado por", "sua esposa", "CPF 123.456.789-00".
+    /// `,`, `/`, a bracket, "e/ou", "vs", "representado por", "CPF 123.456.789-00".
     Person,
     /// Also part of many company names: "Souza & Cia".
     Ampersand,
     /// "e", "ou", " - ", "+", " x ": "Comércio e Serviços Aurora".
     Joint,
-    /// "brasileiro", "contra" and a full stop: they may belong to a name, so the text around them is compared first.
+    /// "brasileiro", "contra", "sua esposa" and a full stop: they may belong to a name, so the text around them is compared first.
     Detail,
 }
 
@@ -139,8 +139,6 @@ const PHRASES: &[&str] = &[
     "antiga denominacao",
     "nome fantasia",
     "tambem conhecid* como",
-    "residente",
-    "domiciliad*",
     "com sede",
 ];
 const OF: [&str; 5] = ["de", "do", "da", "dos", "das"];
@@ -157,8 +155,8 @@ fn is_in(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|entry| entry == word)
 }
 
-/// Civil status and nationality, without their endings.
-const STATUS: [&str; 8] = [
+/// Civil status, nationality and "residente", without their endings.
+const STATUS: [&str; 10] = [
     "brasileir",
     "casad",
     "solteir",
@@ -167,6 +165,8 @@ const STATUS: [&str; 8] = [
     "separad",
     "falecid",
     "aposentad",
+    "residente",
+    "domiciliad",
 ];
 
 /// Short forms of four letters or more: the dot after them ends no sentence.
@@ -190,11 +190,13 @@ fn is_document(word: &str) -> bool {
     word.len() > 10 && digits(word) > 6 && matches!(size(word), 11 | 14) && word.chars().all(is_part)
 }
 
-/// The words that announce a document number.
+/// The words that announce a document number: "CPF", "CPF/MF" and "CPF123…", not the company "CPFL".
 fn is_label(word: &str) -> bool {
-    ["cpf", "cnpj", "c.p.f", "c.n.p.j"]
-        .iter()
-        .any(|label| word.starts_with(label))
+    let mut labels = ["cpf", "cnpj", "c.p.f", "c.n.p.j"].iter();
+    labels.any(|label| {
+        let rest = word.strip_prefix(label);
+        rest.is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
+    })
 }
 
 /// The same, for documents whose name may also be part of a company: "RG Transportes".
@@ -248,6 +250,10 @@ impl Scanner<'_> {
             }
             return next;
         }
+        if let Some((end, next)) = self.phrase(at) {
+            self.cut_phrase(at, end, next);
+            return next;
+        }
         self.symbols_inside(at);
         if let Some(stop) = self.full_stop(at) {
             self.cut(stop..stop + 1, Separator::Detail);
@@ -257,6 +263,21 @@ impl Scanner<'_> {
 
     fn cut(&mut self, range: Range<usize>, separator: Separator) {
         self.cuts.push(Cut { range, separator });
+    }
+
+    /// The words from `end` to `next` say who the person is: "sua esposa". They may also begin the name, as in "Mãe Terra
+    /// Alimentos".
+    fn cut_phrase(&mut self, at: usize, end: usize, next: usize) {
+        let start = |index: usize| self.tokens[index].range.start;
+        let stop = |index: usize| self.tokens[index - 1].range.end;
+        // "Igreja Filho de Deus"
+        let is_child = matches!(self.word(at), "filho" | "filha");
+        let separator = if is_child { Separator::Detail } else { Separator::Person };
+        let phrase = (end > at).then(|| (start(at)..stop(end), separator));
+        let relation = (next > end).then(|| (start(end)..stop(next), Separator::Detail));
+        for (range, separator) in [phrase, relation].into_iter().flatten() {
+            self.cut(range, separator);
+        }
     }
 
     fn word(&self, at: usize) -> &str {
@@ -309,7 +330,7 @@ impl Scanner<'_> {
             let separator = separator_of(word.chars().next()?);
             return (!matches!(word, "/" | "\\") || !is_between_letters).then_some((at + 1, separator));
         }
-        if let Some(next) = self.identity(at).or_else(|| self.phrase(at)) {
+        if let Some(next) = self.identity(at) {
             return Some((next, Separator::Person));
         }
         let is_detail = word == "contra" || (STATUS.contains(&stem(word)) && !OF.contains(&self.word(at + 1)));
@@ -346,7 +367,8 @@ impl Scanner<'_> {
         let is_mark = matches!(word, ":" | "-") && digits(next) > 0 && count == 0;
         let is_state = word.len() == 2 && (before == "ssp" || is_card(before));
         let is_card_here = is_card(word) && (digits(next) > 0 || next == ":" || is_in(LINKS, next) || next.len() == 2);
-        let is_link = is_in(LINKS, word) || word.starts_with("ssp/") || (word == "/" && is_in(LINKS, next));
+        let is_link =
+            count < 11 && (is_in(LINKS, word) || word.starts_with("ssp/") || (word == "/" && is_in(LINKS, next)));
         is_number
             || is_document(word)
             || is_label(word)
@@ -357,22 +379,24 @@ impl Scanner<'_> {
             || is_link
     }
 
-    /// "representado por seu sócio", "na pessoa de", "sua esposa", "et al.": the token after it.
-    fn phrase(&self, at: usize) -> Option<usize> {
+    /// "representado por seu sócio", "na pessoa de", "sua esposa", "et al.": the token after the phrase, and the one after
+    /// the relation that follows it.
+    fn phrase(&self, at: usize) -> Option<(usize, usize)> {
         let first = self.word(at).as_bytes()[0];
         for phrase in PHRASES {
             if phrase.as_bytes()[0] == first
                 && let Some(end) = self.phrase_end(at, phrase)
             {
-                return Some(self.relation(end, RELATIVES).unwrap_or(end));
+                return Some((end, self.relation(end, RELATIVES).unwrap_or(end)));
             }
         }
         if OWN.contains(&self.word(at)) {
-            return self.relation(at, RELATIVES);
+            return self.relation(at, RELATIVES).map(|next| (at, next));
         }
         // "Casa da Mulher" is one name.
         let follows_separator = at > 0 && matches!(self.word(at - 1), "e" | "," | "(" | "&" | "+" | "-" | "/");
-        follows_separator.then(|| self.relation(at, "")).flatten()
+        let next = follows_separator.then(|| self.relation(at, "")).flatten()?;
+        Some((at, next))
     }
 
     /// The token after the phrase, when it stands here.

@@ -4,7 +4,7 @@ use laravel::db::{self, query};
 use crate::models::legal_case::CaseText;
 
 use super::matching::normalize_name;
-use super::party_names::party_names;
+use super::party_names::{party_names, person_names};
 
 #[derive(db::FromRow)]
 pub struct Candidate {
@@ -262,7 +262,7 @@ pub(super) fn candidate_names(source: Source, candidate: &Candidate) -> Names {
     let keys = if source.is_opponent() {
         party_names(text, key.clone())
     } else {
-        vec![normalize_name(text)]
+        person_names(normalize_name(text))
     };
     Names {
         shown,

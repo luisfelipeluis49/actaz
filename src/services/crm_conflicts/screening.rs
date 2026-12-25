@@ -14,6 +14,7 @@ use super::candidates::{Candidate, Names, Own, Source, candidate_names, candidat
 use super::disclose::disclose_hits;
 use super::documents::{DocumentIndexes, Documents};
 use super::matching::{MatchKind, Name, exact_match};
+use super::party_names::person_names;
 use super::party_words::is_distinctive;
 use super::subject::{Party, Subject};
 use super::{
@@ -146,7 +147,7 @@ impl<'a> Screener<'a> {
             return Ok(false);
         }
         self.contact = Some(OwnContact {
-            names: names_of(vec![normalize_name(&name)], self.similar_names_available),
+            names: names_of(person_names(normalize_name(&name)), self.similar_names_available),
             indexes: self.documents.of(Some(contact_id)).cloned().unwrap_or_default(),
         });
         Ok(true)
