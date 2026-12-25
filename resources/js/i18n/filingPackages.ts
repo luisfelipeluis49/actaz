@@ -414,6 +414,12 @@ export const answerNotSavedText = {
         next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente. O ActaZ tenta registrar o número no pacote nos próximos minutos; se ele não aparecer lá, registre o número e o comprovante manualmente.',
         open: 'Já anotei, abrir o pacote',
     },
+    onlyHere: {
+        title: 'Anote o número do protocolo',
+        lead: 'O tribunal respondeu com um número, mas o ActaZ não conseguiu salvá-lo. Ele aparece só nesta página: anote-o antes de sair.',
+        next: 'A petição pode ter sido protocolada. Confira nos autos antes de enviar novamente. Se ela constar, registre o número e o comprovante no pacote.',
+        open: 'Já anotei, abrir o pacote',
+    },
     withoutNumber: {
         title: 'Confira o envio no tribunal',
         lead: 'O envio terminou sem um número de protocolo, e o ActaZ não conseguiu registrar o resultado.',

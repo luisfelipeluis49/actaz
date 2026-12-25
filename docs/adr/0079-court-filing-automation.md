@@ -1,7 +1,7 @@
 # ADR 0079: Court Filing Automation
 
 - **Status:** Accepted (Partially Implemented — see Implementation Status below)
-- **Date:** 2026-12-19 (status updated 2026-12-22 for #436)
+- **Date:** 2026-12-19 (status updated 2026-12-25 for #457)
 - **Issue:** [#211](https://github.com/luisfelipeluis49/actaz/issues/211)
 - **Owner Decision:** [2026-12-10 — Court filing bots](../owner-decisions.md)
 - **Spike:** [Spike 0211](../spikes/0211-court-filing-automation.md)
@@ -112,7 +112,7 @@ Every table introduced by court-filing automation (`filing_credentials`, `filing
 
 ---
 
-## Implementation Status (2026-12-22, #436)
+## Implementation Status (2026-12-22, #436; amended 2026-12-25, #457)
 
 | Component | Status | Notes |
 | --- | --- | --- |
@@ -151,9 +151,10 @@ All sources were read on **2026-12-25** on the public site of the CNJ. No court 
 
 ### Whose Certificate (2026-12-25, #457)
 
-- A member stores a certificate only after an **administrator recorded the member's CPF** (`filing_member_cpfs`, encrypted, shown as `***.***.***-NN`). Without it the file is not even opened. The member never types the CPF, because a person could otherwise declare the CPF of the certificate they hold. A CPF in the Domicílio list can contradict a certificate but does not replace the record, because that list has other editors.
+- A member stores a certificate only after an **administrator recorded the member's CPF** (`filing_member_cpfs`, encrypted, shown as `***.***.***-NN`). Without it the file is not even opened. A member who is not an administrator cannot type it, because a person could otherwise declare the CPF of the certificate they hold. **An administrator can record their own CPF**, and in a firm of one lawyer it is always self-declared: there the rule is a declaration with a name and a date in the activity log, not a proof. Whether that is enough is a question for the owner. A CPF in the Domicílio list can contradict a certificate but does not replace the record, because that list has other editors.
 - The CPF is compared once when the file is read and again in the transaction that stores it. It cannot change while the member has an active A1 certificate.
 - The CPF is deleted when the member is removed.
+- The rule applies when a certificate is stored. One stored before it stays active, so the homologation checklist asks to revoke and store those again.
 
 ### The Moment the Request Leaves (2026-12-25, #457)
 
@@ -170,7 +171,8 @@ One attempt has two parts, and `Departure` marks the line between them:
 ### Nothing a Court Answers Is Lost (2026-12-25, #457)
 
 - Every number a court gives is kept, encrypted, on the attempt that received it. A number that is not the package's own is shown on the package page with a warning that the petition may have been filed twice.
-- When the database refuses to record an answer, the lawyer still gets a page with the number, the court's message, and whether the petition may have left. A number is also written to one encrypted file on the Vault's disk (`court-filing/unsaved-answers/`); the every-minute sweep records it once and deletes the file. The server log says only that it happened. An answer without a number is not written to disk: the package stays in `submitting`, and the sweep turns it into "check the court".
+- When the database refuses to record an answer, the lawyer still gets a page with the number, the court's message, and whether the petition may have left. A number is also written to one encrypted file on the Vault's disk (`court-filing/unsaved-answers/`); the every-minute sweep records it once and deletes the file. The server log says only that it happened. The file has the numbers and the SHA-256 of the receipt. The receipt itself and the court's message are not in it: after both writes failed, the message is only on the page and the receipt has to be fetched from the court. When the disk refuses the file too, the page says that it is the only place with the number. An answer without a number is not written to disk: the package stays in `submitting`, and the sweep turns it into "check the court".
+- A package that was filed by hand in the meantime stays filed with its own number, and the waiting numbers go to the attempt. A cancelled package goes back to "check the court", because the petition may have been filed.
 - The reason written when a doubtful send is discarded is on the package page and in the client's LGPD copy (not for sealed or confidential cases). The form says so to the lawyer.
 
 ### Limits of the Test Probe (2026-12-25, #457)

@@ -42,6 +42,8 @@ pub struct UnsavedAnswer {
     pub secondary_protocol: Option<String>,
     pub court_message: Option<String>,
     pub receipt_sha256: Option<String>,
+    /// The number waits on the storage disk, so the sweep will record it. Otherwise only this answer has it.
+    pub kept_on_disk: bool,
 }
 
 impl UnsavedAnswer {
@@ -89,14 +91,14 @@ pub(super) async fn return_unsaved_answer(
     package: &FilingPackage,
     actor: &User,
     channel: &'static str,
-    answer: UnsavedAnswer,
+    mut answer: UnsavedAnswer,
     storage_timeout: Duration,
 ) -> SubmitOutcome {
-    let kept = answer.has_number() && keep_on_disk(package, actor, channel, &answer, storage_timeout).await;
+    answer.kept_on_disk = answer.has_number() && keep_on_disk(package, actor, channel, &answer, storage_timeout).await;
     tracing::error!(
         package_id = package.id,
         has_number = answer.has_number(),
-        kept_on_disk = kept,
+        kept_on_disk = answer.kept_on_disk,
         "the database refused the answer of a court filing attempt"
     );
     SubmitOutcome::AnswerNotSaved(answer)

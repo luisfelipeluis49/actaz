@@ -102,6 +102,7 @@ async fn an_accepted_number_waits_encrypted_and_is_recorded_once(_app: Applicati
     let fx = setup_fixture(false).await?;
     let (id, unsaved) = send_out_of_reach(&fx, Ok("PROT-WAITS-1")).await?;
     assert_eq!(unsaved.protocol_number.as_deref(), Some("PROT-WAITS-1"));
+    assert!(unsaved.kept_on_disk);
     assert!(unsaved.accepted && unsaved.may_have_been_sent);
 
     let files = waiting_files().await?;
@@ -162,7 +163,45 @@ async fn assert_no_number_to_keep(error: CourtFilerError, may_have_been_sent: bo
     let fx = setup_fixture(false).await?;
     let (_, unsaved) = send_out_of_reach(&fx, Err(error)).await?;
     assert_eq!(unsaved.may_have_been_sent, may_have_been_sent);
+    assert!(!unsaved.kept_on_disk);
     assert!(waiting_files().await?.is_empty(), "there is no number to keep");
+    Ok(())
+}
+
+/// The page asks the lawyer to file by hand when the number does not show up, so this order is expected.
+#[laravel::test]
+async fn a_package_filed_by_hand_stays_filed_when_the_answer_is_recorded(_app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake(VAULT_DISK)?;
+    let fx = setup_fixture(false).await?;
+    let unclear = CourtFilerError::handoff_with_protocol(
+        "mni_rejected_by_court",
+        "PROT-MAYBE-1".to_owned(),
+        true,
+        Some("PROT-MAYBE-2".to_owned()),
+    );
+    let (id, unsaved) = send_out_of_reach(&fx, Err(unclear)).await?;
+    assert!(unsaved.kept_on_disk);
+    move_package(id + AWAY, -AWAY).await?;
+    let by_hand = laravel::crypt::encrypt_string("PROT-HAND-9")?;
+    db::query!(
+        "UPDATE filing_packages SET status = 'filed', protocol_number_encrypted = {by_hand}, filed_at = NOW()
+         WHERE id = {id}"
+    )
+    .update()
+    .await?;
+
+    assert_eq!(recover_unsaved_answers().await?, 1);
+    let package = FilingPackage::find_or_fail(id).await?;
+    assert_eq!(package.status, "filed");
+    assert_eq!(package.protocol_number_text().as_deref(), Some("PROT-HAND-9"));
+    assert!(!package.handoff_requires_court_check);
+    let attempts = attempts_of(id).await?;
+    assert_eq!(attempts[0].court_numbers(), ["PROT-MAYBE-1", "PROT-MAYBE-2"]);
+    assert_eq!(
+        other_court_numbers(&package, &attempts),
+        ["PROT-MAYBE-1", "PROT-MAYBE-2"],
+        "the page still warns about the other numbers"
+    );
     Ok(())
 }
 

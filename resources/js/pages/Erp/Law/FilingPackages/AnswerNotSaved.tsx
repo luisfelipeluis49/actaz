@@ -11,6 +11,8 @@ interface Props {
     protocol_number: string | null;
     secondary_protocol_number: string | null;
     court_message: string | null;
+    /** The number waits on the server and is recorded later. */
+    kept_on_disk: boolean;
 }
 
 function CourtNumber({ label, value }: { label: string; value: string }) {
@@ -22,8 +24,8 @@ function CourtNumber({ label, value }: { label: string; value: string }) {
     );
 }
 
-function headline({ protocol_number, secondary_protocol_number, may_have_been_sent }: Props) {
-    if (protocol_number || secondary_protocol_number) return t.withNumber;
+function headline({ protocol_number, secondary_protocol_number, may_have_been_sent, kept_on_disk }: Props) {
+    if (protocol_number || secondary_protocol_number) return kept_on_disk ? t.withNumber : t.onlyHere;
     return may_have_been_sent ? t.withoutNumber : t.notSent;
 }
 

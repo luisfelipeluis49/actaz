@@ -329,6 +329,7 @@ async function renderNotSaved(extra = {}) {
         protocol_number: null,
         secondary_protocol_number: null,
         court_message: null,
+        kept_on_disk: false,
         ...extra,
     };
     activeMount = await mount(h(AnswerNotSaved, props));
@@ -336,8 +337,13 @@ async function renderNotSaved(extra = {}) {
 }
 
 await test('an answer that could not be saved is shown with its numbers and what to do next', async () => {
-    const accepted = await renderNotSaved({ accepted: true, protocol_number: '5021234-11.2026.4.03.6100' });
+    const accepted = await renderNotSaved({
+        accepted: true,
+        protocol_number: '5021234-11.2026.4.03.6100',
+        kept_on_disk: true,
+    });
     assert.match(accepted, /5021234-11\.2026\.4\.03\.6100/);
+    assert.match(document.body.textContent, /tenta registrar o número/);
     assert.match(document.body.textContent, /Confira nos autos antes de enviar novamente/);
     assert.ok(Boolean($('a[href="/erp/juridico/peticionamento/7"]')));
 
@@ -346,6 +352,8 @@ await test('an answer that could not be saved is shown with its numbers and what
         secondary_protocol_number: 'P-2',
         court_message: 'Petição recebida com ressalva',
     });
+    assert.match(document.body.textContent, /Ele aparece só nesta página/);
+    assert.doesNotMatch(document.body.textContent, /tenta registrar o número/, 'no promise the server cannot keep');
     assert.match(document.body.textContent, /P-1/);
     assert.match(document.body.textContent, /P-2/);
     assert.match(document.body.textContent, /Petição recebida com ressalva/);

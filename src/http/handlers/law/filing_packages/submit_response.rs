@@ -19,6 +19,7 @@ pub(super) fn submit_response(package_id: i64, outcome: &SubmitOutcome) -> Respo
                 protocol_number => answer.protocol_number.as_deref(),
                 secondary_protocol_number => answer.secondary_protocol.as_deref(),
                 court_message => answer.court_message.as_deref(),
+                kept_on_disk => answer.kept_on_disk,
             },
         )
         .with_header("cache-control", "private, no-store")
