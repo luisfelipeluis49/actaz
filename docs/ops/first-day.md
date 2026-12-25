@@ -4,11 +4,11 @@ One page to tick off. Details are in the [deploy guide](../deploy.md). Allow two
 
 ## 1. Before the day (owner)
 
-- [ ] The server exists ([ADR 0094](../adr/0094-one-server.md)): Debian or Ubuntu, São Paulo, 2 to 4 GB, 20 GB of disk or more, a fixed address, SSH only with a key
+- [ ] The server exists ([ADR 0094](../adr/0094-one-server.md)): Debian or Ubuntu, São Paulo, 2 to 4 GB, 20 GB of disk or more, a fixed address, no service account
 - [ ] The provider's firewall lets in 80 and 443 (TCP). SSH only from the provider's sign-in tunnel or from your own address
 - [ ] A host name for ActaZ points to the server (`APP_URL`), and the firm's domain is ready to be pointed there
 - [ ] Resend: account, verified sender domain, API key
-- [ ] A private bucket for the backup in another project or at another provider, with versions or soft delete, and a key for this bucket only
+- [ ] A private bucket for the backup in another project or at another provider, with **soft delete of at least 30 days and no versions**, and a key for the objects of this bucket only ([commands](../deploy.md#at-google-cloud))
 - [ ] The PDF service and its token ([PDF files](../deploy.md#pdf-files-440-467))
 - [ ] A person and an e-mail for failure notices, and a monitor for `https://<host>/up` and for the call after each backup
 - [ ] Data processing contract with the firm; its name, domain, and the name and e-mail of its administrator
@@ -21,7 +21,7 @@ One page to tick off. Details are in the [deploy guide](../deploy.md). Allow two
 - [ ] **`APP_KEY` and `RESTIC_PASSWORD` are in the owner's password manager, and a second person can reach them**
 - [ ] `sudo actaz deploy <archive>` ends with "is in use"
 - [ ] `sudo actaz add-host <host of APP_URL>`; `https://<host>/login` opens without a certificate warning
-- [ ] `sudo actaz backup-init`, `sudo actaz backup`, `sudo actaz drill` all pass
+- [ ] `sudo actaz backup-init` (turns on the backup every four hours), `sudo actaz backup`, `sudo actaz drill` all pass
 - [ ] `sudo systemctl start actaz-alert@test.service`: the notice arrives
 - [ ] `sudo reboot`; after two minutes `sudo actaz status` shows everything active
 

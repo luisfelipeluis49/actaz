@@ -34,15 +34,20 @@ locale `pt-BR`, so names with accents are sorted correctly.
 ### 4. A failed deploy puts back the database
 
 Migrations only go forward and may drop columns that the old program reads (#473). So the deploy stops ActaZ, saves the
-database, migrates, starts, and checks while visitors see a maintenance page. When a check fails, database and program go
-back together, and nothing is lost, because no visitor could write. The price is about a minute of downtime for each
-deploy. A rollback after visitors have worked would lose their data when there were migrations; it needs `--lose-data`.
+database, migrates, starts the web server, and checks it while visitors see a maintenance page. When a check fails,
+database and program go back together, and nothing is lost, because no visitor could write. The price is about a minute of
+downtime for each deploy. A rollback after visitors have worked would lose their data when there were migrations; it
+needs `--lose-data`.
+
+The worker starts only after the release is accepted, and nothing is put back after that: an older database would send
+messages again. One state file marks an unfinished deploy, rollback or restore. The same file closes the site, keeps the
+worker off, and stops the backup, so a power cut cannot open half of a restore or save it as the newest backup.
 
 ### 5. Releases come from GitHub Actions, by hand
 
 The workflow *Server release* builds one archive from a commit of `main`, on Ubuntu 22.04, whose C library is older than
-those we support. The archive also holds Node.js and an SSR bundle that needs no `node_modules`. A person downloads it and copies
-it to the server. So GitHub has no key of the server, and the server has none of GitHub.
+those we support. The archive also holds the official Node.js and an SSR bundle that needs no `node_modules`. A person
+downloads it and copies it to the server. So GitHub has no key of the server, and the server has none of GitHub.
 
 ### 6. Caddy with a list of hosts
 
@@ -54,8 +59,8 @@ because the version of the distributions is from 2022.
 
 One dump and all files go into one encrypted store in an S3-compatible bucket, every four hours. All backups of two days
 stay, then one a day for 30 days and one a month for 6 months. restic sends only what changed, so many files do not cost
-a full copy each time. Its password is on the server, which
-holds the open data anyway, and never in the bucket. The monthly drill restores the newest backup with the real `APP_KEY`.
+a full copy each time. Its password is on the server, which holds the open data anyway, and never in the bucket. The
+monthly drill restores the newest backup with the real `APP_KEY`.
 
 ### 8. An environment check before every start
 
@@ -78,6 +83,8 @@ example, it refuses the cache in memory and the log mailer.
   step is 4 GB, which needs only a restart.
 - **Access:** no SSH port is open to the internet. A person signs in at Google first and reaches the server through its
   tunnel (IAP); ports 80 and 443 are open for everybody.
-- **Backup:** a private bucket in São Paulo. Its key may use only this bucket and cannot change its settings, and deleted
-  objects stay recoverable for 30 days, even when somebody takes over the server and deletes them.
+  The server has no service account, so whoever takes it over does not reach the project.
+- **Backup:** a private bucket in São Paulo. Its key may use only the objects of this bucket and cannot change its
+  settings. Deleted objects stay recoverable for 30 days (soft delete), even when somebody takes over the server and
+  deletes them. Versions stay off: the key could delete them, and they would keep erased personal data without end.
 - **Cost:** a budget with notices by e-mail at 50, 85 and 100% of the monthly limit.

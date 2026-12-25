@@ -26,10 +26,52 @@ A small server cannot compile ActaZ. GitHub Actions does: start the workflow **S
 
 ```sh
 gh run download <run id> --name actaz-server-release
-scp actaz-*.tar.zst actaz-*.tar.zst.sha256 <user>@<server>:
+scp actaz-*.tar.zst actaz-*.tar.zst.sha256 <user>@<server>:      # at Google Cloud: see the next section
 ```
 
-The archive holds the program, the built frontend, the SSR bundle with its own Node.js, and the server scripts. It holds no secret. `deploy/server/package.sh` packs it.
+The archive holds the program, the built frontend, the SSR bundle with the official Node.js, and the server scripts. It holds no secret. `deploy/server/package.sh` packs it.
+
+## At Google Cloud
+
+The server of ActaZ is there ([ADR 0094](adr/0094-one-server.md)). Values in `<...>` are yours. The person who runs this owns the project; the bucket is better in a second project.
+
+```sh
+gcloud config set project <project>
+gcloud services enable compute.googleapis.com iap.googleapis.com oslogin.googleapis.com storage.googleapis.com
+R=southamerica-east1
+
+# An own network. The default one lets the whole internet reach port 22, so it goes away.
+gcloud compute firewall-rules list --filter='network~/default$' --format='value(name)' | xargs -r gcloud compute firewall-rules delete --quiet
+gcloud compute networks delete default --quiet
+gcloud compute networks create actaz --subnet-mode=custom
+gcloud compute networks subnets create actaz --network=actaz --region=$R --range=10.10.0.0/24
+gcloud compute firewall-rules create actaz-web --network=actaz --allow=tcp:80,tcp:443,udp:443 --source-ranges=0.0.0.0/0
+gcloud compute firewall-rules create actaz-ssh --network=actaz --allow=tcp:22 --source-ranges=35.235.240.0/20
+
+# The server. It gets no service account: whoever takes it over must not reach the project.
+gcloud compute addresses create actaz --region=$R
+gcloud compute instances create actaz --zone=$R-b --machine-type=e2-small \
+  --image-family=debian-13 --image-project=debian-cloud --boot-disk-size=30GB --boot-disk-type=pd-balanced \
+  --subnet=actaz --address=actaz --no-service-account --no-scopes \
+  --metadata=enable-oslogin=TRUE --shielded-secure-boot --deletion-protection
+
+# The bucket for the backup, and an account that may use only its objects.
+gcloud storage buckets create gs://<bucket> --location=$R --uniform-bucket-level-access --public-access-prevention --soft-delete-duration=30d
+gcloud iam service-accounts create actaz-backup
+gcloud storage buckets add-iam-policy-binding gs://<bucket> \
+  --member=serviceAccount:actaz-backup@<project>.iam.gserviceaccount.com --role=roles/storage.objectAdmin
+gcloud storage hmac create actaz-backup@<project>.iam.gserviceaccount.com     # shows the secret only once
+```
+
+- **35.235.240.0/20** is Google's sign-in tunnel (IAP). A person needs the roles `roles/iap.tunnelResourceAccessor` and `roles/compute.osAdminLogin`, and a second factor on the Google account.
+- **Sign in and copy files** through the tunnel; plain `ssh` and `scp` do not reach the server:
+
+  ```sh
+  gcloud compute ssh actaz --zone=southamerica-east1-b --tunnel-through-iap
+  gcloud compute scp actaz-*.tar.zst actaz-*.tar.zst.sha256 actaz:. --zone=southamerica-east1-b --tunnel-through-iap
+  ```
+
+- **In `backup.env`:** `RESTIC_REPOSITORY=s3:https://storage.googleapis.com/<bucket>`, the access id and the secret of the HMAC key, and `AWS_DEFAULT_REGION=southamerica-east1`.
 
 ## A new server
 
@@ -48,9 +90,9 @@ The script can run again at any time and keeps keys, settings, data and hosts. I
 - PostgreSQL 18 with pgvector, reached only through its Unix socket. The role `actaz` belongs to the system user `actaz`, so there is no database password, and it has no special rights ([Database role](#database-role));
 - the systemd services with memory limits. They start again by themselves after an error and after a restart of the server;
 - Caddy, which gets and renews the certificates;
-- the firewall: only SSH, 80 and 443 are open. Your SSH port is opened first. **A firewall of the cloud provider is separate:** open 80 and 443 (TCP) there too;
-- security updates every night at about 01:50 in São Paulo, with a restart at 02:30 when an update needs one;
-- 2 GB of swap, when the server has none.
+- the firewall: only SSH, 80 and 443 are open. Your SSH port is opened first. **A firewall of the cloud provider is separate:** open 80 and 443 there too (TCP, and UDP 443 for HTTP/3);
+- security updates every night at about 01:50 in São Paulo, with a restart at 02:30 when an update needs one. Both wait for a deploy, a backup or a restore that is running, and those wait for an update;
+- 2 GB of swap, when the server has none. All memory limits together, with PostgreSQL and the largest nightly job, stay below 2 GB of memory plus this swap.
 
 It does not change how SSH works. Allow only keys there, no passwords.
 
@@ -64,6 +106,8 @@ sudo actaz deploy actaz-<version>.tar.zst
 sudo actaz add-host erp.example.com.br        # the host of APP_URL
 sudo actaz backup-init && sudo actaz backup && sudo actaz drill
 ```
+
+`backup-init` also turns on the backup every four hours. Until then nothing is saved. On a server that replaces a lost one, do not run it: [restore](#restore) instead.
 
 **Copy `APP_KEY` and `RESTIC_PASSWORD` to your password manager now.** They exist only on this server. Without the first, the Vault and the encrypted columns cannot be read; without the second, no backup can.
 
@@ -103,15 +147,20 @@ sudo actaz deploy actaz-<version>.tar.zst
 1. Checks the SHA-256 sums, the content of the archive, the free disk, the environment, and that the program runs here. Until this point the old release serves, and an error changes nothing.
 2. Stops the scheduler and the worker (a running job gets up to 5 minutes), shows visitors a maintenance page, and stops the web server.
 3. Saves the database on the server, runs `migrate --force` and `db:seed --force`, and starts the new release.
-4. Asks `/up` and the login page, starts the worker and the scheduler, and looks whether all stay up. Only then can visitors come in again.
+4. Asks `/up` and the login page. When both answer, the release is accepted and visitors can come in again.
+5. Starts the worker and the scheduler, and looks whether they stay up.
 
-**When a step after 2 fails, the script goes back by itself:** it puts back the database from step 3 and starts the release from before. Migrations only go forward and may drop columns that the old program reads, so the program alone would not be enough. Nothing is lost, because no visitor could write. If the server stops in the middle, visitors keep seeing the maintenance page; run `sudo actaz recover`.
+**When step 3 or 4 fails, the script goes back by itself:** it puts back the database from step 3 and starts the release from before. Migrations only go forward and may drop columns that the old program reads, so the program alone would not be enough. Nothing is lost, because no visitor could write.
+
+**When step 5 fails, nothing is put back:** the worker may have sent e-mails already, and an older database would send them again. The command says so and ends with an error. ActaZ is open; e-mails, reminders and imports wait. Deploy a corrected release, or go back with `actaz rollback`.
+
+**A lost connection does no harm.** Deploy, rollback, restore and recover run as a service of their own; follow one with `sudo journalctl -fu actaz-task`. If the server itself stops in the middle, visitors keep seeing the maintenance page, the worker stays off, and backup, deploy and restart refuse. `sudo actaz status` says what was interrupted, and `sudo actaz recover` undoes a deploy, or finishes a rollback or a restore. `sudo actaz recover --undo` goes back to the data from before a rollback or a restore instead.
 
 `db:seed --force` is part of every deploy: it grants new permissions to the access profiles and gives existing firms new default categories. It creates no firm and no user in production.
 
-Visitors see the maintenance page for about a minute, longer with a large database. **Do not deploy between 03:00 and 06:30 in São Paulo:** the import of publications runs then, and a stopped import does not continue by itself.
+Visitors see the maintenance page for about a minute, longer with a large database. **Do not deploy between 01:00 and 06:30 in São Paulo:** the backup, the updates and the import of publications run then, and a stopped import does not continue by itself.
 
-**An error that shows only later:** `sudo actaz rollback`. When the last deploy had no migration, only the program changes back. Otherwise the command explains what would be lost and asks for `--lose-data`; a corrected release is almost always better.
+**An error that shows only later:** `sudo actaz rollback`. When the last deploy had no migration, only the program changes back. Otherwise the command explains what would be lost and asks for `--lose-data`; a corrected release is almost always better. **`--lose-data` can send messages again:** e-mails and WhatsApp messages that waited in the older database go out once more, even if they were sent since.
 
 When a release has other server files, the deploy says so: run its `install.sh` again.
 
@@ -166,7 +215,7 @@ This keeps the firm and its records, but it also closes an account whose passwor
 
 ## Proxy and hosts
 
-Caddy is the only way in. `sudo actaz add-host <host>` serves a host name and gets its certificate; the name must already point to the server. `--www` also takes `www.<host>` and sends its visitors to `<host>`, because ActaZ does not serve `www.` itself. `sudo actaz hosts` lists the names. Global options of Caddy, such as another certificate authority for a test, go into `/etc/caddy/actaz-options.d/*.caddy`; `install.sh` overwrites the `Caddyfile`.
+Caddy is the only way in. `sudo actaz add-host <host>` serves a host name and gets its certificate; the name must already point to the server. `--www` also takes `www.<host>` and sends its visitors to `<host>`, because ActaZ does not serve `www.` itself. `sudo actaz hosts` lists the names. Caddy takes orders only through a socket that root and Caddy can open. Global options of Caddy, such as another certificate authority for a test, go into `/etc/caddy/actaz-options.d/*.caddy`; `install.sh` overwrites the `Caddyfile`.
 
 - **`TRUSTED_PROXIES=127.0.0.1,::1`** trusts only this Caddy. Without it, all visitors have the address of the proxy: one person's wrong passwords lock the login for everybody, the audit records are useless, and ActaZ does not see `https`.
 - **Refused values:** an entry that is no address stops the program, and so does an IPv4 address in IPv6 form (`::ffff:10.0.0.1`; write `10.0.0.1`). `*`, IPv4 networks larger than `/8` and IPv6 networks larger than `/16` stop the web server.
@@ -215,7 +264,7 @@ Set nothing: sessions live in the `sessions` table, with their content encrypted
 
 **The files are on the disk of the server** (`DURABLE_FILES_ON_LOCAL_DISK=accepted`) and in its backup. Without that value the web server refuses to start while a disk is local. Every production process logs a warning with the names of the disks; on this server it is expected.
 
-Object storage is possible instead, for each disk. **Those files are then not in the backup:** turn on versions in the bucket. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
+Object storage is possible instead, for each disk. **Those files are then not in the backup:** give the bucket a soft delete of at least 30 days. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
 
 | Disk | Folder on the server | Driver variable | Bucket variable |
 | --- | --- | --- | --- |
@@ -238,11 +287,11 @@ Every four hours (01:00, 05:00, 09:00 and so on in São Paulo), [restic](https:/
 
 **Keys are stored apart from the backups.** Keep `APP_KEY`, `APP_PREVIOUS_KEYS` and `RESTIC_PASSWORD` in a password manager of the owner, never in the bucket, its account, or git. A backup is only useful together with them.
 
-**How long:** all backups of the last two days, then one of each of the last 30 days and of each of the last 6 months (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_MONTHLY`). Data that ActaZ erased for the LGPD stays in the backups for that long.
+**How long:** all backups of the last two days, then one of each of the last 30 days and of each of the last 6 months (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_MONTHLY`). Data that ActaZ erased for the LGPD stays in the backups for that long, and up to 30 days more in the soft delete of the bucket.
 
 **When it fails,** `ALERT_EMAIL` gets a message through Resend. A dead server cannot write, so also set `HEARTBEAT_URL` to a monitoring service that complains when no call came for six hours, and let a second one ask `https://<host>/up`. The backup also fails, after it was made, when the disk is 85% full.
 
-**The bucket:** private, in Brazil, in another account or project than the server, with a key that may use only this bucket. The server must be able to delete old backups, so somebody who takes over the server could delete all: turn on versions or soft delete in the bucket, which keep deleted objects for some weeks.
+**The bucket:** private, in Brazil, in another account or project than the server, with a key that may use only this bucket. The server must be able to delete old backups, so somebody who takes over the server could delete all. Against that, turn on **soft delete for at least 30 days**: the key of the server cannot shorten it or empty it. Deleted backups stay readable for those 30 days, for whoever has the bucket and the password. **Turn off versions:** the same key can delete old versions, so they protect nothing, and they would keep erased personal data without end.
 
 **Pre-deploy dumps** are in `/var/lib/actaz/predeploy`, not encrypted, readable only by root: the last three, at most 30 days. Any other copy taken by hand must be encrypted before it leaves the server, for example with `age`.
 
@@ -260,18 +309,18 @@ sudo actaz backups
 sudo actaz restore latest --replace-everything      # or the id of a backup
 ```
 
-The command replaces the database and the files, runs the migrations, and opens ActaZ after the same checks as a deploy. If it is interrupted, visitors keep seeing the maintenance page; run it again. It deletes nothing: at the end it names the database and the folder with the data from before. Remove them when nobody needs them (`sudo -u postgres dropdb <name>`, `sudo rm -r <folder>`).
+The command replaces the database and the files, runs the migrations, and opens ActaZ after the same checks as a deploy. It refuses when the release on the server is older than the backup. If it is interrupted, visitors keep seeing the maintenance page; run it again, or `sudo actaz recover`. **Messages that waited at the time of the backup are sent again,** even if they were sent since: tell the firms. It deletes nothing: at the end it names the database and the folder with the data from before. Remove them when nobody needs them (`sudo -u postgres dropdb <name>`, `sudo rm -r <folder>`).
 
 **On a new server,** after the old one is lost:
 
 1. `install.sh`, then put the **old** `APP_KEY` (and `APP_PREVIOUS_KEYS`) into `actaz.env`, and the old `RESTIC_PASSWORD` and the bucket into `backup.env`. A new `APP_KEY` cannot read the old data.
 2. `sudo actaz deploy` with the release of the backup or a newer one.
-3. `sudo actaz restore latest --replace-everything`.
+3. `sudo actaz backups`, choose the newest one from before the loss, and `sudo actaz restore <id> --replace-everything`. Not `backup-init`: the restore turns on the backups. Until then the new server saves nothing, so it cannot push its empty database into the bucket.
 4. `sudo actaz add-host` for every host, and point the DNS names to the new address.
 
 ### Restore drill
 
-`actaz drill` runs by itself on the first Sunday of each month and by hand after any change to backups, storage or encryption. Its result goes into [docs/ops/restore-drills.md](ops/restore-drills.md). It checks the store, reads the newest backup into a scratch database, and starts `scripts/restore-drill.sh`: the number of rows in every table is the one from the backup, no migration is pending, one Vault object opens with `APP_KEY` (size and SHA-256), and no row links to a record of another firm. A failed drill sends the same message as a failed backup.
+`actaz drill` runs by itself on the first Sunday of each month and by hand after any change to backups, storage or encryption. Its result goes into [docs/ops/restore-drills.md](ops/restore-drills.md). It checks the store, reads the newest backup into a scratch database, and starts `scripts/restore-drill.sh`: the number of rows in every table is the one from the backup, no migration is pending, one Vault object opens with `APP_KEY` (size and SHA-256), and no row links to a record of another firm. A failed drill sends the same message as a failed backup. When the newest backup is older than the last deploy, the drill makes a new one first.
 
 The same script runs on a developer's computer, against a seeded `actaz_wt_<n>` database, never `actaz`:
 
