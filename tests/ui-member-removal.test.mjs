@@ -67,6 +67,18 @@ await test('only work that may have nobody offers "Sem responsável"', async () 
     assert.equal(document.getElementById('hand-over-cases'), null, 'nothing is asked about work that does not exist');
 });
 
+await test('the dialog says that confidential cases open for whoever takes the cases', async () => {
+    const warning = 'A pessoa escolhida passa a ver os processos confidenciais que receber.';
+    const successors = [{ user_id: 5, name: 'Caio Reis', kinds: ['cases'] }];
+    await render([{ ...work, counts: { cases: 1 }, successors }]);
+    await openRemoval();
+    const hint = document.getElementById(document.getElementById('hand-over-cases').getAttribute('aria-describedby'));
+    assert.equal(hint.textContent, warning);
+    await render([work]);
+    await openRemoval();
+    assert.ok(!dialog().textContent.includes(warning), 'other work gives no access');
+});
+
 await test('the answers go with the removal', async () => {
     await render([work]);
     await openRemoval();

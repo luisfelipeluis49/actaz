@@ -1,6 +1,6 @@
 //! Open work of a member who was removed before the hand-over existed.
 
-use app::models::{Firm, LegalCase, User};
+use app::models::{Appointment, Firm, Hearing, LegalCase, Task, User};
 use laravel::db;
 use laravel::model::create;
 use laravel::testing::TestResponse;
@@ -83,5 +83,42 @@ async fn hidden_work_is_not_announced(app: Application) -> laravel::Result<()> {
     removed_long_ago(&w).await?;
     assert!(left_work_on_the_page(&app, &w, &w.admin).await);
     assert!(!left_work_on_the_page(&app, &w, &manager).await);
+    Ok(())
+}
+
+/// Only a deadline is refused by the database. Other work that a colleague gives to the person at the moment of the
+/// removal is saved, so the page of the team must show it afterwards.
+#[laravel::test]
+async fn work_given_at_the_moment_of_the_removal_is_shown_and_goes_over(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    w.remove(&app, &w.admin, &w.all_to(&w.lawyer))
+        .await
+        .assert_redirect_to("/adm/users");
+    assert!(!left_work_on_the_page(&app, &w, &w.admin).await);
+
+    let (firm_id, leaver) = (w.firm.id, Some(w.leaver.id));
+    let task = create!(Task::factory() { firm_id: firm_id, assignee_id: leaver, status: "todo" }).await?;
+    assert!(left_work_on_the_page(&app, &w, &w.admin).await, "one task is enough");
+    let meeting = create!(Appointment::factory() { firm_id: firm_id, responsible_user_id: leaver }).await?;
+    let hearing = create!(Hearing::factory() {
+        firm_id: firm_id,
+        legal_case_id: w.legal_case.id,
+        responsible_user_id: leaver
+    })
+    .await?;
+    w.open_work(&app, &w.admin)
+        .await
+        .assert_json_path("counts.tasks", 1)
+        .assert_json_path("counts.agenda", 2);
+
+    let lawyer = w.lawyer.id.to_string();
+    hand_over(&app, &w, &w.admin, &[("tasks", lawyer.clone()), ("agenda", lawyer)])
+        .await
+        .assert_redirect_to("/adm/users");
+    let lawyer = Some(w.lawyer.id);
+    assert_eq!(Task::find_or_fail(task.id).await?.assignee_id, lawyer);
+    assert_eq!(Appointment::find_or_fail(meeting.id).await?.responsible_user_id, lawyer);
+    assert_eq!(Hearing::find_or_fail(hearing.id).await?.responsible_user_id, lawyer);
+    assert!(!left_work_on_the_page(&app, &w, &w.admin).await);
     Ok(())
 }

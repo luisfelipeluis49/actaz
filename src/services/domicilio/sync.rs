@@ -4,6 +4,7 @@
 //! A client company is listed only when its monitoring is on, its J1 checklist is complete, its contract has not
 //! ended, it has credentials, and at least one active representative (whose CPF goes in `On-behalf-Of`).
 
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
@@ -167,8 +168,8 @@ async fn list_and_store(
     Ok(Ok(()))
 }
 
-/// J4/J5 on every pending communication of the client. One that fails stays pending for the next run and does not stop
-/// the others; `false` when there was such a one.
+/// J4/J5 on every pending communication of the client. One that fails is undone as a whole, so the next run does not
+/// create its deadline twice; it stays pending and does not stop the others; `false` when there was such a one.
 async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> laravel::Result<bool> {
     let pending = DomicilioCommunication::query()
         .filter(
@@ -181,7 +182,8 @@ async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> l
     let mut all_applied = true;
     for communication in pending {
         let id = communication.id;
-        let applied = match outcomes::apply(client, communication, None).await {
+        let applied = db::transaction(async |_| outcomes::apply(client, communication.clone(), None).await).await;
+        let applied = match applied {
             Ok(applied) => applied,
             Err(error) => {
                 tracing::error!(communication_id = id, %error, "a Domicílio communication could not be applied");

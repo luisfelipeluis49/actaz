@@ -15,10 +15,10 @@ pub async fn left_work_behind(viewer_id: i64, member: &FirmUser) -> laravel::Res
 }
 
 /// Hands the open work of a removed member over. The lock of the firm makes it wait for a removal at the same time, so
-/// nothing goes to somebody who is leaving.
+/// nothing goes to somebody who is leaving. Its strength is that of `member_removal`, for the same reason.
 pub async fn hand_left_work_over(actor_id: i64, member: &FirmUser, answers: &Answers) -> laravel::Result<Moved> {
     db::transaction(async |_| {
-        db::query!("SELECT id FROM firms WHERE id = {member.firm_id} FOR UPDATE")
+        db::query!("SELECT id FROM firms WHERE id = {member.firm_id} FOR NO KEY UPDATE")
             .scalar::<i64>()
             .await?;
         if !is_gone(member).await? {

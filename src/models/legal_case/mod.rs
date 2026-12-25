@@ -295,6 +295,15 @@ impl LegalCase {
             .ok_or_else(|| laravel::abort(404))
     }
 
+    /// The responsible person, if still an active member. A closed case keeps the person who left the firm (ADR 0019).
+    pub async fn active_responsible(&self) -> laravel::Result<Option<i64>> {
+        let Some(user_id) = self.responsible_user_id else {
+            return Ok(None);
+        };
+        let active = FirmUser::active_in_firm(user_id, self.firm_id).await?;
+        Ok(active.map(|membership| membership.user_id))
+    }
+
     /// Whether this user may see the case with this ID in the firm. `None` (no linked case) is visible.
     pub async fn can_view_id(user_id: i64, firm_id: i64, case_id: Option<i64>) -> laravel::Result<bool> {
         let Some(case_id) = case_id else {

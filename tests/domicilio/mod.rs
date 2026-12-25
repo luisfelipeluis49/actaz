@@ -9,7 +9,7 @@ use app::jobs::SyncDomicilio;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::domicilio::{
     DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative,
-    DomicilioSecret, OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_DEADLINE, confirmation_text,
+    DomicilioSecret, OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_DEADLINE, OUTCOME_PENDING, confirmation_text,
 };
 use app::models::{
     Contact, Deadline, Firm, FirmUser, LegalCase, Profile, Publication, PublicationDeadline, Task, User,

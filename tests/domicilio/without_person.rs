@@ -100,3 +100,69 @@ async fn second_client(w: &World) -> laravel::Result<DomicilioClient> {
         .firm_id;
     seed_ready_client(firm_b, w.admin_b.id).await
 }
+
+/// The fine for an unexplained silence is up to 5% of the claim, so the task may not wait for a person who left.
+#[laravel::test]
+async fn the_task_about_a_citation_goes_to_who_clicked_when_the_lawyer_left(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    lawyer_left_a_closed_case(&w).await?;
+    w.fake
+        .set_items(vec![item("C-1", "CITACAO", "2027-03-08T12:00:00Z", 15)]);
+    app.travel_to(instant("2027-03-12T15:00:00Z"));
+    sync(&w, date(2027, 3, 12)).await;
+    let c = communication("C-1").await;
+    assert_eq!(c.outcome, OUTCOME_CITATION_NOT_CONFIRMED);
+
+    app.post(format!("/erp/juridico/domicilio/comunicacoes/{}/tarefa", c.id))
+        .acting_as(&w.admin)
+        .await
+        .assert_redirect()
+        .assert_session_has("status", "Tarefa criada.");
+    let task = Task::query()
+        .filter(Task::legal_case_id.eq(w.case_a.id))
+        .first()
+        .await?
+        .expect("task");
+    assert_eq!(task.assignee_id, Some(w.admin.id));
+    Ok(())
+}
+
+/// The first communication fails after its deadline was made. The deadline is undone with it, or the next run would
+/// make a second one.
+#[laravel::test]
+async fn one_failing_communication_does_not_stop_the_next_one(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    db::query!(
+        "CREATE FUNCTION break_one() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+            RAISE EXCEPTION 'broken';
+         END; $$"
+    )
+    .statement()
+    .await?;
+    db::query!(
+        "CREATE TRIGGER break_one BEFORE UPDATE ON domicilio_communications
+            FOR EACH ROW WHEN (NEW.source_id = 'C-1' AND NEW.outcome <> 'pending') EXECUTE FUNCTION break_one()"
+    )
+    .statement()
+    .await?;
+    w.fake.set_items(vec![
+        item("C-1", "INTIMACAO", "2027-03-08T12:00:00Z", 5),
+        item("C-2", "INTIMACAO", "2027-03-08T12:00:00Z", 5),
+    ]);
+    app.travel_to(instant("2027-03-19T15:00:00Z"));
+    sync(&w, date(2027, 3, 19)).await;
+
+    let (broken, good) = (communication("C-1").await, communication("C-2").await);
+    assert_eq!((broken.outcome.as_str(), broken.deadline_id), (OUTCOME_PENDING, None));
+    assert_eq!(good.outcome, OUTCOME_DEADLINE);
+    let rows = deadlines(w.case_a.id).await;
+    assert_eq!(
+        rows.iter().map(|row| Some(row.id)).collect::<Vec<_>>(),
+        [good.deadline_id]
+    );
+    let client = DomicilioClient::find_or_fail(w.client.id).await?;
+    let error = client.last_list_error.expect("the page of the client says it");
+    assert!(error.starts_with("Erro interno"), "{error}");
+    Ok(())
+}
