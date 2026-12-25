@@ -119,7 +119,7 @@ await test('work of somebody who left is handed over without a removal', async (
     const { LeftWork } = await bundle('resources/js/components/adm/users/LeftWork.tsx', 'ui-left-work', alias);
     await render([work]);
     await mount(React.createElement(LeftWork, { member: { ...member, removed: true, left_work: true } }));
-    await press('Transferir o trabalho de Bia Lima');
+    await press('Transferir trabalho de Bia Lima');
     assert.ok(dialog().textContent.includes('Esta pessoa já saiu do escritório'));
     assert.ok(!dialog().textContent.includes('Também terminam'), 'nothing else ends now');
     await choose('deadlines', '5');

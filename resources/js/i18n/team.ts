@@ -23,7 +23,7 @@ export const teamText = {
     leftWork: {
         note: 'Ainda é responsável por trabalho em aberto.',
         open: 'Transferir trabalho',
-        openFor: (name: string) => `Transferir o trabalho de ${name}`,
+        openFor: (name: string) => `Transferir trabalho de ${name}`,
         title: (name: string) => `Transferir o trabalho de ${name}?`,
         description: 'Esta pessoa já saiu do escritório e ainda consta como responsável.',
         confirm: 'Transferir',
