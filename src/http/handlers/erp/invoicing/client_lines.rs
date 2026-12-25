@@ -1,5 +1,4 @@
 //! The lines of the client's invoice, with the case of each one masked as the firm and the case ask.
-use super::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{LegalCase, SealedCaseView, User};
 use crate::services::invoicing::GENERIC_SERVICE;
