@@ -64,7 +64,6 @@ async fn assert_consent_evidence(firm_id: i64, contact_id: i64) -> laravel::Resu
 #[laravel::test]
 async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> laravel::Result<()> {
     let firm_id = seed().await?;
-    let admin = member("admin").await?;
     submission(&app, "phone@example.test", "11999876543", "0")
         .await
         .assert_redirect_back_without_errors();
@@ -89,11 +88,11 @@ async fn chatbot_matches_phone_and_email_wins_over_phone(app: Application) -> la
     .await;
     assert_no_interactions(firm_id, by_phone).await?;
 
-    // Verified staff entry matches email over phone
-    capture_verified_staff_entry(firm_id, admin.id).await?;
+    // A verified sender matches email over phone
+    capture_verified_message(firm_id).await?;
     app.assert_database_has(
         "contact_interactions",
-        json!({ "firm_id": firm_id, "contact_id": by_email, "channel": "manual" }),
+        json!({ "firm_id": firm_id, "contact_id": by_email, "channel": "whatsapp" }),
     )
     .await;
     Ok(())
@@ -124,10 +123,10 @@ async fn post_chatbot_lead(app: &Application) {
         .assert_redirect_back_without_errors();
 }
 
-async fn capture_verified_staff_entry(firm_id: i64, admin_id: i64) -> laravel::Result<()> {
+async fn capture_verified_message(firm_id: i64) -> laravel::Result<()> {
     app::services::channel_capture::capture(
         firm_id,
-        app::services::channel_capture::CaptureChannel::Manual,
+        app::services::channel_capture::CaptureChannel::Whatsapp,
         app::services::channel_capture::CaptureSender {
             name: Some("Contato Teste".to_owned()),
             email: Some("email@example.test".to_owned()),
@@ -137,7 +136,7 @@ async fn capture_verified_staff_entry(firm_id: i64, admin_id: i64) -> laravel::R
             ..Default::default()
         },
         app::services::channel_capture::CapturePayload {
-            actor_user_id: Some(admin_id),
+            external_id: Some("wamid.dedupe".to_owned()),
             ..Default::default()
         },
     )

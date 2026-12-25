@@ -23,9 +23,10 @@ pub(super) async fn download(
         return Err(laravel::abort(404));
     }
     let bytes = vault::contents(&document).await?;
+    let name = download_name(&document, legal_case.as_ref(), &document.mime_type, None)?;
     vault::record_download(user.id, &document).await?;
     record_download_access(&user, ctx.firm.id, &document, legal_case).await?;
-    Ok(Download::new(download_name(document.id, &document.mime_type), bytes)
+    Ok(Download::new(name, bytes)
         .content_type(document.mime_type.clone())
         .with_headers([
             ("x-content-type-options", "nosniff"),
@@ -56,9 +57,10 @@ pub(super) async fn download_version(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let bytes = vault::read_version_bytes(&version).await?;
+    let number = Some(version.version_number);
+    let name = download_name(&document, legal_case.as_ref(), &version.mime_type, number)?;
     vault::record_download(user.id, &document).await?;
     record_download_access(&user, ctx.firm.id, &document, legal_case).await?;
-    let name = version_file_name(document.id, version.version_number, &version.mime_type);
     Ok(Download::new(name, bytes)
         .content_type(version.mime_type)
         .with_headers([
@@ -94,13 +96,4 @@ async fn record_download_access(
         SealedCaseView::record(user.id, &legal_case, SURFACE_VAULT).await?;
     }
     Ok(())
-}
-
-fn version_file_name(document_id: i64, version_number: i32, mime_type: &str) -> String {
-    let extension = download_name(document_id, mime_type)
-        .rsplit('.')
-        .next()
-        .unwrap_or("bin")
-        .to_string();
-    format!("documento-{document_id}-v{version_number}.{extension}")
 }

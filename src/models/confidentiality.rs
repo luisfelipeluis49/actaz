@@ -8,6 +8,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::models::{FirmUser, LegalCase, LegalCasePolicy, User};
+use crate::support::pseudonym::readable_name;
 
 pub const LEVEL_NORMAL: &str = "normal";
 pub const LEVEL_CONFIDENCIAL: &str = "confidencial";
@@ -144,7 +145,10 @@ impl ConfidentialAccessLog {
                 resource_type: r.resource_type,
                 resource_id: r.resource_id,
                 legal_case_id: r.legal_case_id,
-                user_name: r.user_id.and_then(|id| names.get(&id).cloned()).or(r.user_pseudonym),
+                user_name: r
+                    .user_id
+                    .and_then(|id| names.get(&id).cloned())
+                    .or_else(|| r.user_pseudonym.as_deref().map(readable_name)),
                 action: r.action,
                 purpose: r.purpose,
                 accessed_at: r.accessed_at,

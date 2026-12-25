@@ -157,7 +157,7 @@ async fn the_cpf_leaves_with_the_member(_app: Application) -> laravel::Result<()
     add_member(&firm, &departing, profile.id).await?;
     put_cpf_on_file(firm.id, departing.id, OWN_CPF).await?;
     let membership = FirmUser::find_or_fail(member(firm.id, departing.id).await?).await?;
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     assert!(FilingMemberCpf::for_member(firm.id, departing.id).await?.is_none());
     Ok(())
 }

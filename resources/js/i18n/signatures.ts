@@ -7,6 +7,7 @@ export const signaturesPtBR = {
         'Assinatura não configurada. Peça à administração para configurar o provedor de assinatura antes de enviar documentos.',
     listTitle: 'Solicitações',
     empty: 'Nenhuma solicitação de assinatura ainda.',
+    emptyHint: 'Aprove um PDF no Cofre de documentos e envie-o daqui para assinatura.',
     hidden: 'Solicitações de documentos que você não pode ver não aparecem nesta lista.',
     status: {
         pending: 'Não enviada',

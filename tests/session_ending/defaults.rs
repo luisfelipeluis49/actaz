@@ -57,3 +57,40 @@ async fn the_daily_retention_job_deletes_expired_sessions(app: Application) -> l
     assert_eq!(stored_sessions(user().await?.id).await?, 0);
     Ok(())
 }
+
+/// Both hold personal data that nobody needs after a day (#519).
+#[laravel::test(app = default_sessions)]
+async fn the_daily_retention_job_deletes_old_login_counters_and_recovery_mails(
+    app: Application,
+) -> laravel::Result<()> {
+    let firm_id = app::models::FirmUser::active_for_user(user().await?.id)
+        .await?
+        .expect("active membership")
+        .firm_id;
+    for (name, hours) in [("old", 25), ("new", 23)] {
+        let at = laravel::now().timestamp() - hours.hours();
+        db::query!("INSERT INTO login_attempts (email_hash, last_failed_at) VALUES ({name}, {at})")
+            .statement()
+            .await?;
+        for category in ["password_reset", "notification"] {
+            db::query!(
+                "INSERT INTO mail_outbox (firm_id, recipient_email_encrypted, subject_encrypted, body_encrypted,
+                    category, status, last_error, created_at)
+                 VALUES ({firm_id}, '', '', '', {category}, 'sent', {name}, {at})"
+            )
+            .statement()
+            .await?;
+        }
+    }
+    app.job(ApplyRetention).await.assert_succeeded();
+
+    app.assert_database_missing("login_attempts", json!({ "email_hash": "old" }))
+        .await;
+    app.assert_database_has("login_attempts", json!({ "email_hash": "new" }))
+        .await;
+    let left = db::query!("SELECT category || ' ' || last_error FROM mail_outbox ORDER BY 1")
+        .select_as::<String>()
+        .await?;
+    assert_eq!(left, ["notification new", "notification old", "password_reset new"]);
+    Ok(())
+}

@@ -14,6 +14,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::models::{LegalCase, LegalCasePolicy, User};
+use crate::support::pseudonym::readable_name;
 
 #[model]
 pub struct SealedCaseView {
@@ -111,7 +112,10 @@ impl SealedCaseView {
         Ok(views
             .into_iter()
             .map(|v| ViewLogRow {
-                user_name: v.user_id.and_then(|id| names.get(&id).cloned()).or(v.user_pseudonym),
+                user_name: v
+                    .user_id
+                    .and_then(|id| names.get(&id).cloned())
+                    .or_else(|| v.user_pseudonym.as_deref().map(readable_name)),
                 surface: v.surface,
                 viewed_at: v.viewed_at,
             })

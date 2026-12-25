@@ -121,6 +121,23 @@ await test('history: a change of level shows its reason, and changes of access t
     await view.unmount();
 });
 
+await test('history: work of a removed member, and the confidential case that opened for the new lawyer', async () => {
+    const names = { person_name: 'Bruno Lima', previous_name: 'Usuário removido (3f2a)' };
+    const moved = { from: 1, to: 2, member_removed: true };
+    const view = await render(
+        h(CaseActivity, {
+            activity: [
+                logged(3, 'legal_case.handed_over', { work: { deadlines: 2, tasks: 1 } }, names),
+                logged(2, 'legal_case.responsible_changed', { ...moved, gives_access: true }, names),
+                logged(1, 'legal_case.responsible_changed', { ...moved, gives_access: false }, names),
+            ],
+        }),
+    );
+    assert.match(body(), /De Usuário removido \(3f2a\) para Bruno Lima: 2 prazos, 1 tarefa/);
+    assert.equal(body().match(/passou a ver este processo confidencial/g).length, 1);
+    await view.unmount();
+});
+
 await test('access: lowering the level asks for the reason, keeping it does not', async () => {
     const view = await panel();
     await click(button('Alterar nível'));

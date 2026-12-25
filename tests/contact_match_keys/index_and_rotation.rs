@@ -122,7 +122,7 @@ async fn matching_under_lock_funnel_only_touches_hit_rows(_: Application) -> lar
             email: Some("needle@example.test".into()),
             ..Default::default()
         };
-        let matched = matching::find_matches(tx, firm.id, &sender, false, true).await?;
+        let matched = matching::find_matches(tx, firm.id, &sender, true).await?;
         Ok((rows, matched))
     })
     .await?;

@@ -84,7 +84,7 @@ function TemplateSection({
     return (
         <Section variant="plain" title={t.templatesTitle}>
             {templates.length === 0 ? (
-                <EmptyState title={t.templatesEmpty} />
+                <EmptyState title={t.templatesEmpty}>{t.templatesEmptyHint}</EmptyState>
             ) : (
                 <Lively as="div" className="space-y-4">
                     {templates.map((template) => (

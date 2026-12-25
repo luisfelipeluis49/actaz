@@ -5,8 +5,8 @@ use crate::mail::PortalLoginCodeMail;
 use crate::models::{Contact, Firm, PortalAccess, PortalLoginToken};
 use crate::services::mail_delivery::mail_goes_to_the_log;
 use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, DeliverMailOutbox, NewOutboxMail};
+use crate::support::timing::answer_not_before;
 use crate::support::validation::field_error;
-use laravel::config::app::Environment;
 use laravel::crypt;
 use laravel::db::{self, Transaction};
 use laravel::queue;
@@ -19,7 +19,7 @@ use super::{
     generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
 };
 
-const MIN_LOGIN_RESPONSE_MS: u64 = 150;
+const MIN_LOGIN_RESPONSE: Duration = Duration::from_millis(150);
 
 /// Requests a passwordless login (magic link + 6-digit OTP). Never reveals whether the email exists.
 pub async fn request_login(
@@ -35,7 +35,7 @@ pub async fn request_login(
     if !issued {
         run_dummy_crypto_work()?;
     }
-    enforce_timing_floor(started).await;
+    answer_not_before(started, MIN_LOGIN_RESPONSE).await;
     if issued {
         let _ = queue::dispatch(DeliverMailOutbox::default()).await;
     }
@@ -102,16 +102,6 @@ fn run_dummy_crypto_work() -> laravel::Result<()> {
     let _ = black_box(crypt::encrypt_string("Acesso ao Portal do Cliente")?);
     let _ = black_box(crypt::encrypt_string(&raw_magic)?);
     Ok(())
-}
-
-async fn enforce_timing_floor(started: Instant) {
-    if cfg!(test) || laravel::config().app.env == Environment::Testing {
-        return;
-    }
-    let min_duration = Duration::from_millis(MIN_LOGIN_RESPONSE_MS);
-    if let Some(remaining) = min_duration.checked_sub(started.elapsed()) {
-        tokio::time::sleep(remaining).await;
-    }
 }
 
 /// The one contact whose portal access allows a login with this e-mail. Contacts without access do not stand in its way.

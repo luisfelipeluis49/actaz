@@ -1,5 +1,6 @@
 mod index_and_rotation;
 mod lifecycle;
+mod ninth_digit;
 
 use std::sync::Arc;
 
@@ -109,7 +110,7 @@ async fn deliver_whatsapp_and_load_thread(
 }
 
 async fn find_match_once(firm_id: i64, sender: &CaptureSender) -> laravel::Result<Option<matching::MatchOutcome>> {
-    db::transaction(async |tx| matching::find_matches(tx, firm_id, sender, false, false).await).await
+    db::transaction(async |tx| matching::find_matches(tx, firm_id, sender, false).await).await
 }
 
 #[laravel::test]
@@ -159,7 +160,8 @@ async fn normaliser_equivalence_for_br_phone_and_whatsapp(_: Application) -> lar
         phone: Some("1188887777".into()),
         ..Default::default()
     };
-    assert!(find_match_once(firm.id, &eight).await?.is_none());
+    let hit = find_match_once(firm.id, &eight).await?;
+    assert_eq!(hit.map(|m| m.primary_contact_id), Some(c.id));
 
     let nine = CaptureSender {
         phone: Some("11988887777".into()),

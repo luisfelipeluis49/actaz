@@ -1,9 +1,10 @@
-import { Head, Link, useForm } from '@inertiajs/react';
-import type { FormEvent } from 'react';
+import { Form, Head, Link, useForm } from '@inertiajs/react';
+import { type FormEvent, useMemo } from 'react';
 
 import { StandaloneShell } from '../../components/erp/StandaloneShell';
 import { Button, Card, CardTitle, FormField, Input } from '../../components/ui';
 import { securityText } from '../../i18n/security';
+import { qrPath } from '../../lib/qr-path.js';
 
 interface Props {
     enabled: boolean;
@@ -51,13 +52,43 @@ function PasswordGateForm({
     );
 }
 
+/** Black on white in both themes, because many readers do not know a light code on a dark ground. */
+function QrCode({ uri }: { uri: string }) {
+    const { path, size } = useMemo(() => qrPath(uri), [uri]);
+    return (
+        <svg
+            role="img"
+            aria-label={securityText.qrCode}
+            viewBox={`0 0 ${size} ${size}`}
+            shapeRendering="crispEdges"
+            className="size-52 max-w-full shrink-0 rounded-control"
+        >
+            <path fill="#fff" d={`M0 0h${size}v${size}H0z`} />
+            <path fill="#000" d={path} />
+        </svg>
+    );
+}
+
 function SecretDetails({ secret, uri, codes }: { secret: string; uri: string | null; codes: string[] | null }) {
     return (
         <>
             <div className="rounded-control border border-border bg-surface-subtle p-4 text-sm">
-                <p className="font-medium text-foreground">Chave secreta (Base32):</p>
-                <code className="mt-1 block font-mono text-xs break-all text-foreground">{secret}</code>
-                {uri && <p className="mt-2 text-xs break-all text-foreground-muted">URI: {uri}</p>}
+                <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+                    {uri && <QrCode uri={uri} />}
+                    <div>
+                        <p className="text-foreground">{securityText.qrCodeHint}</p>
+                        <p id="two-factor-key" className="mt-3 font-medium text-foreground">
+                            {securityText.manualKey}
+                        </p>
+                        <code
+                            role="group"
+                            aria-labelledby="two-factor-key"
+                            className="mt-1 block font-mono text-xs break-all text-foreground"
+                        >
+                            {secret}
+                        </code>
+                    </div>
+                </div>
             </div>
             {codes && codes.length > 0 && (
                 <div className="rounded-control border border-warning bg-warning-subtle p-4 text-sm text-warning-emphasis">
@@ -165,6 +196,22 @@ function ChangePasswordSection() {
     );
 }
 
+function SignOutEverywhereSection() {
+    return (
+        <Card as="section" className="p-6">
+            <CardTitle as="h2">{securityText.signOutEverywhereTitle}</CardTitle>
+            <p className="mt-2 text-sm text-foreground-muted">{securityText.signOutEverywhereHint}</p>
+            <Form action="/seguranca/sair-de-todos" method="post" className="mt-4">
+                {({ processing }) => (
+                    <Button type="submit" variant="secondary" disabled={processing}>
+                        {securityText.signOutEverywhere}
+                    </Button>
+                )}
+            </Form>
+        </Card>
+    );
+}
+
 export default function TwoFactorSettings(props: Props) {
     return (
         <StandaloneShell>
@@ -181,6 +228,7 @@ export default function TwoFactorSettings(props: Props) {
                 </div>
                 <TwoFactorSection {...props} />
                 <ChangePasswordSection />
+                <SignOutEverywhereSection />
             </main>
         </StandaloneShell>
     );

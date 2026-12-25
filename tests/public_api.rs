@@ -233,7 +233,7 @@ async fn member_removal_revokes_personal_access_tokens(app: Application) -> lara
     .await?;
 
     let issued = public_api::create_token(firm.id, user.id, "Temp PAT", &["cases:read".to_string()], None).await?;
-    app::services::member_removal::remove(&membership).await?;
+    app::services::member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
 
     let row = PersonalAccessToken::find_or_fail(issued.token.id).await?;
     assert!(row.revoked_at.is_some());
