@@ -145,7 +145,7 @@ async fn create_requirement(
 }
 
 /// Invites `contact` and turns the portal on for `case_id`.
-async fn enable_case_portal(app: &Application, admin: &User, contact: &Contact, case_id: i64) {
+pub(super) async fn enable_case_portal(app: &Application, admin: &User, contact: &Contact, case_id: i64) {
     invite_contact(app, admin, contact).await;
     app.put(format!("/erp/juridico/cases/{case_id}/portal"))
         .acting_as(admin)

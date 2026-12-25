@@ -33,6 +33,7 @@ pub mod deadline_dates;
 pub mod deadline_details;
 pub mod deadline_filings;
 mod deadline_history;
+pub mod deadline_move_checks;
 pub mod deadline_people;
 pub mod deadline_returns;
 pub mod deadline_review_acceptances;

@@ -35,6 +35,19 @@ pub async fn notify_deadline_date_changed(
     .await
 }
 
+/// The publication the deadline came from is now on another case. One notice for each move; it never says which.
+pub async fn notify_publication_moved(
+    deadline: &Deadline,
+    legal_case: &LegalCase,
+    actor_id: i64,
+) -> laravel::Result<u64> {
+    let people = others(recipients(deadline, legal_case).await?, actor_id);
+    let change = "A publicação deste prazo foi movida para outro processo. O prazo continua neste, com a mesma data: \
+                  confira.";
+    let what = ("prazo: publicação movida", change);
+    send(&people, deadline, legal_case, "deadline_changed", what, None).await
+}
+
 pub async fn notify_deadline_cancelled(
     deadline: &Deadline,
     legal_case: &LegalCase,

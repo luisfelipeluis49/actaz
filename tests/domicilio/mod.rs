@@ -207,5 +207,6 @@ mod criminal_citations;
 mod failures;
 mod kept_deadlines;
 mod listing_and_deadlines;
+mod moved_while_linking;
 mod opening_and_retention;
 mod without_person;

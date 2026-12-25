@@ -1,10 +1,11 @@
-import { router, useForm } from '@inertiajs/react';
+import { Link, router, useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
 import { Badge, Button, DateBlock, FormField, Input, Notice, Textarea } from '@/components/ui';
 
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { portalStrings } from '../../../i18n/portal';
+import { linkClass } from '../../deadlines/surface';
 import type { PortalDeadlineRow, PortalPublicationRow, PortalRequirementRow } from '../CasePortalPanel';
 import CheckLine from './CheckLine';
 import DateRow from './DateRow';
@@ -14,9 +15,19 @@ const t = portalStrings.erp;
 
 const VisibleBadge = () => <Badge tone="success">Visível ao cliente</Badge>;
 
-/** One deadline of the case, shown to or hidden from the client. */
-export function DeadlinePortalRowItem({ caseId, deadline }: { caseId: number; deadline: PortalDeadlineRow }) {
-    const { id, title, fatal_deadline, portal_visible } = deadline;
+/** The client does not see it until somebody confirms that it belongs to this case (#519). */
+function HeldNote({ id }: { id: number }) {
+    return (
+        <span className="block">
+            Publicação movida para outro processo.{' '}
+            <Link href={`/erp/juridico/prazos/${id}`} className={linkClass}>
+                Conferir o prazo
+            </Link>
+        </span>
+    );
+}
+
+function useVisibility(caseId: number, { id, portal_visible }: PortalDeadlineRow) {
     const [saving, setSaving] = useState(false);
     const toggle = () =>
         router.put(
@@ -24,25 +35,49 @@ export function DeadlinePortalRowItem({ caseId, deadline }: { caseId: number; de
             { portal_visible: !portal_visible },
             { preserveScroll: true, onStart: () => setSaving(true), onFinish: () => setSaving(false) },
         );
+    return { saving, toggle };
+}
+
+/** A held deadline that the firm had not shown cannot be shown now. */
+function DeadlineEnd({ caseId, deadline }: { caseId: number; deadline: PortalDeadlineRow }) {
+    const { portal_visible, portal_held } = deadline;
+    const { saving, toggle } = useVisibility(caseId, deadline);
+    return (
+        <>
+            {portal_visible && !portal_held && <VisibleBadge />}
+            {portal_visible && portal_held && <Badge tone="warning">Retido no portal</Badge>}
+            {(portal_visible || !portal_held) && (
+                <Button variant="secondary" size="sm" onClick={toggle} loading={saving} loadingLabel="Salvando…">
+                    {portal_visible ? t.hideFromPortal : t.showInPortal}
+                </Button>
+            )}
+        </>
+    );
+}
+
+/** One deadline of the case, shown to or hidden from the client. */
+export function DeadlinePortalRowItem({ caseId, deadline }: { caseId: number; deadline: PortalDeadlineRow }) {
+    const { id, title, fatal_deadline, portal_held } = deadline;
     return (
         <DateRow
             date={fatal_deadline}
             title={title}
-            detail={<span className="tabular-nums">Fatal {formatIsoDateBR(fatal_deadline)}</span>}
-            end={
+            detail={
                 <>
-                    {portal_visible && <VisibleBadge />}
-                    <Button variant="secondary" size="sm" onClick={toggle} loading={saving} loadingLabel="Salvando…">
-                        {portal_visible ? t.hideFromPortal : t.showInPortal}
-                    </Button>
+                    <span className="tabular-nums">Fatal {formatIsoDateBR(fatal_deadline)}</span>
+                    {portal_held && <HeldNote id={id} />}
                 </>
             }
+            end={<DeadlineEnd caseId={caseId} deadline={deadline} />}
         />
     );
 }
 
 function PublicationForm({ caseId, pub, onDone }: { caseId: number; pub: PortalPublicationRow; onDone: () => void }) {
-    const form = useForm({ portal_visible: pub.portal_visible, portal_summary: pub.portal_summary ?? '' });
+    const form = useForm({
+        portal_visible: pub.portal_visible,
+        portal_summary: pub.portal_summary ?? '',
+    });
     const { data, setData, errors, processing } = form;
     const save = (event: FormEvent) => {
         event.preventDefault();

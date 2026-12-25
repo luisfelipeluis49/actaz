@@ -318,6 +318,10 @@ pub struct PublicationDeadline {
     pub publication_id: i64,
     pub deadline_id: i64,
     pub created_by_id: Option<i64>,
+    /// The publication went to another case and nobody said yet that the deadline belongs to its own (#519).
+    pub moved_at: Option<Timestamp>,
+    pub move_checked_at: Option<Timestamp>,
+    pub move_checked_by_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
