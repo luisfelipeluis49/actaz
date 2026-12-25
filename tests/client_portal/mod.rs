@@ -6,6 +6,7 @@ mod notices;
 mod outbox_and_hardening;
 mod own_files;
 mod release;
+mod shared_email;
 mod visibility;
 
 use app::jobs::DeliverMailOutbox;

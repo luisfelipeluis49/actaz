@@ -215,6 +215,8 @@ struct ContactRow {
     email: Option<String>,
     phone: Option<String>,
     contact_type: String,
+    is_company: bool,
+    contact_person: Option<String>,
     is_simples_nacional: Option<bool>,
     source: String,
     subject: Option<Encrypted<String>>,
@@ -233,6 +235,8 @@ impl From<ContactRow> for ExportedContact {
             email: row.email,
             phone: row.phone,
             contact_type: row.contact_type,
+            is_company: row.is_company,
+            contact_person: row.contact_person,
             is_simples_nacional: row.is_simples_nacional,
             source: row.source,
             subject: opened(row.subject),
@@ -246,7 +250,7 @@ impl From<ContactRow> for ExportedContact {
 
 async fn load_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ExportedContact>> {
     let row = db::query!(
-        "SELECT id, name, email, phone, contact_type, is_simples_nacional, source, subject, description,
+        "SELECT id, name, email, phone, contact_person, contact_type, is_company, is_simples_nacional, source, subject, description,
                 EXTRACT(EPOCH FROM privacy_acknowledged_at)::bigint AS privacy_acknowledged_at,
                 legal_basis,
                 EXTRACT(EPOCH FROM created_at)::bigint AS created_at

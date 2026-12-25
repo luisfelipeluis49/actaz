@@ -80,8 +80,9 @@ async fn find_firm_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Con
         .ok_or_else(|| laravel::abort(404))
 }
 
-/// The address the invitation goes to, or why this contact cannot be invited.
-fn invitation_address(contact: &Contact) -> laravel::Result<&str> {
+/// The address the invitation goes to, or why this contact cannot be invited. The portal sends its login there, so it
+/// must open no other access.
+async fn invitation_address(contact: &Contact) -> laravel::Result<&str> {
     if contact.anonymized_at.is_some() {
         return Err(field_error("portal", "Contato anonimizado não pode acessar o portal."));
     }
@@ -91,6 +92,12 @@ fn invitation_address(contact: &Contact) -> laravel::Result<&str> {
             "Cadastre um e-mail no contato antes de convidar para o portal.",
         ));
     };
+    if portal::email_opens_another_access(contact.firm_id, contact.id, email).await? {
+        return Err(field_error(
+            "portal",
+            "Outro contato já entra no portal com este e-mail. Use outro e-mail, ou revogue o acesso do outro contato.",
+        ));
+    }
     Ok(email)
 }
 
@@ -104,7 +111,7 @@ async fn invite_contact(
     let contact = find_firm_contact(ctx.firm.id, contact_id).await?;
     user.authorize(ContactPolicy::view, &contact).await?;
 
-    let email = invitation_address(&contact)?;
+    let email = invitation_address(&contact).await?;
     let origin = firm_address(&request, &ctx.firm);
     let ip = req_ip(&request);
     let ua = req_ua(&request);

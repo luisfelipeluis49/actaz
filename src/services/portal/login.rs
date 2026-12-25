@@ -8,12 +8,12 @@ use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, DeliverMailOutbo
 use crate::support::validation::field_error;
 use laravel::config::app::Environment;
 use laravel::crypt;
-use laravel::db;
+use laravel::db::{self, Transaction};
 use laravel::queue;
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
-use super::login_tx::complete_login;
+use super::login_tx::{complete_login, lock_address_tx};
 use super::{
     LOGIN_COOLDOWN_SECONDS, MAX_LOGIN_REQUESTS_PER_HOUR, MAX_OTP_ATTEMPTS, TOKEN_TTL_MINUTES, ct_eq_str, email_hash,
     generate_otp_code, generate_token, normalize_email, record_audit, sha256_hex,
@@ -114,10 +114,31 @@ async fn enforce_timing_floor(started: Instant) {
     }
 }
 
-/// Finds the contact behind a normalized email, if their portal access currently allows logging in.
+/// The one contact whose portal access allows a login with this e-mail. Contacts without access do not stand in its way.
+/// When several contacts have access with the same address, the login opens none of them: the address does not say who is
+/// asking, and a guess could open the portal of somebody else. The audit log tells the firm.
 async fn find_loginable_contact(firm_id: i64, normalized: &str) -> laravel::Result<Option<Contact>> {
-    let Some(index_email) = crate::models::contact_consent::normalize_email(normalized) else {
+    let mut contacts = loginable_contacts(firm_id, normalized).await?;
+    if contacts.len() > 1 {
+        for contact in &contacts {
+            let details = json!({ "contacts": contacts.len() });
+            let action = "portal.login.shared_email";
+            record_audit(firm_id, Some(contact.id), None, None, action, None, None, details).await?;
+        }
         return Ok(None);
+    }
+    Ok(contacts.pop())
+}
+
+/// Whether another contact already logs in with this address.
+pub async fn email_opens_another_access(firm_id: i64, contact_id: i64, email: &str) -> laravel::Result<bool> {
+    let contacts = loginable_contacts(firm_id, &normalize_email(email)).await?;
+    Ok(contacts.iter().any(|contact| contact.id != contact_id))
+}
+
+async fn loginable_contacts(firm_id: i64, normalized: &str) -> laravel::Result<Vec<Contact>> {
+    let Some(index_email) = crate::models::contact_consent::normalize_email(normalized) else {
+        return Ok(Vec::new());
     };
     let hit_ids = crate::services::contact_match_keys::lookup_db(
         firm_id,
@@ -126,7 +147,7 @@ async fn find_loginable_contact(firm_id: i64, normalized: &str) -> laravel::Resu
     )
     .await?;
     if hit_ids.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let contacts = Contact::query()
         .filter(
@@ -135,23 +156,21 @@ async fn find_loginable_contact(firm_id: i64, normalized: &str) -> laravel::Resu
                 & Contact::anonymized_at.is_null()
                 & Contact::email.is_not_null(),
         )
+        .order_by(Contact::id.asc())
         .get()
         .await?;
-
-    let Some(contact) = contacts
-        .into_iter()
-        .find(|c| c.email.as_deref().is_some_and(|e| normalize_email(e) == normalized))
-    else {
-        return Ok(None);
-    };
-
-    let Some(access) = PortalAccess::find_for_contact(firm_id, contact.id).await? else {
-        return Ok(None);
-    };
-    if !access.is_login_allowed() {
-        return Ok(None);
+    let mut loginable = Vec::new();
+    for contact in contacts {
+        let same = contact
+            .email
+            .as_deref()
+            .is_some_and(|email| normalize_email(email) == normalized);
+        let access = PortalAccess::find_for_contact(firm_id, contact.id).await?;
+        if same && access.is_some_and(|access| access.is_login_allowed()) {
+            loginable.push(contact);
+        }
     }
-    Ok(Some(contact))
+    Ok(loginable)
 }
 
 /// True when a login was requested inside the cooldown window or the hourly cap is reached.
@@ -216,35 +235,50 @@ async fn issue_login_tokens_and_enqueue_mail(
     base_origin: &str,
     now: Timestamp,
 ) -> laravel::Result<Option<i64>> {
-    let expires_at = now + TOKEN_TTL_MINUTES.minutes();
     let raw_magic = generate_token();
     let raw_otp = generate_otp_code();
-    let e_hash = email_hash(firm.id, normalized);
-    let magic_hash = sha256_hex(&raw_magic);
-    let otp_hash = sha256_hex(&raw_otp);
+    let hashes = [
+        email_hash(firm.id, normalized),
+        sha256_hex(&raw_magic),
+        sha256_hex(&raw_otp),
+    ];
     let outbox_mail = build_login_outbox_mail(firm, contact, normalized, base_origin, &raw_magic, &raw_otp);
-    let (firm_id, contact_id) = (firm.id, contact.id);
+    let ids = (firm.id, contact.id);
 
     db::transaction(async |tx| {
-        tx.query(
-            "INSERT INTO portal_login_tokens (
-                firm_id, contact_id, email_hash, magic_token_hash, otp_code_hash,
-                attempt_count, expires_at, consumed_at, created_at
-             )
-             VALUES ($1, $2, $3, $4, $5, 0, $6, NULL, $7)",
-        )
-        .bind(firm_id)
-        .bind(contact_id)
-        .bind(e_hash)
-        .bind(magic_hash)
-        .bind(otp_hash)
-        .bind(expires_at)
-        .bind(now)
-        .insert()
-        .await?;
-        mail_outbox::enqueue_for_contact(outbox_mail, contact_id, now).await
+        // The address was found before this transaction and may have changed since.
+        if !lock_address_tx(tx, ids, &hashes[0]).await? {
+            return Ok(None);
+        }
+        insert_token_tx(tx, ids, &hashes, now).await?;
+        mail_outbox::enqueue_for_contact(outbox_mail, contact.id, now).await
     })
     .await
+}
+
+async fn insert_token_tx(
+    tx: &mut Transaction<'_>,
+    (firm_id, contact_id): (i64, i64),
+    [email_hash, magic_hash, otp_hash]: &[String; 3],
+    now: Timestamp,
+) -> laravel::Result<()> {
+    tx.query(
+        "INSERT INTO portal_login_tokens (
+            firm_id, contact_id, email_hash, magic_token_hash, otp_code_hash,
+            attempt_count, expires_at, consumed_at, created_at
+         )
+         VALUES ($1, $2, $3, $4, $5, 0, $6, NULL, $7)",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .bind(email_hash.as_str())
+    .bind(magic_hash.as_str())
+    .bind(otp_hash.as_str())
+    .bind(now + TOKEN_TTL_MINUTES.minutes())
+    .bind(now)
+    .insert()
+    .await?;
+    Ok(())
 }
 
 /// Verifies a magic link token and returns a newly minted raw session token.

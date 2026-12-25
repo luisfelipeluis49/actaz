@@ -42,15 +42,34 @@ export type RecordPickerProps = {
 };
 
 const WORDS = {
-    case: { one: 'processo', placeholder: 'Buscar por número, título ou cliente' },
-    contact: { one: 'contato', placeholder: 'Buscar por nome, e-mail ou telefone' },
-};
+    case: {
+        one: 'processo',
+        many: 'Processos',
+        none: 'Nenhum processo encontrado.',
+        numbered: 'Processo nº',
+        placeholder: 'Buscar por número, título ou cliente',
+    },
+    contact: {
+        one: 'contato',
+        many: 'Contatos',
+        none: 'Nenhum contato encontrado.',
+        numbered: 'Contato nº',
+        placeholder: 'Buscar por nome, e-mail ou telefone',
+    },
+    city: {
+        one: 'cidade',
+        many: 'Cidades',
+        none: 'Nenhuma cidade encontrada.',
+        numbered: 'Código IBGE',
+        placeholder: 'Buscar por nome, como Bom Jesus/PI',
+    },
+} satisfies Record<RecordKind, Record<string, string>>;
 
 /** The record behind the id: chosen here, known by the page, or only a number. */
 function recordOf({ kind, value, initial }: RecordPickerProps, picked: RecordOption | null): RecordOption | null {
     if (value === '') return null;
     const known = [picked, initial].find((record) => record && String(record.id) === value);
-    return known ?? { id: Number(value), label: `${kind === 'case' ? 'Processo' : 'Contato'} nº ${value}` };
+    return known ?? { id: Number(value), label: `${WORDS[kind].numbered} ${value}` };
 }
 
 type Found = ReturnType<typeof useRecordSearch>;
@@ -61,7 +80,7 @@ function messageOf(kind: RecordKind, { state, options, pending }: Found, typed: 
     if (options.length > 0) return null;
     if (state === 'waiting' || pending) return 'Buscando…';
     if (queryOf(typed) === '') return `Digite ao menos ${MIN_LETTERS} letras para buscar.`;
-    return `Nenhum ${WORDS[kind].one} encontrado.`;
+    return WORDS[kind].none;
 }
 
 /** `asked`: the first letters asked for the list, which opens once, with its answer and at its size. */
@@ -179,7 +198,7 @@ function Outcome({
                 <RecordResults
                     anchor={anchor}
                     listId={listId}
-                    label={kind === 'case' ? 'Processos' : 'Contatos'}
+                    label={WORDS[kind].many}
                     options={options}
                     recent={picker.recent}
                     typed={picker.typed}
@@ -356,7 +375,7 @@ function NumberLook({ name, value, onChange, label, required }: RecordPickerProp
 }
 
 /**
- * A field that finds a case or a contact as the person types and keeps its id. In a `FormField` it
+ * A field that finds a case, a contact or a city as the person types and keeps its id. In a `FormField` it
  * looks like the other fields; with a `label` it is one part of a `FilterGroup`.
  */
 export function RecordPicker(props: RecordPickerProps) {

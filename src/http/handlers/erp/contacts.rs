@@ -19,9 +19,11 @@ use crate::services::contact_intake::{self, ConsentChoices};
 use crate::services::portal;
 
 mod client_cases;
+mod edit;
 mod merge;
 
 pub fn routes(route: &mut Router) {
+    edit::routes(route);
     route.post("/erp/crm/contatos/{id}/eliminacao", super::crm_retention::store);
     route.get("/erp/crm/registros-de-conflito", super::crm_retention::index);
     route.get("/erp/crm/registros-de-conflito/{id}", super::crm_retention::show);
@@ -264,8 +266,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(contact_id): 
     let assisted_ids = assisted_opportunity_ids(ctx.firm.id, contact.id, ctx.membership.id).await?;
     let can_log_interactions = !assisted_ids.is_empty()
         || (ctx.membership.supervision_kind.is_none() && ContactInteractionPolicy::create(&user, ctx.firm.id).await);
-    let mut related = related_props(&user, &ctx, &contact, legal_triage, can_revoke).await?;
-    related.extend(client_cases::case_props(&user, &contact).await?);
+    let related = related_props(&user, &ctx, &contact, legal_triage, can_revoke).await?;
 
     let mut props = props! {
         firm => &ctx.firm,
@@ -347,7 +348,7 @@ async fn related_props(
     } else {
         Vec::new()
     };
-    Ok(props! {
+    let mut related = props! {
         interactions => interactions,
         opportunities => opportunities,
         follow_ups => follow_ups,
@@ -356,7 +357,10 @@ async fn related_props(
         can_edit_opportunities => can_edit_opportunities,
         can_create_cases => LegalCasePolicy::create(user, firm_id).await,
         opportunity_members => opportunity_members,
-    })
+    };
+    related.extend(client_cases::case_props(user, contact).await?);
+    related.extend(edit::identity_props(user, contact).await?);
+    Ok(related)
 }
 
 pub async fn revoke(

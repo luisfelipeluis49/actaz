@@ -4,8 +4,9 @@ use laravel::db::{self, Transaction};
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
 
+use super::access::cancel_waiting_mails;
 use super::login::load_login_subject;
-use super::{SESSION_MAX_HOURS, generate_token, record_audit, sha256_hex, trimmed_or_none};
+use super::{SESSION_MAX_HOURS, ct_eq_str, email_hash, generate_token, record_audit, sha256_hex, trimmed_or_none};
 
 /// Atomically consumes `token`, invalidates remaining open tokens for the contact, activates
 /// `portal_accesses`, and creates the portal session inside a single DB transaction.
@@ -22,8 +23,8 @@ pub(super) async fn complete_login(
     let ip_enc = encrypt_optional(trimmed_or_none(ip))?;
     let ua_enc = encrypt_optional(trimmed_or_none(user_agent))?;
     let raw_session = db::transaction(async |tx| {
-        lock_portal_access_tx(tx, firm.id, access.id).await?;
-        if !consume_token_tx(tx, firm.id, token.id, now).await? {
+        let current = lock_address_tx(tx, (firm.id, contact.id), &token.email_hash).await?;
+        if !current || !consume_token_tx(tx, firm.id, token.id, now).await? {
             return Ok(None);
         }
         invalidate_other_tokens_tx(tx, firm.id, contact.id, now).await?;
@@ -53,10 +54,35 @@ fn encrypt_optional(value: Option<String>) -> laravel::Result<Option<String>> {
     value.map(|v| crypt::encrypt_string(&v)).transpose()
 }
 
-async fn lock_portal_access_tx(tx: &mut Transaction<'_>, firm_id: i64, access_id: i64) -> laravel::Result<()> {
-    tx.query("SELECT id FROM portal_accesses WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+/// Locks the access and says whether the contact still has the address that the login was asked for. A change of the
+/// address takes the same lock before it ends the logins (`end_access_of_old_email_tx`), so none of them outlives it.
+pub(super) async fn lock_address_tx(
+    tx: &mut Transaction<'_>,
+    (firm_id, contact_id): (i64, i64),
+    asked_hash: &str,
+) -> laravel::Result<bool> {
+    // The contact before its access, as an edit and a merge do.
+    tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR KEY SHARE")
         .bind(firm_id)
-        .bind(access_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?;
+    lock_portal_access_tx(tx, firm_id, contact_id).await?;
+    // Read after the wait for the lock, so it is the address that a change has just saved.
+    let email = tx
+        .query("SELECT email FROM contacts WHERE firm_id = $1 AND id = $2 AND anonymized_at IS NULL")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<Option<String>>()
+        .await?
+        .flatten();
+    Ok(email.is_some_and(|email| ct_eq_str(&email_hash(firm_id, &email), asked_hash)))
+}
+
+async fn lock_portal_access_tx(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    tx.query("SELECT id FROM portal_accesses WHERE firm_id = $1 AND contact_id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
         .scalar::<i64>()
         .await?;
     Ok(())
@@ -83,6 +109,29 @@ async fn activate_portal_access_tx(
     .update()
     .await?;
     Ok(())
+}
+
+/// Ends the logins that were sent to an e-mail address that the contact no longer has, and the sessions they opened.
+/// E-mails that still wait for the old address do not leave either. Call it inside a transaction.
+pub(crate) async fn end_access_of_old_email_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    // The login takes this lock too, so no session starts in between.
+    lock_portal_access_tx(tx, firm_id, contact_id).await?;
+    invalidate_other_tokens_tx(tx, firm_id, contact_id, now).await?;
+    tx.query(
+        "UPDATE portal_sessions SET revoked_at = $1, updated_at = $1
+         WHERE firm_id = $2 AND contact_id = $3 AND revoked_at IS NULL",
+    )
+    .bind(now)
+    .bind(firm_id)
+    .bind(contact_id)
+    .update()
+    .await?;
+    cancel_waiting_mails(firm_id, contact_id).await
 }
 
 /// Invalidates remaining unused tokens for `contact_id` once a real login succeeds.

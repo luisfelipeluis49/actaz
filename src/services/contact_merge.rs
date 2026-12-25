@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use crate::models::{Contact, ContactPolicy, User, record_activity};
 use crate::services::{crm_funnel, crm_retention, follow_ups};
 
+mod fund_bank_details;
 mod payer_document;
 mod references;
 
@@ -393,7 +394,7 @@ async fn move_funds_and_billing(tx: &mut Transaction<'_>, ids: Ids, moved: &mut 
     for (key, sql) in updates {
         moved.insert(key.into(), json!(run_update(tx, ids, sql).await?));
     }
-    move_fund_bank_details(tx, ids, moved).await?;
+    fund_bank_details::move_fund_bank_details(tx, ids, moved).await?;
     crate::services::finance_collection::cancel_contact_outbox_on_merge_tx(tx, ids.firm_id, ids.source_id).await?;
     let tail = [
         (
@@ -411,47 +412,15 @@ async fn move_funds_and_billing(tx: &mut Transaction<'_>, ids: Ids, moved: &mut 
     Ok(())
 }
 
-async fn move_fund_bank_details(tx: &mut Transaction<'_>, ids: Ids, moved: &mut Moved) -> laravel::Result<()> {
-    let Ids {
-        firm_id,
-        source_id,
-        target_id,
-    } = ids;
-    let fund_bank_detail_moved = tx
-        .query("SELECT EXISTS(SELECT 1 FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2)")
-        .bind(firm_id)
-        .bind(source_id)
-        .scalar::<bool>()
-        .await?
-        .unwrap_or(false);
-    tx.query(
-        "INSERT INTO client_fund_bank_details(firm_id,contact_id,details_encrypted,updated_at)
-            SELECT firm_id,$3,details_encrypted,now() FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2
-            ON CONFLICT(firm_id,contact_id) DO NOTHING",
-    )
-    .bind(firm_id)
-    .bind(source_id)
-    .bind(target_id)
-    .insert()
-    .await?;
-    tx.query("DELETE FROM client_fund_bank_details WHERE firm_id=$1 AND contact_id=$2")
-        .bind(firm_id)
-        .bind(source_id)
-        .delete()
-        .await?;
-    moved.insert(
-        "client_fund_bank_details".into(),
-        json!(i64::from(fund_bank_detail_moved)),
-    );
-    Ok(())
-}
-
 /// Fills the target's empty fields from the source, then deletes the source.
 async fn absorb_source(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()> {
+    payer_document::drop_unreadable_old_number(tx, ids).await?;
     run_update(
         tx,
         ids,
         "UPDATE contacts t SET email = COALESCE(t.email, s.email), phone = COALESCE(t.phone, s.phone),
+             contact_person = COALESCE(t.contact_person, s.contact_person),
+             tax_document_encrypted = COALESCE(t.tax_document_encrypted, s.tax_document_encrypted),
              subject = COALESCE(t.subject, s.subject), description = COALESCE(t.description, s.description),
              is_simples_nacional = CASE WHEN t.is_company THEN COALESCE(t.is_simples_nacional, s.is_simples_nacional) ELSE NULL END,
              legal_basis = COALESCE(t.legal_basis, s.legal_basis),

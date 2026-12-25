@@ -23,7 +23,7 @@ All five channels call `channel_capture::capture(firm_id, channel, sender, paylo
 Matching is strictly scoped to `firm_id` and excludes anonymized contacts (`anonymized_at IS NULL`):
 1. **Email** (`normalize_email`)
 2. **Normalized Brazilian phone** (`support::br_phone::normalize_phone`)
-3. **Document (CPF/CNPJ)** (11 or 14 digits compared against `contacts.tax_document_encrypted` and `finance_contact_documents.document_encrypted`)
+3. **Document (CPF/CNPJ)** (11 digits, or 14 digits and letters, compared against `finance_contact_documents.document_encrypted` and the old numbers left in `contacts.tax_document_encrypted`, [ADR 0096](0096-client-registration-and-document.md))
 4. **Name-only matching is never performed.**
 
 **Verified vs unverified identities:**

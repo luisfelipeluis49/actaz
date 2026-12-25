@@ -13,7 +13,8 @@ pub use document_requests::{
     OPEN_REQUEST_STATUSES, RequestNotice, notify_open_requests, withdraw_notice_without_requests,
 };
 pub use invitation::{Invitation, InvitationOutcome, invitation_mail_status, invite_contact};
-pub use login::{request_login, verify_magic_token, verify_otp_code};
+pub use login::{email_opens_another_access, request_login, verify_magic_token, verify_otp_code};
+pub(crate) use login_tx::end_access_of_old_email_tx;
 pub use maintenance::{rotate_encrypted_fields, scrub_for_contact, sweep_expired};
 pub use session::{AuthenticatedPortalClient, authenticate_session, logout_everywhere, logout_session};
 

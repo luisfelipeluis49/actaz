@@ -119,9 +119,9 @@ pub async fn revoke_all_for_contact(firm_id: i64, contact_id: i64) -> laravel::R
     Ok(())
 }
 
-/// Nothing goes out to a client who may no longer sign in. Requests whose e-mail is stopped are announced again when the
-/// client is let back in.
-async fn cancel_waiting_mails(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+/// Nothing goes out to a client who may no longer sign in, or to an address that is no longer theirs. Requests whose
+/// e-mail is stopped count as unannounced, so the next invitation, release or request tells the client.
+pub(super) async fn cancel_waiting_mails(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     if mail_outbox::cancel_for_contact(firm_id, contact_id, None).await? > 0 {
         forget_announcements(firm_id, contact_id).await?;
     }

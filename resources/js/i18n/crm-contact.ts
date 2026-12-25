@@ -20,7 +20,7 @@ export const contactListText = {
     contact: 'Contato',
     noReach: 'Sem e-mail nem telefone',
     none: 'Nenhum contato ainda',
-    noneHint: 'Quem escreve pelo site ou pelo WhatsApp entra aqui. Você também pode cadastrar um lead.',
+    noneHint: 'Quem escreve pelo site ou pelo WhatsApp entra aqui. Você também pode cadastrar um cliente ou um lead.',
     noMatch: 'Nenhum contato com esses filtros',
     noMatchHint: 'Mude a busca ou limpe os filtros para ver todos.',
 };
@@ -33,6 +33,11 @@ export const contactText = {
     saveTriage: 'Salvar triagem',
     subjectHint: 'Um rótulo curto do que a pessoa pediu.',
     data: 'Dados do contato',
+    edit: 'Editar',
+    document: 'CPF ou CNPJ',
+    documentToReview: (number: string) => `${number}: número antigo a conferir em Editar`,
+    contactPerson: 'Pessoa de contato',
+    address: 'Endereço',
     privacy: 'Autorizações e privacidade',
     revokedOn: (date: string) => `Revogada em ${date}`,
     erasureOn: (what: string, date: string) => `${what} em ${date}.`,
@@ -116,7 +121,7 @@ export const contactMergeText = {
     failed: 'Não foi possível buscar os contatos. Tente novamente.',
     choose: 'Selecione o contato de destino',
     confirm: 'Confirmar mesclagem',
-    notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado.',
+    notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado. Se os dois têm CPF ou CNPJ diferentes, fica o do contato selecionado, também quando é um número antigo a conferir.',
     cancel: 'Cancelar',
 };
 
