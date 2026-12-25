@@ -166,6 +166,8 @@ fn a_started_production_application_logs_its_risky_settings() {
 fn a_misspelled_production_is_named_and_keeps_the_rules() {
     for name in ["prod", "Production"] {
         assert!(serving(&[("APP_ENV", name)]).is_err(), "{name}");
+        // Also when the start is refused, because the unknown name is the reason.
+        assert!(warnings_of("serve", &[("APP_ENV", name)]).contains(&format!("APP_ENV={name}")));
         let accepted = [("APP_ENV", name), ("DURABLE_FILES_ON_LOCAL_DISK", "accepted")];
         let log = log_of_a_start(&production(&accepted).create());
         assert!(

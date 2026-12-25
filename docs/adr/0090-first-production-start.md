@@ -44,7 +44,8 @@ members send are refused for the same reason.
 
 `firm:invite` repeats the first invitation, to the same or to a corrected address, only while the invited administrator
 is the only member and has not accepted. For the same address it renews the link; for another one it withdraws the
-invitation, with the account that was made for it, and issues a new one. Later invitations belong to the firm.
+invitation, with the account that was made for it, and issues a new one. The name is typed again then, because the wrong
+address can belong to somebody of another firm. Later invitations belong to the firm.
 
 ### 4. Proxies and hosts
 

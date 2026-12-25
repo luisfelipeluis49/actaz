@@ -8,31 +8,41 @@ use crate::models::{Firm, FirmUser, User};
 use crate::services::user_lifecycle::{InviteParams, IssuedInvite, cancel_invite, issue_invite, renew_invite};
 use crate::support::validation::field_error;
 
-/// Another address for the administrator, when the first one was wrong.
+/// The right administrator, when the first invitation went to a wrong address. The name is asked again: the wrong address
+/// can belong to somebody of another firm, whose account and name are not ours to copy.
 #[derive(Validate)]
-struct NewAddress {
+pub struct RightPerson {
+    #[validate(required, max_length(255))]
+    admin_name: String,
     #[validate(required, email, max_length(255))]
     admin_email: String,
+}
+
+impl RightPerson {
+    pub async fn check(name: &str, email: &str) -> laravel::Result<Self> {
+        let person = Self {
+            admin_name: name.trim().to_owned(),
+            admin_email: email.trim().to_ascii_lowercase(),
+        };
+        person.validate().await?;
+        Ok(person)
+    }
 }
 
 /// Invites the first administrator of a firm again, because the invitation expired or went to a wrong address. The old
 /// link stops working. Only while the firm has no other member: after that, its administrators send the invitations.
 pub async fn invite_administrator_again(
     slug: &str,
-    new_email: Option<&str>,
+    right_person: Option<RightPerson>,
     delivery: InviteDelivery,
 ) -> laravel::Result<IssuedInvite> {
-    let new_email = match new_email {
-        Some(email) => Some(checked_address(email).await?),
-        None => None,
-    };
     ensure_delivery(delivery)?;
     let firm = firm_of(slug).await?;
     db::transaction(async |_| {
         let pending = only_pending_member(firm.id).await?;
         let invitee = User::find_or_fail(pending.user_id).await?;
-        let invite = match new_email.filter(|email| *email != invitee.email) {
-            Some(email) => replace_invitee(&firm, &pending, &invitee.name, &email).await?,
+        let invite = match right_person.filter(|person| person.admin_email != invitee.email) {
+            Some(person) => replace_invitee(&firm, &pending, &person).await?,
             None => {
                 let origin = firm_origin(&laravel::config().app, firm.domain.as_deref());
                 renew_invite(&firm, None, (pending.id, pending.revision), &origin).await?
@@ -44,14 +54,6 @@ pub async fn invite_administrator_again(
         Ok(invite)
     })
     .await
-}
-
-async fn checked_address(email: &str) -> laravel::Result<String> {
-    let address = NewAddress {
-        admin_email: email.trim().to_ascii_lowercase(),
-    };
-    address.validate().await?;
-    Ok(address.admin_email)
 }
 
 async fn firm_of(slug: &str) -> laravel::Result<Firm> {
@@ -75,13 +77,13 @@ async fn only_pending_member(firm_id: i64) -> laravel::Result<FirmUser> {
 }
 
 /// Withdraws the invitation of the wrong address and invites the right one.
-async fn replace_invitee(firm: &Firm, pending: &FirmUser, name: &str, email: &str) -> laravel::Result<IssuedInvite> {
+async fn replace_invitee(firm: &Firm, pending: &FirmUser, person: &RightPerson) -> laravel::Result<IssuedInvite> {
     cancel_invite(firm.id, None, pending.id, pending.revision).await?;
     issue_invite(InviteParams {
         firm,
         actor_user_id: None,
-        name,
-        email,
+        name: &person.admin_name,
+        email: &person.admin_email,
         profile_id: administrator_profile().await?.id,
         supervision_kind: None,
         supervisor_membership_id: None,

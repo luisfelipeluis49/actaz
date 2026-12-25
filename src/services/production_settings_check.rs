@@ -80,7 +80,7 @@ fn warn_about_the_way_in(config: &Config) {
 pub fn boot_check() -> laravel::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let config = laravel::config();
-    check(&config, &args)?;
+    // The warnings come first: an unknown APP_ENV explains why a refusal applies.
     warn(&config, &args);
-    Ok(())
+    check(&config, &args)
 }

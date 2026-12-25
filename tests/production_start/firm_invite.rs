@@ -18,6 +18,10 @@ async fn invite_again(app: &Application, options: &[&str]) -> TestCommandResult 
         .await
 }
 
+fn with_address(email: &str) -> [&str; 4] {
+    ["--admin-name", "Marina Souza", "--admin-email", email]
+}
+
 fn last_path(mail: &MailFake) -> String {
     let sent = mail.sent::<MemberInviteMail>();
     path_on_own_host(&sent.last().expect("invitation").mailable().accept_url)
@@ -86,7 +90,7 @@ async fn a_corrected_address_replaces_the_wrong_one(app: Application) -> laravel
     let mail = mail::fake();
     run(&app, &[]).await.assert_successful();
     let old = last_path(&mail);
-    let result = invite_again(&app, &["--admin-email", " Marina.Souza@silvasouza.example.test"]).await;
+    let result = invite_again(&app, &with_address(" Marina.Souza@silvasouza.example.test")).await;
     result.assert_successful();
 
     let new = last_path(&mail);
@@ -118,7 +122,7 @@ async fn an_accepted_invitation_ends_the_command(app: Application) -> laravel::R
     run(&app, &[]).await.assert_successful();
     accept(&app, &last_path(&mail)).await;
     let before = all_rows().await?;
-    for options in [&[][..], &["--admin-email", RIGHT_ADDRESS], &["--print-invite-link"]] {
+    for options in [&[][..], &with_address(RIGHT_ADDRESS), &["--print-invite-link"]] {
         let result = invite_again(&app, options).await;
         result
             .assert_failed()
@@ -135,7 +139,8 @@ async fn a_firm_with_members_or_an_unknown_one_gets_no_invitation(app: Applicati
     let mail = mail::fake();
     let before = all_rows().await?;
     for slug in ["gammaro-goncalves", "nao-existe"] {
-        app.command_args(["firm:invite", "--slug", slug, "--admin-email", RIGHT_ADDRESS])
+        let options = with_address(RIGHT_ADDRESS);
+        app.command_args(["firm:invite", "--slug", slug].iter().chain(&options).copied())
             .await
             .assert_failed();
     }
@@ -148,7 +153,11 @@ async fn a_firm_with_members_or_an_unknown_one_gets_no_invitation(app: Applicati
 async fn a_wrong_new_address_leaves_the_invitation_as_it_was(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
     run(&app, &[]).await.assert_successful();
-    invite_again(&app, &["--admin-email", "marina"]).await.assert_failed();
+    invite_again(&app, &with_address("marina")).await.assert_failed();
+    // Without the name, the command cannot know whom it invites.
+    invite_again(&app, &["--admin-email", RIGHT_ADDRESS])
+        .await
+        .assert_failed();
     assert_opens(&app, &last_path(&mail), true).await;
     Ok(())
 }
@@ -157,9 +166,41 @@ async fn a_wrong_new_address_leaves_the_invitation_as_it_was(app: Application) -
 async fn the_link_is_printed_only_on_request(app: Application) -> laravel::Result<()> {
     let mail = mail::fake();
     run(&app, &[]).await.assert_successful();
-    let result = invite_again(&app, &["--print-invite-link", "--admin-email", ADMIN_EMAIL]).await;
+    let result = invite_again(
+        &app,
+        &[&with_address(ADMIN_EMAIL)[..], &["--print-invite-link"]].concat(),
+    )
+    .await;
     result.assert_successful();
     assert_eq!(mail.sent::<MemberInviteMail>().len(), 1);
     assert_opens(&app, &path_on_own_host(result.output()), true).await;
+    Ok(())
+}
+
+/// The wrong address belongs to somebody of another firm: the account stays, and nothing of it goes to the right person.
+#[laravel::test]
+async fn a_stranger_with_the_wrong_address_keeps_account_and_name(app: Application) -> laravel::Result<()> {
+    let mail = mail::fake();
+    run(&app, &[("--admin-email", ADMIN_EMAIL)]).await.assert_successful();
+    let stranger = User::query()
+        .filter(User::email.eq(ADMIN_EMAIL))
+        .first_or_fail()
+        .await?;
+    invite_again(&app, &with_address(RIGHT_ADDRESS))
+        .await
+        .assert_successful();
+
+    let right = User::query()
+        .filter(User::email.eq(RIGHT_ADDRESS))
+        .first_or_fail()
+        .await?;
+    assert_eq!(right.name, "Marina Souza");
+    let sent = mail.sent::<MemberInviteMail>();
+    assert_eq!(sent.last().expect("invitation").mailable().invitee_name, "Marina Souza");
+    let after = User::query()
+        .filter(User::email.eq(ADMIN_EMAIL))
+        .first_or_fail()
+        .await?;
+    assert_eq!((after.id, after.name), (stranger.id, stranger.name));
     Ok(())
 }

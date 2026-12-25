@@ -42,7 +42,8 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
 
 ```sh
 ./target/release/app firm:invite --slug silva-souza
-./target/release/app firm:invite --slug silva-souza --admin-email marina.souza@silvasouza.com.br
+./target/release/app firm:invite --slug silva-souza \
+  --admin-name "Marina Souza" --admin-email marina.souza@silvasouza.com.br
 ```
 
 The old link stops working at once. The command follows the rules of `firm:create` for e-mail and `--print-invite-link`, and is refused as soon as somebody has accepted an invitation of the firm. From then on, its administrators invite people under Administração → Usuários & Perfis.

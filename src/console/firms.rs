@@ -1,6 +1,6 @@
 use laravel::console::{Console, command};
 
-use crate::services::firm_setup::{FirmRequest, InviteDelivery, create_firm, invite_administrator_again};
+use crate::services::firm_setup::{FirmRequest, InviteDelivery, RightPerson, create_firm, invite_administrator_again};
 use crate::services::user_lifecycle::{INVITE_TTL_DAYS, IssuedInvite};
 
 /// Create a law firm and invite its first administrator.
@@ -52,9 +52,12 @@ pub async fn invite(
     /// Short name of the firm, as given to `firm:create`.
     #[arg(long)]
     slug: String,
-    /// Another e-mail for the administrator, when the first one was wrong.
-    #[arg(long)]
+    /// The right e-mail of the administrator, when the first one was wrong. Needs `--admin-name`.
+    #[arg(long, requires = "admin_name")]
     admin_email: Option<String>,
+    /// Name of the administrator with the new e-mail.
+    #[arg(long, requires = "admin_email")]
+    admin_name: Option<String>,
     /// Print the invitation link instead of sending it, for a server that cannot send e-mail yet. The link is SECRET:
     /// whoever opens it first becomes administrator. Do not run this where the output is recorded.
     #[arg(long)]
@@ -62,7 +65,11 @@ pub async fn invite(
     console: &mut Console,
 ) -> laravel::Result<()> {
     let delivery = delivery(print_invite_link);
-    let invite = invite_administrator_again(&slug, admin_email.as_deref(), delivery).await?;
+    let person = match admin_name.zip(admin_email) {
+        Some((name, email)) => Some(RightPerson::check(&name, &email).await?),
+        None => None,
+    };
+    let invite = invite_administrator_again(&slug, person, delivery).await?;
     console.success("Novo convite criado. O link anterior não vale mais.");
     report(console, &invite, print_invite_link);
     Ok(())
