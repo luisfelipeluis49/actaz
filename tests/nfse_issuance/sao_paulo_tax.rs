@@ -8,6 +8,7 @@ use laravel::testing::prelude::*;
 use crate::common::finance::as_old_invoice;
 
 use super::fixtures::{COMPETENCE, confirm_from_preview, set_iss, start_rules_on, travel};
+use super::invoice_to_note::{company_draft, emit};
 use super::lifecycle_and_http::NfseFixture;
 use super::recheck_high::emit_company_invoice_for_iss_test;
 use super::routing_and_xsd::assert_valid_xsd;
@@ -234,14 +235,25 @@ async fn a_fixed_iss_and_the_old_contributions_are_refused(app: Application) -> 
     Ok(())
 }
 
+/// The state answered before the invoice, so its own IRRF of 4.8% is on it (#479).
+async fn invoice_paid_by_a_state(fx: &mut NfseFixture) -> laravel::Result<()> {
+    set_iss(fx.firm.id, Some(500), false).await?;
+    fx.invoice_id = company_draft(fx, 100_000, COMPETENCE).await?;
+    let mut details = city_client();
+    details.set_payer(Some("2"), Some(false))?;
+    nfse::save_client_details(fx.firm.id, client_of(fx).await?, fx.admin.id, details).await?;
+    emit(fx, fx.invoice_id, "2027-03-05").await?;
+    Ok(())
+}
+
 /// The reducer and the shares of the buyer's government are the ones of the national note.
 #[laravel::test]
 async fn a_public_body_sends_its_government_and_the_kind_of_purchase(app: Application) -> laravel::Result<()> {
     let mut fx = city_firm(&app, "homologacao").await?;
-    invoice_without_withheld_iss(&mut fx, 500, COMPETENCE).await?;
-    set_public_level(&fx, Some("2")).await?;
+    invoice_paid_by_a_state(&mut fx).await?;
     let shown = preview(&fx).await?;
     assert_eq!(line(&shown, "Cliente é órgão público"), "Estado");
+    assert_eq!(shown.amounts.irrf_cents, "4800");
     assert!(
         shown.client_questions.purchase && shown.can_issue,
         "{:?}",

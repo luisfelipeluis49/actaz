@@ -292,3 +292,21 @@ await test('an open test note keeps its actions beside a production attempt that
     assert.ok(!button('Resolver conflito', active.container));
     await active.unmount();
 });
+
+await test('a test reply that named a note stays visible beside a newer note', async () => {
+    const test = { id: 8, invoice_id: 42, environment: 'homologacao', status: 'validada_teste', dps_id: 'DPS-2' };
+    const named = { ...test, rejection_code: 'TESTE_COM_NOTA', rejection_message: 'cita a nota nº 321' };
+    for (const environment of ['producao', 'homologacao']) {
+        const newer = { id: 9, status: 'rejeitada', environment };
+        const shown = await page(newer, { nfse_test_documents: { 42: named } });
+        assert.ok(shown.container.querySelector('section[aria-label="Nota de teste (sem valor fiscal)"]'), environment);
+        await shown.unmount();
+
+        const plain = await page(newer, { nfse_test_documents: { 42: test } });
+        assert.ok(
+            !plain.container.querySelector('section[aria-label="Nota de teste (sem valor fiscal)"]'),
+            environment,
+        );
+        await plain.unmount();
+    }
+});

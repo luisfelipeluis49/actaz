@@ -117,10 +117,9 @@ await test('invoicing list marks uncalculated contributions under net and draft 
     assert.doesNotMatch(pub.container.textContent, /Salvar regime do cliente/);
     await pub.unmount();
 
-    const pubLegacy = await draft({ public_body_payer: true, csll_cents: null, contributions_from: '2027-03-01' });
-    assert.match(box(pubLegacy), /órgão público pagador \(IN RFB nº 1\.234\/2012\)/);
-    assert.doesNotMatch(box(pubLegacy), /IN RFB 2\.356\/2026/);
-    await pubLegacy.unmount();
+    const early = await draft({ public_body_payer: true, csll_cents: null, contributions_from: '2027-03-01' });
+    assert.match(box(early), /órgão público pagador \(IN RFB 2\.356\/2026\)/);
+    await early.unmount();
 
     const simplesErr = await draft(
         { public_body_payer: false },
@@ -160,7 +159,7 @@ await test('the client reads the CSLL, the old amount, or that nothing was calcu
         },
         { fields: { csll_cents: null }, shown: /não está calculada nesta fatura/, absent: /\(1%\)|4,65%/ },
         {
-            fields: { csll_cents: '0', csrf_cents: '0', legacy_tax_rules: true, public_body_payer: true },
+            fields: { csll_cents: '0', csrf_cents: '0', legacy_tax_rules: true, payer_notice: 'IN RFB nº 1.234/2012' },
             shown: /IN RFB nº 1\.234\/2012/,
             absent: /CSLL retida|IN RFB 2\.356\/2026/,
         },

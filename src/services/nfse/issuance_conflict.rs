@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::models::deadline_workflow::invalid;
 use crate::models::{Firm, FirmPolicy, User, record_activity};
 
-use super::contract::ExpectedNoteIdentity;
+use super::contract::{ExpectedNoteIdentity, NoteDoubt};
 use super::issuance_close::AttemptRef;
 use super::issuance_found::{Finding, FoundNote, store_found_note};
 use super::preview::{NfseDocumentSummary, load_doc_summary_by_id};
@@ -129,8 +129,10 @@ async fn conflict_left_to_close(
         service_gross_cents: doc.service_gross_cents,
         signed_request_xml: doc.dps_xml_encrypted.as_ref().map(|v| v.as_str()),
     };
-    if provider.verify_authorized_note(&note, &expected).is_err() {
-        return Ok(doc);
+    match provider.verify_authorized_note(&note, &expected) {
+        Ok(()) => {}
+        Err(NoteDoubt::NotOurs(_)) => return Ok(doc),
+        Err(NoteDoubt::Unclear(message)) => return Err(invalid("nfse", &message)),
     }
     let found = FoundNote {
         attempt: AttemptRef {

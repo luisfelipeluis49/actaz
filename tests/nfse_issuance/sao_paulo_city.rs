@@ -158,7 +158,7 @@ fn reply_document(root: &str, success: bool, content: &str) -> String {
     )
 }
 
-fn event(tag: &str, code: &str, text: &str) -> String {
+pub(super) fn event(tag: &str, code: &str, text: &str) -> String {
     format!("<{tag} xmlns=\"\"><Codigo>{code}</Codigo><Descricao>{text}</Descricao></{tag}>")
 }
 
@@ -236,8 +236,12 @@ pub(super) struct Note {
     pub issued_at: &'static str,
     pub rps_date: &'static str,
     pub issuer: &'static str,
+    /// Empty leaves the number out.
     pub taker: &'static str,
+    /// `ValorServicos`, which every note has.
     pub amount: &'static str,
+    /// `ValorFinalCobrado`; empty leaves it out.
+    pub final_amount: &'static str,
 }
 
 impl Default for Note {
@@ -251,6 +255,7 @@ impl Default for Note {
             issuer: TEST_CNPJ,
             taker: TAKER_CNPJ,
             amount: "1000",
+            final_amount: "",
         }
     }
 }
@@ -265,10 +270,16 @@ impl Note {
             issuer,
             taker,
             amount,
+            final_amount,
             ..
         } = self;
+        let optional = |tag: &str, value: &str| {
+            let element = format!("<{tag}>{value}</{tag}>");
+            if value.is_empty() { String::new() } else { element }
+        };
+        let (taker, charged) = (optional("CNPJ", taker), optional("ValorFinalCobrado", final_amount));
         format!(
-            "<NFe xmlns=\"\"><Assinatura>AAAA</Assinatura><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>{number}</NumeroNFe><CodigoVerificacao>ABCD1234</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>{issued_at}</DataEmissaoNFe>{}<TipoRPS>RPS</TipoRPS><DataEmissaoRPS>{rps_date}</DataEmissaoRPS><CPFCNPJPrestador><CNPJ>{issuer}</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>Sociedade Inventada</RazaoSocialPrestador><StatusNFe>{status}</StatusNFe><TributacaoNFe>T</TributacaoNFe><OpcaoSimples>0</OpcaoSimples><ValorServicos>{amount}</ValorServicos><CodigoServico>3220</CodigoServico><ValorCSLL>10</ValorCSLL><AliquotaServicos>0.05</AliquotaServicos><ValorISS>50</ValorISS><ISSRetido>true</ISSRetido><CPFCNPJTomador><CNPJ>{taker}</CNPJ><NIF /></CPFCNPJTomador><RazaoSocialTomador>Empresa Tomadora Ltda</RazaoSocialTomador><Discriminacao>Servicos advocaticios|fatura inventada</Discriminacao><RetornoComplementarIBSCBS><ValorIBS>0.62</ValorIBS><ValorCBS>64.42</ValorCBS></RetornoComplementarIBSCBS></NFe>",
+            "<NFe xmlns=\"\"><Assinatura>AAAA</Assinatura><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>{number}</NumeroNFe><CodigoVerificacao>ABCD1234</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>{issued_at}</DataEmissaoNFe>{}<TipoRPS>RPS</TipoRPS><DataEmissaoRPS>{rps_date}</DataEmissaoRPS><CPFCNPJPrestador><CNPJ>{issuer}</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>Sociedade Inventada</RazaoSocialPrestador><StatusNFe>{status}</StatusNFe><TributacaoNFe>T</TributacaoNFe><OpcaoSimples>0</OpcaoSimples><ValorServicos>{amount}</ValorServicos><CodigoServico>3220</CodigoServico><ValorCSLL>10</ValorCSLL><AliquotaServicos>0.05</AliquotaServicos><ValorISS>50</ValorISS><ISSRetido>true</ISSRetido><CPFCNPJTomador>{taker}<NIF /></CPFCNPJTomador><RazaoSocialTomador>Empresa Tomadora Ltda</RazaoSocialTomador><Discriminacao>Servicos advocaticios|fatura inventada</Discriminacao>{charged}<RetornoComplementarIBSCBS><ValorIBS>0.62</ValorIBS><ValorCBS>64.42</ValorCBS></RetornoComplementarIBSCBS></NFe>",
             rps_key(self.rps_number)
         )
     }
@@ -292,6 +303,7 @@ pub(super) fn city_client() -> ClientDetails {
         address: Some(client_address()),
         personal_use: Some(false),
         public_body_level: Some("0".to_owned()),
+        ..ClientDetails::default()
     }
 }
 
@@ -304,6 +316,8 @@ fn client() -> TakerData {
         address: Some(client_address()),
         personal_use: Some(false),
         public_body_level: Some("0".to_owned()),
+        federal_state_company: None,
+        csll_agreement: None,
     }
 }
 

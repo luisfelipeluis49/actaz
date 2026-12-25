@@ -105,6 +105,24 @@ function cancelledNote(doc: NfseDocumentSummary): Note | undefined {
     return explained(t.replacedLine, t.replacedTitle, [doc.rejection_message, doc.rejection_guidance]);
 }
 
+/** The answer to a validation may name a note, although a validation must not create one. */
+export function testNamesNote(doc: NfseDocumentSummary) {
+    return doc.status === 'validada_teste' && doc.rejection_code === 'TESTE_COM_NOTA';
+}
+
+function validatedNote(doc: NfseDocumentSummary): Note {
+    if (testNamesNote(doc)) {
+        return explained(t.validatedWithNoteLine, t.statuses.validada_teste, [
+            doc.rejection_message,
+            doc.rejection_guidance,
+        ]);
+    }
+    return {
+        line: t.validatedLine,
+        details: { label: t.details, title: t.validatedOnlyTitle, texts: [doc.rejection_message] },
+    };
+}
+
 const NOTES: Record<string, (doc: NfseDocumentSummary, context: NoteContext) => Note | undefined> = {
     preparada: preparedNote,
     enviando: sendingNote,
@@ -120,10 +138,7 @@ const NOTES: Record<string, (doc: NfseDocumentSummary, context: NoteContext) => 
     cancelando: cancellingNote,
     cancelada: cancelledNote,
     nao_localizada: notFoundNote,
-    validada_teste: (doc) => ({
-        line: t.validatedLine,
-        details: { label: t.details, title: t.validatedOnlyTitle, texts: [doc.rejection_message] },
-    }),
+    validada_teste: validatedNote,
 };
 
 /** What the cell says about a note: an invoice left behind by an authorized note comes first. */

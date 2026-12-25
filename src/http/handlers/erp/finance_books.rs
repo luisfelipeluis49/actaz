@@ -1,8 +1,11 @@
+use std::num::IntErrorKind;
+
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::http::Download;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use laravel::validation::{InvalidInput, invalid};
 use serde_json::Value;
 
 use crate::http::middleware::resolve_firm::FirmContext;
@@ -10,6 +13,7 @@ use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
 use crate::services::{case_expenses, finance, finance_books};
 
 const BASE: &str = "/erp/financeiro";
+const YEAR_REFUSED: &str = "Informe um ano entre 1900 e 2200.";
 
 pub fn routes(route: &mut Router) {
     route.get("/erp/financeiro/orcamento", budget_index);
@@ -50,9 +54,13 @@ struct BudgetInput {
 #[laravel::input]
 #[validate(authenticated)]
 struct BudgetCopyInput {
-    from_year: i16,
-    to_year: i16,
-    adjustment_bps: i32,
+    /* Wider than the service takes, so a number that does not fit gets the same words as one out of range. */
+    #[validate(invalid = "Escolha um ano com orçamento salvo.")]
+    from_year: i64,
+    #[validate(invalid = "Informe um ano entre 1900 e 2200.")]
+    to_year: i64,
+    #[validate(invalid = "Informe um ajuste entre -100% e 1.000%.")]
+    adjustment_bps: i64,
 }
 
 #[laravel::input]
@@ -141,52 +149,86 @@ async fn budget_index(Authenticated(user): Authenticated<User>, request: Request
 }
 
 /// Checks each submitted line against the line it was loaded from, then parses the planned amounts.
+/// A refused value is reported under the position of its line, so the page shows it at its cell.
 fn resolve_budget_lines(
     lines: &[BudgetLineTargets],
     submitted: Vec<BudgetLineInput>,
 ) -> laravel::Result<Vec<(i64, i16, i64)>> {
     let mut resolved = Vec::with_capacity(submitted.len());
-    for line in submitted {
-        if let Some(line_id) = line.line_id {
-            let target = lines
-                .iter()
-                .find(|target| optional_target_id(target.line_id.as_ref()).ok().flatten() == Some(line_id))
-                .ok_or_else(|| laravel::abort(404))?;
-            if optional_target_id(target.category_id.as_ref())? != Some(line.category_id)
-                || optional_target_id(target.month.as_ref())? != Some(i64::from(line.month))
-            {
-                return Err(laravel::abort(404));
+    let mut errors = InvalidInput::new();
+    for (index, line) in submitted.into_iter().enumerate() {
+        ensure_loaded_line(lines, &line)?;
+        if !(1..=12).contains(&line.month) {
+            errors.add(format!("lines.{index}.month"), "Mês inválido.");
+        }
+        match planned_amount(&line.planned_cents) {
+            Ok(cents) => resolved.push((line.category_id, line.month, cents)),
+            Err(message) => {
+                errors.add(format!("lines.{index}.planned_cents"), message);
             }
         }
-        let cents = line.planned_cents.parse::<i64>().map_err(|_| laravel::abort(422))?;
-        if !(1..=12).contains(&line.month) || cents < 0 {
-            return Err(laravel::abort(422));
-        }
-        resolved.push((line.category_id, line.month, cents));
+    }
+    if !errors.is_empty() {
+        return Err(errors.into());
     }
     Ok(resolved)
+}
+
+/// A line that carries an id keeps the category and month it was loaded with.
+fn ensure_loaded_line(lines: &[BudgetLineTargets], line: &BudgetLineInput) -> laravel::Result<()> {
+    let Some(line_id) = line.line_id else {
+        return Ok(());
+    };
+    let target = lines
+        .iter()
+        .find(|target| optional_target_id(target.line_id.as_ref()).ok().flatten() == Some(line_id))
+        .ok_or_else(|| laravel::abort(404))?;
+    if optional_target_id(target.category_id.as_ref())? != Some(line.category_id)
+        || optional_target_id(target.month.as_ref())? != Some(i64::from(line.month))
+    {
+        return Err(laravel::abort(404));
+    }
+    Ok(())
+}
+
+fn planned_amount(cents: &str) -> Result<i64, &'static str> {
+    match cents.parse::<i64>() {
+        Ok(cents) if cents >= 0 => Ok(cents),
+        Ok(_) => Err("O valor planejado não pode ser negativo."),
+        Err(error) if *error.kind() == IntErrorKind::PosOverflow => Err("Valor alto demais."),
+        Err(_) => Err("Informe um valor em reais, como 1.500,00."),
+    }
+}
+
+/// Hides every id of another firm behind a 404 before any value is judged.
+async fn ensure_targets(firm_id: i64, targets: &BudgetTargets, lines: &[BudgetLineTargets]) -> laravel::Result<()> {
+    let budget_target = optional_target_id(targets.budget_id.as_ref())?;
+    if let Some(id) = budget_target {
+        ensure_budget(firm_id, id).await?;
+    }
+    for line in lines {
+        if let Some(id) = optional_target_id(line.line_id.as_ref())? {
+            let budget_id = budget_target.ok_or_else(|| laravel::abort(422))?;
+            ensure_budget_line(firm_id, budget_id, id).await?;
+        }
+        if let Some(id) = optional_target_id(line.category_id.as_ref())? {
+            ensure_category(firm_id, id).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn budget_save(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
-    let targets: BudgetTargets = request.parse()?;
-    let lines = targets.lines.unwrap_or_default();
-    let budget_target = optional_target_id(targets.budget_id.as_ref())?;
-    if let Some(id) = budget_target {
-        ensure_budget(ctx.firm.id, id).await?;
-    }
-    for line in &lines {
-        if let Some(id) = optional_target_id(line.line_id.as_ref())? {
-            let budget_id = budget_target.ok_or_else(|| laravel::abort(422))?;
-            ensure_budget_line(ctx.firm.id, budget_id, id).await?;
-        }
-        if let Some(id) = optional_target_id(line.category_id.as_ref())? {
-            ensure_category(ctx.firm.id, id).await?;
-        }
-    }
+    let mut targets: BudgetTargets = request.parse()?;
+    let lines = targets.lines.take().unwrap_or_default();
+    ensure_targets(ctx.firm.id, &targets, &lines).await?;
     let input: BudgetInput = request.parse()?;
-    if !(1900..=2200).contains(&input.year) || input.lines.len() != lines.len() {
+    if !(1900..=2200).contains(&input.year) {
+        invalid!(year => YEAR_REFUSED);
+    }
+    if input.lines.len() != lines.len() {
         return Err(laravel::abort(422));
     }
     if let Some(id) = input.budget_id {
@@ -211,11 +253,12 @@ async fn budget_copy(Authenticated(user): Authenticated<User>, request: Request)
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let input: BudgetCopyInput = request.parse()?;
+    let year = |typed: i64| i16::try_from(typed).unwrap_or_default();
     finance_books::copy_budget(
         ctx.firm.id,
-        input.from_year,
-        input.to_year,
-        input.adjustment_bps,
+        year(input.from_year),
+        year(input.to_year),
+        i32::try_from(input.adjustment_bps).unwrap_or(i32::MAX),
         member_id(ctx.firm.id, user.id).await?,
         user.id,
     )

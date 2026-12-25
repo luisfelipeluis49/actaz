@@ -69,11 +69,26 @@ export type WithholdingPreview = {
     missing_answer: string | null;
     /** First day from which PIS, COFINS and CSLL are calculated, while it is still to come. */
     contributions_from: string | null;
-    /** True when the draft checkbox is ticked or the client's stored `public_body_level` names a government. */
+    /** True when the payer has rates of its own: a public body or a company of the Union. */
     public_body_payer?: boolean;
+    /** The rule of such a payer and what it leaves open. Empty when ActaZ did not calculate by it. */
+    withholding_notes?: string[];
+    /** Whether who pays changes the withholding of this draft. */
+    asks_payer?: boolean;
+    payer?: PayerAnswers;
     /** `null` when there is nothing to type on this draft. */
     typed_field?: TypedField | null;
     typed_withheld_cents?: string | null;
+};
+/** What is stored about who pays, for the CNPJ of the client. */
+export type PayerAnswers = {
+    has_cnpj?: boolean;
+    /** Sent back with an answer, so that the server can refuse one that was given for older data. */
+    revision?: string | null;
+    /** `0` not a public-law body, `1` Union, `2` state, `3` Federal District, `4` city. */
+    public_body_level: string | null;
+    federal_state_company?: boolean | null;
+    csll_agreement?: boolean | null;
 };
 /** The one ISS rate of the firm, for the invoice and the note. */
 export type IssSettings = { iss_rate_bps: number | null; iss_withheld: boolean; iss_fixo: boolean };
@@ -177,11 +192,9 @@ export type NfseClientAddress = {
     postal_code: string;
 };
 
-export type NfseClientDetails = {
+export type NfseClientDetails = PayerAnswers & {
     address: NfseClientAddress | null;
     personal_use: boolean | null;
-    /** `0` not a public-law body, `1` Union, `2` state, `3` Federal District, `4` city. */
-    public_body_level: string | null;
 };
 
 /** What the issuer needs to know about the client for this note. */
@@ -250,6 +263,8 @@ export type NfsePreview = {
     client_details: NfseClientDetails | null;
     client_questions: NfseClientQuestions;
     public_body_payer?: boolean;
+    /** See `WithholdingPreview`. */
+    withholding_notes?: string[];
     blocking_issues: string[];
     can_issue: boolean;
 };

@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+use crate::services::invoicing::irrf_rate_bps;
+
 use super::contract::SplitAuthor;
 use super::fee_split::FeeSplit;
 use super::preview::InvoiceForNfse;
@@ -16,6 +18,7 @@ pub struct PreviewAmounts {
     pub irrf_cents: String,
     /// `false` when `irrf_cents` is zero only because a typed amount replaces the IRRF.
     pub irrf_calculated: bool,
+    pub irrf_rate_bps: i32,
     pub csll_cents: String,
     pub csrf_cents: String,
     pub net_cents: String,
@@ -33,6 +36,7 @@ impl From<&InvoiceForNfse> for PreviewAmounts {
             iss_cents: inv.iss_cents.to_string(),
             irrf_cents: inv.irrf_cents.to_string(),
             irrf_calculated: inv.irrf_calculated,
+            irrf_rate_bps: irrf_rate_bps(inv.rule()),
             csll_cents: inv.csll_cents.to_string(),
             csrf_cents: inv.csrf_cents.to_string(),
             net_cents: (inv.gross_cents - inv.withheld_cents()).to_string(),

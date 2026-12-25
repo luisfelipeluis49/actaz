@@ -7,7 +7,7 @@ use laravel::prelude::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-use super::{PATH, field_error, value_i64};
+use super::{PATH, field_error, value_i64, yes_or_no};
 
 pub(super) async fn store_draft(
     Authenticated(user): Authenticated<User>,
@@ -53,6 +53,37 @@ pub(super) async fn update_client_simples(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     invoicing::set_client_simples_nacional(ctx.firm.id, client_id, input.is_simples_nacional, user.id).await?;
+    Ok(Redirect::to(PATH))
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PayerAnswersForm {
+    /// See `ClientDetails::set_payer`.
+    payer: String,
+    /// `sim`, `nao`, or blank.
+    csll_agreement: Option<String>,
+    /// CNPJ of a client that has none yet. Blank keeps the stored one.
+    document: Option<String>,
+    /// `PayerView::revision` as the page showed it.
+    revision: Option<String>,
+}
+
+pub(super) async fn update_payer_answers(
+    Authenticated(user): Authenticated<User>,
+    Params(client_id): Params<i64>,
+    Valid(input): Valid<PayerAnswersForm>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
+    let answers = invoicing::PayerAnswersInput {
+        cnpj: input.document.as_deref(),
+        payer: &input.payer,
+        csll_agreement: yes_or_no("csll_agreement", input.csll_agreement.as_deref())?,
+        revision: input.revision.as_deref(),
+    };
+    invoicing::set_payer_answers(ctx.firm.id, client_id, answers, user.id).await?;
     Ok(Redirect::to(PATH))
 }
 

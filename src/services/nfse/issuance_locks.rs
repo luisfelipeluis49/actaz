@@ -6,6 +6,10 @@
 //! activity log entry makes Postgres take a key-share lock on `firms`, because both reference it. A
 //! transaction that locked the invoice first would then wait for the cancellation, which waits for the
 //! invoice. Every transaction that will insert such a row takes the key-share lock before anything else.
+//!
+//! `firm_certificates` comes before `nfse_documents` in the transactions that write both (key rotation, removal of a
+//! member). A document names its certificate, so writing it takes a key-share lock there too, after the document's
+//! own. That one never waits: no transaction locks a certificate `FOR UPDATE` or changes its key.
 
 use laravel::db::Transaction;
 use serde_json::json;
