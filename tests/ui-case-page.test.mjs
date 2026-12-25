@@ -457,3 +457,92 @@ await test('a criminal case sends people to the form that asks for the kind of c
     assert.equal($$('a[href="/erp/juridico/prazos/novo?processo=5"]').length >= 1, true);
     assert.match(document.body.textContent, /processo penal|área penal/);
 });
+
+const hit = (extra) => ({
+    kind: 'exact_name',
+    side: 'opposing_party',
+    source: 'client',
+    name: 'Construtora Sul Ltda.',
+    group: 0,
+    case_id: null,
+    title: null,
+    number: null,
+    contact_id: null,
+    contact_name: null,
+    record_id: null,
+    cleared: false,
+    ...extra,
+});
+const report = (hits, extra = {}) => ({
+    hits,
+    snapshot: 'lido',
+    unresolved: hits.some(({ cleared }) => !cleared),
+    similar_names_available: true,
+    can_clear: true,
+    message: null,
+    ...extra,
+});
+const CHECK = '/erp/juridico/cases/5/verificacoes-de-conflito';
+const CLEAR = '/erp/juridico/cases/5/liberacoes-de-conflito';
+/** The warning above the parts of the case. */
+const warning = () => {
+    const link = $$('a[href="#partes"]').find((item) => textOf(item) === 'Ver detalhes');
+    return link ? link.parentElement.parentElement.textContent : null;
+};
+
+await test('conflicts: the warning stands above the case, and a case that nobody checked says so', async () => {
+    await open({ conflict_status: 'possible' });
+    assert.match(warning(), /Possível conflito de interesses/);
+    await open({ conflict_status: 'incomplete' });
+    assert.match(warning(), /Verificação de conflitos não concluída/);
+    assert.match(textOf(section('case-conflicts')), /Verificação de conflitos não concluída/);
+    await open({ conflict_status: null });
+    assert.equal(warning(), null);
+    assert.match(textOf(section('case-conflicts')), /Conflitos ainda não verificados/);
+    assert.doesNotMatch(document.body.textContent, /Nenhum possível conflito/);
+    await open({ conflict_status: 'possible', can_manage: false });
+    assert.match(warning(), /Possível conflito/);
+    assert.equal(Boolean(button('Verificar conflitos')), false, 'only who may edit the case checks it');
+});
+
+await test('conflicts: a merge of the client asks for a new check until somebody checks', async () => {
+    await open({ conflict_status: null, conflict_client_merged: true });
+    assert.match(warning(), /Verifique os conflitos novamente/);
+    assert.match(textOf(section('case-conflicts')), /foi unido a outro contato/);
+    globalThis.__HTTP__ = { [`post ${CHECK}`]: { status: 'clear', report: report([], { unresolved: false }) } };
+    await press('Verificar conflitos');
+    assert.equal(warning(), null);
+    assert.doesNotMatch(document.body.textContent, /foi unido a outro contato/);
+});
+
+await test('conflicts: the matches are read on demand, and a reason takes the warning away', async () => {
+    await open({ conflict_status: 'possible' });
+    const rows = [hit({ contact_id: 9 }), hit({ source: 'case_client', case_id: 8, title: 'Inventário' })];
+    const cleared = rows.map((row) => ({ ...row, cleared: true }));
+    globalThis.__HTTP__ = {
+        [`post ${CHECK}`]: { status: 'possible', report: report(rows) },
+        [`post ${CLEAR}`]: { status: 'released', report: report(cleared, { can_clear: false }) },
+    };
+    await press('Verificar conflitos');
+    const box = section('case-conflicts');
+    assert.ok($('a[href="/erp/juridico/cases/8"]', box) && $('a[href="/erp/crm/contacts/9"]', box));
+    assert.match(textOf(box), /O processo está salvo/);
+    await press('Liberar conflitos', box);
+    const reason = 'Partes homônimas, conferidas pelo documento.';
+    await act(() => setValue($('dialog[open] textarea'), reason));
+    await press('Registrar liberação', $('dialog[open]'));
+    assert.deepEqual(calls().at(-1), ['post', CLEAR, { justification: reason, snapshot: 'lido' }]);
+    assert.equal(warning(), null);
+    assert.match(textOf(box), /Possíveis conflitos liberados com justificativa/);
+});
+
+await test('conflicts: a check that fails or finds nobody to compare is told, and the warning stays', async () => {
+    await open({ conflict_status: 'incomplete' });
+    globalThis.__HTTP__ = { [`post ${CHECK}`]: 500 };
+    await press('Verificar conflitos');
+    assert.match(textOf($('[role="alert"]', section('case-conflicts'))), /Não foi possível/);
+    assert.match(warning(), /não concluída/);
+    globalThis.__HTTP__ = { [`post ${CHECK}`]: { status: null, report: null } };
+    await press('Verificar conflitos');
+    assert.match(textOf(section('case-conflicts')), /Informe o cliente ou a parte contrária/);
+});

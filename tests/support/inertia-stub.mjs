@@ -91,6 +91,24 @@ export function Link({ href, children, ...rest }) {
     return createElement('a', { href, ...rest }, children);
 }
 
+/** A JSON request: recorded, and answered at once with globalThis.__HTTP__[`${method} ${url}`]. A number is an error. */
+export function useHttp(initial) {
+    const form = useForm(initial);
+    const send =
+        (method) =>
+        async (url, options = {}) => {
+            globalThis.__INERTIA_CALLS__.push([method, url, form.data]);
+            const answer = globalThis.__HTTP__?.[`${method} ${url}`];
+            if (typeof answer === 'number') options.onHttpException?.({ status: answer, data: '{}' });
+            else if (answer !== undefined) options.onSuccess?.(answer);
+        };
+    const resetAndClearErrors = () => {
+        form.reset();
+        form.clearErrors();
+    };
+    return { ...form, resetAndClearErrors, get: send('get'), post: send('post'), delete: send('delete') };
+}
+
 /** <Form>: function children get `{ errors, processing }`, with errors from __INERTIA_FORM_ERRORS__. */
 export function Form({ action, method, children, ...rest }) {
     const errors = globalThis.__INERTIA_FORM_ERRORS__ ?? {};

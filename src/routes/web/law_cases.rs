@@ -30,6 +30,7 @@ fn case_registry(route: &mut Router) {
     );
     route.put("/erp/juridico/cases/{id}/encerramento", law::cases::set_closing_date);
     route.get("/erp/juridico/cases/{id}", law::cases::show);
+    law::case_conflicts::routes(route);
     law::case_fees::routes(route);
     route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
     route.put("/erp/juridico/cases/{id}", law::cases::update);

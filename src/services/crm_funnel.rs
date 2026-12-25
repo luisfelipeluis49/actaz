@@ -68,8 +68,7 @@ pub async fn create_initial_opportunity(
     follow_ups::schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await
 }
 
-/// An opportunity in the first stage, given to the next lawyer of the distribution. A known contact gets no follow-ups
-/// with it: the hourly sweep takes every earlier entry of the contact for a reply and would cancel them.
+/// An opportunity in the first stage, given to the next lawyer of the distribution, without follow-ups.
 pub async fn create_opportunity(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -158,8 +157,10 @@ pub async fn move_to_stage(
         .ok_or_else(|| laravel::abort(404))?;
     if status == "won" {
         let screening = crm_conflicts::screen(&opportunity, actor, true).await?;
-        if screening.report.unresolved {
-            crm_conflicts::log(&opportunity, actor, "opportunity.conflict_blocked", json!({})).await?;
+        if screening.report.win_refusal().is_some() {
+            crm_conflicts::Subject::from(&opportunity)
+                .log(actor, "conflict_blocked", json!({}))
+                .await?;
             return Ok(Some(screening.report));
         }
     }

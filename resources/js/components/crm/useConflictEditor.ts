@@ -1,12 +1,16 @@
 import { useHttp } from '@inertiajs/react';
 import { type FormEvent, useId, useRef, useState } from 'react';
 import { conflictText as text } from '../../i18n/crm';
+import { useClearance } from './useClearance';
 
 export interface Party {
     id: number;
     name: string;
     has_document: boolean;
 }
+
+/** A row without a name: the reader may not see the case or the intake, or sees it only in the check itself. */
+export type RestrictedSource = 'restricted_case' | 'restricted_crm' | 'withheld_case';
 
 export interface Hit {
     kind: 'document' | 'exact_name' | 'similar_name' | null;
@@ -18,9 +22,19 @@ export interface Hit {
         | 'case_opponent'
         | 'former_lead_record'
         | 'former_client_record'
-        | 'sealed_case';
+        | RestrictedSource;
+    /** Whose name matched. Empty for a restricted row, like all that follows but `group`. */
+    side: 'contact' | 'opposing_party' | null;
     name: string;
+    /** The same for all rows of one person. */
+    group: number;
     case_id: number | null;
+    title: string | null;
+    number: string | null;
+    contact_id: number | null;
+    /** Whose opportunity names the person as the opposing party. */
+    contact_name: string | null;
+    record_id: number | null;
     cleared: boolean;
 }
 
@@ -31,6 +45,10 @@ export interface Report {
     similar_names_available: boolean;
     can_clear: boolean;
     message: string | null;
+    /** A stored name or number that could not be read was left out. */
+    unreadable_record?: boolean;
+    /** The opposing party of the case is no name, for example "-". */
+    unnamed_party?: boolean;
 }
 
 export interface ConflictState {
@@ -39,55 +57,30 @@ export interface ConflictState {
     editable: boolean;
 }
 
-/** Message for a failed clearance: the server's 409 message, "result changed", forbidden or generic. */
-function clearanceMessage(status: number, data: string) {
-    if (status === 403) return text.forbidden;
-    if (status !== 409) return text.failed;
-    try {
-        const message: unknown = JSON.parse(data)?.message;
-        return typeof message === 'string' ? message : text.resultChanged;
-    } catch {
-        return text.resultChanged;
-    }
-}
-
 function useEditorState(opportunityId: number) {
     const prefix = useId();
     const root = `/erp/crm/funil/oportunidades/${opportunityId}`;
     const actions = useHttp<Record<string, never>, ConflictState>();
     const add = useHttp<{ party_name: string; document: string }, ConflictState>({ party_name: '', document: '' });
-    const release = useHttp<{ justification: string; snapshot: string }, ConflictState>({
-        justification: '',
-        snapshot: '',
-    });
     const [state, setState] = useState<ConflictState | null>(null);
     const [error, setError] = useState('');
-    const [clearanceError, setClearanceError] = useState('');
     const [checking, setChecking] = useState(false);
-    /** Closes the clearance dialog once the server has recorded it. */
-    const cleared = useRef<() => void>(() => undefined);
     const checkButton = useRef<HTMLButtonElement>(null);
-    const justificationField = useRef<HTMLTextAreaElement>(null);
-    const busy = actions.processing || add.processing || release.processing;
+    const busy = actions.processing || add.processing;
     return {
         prefix,
         root,
         partyPath: `${root}/partes-contrarias`,
         actions,
         add,
-        release,
         busy,
         state,
         setState,
         error,
         setError,
-        clearanceError,
-        setClearanceError,
         checking,
         setChecking,
-        cleared,
         checkButton,
-        justificationField,
     };
 }
 
@@ -141,35 +134,6 @@ function addPartyHandler(s: EditorState, handlers: ReturnType<typeof partyHandle
     };
 }
 
-function clearanceHandlers(s: EditorState, update: (response: ConflictState) => void) {
-    /** `snapshot`: the report the person has just read. The server refuses the clearance if it changed. */
-    const startClearance = (snapshot: string, close: () => void) => {
-        s.cleared.current = close;
-        s.release.clearErrors();
-        s.release.setData({ justification: '', snapshot });
-        s.setClearanceError('');
-    };
-    const submitClearance = (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault();
-        if (s.busy) return;
-        s.setClearanceError('');
-        const onSuccess = (response: ConflictState) => {
-            s.cleared.current();
-            update(response);
-            requestAnimationFrame(() => s.checkButton.current?.focus());
-        };
-        void s.release
-            .post(`${s.root}/liberacoes-de-conflito`, {
-                onSuccess,
-                onError: () => s.justificationField.current?.focus(),
-                onHttpException: ({ status, data }) => s.setClearanceError(clearanceMessage(status, data)),
-                onNetworkError: () => s.setClearanceError(text.failed),
-            })
-            .catch(() => {});
-    };
-    return { startClearance, submitClearance };
-}
-
 /** Opposing parties, conflict check and clearance for one opportunity (loaded when it is opened). */
 export function useConflictEditor(opportunityId: number, onChecked?: () => void) {
     const s = useEditorState(opportunityId);
@@ -181,11 +145,15 @@ export function useConflictEditor(opportunityId: number, onChecked?: () => void)
         initialized.current = true;
         void s.actions.get(s.partyPath, { onSuccess: s.setState }).catch(() => s.setError(text.failed));
     }
+    const onCleared = (response: ConflictState) => {
+        handlers.update(response);
+        requestAnimationFrame(() => s.checkButton.current?.focus());
+    };
     const check = () => handlers.act('post', `${s.root}/verificacoes-de-conflito`);
     return {
         ...s,
         ...handlers,
-        ...clearanceHandlers(s, handlers.update),
+        clearance: useClearance<ConflictState>(s.root, onCleared),
         load,
         check,
         addParty: addPartyHandler(s, handlers),

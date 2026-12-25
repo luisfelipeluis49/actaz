@@ -238,6 +238,11 @@ async fn future_moments_and_own_alert_logs_are_not_movement(_: Application) -> l
         instant("2026-06-29T15:00:00Z"),
     )
     .await?;
+    // Checking a case for conflicts is bookkeeping (#519).
+    for action in ["legal_case.conflict_checked", "legal_case.conflict_cleared"] {
+        let at = instant("2026-06-29T15:00:00Z");
+        log_at(&firm, action, Some("LegalCase"), Some(case.id), json!({}), at).await?;
+    }
     // Another firm's activity about the same id is never read.
     let other = create!(Firm::factory() { slug: "outra" }).await?;
     log_at(

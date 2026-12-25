@@ -34,12 +34,15 @@ pub async fn store(
     let number = UnconfirmedNumber::of(&input, sealed);
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
     number.check(&user, ctx.firm.id, None).await?;
-    let legal_case = db::transaction(async |_| {
+    let legal_case = db::transaction(async |tx| {
+        lock_funnel(tx, ctx.firm.id).await?;
         let legal_case = insert_case(ctx.firm.id, sealed, &confidentiality_level, attrs).await?;
         finish_new_case(&user, ctx.firm.id, &legal_case, sealed).await?;
         if sealed || confidentiality_level == LEVEL_CONFIDENCIAL {
             add_people(user.id, &legal_case, &team).await?;
         }
+        // The case is saved whatever the check finds: the warning stands in the dossier until somebody clears it.
+        Box::pin(crm_conflicts::check_case(&legal_case, &user)).await?;
         Ok(legal_case)
     })
     .await?;
@@ -179,35 +182,84 @@ pub async fn update(
     Valid(input): Valid<CaseInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
-    let mut legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
-    user.authorize(LegalCasePolicy::update, &legal_case).await?;
-
-    let sealed = sealed_after(&user, &legal_case, input.is_sealed).await?;
-    ensure_may_hand_over(&user, &legal_case, input.responsible_user_id).await?;
-    let number = UnconfirmedNumber::of(&input, sealed);
-    let attrs = CaseAttributes::resolve(input, ctx.firm.id, Some(&legal_case)).await?;
-    number.check(&user, ctx.firm.id, Some(&legal_case)).await?;
-    let before = legal_case.clone();
+    let firm_id = ctx.firm.id;
     db::transaction(async |tx| {
-        let firm_id = ctx.firm.id;
-        apply_attributes(&mut legal_case, attrs, sealed).await?;
-        forget_place_if_moved(&before, &mut legal_case).await?;
-        let user_id = user.id;
-        reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;
-        ensure_somebody_sees(&before, &legal_case).await?;
-        record_seal_changes(firm_id, user_id, &before, &legal_case).await?;
-        record_update_activity(firm_id, user_id, &before, &legal_case).await?;
-        if before.status != legal_case.status || before.closed_on != legal_case.closed_on {
-            let (status, closed_on) = (&legal_case.status, legal_case.closed_on);
-            crate::services::ged::recompute_case_documents_retention_in(tx, firm_id, legal_case.id, status, closed_on)
-                .await?;
-        }
-        notify_case_updated(firm_id, &legal_case).await?;
-        cancel_contact_follow_ups(firm_id, user_id, &legal_case).await
+        let legal_case = lock_case(tx, &user, firm_id, case_id).await?;
+        Box::pin(save_update(tx, &user, legal_case, input)).await
     })
     .await?;
 
-    Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso atualizado com sucesso."))
+    Ok(Redirect::to(show_path(case_id)).with("status", "Caso atualizado com sucesso."))
+}
+
+/// The case as it is now, held until the commit. An edit that read it before the lock would compare with the parties of
+/// another edit, and leave a conflict status that belongs to neither (#519).
+async fn lock_case(
+    tx: &mut db::Transaction<'_>,
+    user: &User,
+    firm_id: i64,
+    case_id: i64,
+) -> laravel::Result<LegalCase> {
+    lock_funnel(tx, firm_id).await?;
+    tx.query("SELECT id FROM legal_cases WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(case_id)
+        .scalar::<i64>()
+        .await?;
+    let legal_case = LegalCase::find_visible(user.id, firm_id, case_id).await?;
+    user.authorize(LegalCasePolicy::update, &legal_case).await?;
+    Ok(legal_case)
+}
+
+async fn save_update(
+    tx: &mut db::Transaction<'_>,
+    user: &User,
+    mut legal_case: LegalCase,
+    input: CaseInput,
+) -> laravel::Result<()> {
+    let (firm_id, user_id) = (legal_case.firm_id, user.id);
+    let sealed = sealed_after(user, &legal_case, input.is_sealed).await?;
+    ensure_may_hand_over(user, &legal_case, input.responsible_user_id).await?;
+    let number = UnconfirmedNumber::of(&input, sealed);
+    let attrs = CaseAttributes::resolve(input, firm_id, Some(&legal_case)).await?;
+    number.check(user, firm_id, Some(&legal_case)).await?;
+    let before = legal_case.clone();
+    apply_attributes(&mut legal_case, attrs, sealed).await?;
+    forget_place_if_moved(&before, &mut legal_case).await?;
+    reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;
+    ensure_somebody_sees(&before, &legal_case).await?;
+    record_seal_changes(firm_id, user_id, &before, &legal_case).await?;
+    record_update_activity(firm_id, user_id, &before, &legal_case).await?;
+    recompute_retention(tx, &before, &legal_case).await?;
+    notify_case_updated(firm_id, &legal_case).await?;
+    // Another edit of a case opens nothing: the reminders of a new matter of this client go on (#519).
+    if before.contact_id != legal_case.contact_id {
+        cancel_contact_follow_ups(firm_id, user_id, &legal_case).await?;
+    }
+    if names_other_people(&before, &legal_case) {
+        Box::pin(crm_conflicts::check_case(&legal_case, user)).await?;
+    }
+    Ok(())
+}
+
+/// The retention of the documents counts from the day the case was closed.
+async fn recompute_retention(
+    tx: &mut db::Transaction<'_>,
+    before: &LegalCase,
+    legal_case: &LegalCase,
+) -> laravel::Result<()> {
+    let (status, closed_on) = (&legal_case.status, legal_case.closed_on);
+    if before.status == *status && before.closed_on == closed_on {
+        return Ok(());
+    }
+    let (firm_id, id) = (legal_case.firm_id, legal_case.id);
+    crate::services::ged::recompute_case_documents_retention_in(tx, firm_id, id, status, closed_on).await?;
+    Ok(())
+}
+
+/// Whether the client or the opposing party changed: only then can the conflicts be others.
+fn names_other_people(before: &LegalCase, legal_case: &LegalCase) -> bool {
+    before.contact_id != legal_case.contact_id || before.text().opposing_party != legal_case.text().opposing_party
 }
 
 async fn notify_case_updated(firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {

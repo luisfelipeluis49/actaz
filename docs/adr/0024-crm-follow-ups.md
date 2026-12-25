@@ -29,7 +29,7 @@ When intake creates the initial opportunity of a new lead ([ADR 0021](0021-crm-i
 
 The helper only uses the national holidays of `support::deadlines` (`NonWorkingKind::Holiday`: Lei 662/1949 art. 1º, Lei 6.802/1980, Lei 14.759/2023). It ignores court calendars, Lei 5.010/1966 art. 62 days, the CPC art. 220 recess, court suspensions, and state or municipal holidays. A reminder is an office act, not a court filing. Carnaval and Good Friday don't move a reminder. The helper does no deadline math, so `RULE_VERSION` is unchanged. The tests use rule 7's own examples (08/03/2027 → 10/03, 15/03, 23/03; 12/03/2027 → 15/03, 19/03, 29/03) and Tiradentes 2027.
 
-Opportunities added later by hand get no follow-ups: rule 7 covers a lead who asked for service. Existing leads aren't backfilled, so they get no reminders.
+Opportunities added later by hand in the funnel get no follow-ups: rule 7 covers a lead who asked for service. A new matter that a member types for a known contact (#519, [ADR 0031](0031-crm-contact-deduplication.md)) is such a request, so it gets the same three (`schedule_for_new_matter`), unless a follow-up of the contact is still open: one person gets one series. Existing leads aren't backfilled, so they get no reminders.
 
 ## Sweep
 
@@ -42,7 +42,7 @@ The job holds a PostgreSQL transaction-scoped advisory lock on a separate connec
 
 Each newly due follow-up writes `follow_up.due` with `recipient_member_ids`: the responsible member and assigned assistant, or every active Administrator when there is no responsible member. That is the reminder. It shows on the recipient's "Follow-ups pendentes" page, and Administrators see every follow-up of the firm, unassigned ones included.
 
-"Replied" means the same thing everywhere: a `contact_interactions` row with `direction = 'entrada'` and no `corrects_interaction_id` (ADR 0022). `contact_interactions` has no creation time, and staff type `occurred_at` (it can be backdated). Follow-ups are only created in the transaction that creates the contact, so every entry of the contact was logged after them. If follow-ups are ever created for existing contacts, this check needs an ordering column.
+"Replied" means the same thing everywhere: a `contact_interactions` row with `direction = 'entrada'` and no `corrects_interaction_id` (ADR 0022). `contact_interactions` has no creation time, and staff type `occurred_at` (it can be backdated). The series of a new contact began with the contact, so every entry came after it. The series of a new matter remembers the highest entry and case number of the firm at that moment (`after_interaction_id`, `after_case_id`), and only higher numbers stop it. The numbers are of the firm and not of the contact, because a merge may bring older entries of another contact.
 
 ## Cancellation
 
@@ -52,7 +52,7 @@ Each newly due follow-up writes `follow_up.due` with `recipient_member_ids`: the
 - `OpportunityLost` cancels the opportunity's follow-ups (`lost`).
 - `OpportunityWon` cancels them too (`won`).
 
-Case creation and edits also cancel open follow-ups for the linked contact (`case_opened`) in the case write transaction.
+A new case, and an edit that gives a case another client, also cancel the open follow-ups of that client (`case_opened`) in the case write transaction. Another edit of a case opens nothing, so it cancels nothing (#519).
 
 The cancellation commits or rolls back with the change (tested). It cancels `pending` and `due` rows. If the sweep marks a row due while a loss is in progress, the row lock orders the two updates, and the loss still cancels the row. Reopening an opportunity doesn't recreate follow-ups. We didn't use agenda tasks: a separately created `Task` could be orphaned by that race, any member with `agenda.manage` can edit or delete one (Collaborators included), a task has a single assignee, and there's no cancelled state.
 
