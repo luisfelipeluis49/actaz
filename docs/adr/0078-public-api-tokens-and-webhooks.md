@@ -30,6 +30,8 @@ Law firms integrating ActaZ with BI dashboards, ERPs, or workflow automation nee
 - Cases with `is_sealed = true` are **unconditionally excluded** from all Public API endpoints and all outbound webhooks, even if the token's owner is an administrator or on the case's allow-list:
   - `GET /api/v1/cases` omits sealed cases; `GET /api/v1/cases/{id}` returns `404` for sealed or cross-firm cases.
   - `GET /api/v1/deadlines` and `GET /api/v1/hearings` omit records linked to sealed cases.
+  - `GET /api/v1/deadlines` gives at most 100 rows: the open deadlines first, the nearest fatal date on top, then the closed ones, the
+    latest first. `meta` holds `total`, `limit` and `truncated` (#519).
   - `GET /api/v1/contacts` returns only minimal safe fields (`id`, `contact_type`, `is_company`, `status`, `source`, `name`, `created_at`, `updated_at`) and excludes anonymized contacts (`anonymized_at IS NOT NULL`).
   - Outbound webhook enqueueing skips any event whose linked case has `is_sealed = true`.
 

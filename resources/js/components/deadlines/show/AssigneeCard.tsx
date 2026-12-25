@@ -2,14 +2,16 @@ import { useForm } from '@inertiajs/react';
 import { type FormEvent, useRef } from 'react';
 
 import { Swap, Unfold } from '../../motion';
-import { Avatar, Button, cn, FormField, Section, Select } from '../../ui';
+import { Avatar, Button, cn, Section } from '../../ui';
+import { PeopleSelect } from '../AssigneePicker';
 import { useFocusOnError } from '../FormDialog';
+import type { People } from '../useCasePeople';
 import { type DeadlineDetail, deadlinePath } from './types';
 
-type Member = { id: number; name: string };
-
-function AssignForm({ deadline, members, close }: { deadline: DeadlineDetail; members: Member[]; close: () => void }) {
-    const form = useForm({ assignee_id: deadline.assignee_id ? String(deadline.assignee_id) : '' });
+function AssignForm({ deadline, people, close }: { deadline: DeadlineDetail; people: People; close: () => void }) {
+    // Someone who can no longer do the work is not offered, so nobody is chosen yet.
+    const present = deadline.needs_assignee ? null : deadline.assignee_id;
+    const form = useForm({ assignee_id: present ? String(present) : '', add_to_team: false });
     const ref = useRef<HTMLFormElement>(null);
     useFocusOnError(ref, form);
     const submit = (event: FormEvent) => {
@@ -18,19 +20,16 @@ function AssignForm({ deadline, members, close }: { deadline: DeadlineDetail; me
     };
     return (
         <form ref={ref} onSubmit={submit} noValidate className="space-y-4">
-            <FormField
-                id="assignee_id"
+            <PeopleSelect
                 label="Advogado responsável"
+                hint="Quem cuida de prazos e tem acesso a este processo."
+                placeholder="Selecione…"
+                people={people}
+                value={form.data.assignee_id}
+                addToTeam={form.data.add_to_team}
                 error={form.errors.assignee_id}
-                hint="Somente advogados ativos, com acesso a este processo."
-            >
-                <Select
-                    value={form.data.assignee_id}
-                    onChange={(e) => form.setData('assignee_id', e.target.value)}
-                    placeholder="Selecione…"
-                    options={members.map(({ id, name }) => ({ value: String(id), label: name }))}
-                />
-            </FormField>
+                onChange={(assignee_id, add_to_team) => form.setData({ assignee_id, add_to_team })}
+            />
             <div className="flex justify-end gap-2">
                 <Button variant="ghost" size="sm" onClick={close}>
                     Cancelar
@@ -54,14 +53,14 @@ function Nobody() {
 
 type AssigneeCardProps = {
     deadline: DeadlineDetail;
-    members: Member[];
+    people: People;
     canAssign: boolean;
     open: boolean;
     onOpenChange: (open: boolean) => void;
 };
 
 /** The button beside the name turns into the choice of someone else. */
-function Reassign({ deadline, members, open, onOpenChange }: Omit<AssigneeCardProps, 'canAssign'>) {
+function Reassign({ deadline, people, open, onOpenChange }: Omit<AssigneeCardProps, 'canAssign'>) {
     return (
         <div className={cn(open && 'basis-full')}>
             <Unfold
@@ -75,7 +74,7 @@ function Reassign({ deadline, members, open, onOpenChange }: Omit<AssigneeCardPr
                     </Button>
                 )}
             >
-                {(close) => <AssignForm deadline={deadline} members={members} close={close} />}
+                {(close) => <AssignForm deadline={deadline} people={people} close={close} />}
             </Unfold>
         </div>
     );
@@ -83,7 +82,7 @@ function Reassign({ deadline, members, open, onOpenChange }: Omit<AssigneeCardPr
 
 /** Who does the work. */
 export function AssigneeCard({ canAssign, ...reassign }: AssigneeCardProps) {
-    const name = reassign.deadline.assignee_name;
+    const { assignee_name: name, needs_assignee } = reassign.deadline;
     return (
         <Section title="Responsável">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-4">
@@ -93,6 +92,13 @@ export function AssigneeCard({ canAssign, ...reassign }: AssigneeCardProps) {
                 </p>
                 {canAssign && <Reassign {...reassign} />}
             </div>
+            {needs_assignee && (
+                <p className="mt-3 text-sm font-medium text-warning-emphasis">
+                    {name
+                        ? 'Este prazo precisa de novo responsável: esta pessoa não pode mais cuidar dele.'
+                        : 'Ninguém responde por este prazo ainda: escolha uma pessoa.'}
+                </p>
+            )}
         </Section>
     );
 }

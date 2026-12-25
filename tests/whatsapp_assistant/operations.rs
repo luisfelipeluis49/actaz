@@ -1,7 +1,6 @@
 use app::models::{Firm, User, WhatsappConnection, WhatsappMessage, WhatsappThread, WhatsappWebhookEvent};
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::services::agents::LlmError;
-use app::services::whatsapp::meta::WhatsappError;
 use app::services::whatsapp::webhook::MAX_WEBHOOK_ATTEMPTS;
 use app::services::whatsapp::{FakeWhatsappClient, WhatsappClient, WhatsappClientOverride, retention};
 use laravel::model::create;
@@ -158,56 +157,24 @@ async fn processing_event(firm_id: i64, wamid: &str, attempts: i32) -> laravel::
     .await
 }
 
-#[derive(Clone)]
-struct OwnershipTransport {
-    status: u16,
-    body: Vec<u8>,
-}
+#[laravel::test(app = app_with_whatsapp_and_gemini)]
+async fn adm_claimed_number_disconnect_and_sweep(app: Application) -> laravel::Result<()> {
+    let firm = create!(Firm::factory() {}).await?;
+    let firm_other = create!(Firm::factory() {}).await?;
+    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
+    connect_whatsapp(firm_other.id, "waba-other", "pn-claimed", "tok-other", "ver-other").await?;
 
-impl app::services::whatsapp::WhatsappTransport for OwnershipTransport {
-    fn post_json<'a>(
-        &'a self,
-        _url: &'a str,
-        _bearer_token: &'a str,
-        _body: &'a serde_json::Value,
-    ) -> app::services::whatsapp::BoxFuture<'a, Result<app::services::whatsapp::meta::TransportResponse, WhatsappError>>
-    {
-        Box::pin(async {
-            Ok(app::services::whatsapp::meta::TransportResponse {
-                status: 200,
-                content_type: Some("application/json".to_string()),
-                location: None,
-                body: br#"{"messages":[{"id":"wamid.ok"}]}"#.to_vec(),
-            })
-        })
-    }
+    // Cross-firm collision returns generic error (no "outro escritório" oracle).
+    let res_dup = save_connection(&app, firm.id, &admin, "pn-claimed", "tok-1").await;
+    res_dup.assert_status(422);
+    assert!(!res_dup.text().contains("outro escritório"));
 
-    fn get_bytes<'a>(
-        &'a self,
-        _url: &'a str,
-        _bearer_token: &'a str,
-    ) -> app::services::whatsapp::BoxFuture<'a, Result<app::services::whatsapp::meta::TransportResponse, WhatsappError>>
-    {
-        let status = self.status;
-        let body = self.body.clone();
-        Box::pin(async move {
-            Ok(app::services::whatsapp::meta::TransportResponse {
-                status,
-                content_type: Some("application/json".to_string()),
-                location: None,
-                body,
-            })
-        })
-    }
-}
+    save_connection(&app, firm.id, &admin, "pn-owned", "good-tok")
+        .await
+        .assert_status(302);
 
-fn use_ownership_transport(app: &Application, status: u16, body: &[u8]) {
-    app.swap(app::services::whatsapp::WhatsappTransportOverride(Some(Arc::new(
-        OwnershipTransport {
-            status,
-            body: body.to_vec(),
-        },
-    ))));
+    assert_disconnect_refuses_replies(&app, firm.id, &admin).await?;
+    assert_sweep_deletes_old_rows(firm.id).await
 }
 
 async fn save_connection(
@@ -226,44 +193,6 @@ async fn save_connection(
             "verify_token": "ver-1"
         }))
         .await
-}
-
-#[laravel::test(app = app_with_whatsapp_and_gemini)]
-async fn adm_ownership_check_disconnect_and_sweep(app: Application) -> laravel::Result<()> {
-    let firm = create!(Firm::factory() {}).await?;
-    let firm_other = create!(Firm::factory() {}).await?;
-    let admin = seed_user_with_permission(firm.id, "Administrator", Some("whatsapp.gerir")).await?;
-    connect_whatsapp(firm_other.id, "waba-other", "pn-claimed", "tok-other", "ver-other").await?;
-
-    // Cross-firm collision returns generic error (no "outro escritório" oracle).
-    let res_dup = save_connection(&app, firm.id, &admin, "pn-claimed", "tok-1").await;
-    res_dup.assert_status(422);
-    assert!(!res_dup.text().contains("outro escritório"));
-
-    // Ownership check failure blocks save.
-    use_ownership_transport(
-        &app,
-        401,
-        br#"{"error":{"message":"Invalid OAuth access token","code":190}}"#,
-    );
-    save_connection(&app, firm.id, &admin, "pn-owned", "bad-tok")
-        .await
-        .assert_status(422);
-
-    // Ownership check fails closed on 200 response missing "id".
-    use_ownership_transport(&app, 200, br#"{}"#);
-    save_connection(&app, firm.id, &admin, "pn-owned", "tok-missing-id")
-        .await
-        .assert_status(422);
-
-    // Ownership check success saves connection.
-    use_ownership_transport(&app, 200, br#"{"id":"pn-owned"}"#);
-    save_connection(&app, firm.id, &admin, "pn-owned", "good-tok")
-        .await
-        .assert_status(302);
-
-    assert_disconnect_refuses_replies(&app, firm.id, &admin).await?;
-    assert_sweep_deletes_old_rows(firm.id).await
 }
 
 /// Disconnect deletes encrypted access token and refuses staff reply & job processing.

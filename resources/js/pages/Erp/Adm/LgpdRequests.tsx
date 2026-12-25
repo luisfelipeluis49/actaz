@@ -52,9 +52,9 @@ interface Props {
 const TYPE_OPTIONS = Object.entries(lgpdText.requestTypes).map(([value, label]) => ({ value, label }));
 const CHANNEL_OPTIONS = Object.entries(lgpdText.channels).map(([value, label]) => ({ value, label }));
 
-function useRequestForm(contacts: ContactOption[], today: string, close: () => void) {
+function useRequestForm(today: string, close: () => void) {
     const form = useForm({
-        contact_id: contacts[0]?.id ? String(contacts[0].id) : '',
+        contact_id: '',
         request_type: 'acesso',
         channel: 'manual',
         received_on: today,
@@ -110,7 +110,7 @@ function RequestFields({ form, contacts }: { form: RequestForm; contacts: Contac
 }
 
 function RequestFormBody({ contacts, today, close }: { contacts: ContactOption[]; today: string; close: () => void }) {
-    const { form, submit } = useRequestForm(contacts, today, close);
+    const { form, submit } = useRequestForm(today, close);
     return (
         <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <RequestFields form={form} contacts={contacts} />

@@ -41,9 +41,16 @@ pub async fn show(
 
     // Loaded from the request, so a portal trigger (#103, F3) or a backward deadline (#103, F4) gets its days too.
     let calendar = crate::models::deadline::calendar_for(ctx.firm.id, &request).await?;
+    // What the new date would replace now: somebody may have changed the deadline since the page was opened (#519).
+    let current = json!({
+        "fatal_deadline": deadline.fatal_deadline,
+        "hand_basis": deadline.hand_basis,
+        "revision": deadline.revision(),
+    });
     Ok(Json(match calendar.calculate(&request) {
         Ok(calculation) => json!({
             "ready": true,
+            "current": current,
             "calculation": shown_calculation(serde_json::to_value(calculation)?),
         }),
         Err(error) => json!({ "ready": true, "error": error.to_string() }),

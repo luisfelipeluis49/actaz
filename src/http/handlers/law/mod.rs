@@ -27,8 +27,13 @@ pub mod document_obligations;
 pub mod document_requirements;
 // Deadline work workflow and filing proofs (#29)
 pub mod deadline_assignments;
+pub mod deadline_cancellations;
+pub mod deadline_corrections;
+pub mod deadline_dates;
 pub mod deadline_details;
 pub mod deadline_filings;
+mod deadline_history;
+pub mod deadline_people;
 pub mod deadline_returns;
 pub mod deadline_review_acceptances;
 pub mod deadline_review_dismissals;

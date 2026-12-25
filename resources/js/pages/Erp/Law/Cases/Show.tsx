@@ -115,7 +115,7 @@ function Overview({ courtEvents, ...props }: Props & { courtEvents?: CourtEvents
                 courtDates={courtEvents ?? { hearings: [], examinations: [] }}
                 action={
                     canAddDeadline && (
-                        <Link href={newDeadlinePath} className={buttonClasses('secondary', 'sm')}>
+                        <Link href={newDeadlinePath(c.id)} className={buttonClasses('secondary', 'sm')}>
                             Cadastrar prazo
                         </Link>
                     )

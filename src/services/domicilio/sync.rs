@@ -191,7 +191,9 @@ async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> l
         };
         match applied {
             Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => summary.deadlines += 1,
-            Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed => summary.alerts += 1,
+            Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed | Applied::DeadlineKept(_) => {
+                summary.alerts += 1
+            }
             Applied::Unchanged | Applied::Waiting | Applied::Cancelled => {}
         }
     }

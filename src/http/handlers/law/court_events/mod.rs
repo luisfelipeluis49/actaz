@@ -17,6 +17,7 @@ use crate::models::{
     DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, FirmUser, Hearing, HearingPolicy, LegalCase,
     LegalCasePolicy, User,
 };
+use crate::services::deadline_assignees::can_open;
 use crate::support::local_time::{TIMEZONE, local_day_start, local_today};
 
 /// Format sent by `<input type="datetime-local">`: a São Paulo wall-clock time without offset.
@@ -254,7 +255,6 @@ async fn examination_views(scope: &Scope<'_>, labels: &Labels) -> laravel::Resul
 pub struct DossierSection {
     hearings: Vec<HearingView>,
     examinations: Vec<ExaminationView>,
-    members: Vec<MemberOption>,
     derived_rules: Vec<DerivedRuleOption>,
     /// Deadlines counted back from a hearing (#103, F4).
     hearing_rules: Vec<HearingRuleOption>,
@@ -319,7 +319,6 @@ pub async fn dossier_section(user: &User, legal_case: &LegalCase) -> laravel::Re
     Ok(DossierSection {
         hearings,
         examinations,
-        members: member_options(&labels),
         derived_rules: derived_rule_options(),
         hearing_rules: hearing_rule_options(),
         can_manage: can_see && ExpertExaminationPolicy::create(user, firm_id).await,
@@ -389,18 +388,23 @@ pub fn parse_local_instant(value: &str, field: &str) -> laravel::Result<Timestam
     Ok(local.in_tz(TIMEZONE)?.timestamp())
 }
 
-/// Rejects a responsible member who is not active in the firm, unless the record already had them.
-pub async fn ensure_responsible(firm_id: i64, user_id: Option<i64>, current: Option<i64>) -> laravel::Result<()> {
+/// Rejects a responsible member who can't open the case (#519), by the rule of the list the form offers: they would get
+/// a 404 and no reminder. Someone the record already had may stay.
+pub async fn ensure_responsible(
+    legal_case: &LegalCase,
+    user_id: Option<i64>,
+    current: Option<i64>,
+) -> laravel::Result<()> {
     let Some(user_id) = user_id else {
         return Ok(());
     };
     if Some(user_id) == current {
         return Ok(());
     }
-    if FirmUser::active_in_firm(user_id, firm_id).await?.is_none() {
+    if !can_open(user_id, legal_case).await? {
         return Err(field_error(
             "responsible_user_id",
-            "Selecione um membro ativo do escritório.",
+            "Selecione um membro ativo do escritório, com acesso a este processo.",
         ));
     }
     Ok(())
@@ -433,17 +437,4 @@ pub fn explicit_court_ref(raw: Option<&str>) -> laravel::Result<Option<&str>> {
         ));
     }
     Ok(explicit_court)
-}
-
-/// The assignee, when given, must be an active member of the firm.
-pub async fn ensure_active_assignee(firm_id: i64, assignee_id: Option<i64>) -> laravel::Result<()> {
-    if let Some(assignee_id) = assignee_id
-        && FirmUser::active_in_firm(assignee_id, firm_id).await?.is_none()
-    {
-        return Err(field_error(
-            "assignee_id",
-            "Selecione um responsável ativo do escritório.",
-        ));
-    }
-    Ok(())
 }

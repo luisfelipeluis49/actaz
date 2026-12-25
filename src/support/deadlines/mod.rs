@@ -4,6 +4,7 @@
 //! Changing any computation here requires bumping [`RULE_VERSION`] and adding tests that cite the rule.
 
 mod backward;
+mod by_hand;
 mod calendar;
 mod court_calendar;
 mod labour;
@@ -13,6 +14,7 @@ mod substantive;
 mod superior_courts;
 mod types;
 
+pub use by_hand::{HAND_BASES, HandBasis, HandDate, set_by_hand};
 pub use substantive::add_months;
 pub use types::{
     AdoptedChannel, AlternateTrigger, Calculation, ChannelComparison, DeadlineError, DeadlineKind, DeadlineRequest,
@@ -44,7 +46,8 @@ pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 /// `.7` Lei 5.010/1966 Art. 62 days also at the STF (#81 round 2, H4).
 /// `2026-12-22.1` warns when no court unit was chosen, or it has no holidays on file for a year used (#430).
 /// `2026-12-25.1` labour courts cite the CLT (arts. 775 and 775-A) first, the CPC as support (#429). Dates unchanged.
-pub const RULE_VERSION: &str = "2026-12-25.1";
+/// `2026-12-25.2` a date set by hand enters the trail with its article (#519).
+pub const RULE_VERSION: &str = "2026-12-25.2";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;

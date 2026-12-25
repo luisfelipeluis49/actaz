@@ -26,6 +26,15 @@ pub struct WhatsappConnection {
     pub configured_at: Option<Timestamp>,
     pub last_webhook_at: Option<Timestamp>,
     pub last_error_code: Option<String>,
+    /// Meta confirmed, with the saved token, that the number belongs to the saved account.
+    pub number_verified_at: Option<Timestamp>,
+    pub subscribed_at: Option<Timestamp>,
+    pub checked_at: Option<Timestamp>,
+    /// A message arrived without a phone number and could not be recorded.
+    pub unreadable_message_at: Option<Timestamp>,
+    pub verified_name: Option<String>,
+    pub meta_display_phone: Option<String>,
+    pub app_name: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

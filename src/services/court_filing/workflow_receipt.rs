@@ -29,7 +29,7 @@ pub(super) struct FiledRecord<'a> {
 pub(super) struct DeadlinePrecheck {
     pub deadline_id: i64,
     pub legal_case_id: i64,
-    pub late: bool,
+    pub filed_at: Timestamp,
     pub time_zone: String,
 }
 
@@ -39,7 +39,7 @@ impl DeadlinePrecheck {
             deadline_id: self.deadline_id,
             legal_case_id: self.legal_case_id,
             filing_proof_id,
-            late: self.late,
+            filed_at: self.filed_at,
             time_zone: self.time_zone,
         }
     }
@@ -49,7 +49,7 @@ pub(super) struct DeadlineFilingPlan {
     pub deadline_id: i64,
     pub legal_case_id: i64,
     pub filing_proof_id: i64,
-    pub late: bool,
+    pub filed_at: Timestamp,
     pub time_zone: String,
 }
 
@@ -86,11 +86,10 @@ pub(super) async fn prepare_deadline_precheck(
         return Ok(None);
     }
     let time_zone = deadline_workflow::court_time_zone(&deadline, legal_case).await?;
-    let late = deadline_workflow::filed_after(filed_at, deadline.fatal_deadline, &time_zone)?;
     Ok(Some(DeadlinePrecheck {
         deadline_id: deadline.id,
         legal_case_id: legal_case.id,
-        late,
+        filed_at,
         time_zone,
     }))
 }
@@ -220,7 +219,9 @@ async fn maybe_advance_deadline_tx(
         return Ok(None);
     }
     let updated = update_deadline_filed_tx(tx, locked_dl.id, firm_id).await?;
-    log_deadline_filed_tx(tx, firm_id, actor_id, plan).await?;
+    // By the date in force now: it may have changed since the package was sent (#519).
+    let late = deadline_workflow::filed_after(plan.filed_at, updated.fatal_deadline, &plan.time_zone)?;
+    log_deadline_filed_tx(tx, firm_id, actor_id, plan, late).await?;
     Ok(Some(updated))
 }
 
@@ -249,6 +250,7 @@ async fn log_deadline_filed_tx(
     firm_id: i64,
     actor_id: i64,
     plan: &DeadlineFilingPlan,
+    late: bool,
 ) -> laravel::Result<()> {
     insert_activity_tx(
         tx,
@@ -262,7 +264,7 @@ async fn log_deadline_filed_tx(
             "from": WorkflowStatus::InProgress.as_str(),
             "to": WorkflowStatus::Filed.as_str(),
             "filing_proof_id": plan.filing_proof_id,
-            "after_fatal_deadline": plan.late,
+            "after_fatal_deadline": late,
             "time_zone": plan.time_zone,
         }),
     )

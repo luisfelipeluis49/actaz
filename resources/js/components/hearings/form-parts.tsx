@@ -4,7 +4,8 @@ import type { FormEvent, ReactNode } from 'react';
 import { Button, Dialog, type DialogSize, FormField, Select, useConfirm } from '@/components/ui';
 
 import { hearingStrings as t } from '../../i18n/hearings';
-import type { CaseOption, MemberOption } from './types';
+import { AssigneePicker } from '../deadlines/AssigneePicker';
+import type { CaseOption } from './types';
 
 /** Shared controls for the hearing, examination and deadline dialogs (#30, #103). */
 
@@ -78,20 +79,24 @@ export function LabelSelectField({ labels, ...props }: ChoiceProps & { labels: R
     );
 }
 
-/** Responsible / assignee picker with a "Sem responsável" empty option. */
-export function MemberSelectField({ members, ...props }: ChoiceProps & { members: MemberOption[] }) {
+type ResponsibleProps = Omit<ChoiceProps, 'hint' | 'autoFocus'> & {
+    caseId: string;
+    /** The stored event, when one is being edited. */
+    held: { legal_case_id: number; responsible_user_id: number | null; responsible_name: string | null } | null;
+};
+
+/** Who answers for a hearing or an examination: people who see its case, and whoever holds it now (#519). */
+export function ResponsibleField({ caseId, held, onChange, ...props }: ResponsibleProps) {
+    const { responsible_user_id: id, responsible_name: name } = held ?? {};
+    const sameCase = String(held?.legal_case_id) === caseId;
     return (
-        <FormField id={props.id} label={props.label} error={props.error}>
-            <Select
-                value={props.value}
-                onChange={(e) => props.onChange(e.target.value)}
-                placeholder={t.noResponsible}
-                options={members.map((member) => ({
-                    value: String(member.id),
-                    label: member.name,
-                }))}
-            />
-        </FormField>
+        <AssigneePicker
+            {...props}
+            caseId={caseId}
+            purpose="court_event"
+            holder={sameCase && id && name ? { id, name } : null}
+            onChange={(value) => onChange(value)}
+        />
     );
 }
 

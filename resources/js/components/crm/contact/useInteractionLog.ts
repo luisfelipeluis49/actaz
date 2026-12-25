@@ -46,7 +46,8 @@ function blank({ opportunities, requireOpportunity }: LogOptions): InteractionFo
         summary: '',
         for_scheduling: false,
         corrects_interaction_id: null,
-        opportunity_id: requireOpportunity && opportunities.length > 0 ? String(opportunities[0].id) : '',
+        // Only one to choose from is no guess; among several the person chooses.
+        opportunity_id: requireOpportunity && opportunities.length === 1 ? String(opportunities[0].id) : '',
     };
 }
 
