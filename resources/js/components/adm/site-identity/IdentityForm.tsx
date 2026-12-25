@@ -4,7 +4,7 @@ import { formatIsoDateBR } from '../../../i18n/cases';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
 import { Button, Select, Textarea } from '../../ui';
 import { labelClass, mutedText } from '../AdmUi';
-import { ExternalLink, FieldError, formCard, IdentityField } from './fields';
+import { ExternalLink, FieldError, formCard, IdentityField, RevisionField, useFormRevision } from './fields';
 
 import type { Identity } from './types';
 type Errors = Record<string, string | undefined>;
@@ -128,10 +128,12 @@ function AssistantFields({ identity }: { identity: Identity }) {
 
 /** Responsible lawyer, OAB registrations, revocation channel and the website assistant's transfer basis. */
 export function IdentityForm({ firmId, identity }: { firmId: number; identity: Identity }) {
+    const { revision, onSuccess } = useFormRevision(identity.revision);
     return (
         <Form
             action={`/adm/site-identity/${firmId}`}
             method="patch"
+            onSuccess={onSuccess}
             className={`flex flex-col gap-5 ${formCard}`}
             options={{ preserveScroll: true }}
         >
@@ -147,6 +149,7 @@ export function IdentityForm({ firmId, identity }: { firmId: number; identity: I
                     <RegistrationsField identity={identity} error={errors.registrations} />
                     <RevocationFields identity={identity} errors={errors} />
                     <AssistantFields identity={identity} />
+                    <RevisionField revision={revision} error={errors.revision} />
                     <Button type="submit" disabled={processing} className="self-start">
                         {processing ? text.saving : text.save}
                     </Button>

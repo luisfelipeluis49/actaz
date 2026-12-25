@@ -3,7 +3,7 @@ import { Form } from '@inertiajs/react';
 import { siteIdentityText } from '../../../i18n/siteIdentity';
 import { Button, Section, Textarea } from '../../ui';
 import { checkClass, errorText, labelClass, mutedText } from '../AdmUi';
-import { cardWidth, ExternalLink, FieldError, IdentityField } from './fields';
+import { cardWidth, ExternalLink, FieldError, IdentityField, RevisionField, useFormRevision } from './fields';
 import type { Website } from './types';
 
 const text = siteIdentityText.website;
@@ -122,6 +122,7 @@ function LawyersField({ website, error }: { website: Website; error?: string }) 
 
 /** What the website shows. A field left empty has no place on the website. */
 export function WebsiteContentForm({ base, website }: Props) {
+    const { revision, onSuccess } = useFormRevision(website.revision);
     return (
         <Section title={text.contentTitle} className={cardWidth}>
             <p className={mutedText}>{text.contentHelp}</p>
@@ -129,6 +130,7 @@ export function WebsiteContentForm({ base, website }: Props) {
             <Form
                 action={`${base}/website`}
                 method="put"
+                onSuccess={onSuccess}
                 className="mt-4 flex flex-col gap-5"
                 options={{ preserveScroll: true }}
             >
@@ -137,6 +139,7 @@ export function WebsiteContentForm({ base, website }: Props) {
                         <ContactFields website={website} errors={errors} />
                         <AreaFields website={website} error={errors.practice_areas} />
                         <LawyersField website={website} error={errors.lawyers} />
+                        <RevisionField revision={revision} error={errors.revision} />
                         <Button type="submit" disabled={processing} className="self-start">
                             {processing ? siteIdentityText.saving : text.save}
                         </Button>

@@ -153,15 +153,15 @@ async fn the_record_of_a_firm_is_not_public(app: Application) -> laravel::Result
         update!(firm {
             phone: Some("(11) 3456-7890".to_owned()),
             address: Some("Rua Ipiranga, 77, São Paulo/SP".to_owned()),
+            public_site_identity: None,
             public_site_content: content,
         })
         .await?;
-        let mut answers = walk(&app, HOST).await;
-        assert_no_words(&answers, &["ipiranga"]);
-        // The sign-in of the client portal gives the clients this phone for help.
-        answers.retain(|path, _| !path.starts_with("/portal/"));
-        assert_no_words(&answers, &words);
-        assert_eq!(found(&words, &system_prompt(&firm)), Vec::<&str>::new());
+        for on in [true, false] {
+            update!(firm { website_enabled: on }).await?;
+            assert_no_words(&walk(&app, HOST).await, &words);
+            assert_eq!(found(&words, &system_prompt(&firm)), Vec::<&str>::new());
+        }
     }
     Ok(())
 }

@@ -4,6 +4,7 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 use crate::common::gemini_transport;
+use crate::common::site_identity::current_form;
 
 use super::{HOST, SETTINGS, app_with_gemini, second_firm, settings};
 use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
@@ -87,6 +88,7 @@ async fn save_transfer_settings_and_enable(app: &Application, admin: &User, targ
     app.patch(target)
         .acting_as(admin)
         .form([
+            ("revision", "0"),
             ("responsible_name", "Sociedade Exemplo"),
             ("registrations", "SP 1234"),
             ("revocation_email", "privacidade@example.test"),
@@ -126,7 +128,7 @@ async fn assert_transfer_edit_blocked_while_enabled(
     changed_transfer["transfer_destination_countries"] = json!("Canadá");
     app.patch(target)
         .acting_as(admin)
-        .json(changed_transfer)
+        .json(current_form(target, changed_transfer).await)
         .await
         .assert_status(422)
         .assert_invalid_messages(&[(
@@ -199,7 +201,7 @@ async fn stale_transfer_revision_rejects_assistant_enable_without_recording_or_s
     let target = format!("{SETTINGS}/{}", firm.id);
     app.patch(&target)
         .acting_as(&admin_a)
-        .json(settings())
+        .json(current_form(&target, settings()).await)
         .await
         .assert_redirect();
 
@@ -249,7 +251,7 @@ async fn change_destination_as_other_admin(app: &Application, admin_b: &User, ta
     updated["transfer_destination_countries"] = json!("Estados Unidos e União Europeia");
     app.patch(target)
         .acting_as(admin_b)
-        .json(updated)
+        .json(current_form(target, updated).await)
         .await
         .assert_redirect();
 }
@@ -298,7 +300,7 @@ async fn clearing_transfer_destination_clears_privacy_disclosure_and_blocks_enab
 
     app.patch(&target)
         .acting_as(&admin)
-        .json(settings())
+        .json(current_form(&target, settings()).await)
         .await
         .assert_redirect();
 
@@ -326,11 +328,17 @@ async fn assert_omitted_destination_is_preserved(
     // Omitting transfer_destination_countries preserves the saved value.
     app.patch(target)
         .acting_as(admin)
-        .json(json!({
-            "responsible_name": "Sociedade Exemplo",
-            "registrations": "SP 1234",
-            "revocation_email": "privacidade@example.test",
-        }))
+        .json(
+            current_form(
+                target,
+                json!({
+                    "responsible_name": "Sociedade Exemplo",
+                    "registrations": "SP 1234",
+                    "revocation_email": "privacidade@example.test",
+                }),
+            )
+            .await,
+        )
         .await
         .assert_redirect();
     assert_eq!(
@@ -355,6 +363,7 @@ async fn assert_clearing_destination_stops_disclosure(
     app.patch(target)
         .acting_as(admin)
         .form([
+            ("revision", "2"),
             ("responsible_name", "Sociedade Exemplo"),
             ("registrations", "SP 1234"),
             ("revocation_email", "privacidade@example.test"),
@@ -390,7 +399,7 @@ async fn only_current_firm_administrators_can_toggle_website_assistant(app: Appl
     let target = format!("{SETTINGS}/{}", firm.id);
     app.patch(&target)
         .acting_as(&admin)
-        .json(settings())
+        .json(current_form(&target, settings()).await)
         .await
         .assert_redirect();
     update!(other {

@@ -35,7 +35,7 @@ The decisions behind this section are in [ADR 0090](adr/0090-first-production-st
 
 **`firm:create`** creates the firm, its default categories, checklists and rules, and the invitation in one transaction. When a value is wrong, the slug or domain is taken, or the e-mail cannot be sent, it says so and creates nothing. It needs only the normal database role. If the e-mail already has an ActaZ account, the person accepts with the password of that account.
 
-The public website of the new firm is off. `--publish-website` turns it on at once.
+The public website of the new firm is off. Its administrator turns it on.
 
 `--print-invite-link` prints the link and sends no e-mail, for a server that cannot send e-mail yet. **The link is secret:** whoever opens it first becomes administrator. Do not use the option where the output is recorded, such as a deploy log. With `MAIL_MAILER=log` (the default) in production, the command works only with this option.
 
@@ -58,7 +58,7 @@ An administrator of the firm opens **Identificação pública do site** (`/adm/s
 1. saves the responsible lawyer or firm, the OAB registrations and a privacy contact. Without them the website cannot be turned on and accepts no messages;
 2. saves the content (the phone and address of the firm's record are filled in the first time, but not public before that): phone, e-mail, address, office hours, practice areas, and the lawyers who agreed to be shown. An empty field does not appear on the website. A published address also shows a Google map on the contact page;
 3. chooses the colours and fonts and uploads a logo and an icon. Without them, the website shows the firm's initials;
-4. turns on **Site público** and checks every page.
+4. turns on **Site público** and checks every page. While it is on, the data of step 1 can be changed but not removed.
 
 Firms that existed before this version keep their website on, but it shows only their name, public identity, logo and colours until they save the content. The demo firm gets its content back from `db:seed`: run it once after `migrate` on an existing demo database.
 

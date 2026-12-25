@@ -43,6 +43,7 @@ fn identity_props(
     ai_monthly_tokens_used: impl serde::Serialize,
 ) -> serde_json::Value {
     json!({
+        "revision": identity.revision,
         "responsible_name": identity.responsible_name,
         "registrations": identity.registrations,
         "revocation_email": identity.revocation_email,

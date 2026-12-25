@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 #[serde(default)]
 pub struct PublicSiteContent {
+    /// Grows with every save, so that an older tab cannot bring removed data back. 0 while nothing is saved.
+    pub revision: u64,
     /// In the form of `normalize_phone`.
     pub phone: Option<String>,
     pub email: Option<String>,

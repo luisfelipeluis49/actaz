@@ -25,7 +25,8 @@ The content is in `firms.public_site_content` (JSONB): phone, e-mail, address, o
 lawyers that the firm chose to show. It is a column and not a table, because it is read with the firm on every request
 and nothing queries it. The list of lawyers is typed by an administrator and never taken from the members. Phone and
 address of the firm's record only fill in the form the first time. They become public when an administrator saves it,
-because the address of a small firm may be a home.
+because the address of a small firm may be a home. The same holds for the sign-in pages of the client portal and for
+both privacy notices: without a published contact, a notice points to the contact the person already has with the firm.
 
 ### 2. The demo firm is data
 
@@ -60,9 +61,16 @@ request of its own, so saving texts never puts a website online. Off:
 The middleware `require_public_website` closes the group of routes, so a new page in the group is closed as well.
 
 The column defaults to off in the database. `firm:create` creates a firm with the website off, because nobody has
-checked its texts yet; `--publish-website` turns it on. Firms that existed before keep their website. An administrator
-can turn it on only after the public identity of ADR 0026 is complete. While it is off, the ERP does not ask for that
+checked its texts yet, and the command has no option for it. Firms that existed before keep their website. An
+administrator can turn it on only after the public identity of ADR 0026 is complete, and while it is on, no save may make
+a complete identity incomplete. A firm that was on and incomplete before may fill it in step by step. While it is off, the ERP does not ask for that
 identity on every page.
+
+### 6. Two administrators at once
+
+The content and the identity each carry a `revision`. A form sends the one it was loaded with, and the save compares it
+under the lock of the firm. Otherwise an old tab would publish an address or a lawyer again that somebody has removed. After
+a refusal the form keeps the old revision together with what was typed, so a second click is refused as well.
 
 ## Consequences
 

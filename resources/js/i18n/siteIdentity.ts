@@ -122,7 +122,7 @@ export const siteIdentityText = {
     phone: 'Telefone público com DDD',
     sendRevocation: 'Envie sua solicitação para',
     callRevocation: 'Ligue para',
-    fallbackRevocation: 'Use o canal de atendimento informado pelo seu escritório.',
+    fallbackRevocation: 'Use o contato que você já tem com o escritório.',
     save: 'Salvar identificação',
     saving: 'Salvando…',
     microsoftConnectorSettings: {

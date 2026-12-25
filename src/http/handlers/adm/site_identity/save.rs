@@ -2,12 +2,12 @@ use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
-use laravel::validation::{Rule, Rules, Sometimes, ValidatesRequest};
+use laravel::validation::{InvalidInput, Rule, Rules, Sometimes, ValidatesRequest};
 use serde_json::json;
 
 use crate::models::contact_consent::ContactConsent;
 use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity, WebsiteTransferMechanism};
-use crate::models::{User, record_activity};
+use crate::models::{Firm, User, record_activity};
 use crate::services::crm_funnel;
 use crate::support::br_phone::normalize_phone;
 use crate::support::i18n::*;
@@ -18,6 +18,7 @@ use super::{SETTINGS_PATH, invalid, manageable_firm};
 #[laravel::input]
 #[serde(deny_unknown_fields)]
 struct SiteIdentityInput {
+    revision: Option<u64>,
     responsible_name: Option<String>,
     registrations: Option<String>,
     revocation_email: Option<String>,
@@ -64,6 +65,7 @@ impl ValidatesRequest for SiteIdentityInput {
 
 /// Form fields after normalisation; parsing failures are reported before the transaction starts.
 struct SiteIdentityFields {
+    revision: Option<u64>,
     responsible_name: Option<String>,
     registrations: Vec<PublicOabRegistration>,
     revocation_email: Option<String>,
@@ -90,6 +92,7 @@ impl SiteIdentityFields {
             _ => None,
         };
         Ok(Self {
+            revision: input.revision,
             responsible_name,
             registrations,
             revocation_email,
@@ -125,13 +128,17 @@ async fn save_identity(
     let firm = tx
         .query("SELECT * FROM firms WHERE id = $1")
         .bind(firm_id)
-        .select_one_as::<crate::models::Firm>()
+        .select_one_as::<Firm>()
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let previous_identity = firm.public_site_identity.clone().unwrap_or_default();
+    if fields.revision != Some(previous_identity.revision) {
+        return Err(invalid("revision", SITE_IDENTITY_STALE_PT_BR));
+    }
     let identity = next_identity(previous_identity, fields)?;
     let published = identity.missing().is_empty();
-    ensure_revocation_contact(&firm, &identity, firm_id).await?;
+    ensure_website_keeps_its_identity(&firm, &identity)?;
+    ensure_revocation_contact(&firm, &identity).await?;
     persist_identity(user, firm_id, firm, identity, published).await
 }
 
@@ -155,6 +162,7 @@ fn next_identity(
         previous_identity.transfer_settings_revision
     };
     Ok(PublicSiteIdentity {
+        revision: previous_identity.revision.saturating_add(1),
         responsible_name: fields.responsible_name,
         registrations: fields.registrations,
         revocation_email: fields.revocation_email,
@@ -181,16 +189,35 @@ fn ensure_transfer_change_allowed(previous_identity: &PublicSiteIdentity, change
     Ok(())
 }
 
-async fn ensure_revocation_contact(
-    firm: &crate::models::Firm,
-    identity: &PublicSiteIdentity,
-    firm_id: i64,
-) -> laravel::Result<()> {
-    if identity.revocation_email.is_none()
-        && identity.revocation_phone.is_none()
-        && firm.legacy_revocation_contact().is_none()
+/// A website that is on names who is responsible for it (CED arts. 39, 44 and 46). An identity that is incomplete already
+/// may be completed step by step.
+fn ensure_website_keeps_its_identity(firm: &Firm, identity: &PublicSiteIdentity) -> laravel::Result<()> {
+    let missing = identity.missing();
+    if !firm.website_enabled || firm.published_site_identity().is_none() || missing.is_empty() {
+        return Ok(());
+    }
+    let mut errors = InvalidInput::new();
+    for field in missing {
+        let field = if field == "revocation_contact" {
+            "revocation_email"
+        } else {
+            field
+        };
+        errors.add(field, SITE_IDENTITY_WEBSITE_ON_PT_BR);
+    }
+    Err(errors.into())
+}
+
+/// People who gave a consent keep the channel to withdraw it.
+async fn ensure_revocation_contact(firm: &Firm, identity: &PublicSiteIdentity) -> laravel::Result<()> {
+    let next = Firm {
+        public_site_identity: Some(identity.clone()),
+        ..firm.clone()
+    };
+    if firm.revocation_contact().is_some()
+        && next.revocation_contact().is_none()
         && ContactConsent::query()
-            .filter(ContactConsent::firm_id.eq(firm_id))
+            .filter(ContactConsent::firm_id.eq(firm.id))
             .exists()
             .await?
     {
@@ -202,7 +229,7 @@ async fn ensure_revocation_contact(
 async fn persist_identity(
     user: &User,
     firm_id: i64,
-    mut firm: crate::models::Firm,
+    mut firm: Firm,
     identity: PublicSiteIdentity,
     published: bool,
 ) -> laravel::Result<()> {

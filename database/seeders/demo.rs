@@ -4,7 +4,7 @@ use laravel::db::query;
 use laravel::model::{create, update};
 
 use crate::models::firm::{DEMO_FIRM_SLUG, PublicOabRegistration, PublicSiteIdentity};
-use crate::models::{FaqItem, Firm, FirmUser, Profile, User};
+use crate::models::{FaqItem, Firm, FirmUser, Profile, PublicSiteContent, User};
 use crate::services::demo_account_check::{DEMO_ACCOUNTS, DEMO_PASSWORD};
 use crate::services::firm_setup;
 
@@ -41,9 +41,18 @@ async fn seed_nfse_settings(firm: &Firm) -> laravel::Result<()> {
 
 async fn seed_firm() -> laravel::Result<Firm> {
     if let Some(mut existing) = Firm::query().filter(Firm::slug.eq(DEMO_FIRM_SLUG)).first().await? {
-        // A demo firm from before the content moved out of the code (#495) keeps its website.
-        if existing.public_site_content.is_none() {
-            let content = Some(super::demo_website::content());
+        // A demo firm from before the content moved out of the code (#495) keeps its designed website, also when somebody
+        // has saved other content in the meantime.
+        let seeded = super::demo_website::content();
+        let content = match existing.public_site_content.clone() {
+            None => Some(seeded),
+            Some(saved) if saved.demo.is_none() => Some(PublicSiteContent {
+                demo: seeded.demo,
+                ..saved
+            }),
+            Some(_) => None,
+        };
+        if content.is_some() {
             update!(existing {
                 public_site_content: content
             })

@@ -82,32 +82,49 @@ async fn a_deploy_adds_what_a_new_version_brings(_: Application) -> laravel::Res
     Ok(())
 }
 
-/// The texts of the demo website moved out of the code (#495). A demo database from before gets them back, and what its
-/// administrator decided since stays.
+/// The texts of the demo website moved out of the code (#495). A demo database from before gets them back.
 #[laravel::test]
-async fn an_older_demo_firm_gets_its_website_content_once(_: Application) -> laravel::Result<()> {
+async fn an_older_demo_firm_gets_its_website_content(_: Application) -> laravel::Result<()> {
     let mut firm = Firm::query().first_or_fail().await?;
-    let content = firm.public_site_content.take().expect("the demo firm has content");
+    let content = firm.public_site_content.take();
+    assert!(content.is_some(), "the demo firm has content");
     update!(firm {
         public_site_content: None,
         website_enabled: false
     })
     .await?;
     seeders::seed_for(&Environment::Testing).await?;
-    let mut firm = Firm::find_or_fail(firm.id).await?;
-    assert_eq!(firm.public_site_content.as_ref(), Some(&content));
+    let firm = Firm::find_or_fail(firm.id).await?;
+    assert_eq!(firm.public_site_content, content);
     assert!(!firm.website_enabled, "the seeder does not turn a website on");
+    Ok(())
+}
 
+/// Somebody saved the settings page before the seeder ran: the designed pages come back, the saved values stay.
+#[laravel::test]
+async fn the_demo_part_returns_without_undoing_a_save(_: Application) -> laravel::Result<()> {
+    let mut firm = Firm::query().first_or_fail().await?;
+    let content = firm.public_site_content.take().expect("the demo firm has content");
     let own = PublicSiteContent {
+        revision: 1,
         phone: Some("+551134567890".to_owned()),
+        address: None,
         ..content
     };
-    let changed = own.clone();
+    let saved = PublicSiteContent {
+        demo: None,
+        ..own.clone()
+    };
     update!(firm {
-        public_site_content: Some(changed)
+        public_site_content: Some(saved)
     })
     .await?;
-    seeders::seed_for(&Environment::Testing).await?;
-    assert_eq!(Firm::find_or_fail(firm.id).await?.public_site_content, Some(own));
+    for _ in 0..2 {
+        seeders::seed_for(&Environment::Testing).await?;
+        assert_eq!(
+            Firm::find_or_fail(firm.id).await?.public_site_content.as_ref(),
+            Some(&own)
+        );
+    }
     Ok(())
 }

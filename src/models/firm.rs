@@ -24,6 +24,8 @@ pub struct FaqItem {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, db::Json)]
 #[serde(default)]
 pub struct PublicSiteIdentity {
+    /// Grows with every save of the identity form, so that an older tab cannot bring removed data back.
+    pub revision: u64,
     pub responsible_name: Option<String>,
     pub registrations: Vec<PublicOabRegistration>,
     pub revocation_email: Option<String>,
@@ -175,26 +177,38 @@ pub struct Firm {
     pub updated_at: Timestamp,
 }
 
-pub enum LegacyRevocationContact {
-    InstitutionalEmail(String),
-    Phone(String),
+/// Where a person withdraws a consent or uses the rights of the LGPD. Only what the firm has published for it: the phone
+/// of the firm's record is not public.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RevocationContact {
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    /// The e-mail is the published office e-mail of the demo firm, which its Privacy page always had.
+    pub is_institutional: bool,
 }
 
 impl Firm {
-    /// Public contact previously used by the Privacy page. Only the demo firm had its institutional e-mail there.
-    pub fn legacy_revocation_contact(&self) -> Option<LegacyRevocationContact> {
-        let institutional = self
-            .public_site_content
-            .as_ref()
-            .filter(|content| content.demo.is_some() && self.slug == DEMO_FIRM_SLUG)
-            .and_then(|content| content.email.clone());
-        if let Some(email) = institutional {
-            return Some(LegacyRevocationContact::InstitutionalEmail(email));
+    pub fn revocation_contact(&self) -> Option<RevocationContact> {
+        let identity = self.public_site_identity.clone().unwrap_or_default();
+        let phone = identity.revocation_phone.as_deref().and_then(normalize_phone);
+        if identity.revocation_email.is_some() || phone.is_some() {
+            return Some(RevocationContact {
+                email: identity.revocation_email,
+                phone,
+                is_institutional: false,
+            });
         }
-        self.phone
-            .as_deref()
-            .and_then(normalize_phone)
-            .map(LegacyRevocationContact::Phone)
+        let content = self.public_site_content.as_ref()?;
+        let is_demo = content.demo.is_some() && self.slug == DEMO_FIRM_SLUG;
+        content
+            .email
+            .clone()
+            .filter(|_| is_demo)
+            .map(|email| RevocationContact {
+                email: Some(email),
+                phone: None,
+                is_institutional: true,
+            })
     }
 
     pub fn published_site_identity(&self) -> Option<&PublicSiteIdentity> {

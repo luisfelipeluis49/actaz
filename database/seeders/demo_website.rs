@@ -27,6 +27,7 @@ SERVIÇOS E DIFERENCIAIS
 
 pub(super) fn content() -> PublicSiteContent {
     PublicSiteContent {
+        revision: 0,
         phone: Some("+5511972728282".to_owned()),
         email: Some("contato@gammaroegoncalves.com.br".to_owned()),
         address: Some("Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200".to_owned()),

@@ -112,6 +112,11 @@ await describe('the drawn pages', () => {
         }
     });
 
+    void test('without a published contact, the privacy notice points to the one that the person has', async () => {
+        const html = await draw(fixture.bare.find(({ path }) => path === '/privacidade'));
+        assert.match(html, /Use o contato que você já tem com o escritório\./);
+    });
+
     void test('with the website off, the privacy notice stands on its own', async () => {
         const privacy = fixture.own.find(({ path }) => path === '/privacidade');
         const site = { ...fixture.bare[0].props.site, name: privacy.props.site.name, enabled: false };

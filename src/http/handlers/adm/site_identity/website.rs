@@ -28,6 +28,7 @@ pub(super) fn website_props(firm: &Firm) -> Value {
         .collect();
     json!({
         "enabled": firm.website_enabled,
+        "revision": content.revision,
         "saved": firm.public_site_content.is_some(),
         "phone": content.phone.as_deref().map(display_phone),
         "email": content.email,
@@ -57,6 +58,7 @@ fn suggested(firm: &Firm) -> PublicSiteContent {
 #[laravel::input]
 #[serde(deny_unknown_fields)]
 struct WebsiteInput {
+    revision: Option<u64>,
     phone: Option<String>,
     email: Option<String>,
     address: Option<String>,
@@ -91,6 +93,7 @@ impl ValidatesRequest for WebsiteInput {
 }
 
 impl WebsiteInput {
+    /// Everything except the revision and the demo part, which are not a choice of the administrator.
     fn into_content(self) -> laravel::Result<PublicSiteContent> {
         let phone = one_line(self.phone)
             .map(|phone| normalize_phone(&phone).ok_or_else(|| invalid("phone", SITE_IDENTITY_PHONE_PT_BR)))
@@ -107,6 +110,7 @@ impl WebsiteInput {
             email: one_line(self.email),
             address: one_line(self.address),
             office_hours: one_line(self.office_hours),
+            revision: 0,
             demo: None,
         })
     }
@@ -150,14 +154,23 @@ pub async fn save_website(
     request: Request,
 ) -> laravel::Result<Redirect> {
     let _firm = manageable_firm(&user, firm_id).await?;
-    let content = request.validate::<WebsiteInput>().await?.into_content()?;
+    let input: WebsiteInput = request.validate().await?;
+    let submitted_revision = input.revision;
+    let content = input.into_content()?;
 
     db::transaction(async |tx| {
         let mut firm = locked_firm(tx, firm_id).await?;
-        let demo = firm.public_site_content.take().and_then(|content| content.demo);
+        let PublicSiteContent { revision, demo, .. } = firm.public_site_content.take().unwrap_or_default();
+        if submitted_revision != Some(revision) {
+            return Err(invalid("revision", WEBSITE_STALE_PT_BR));
+        }
         let counts = json!({ "practice_areas": content.practice_areas.len(), "lawyers": content.lawyers.len() });
         update!(firm {
-            public_site_content: Some(PublicSiteContent { demo, ..content })
+            public_site_content: Some(PublicSiteContent {
+                revision: revision.saturating_add(1),
+                demo,
+                ..content
+            })
         })
         .await?;
         audit(&user, firm_id, "firm.website_content_updated", counts).await

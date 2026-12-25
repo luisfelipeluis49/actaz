@@ -48,6 +48,7 @@ fn identity() -> PublicSiteIdentity {
 
 fn content() -> PublicSiteContent {
     PublicSiteContent {
+        revision: 1,
         phone: Some("+5521977776666".to_owned()),
         email: Some("contato@mouratavares.example.test".to_owned()),
         address: Some("Rua Jatobá, 4321, Niterói/RJ".to_owned()),
@@ -62,7 +63,7 @@ fn content() -> PublicSiteContent {
     }
 }
 
-/// A firm as `firm:create --publish-website` leaves it: online, with nothing but its name.
+/// A firm from before the content moved out of the code: online, with nothing but its name.
 async fn bare_firm() -> laravel::Result<Firm> {
     create!(Firm::factory() {
         name: "Escritório Recém Criado",

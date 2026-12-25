@@ -56,8 +56,11 @@ export const portalStrings = {
         securityBody:
             'O acesso ocorre sem senha, por link e código de uso único com validade curta. Arquivos enviados são armazenados criptografados e processos em segredo de justiça nunca são exibidos no portal.',
         retentionHeading: 'Retenção e direitos do titular',
-        retentionBody:
-            'Registros de sessão e códigos temporários são removidos automaticamente após a expiração. Para exercer seus direitos de acesso, correção ou eliminação, entre em contato com o escritório.',
+        retentionBody: 'Registros de sessão e códigos temporários são removidos automaticamente após a expiração.',
+        rightsBody: (contact: string) =>
+            contact
+                ? `Para exercer seus direitos de acesso, correção ou eliminação, fale com o escritório: ${contact}.`
+                : 'Para exercer seus direitos de acesso, correção ou eliminação, use o contato que você já tem com o escritório.',
         backToPortal: 'Voltar ao portal',
     },
     cases: {

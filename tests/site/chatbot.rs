@@ -2,6 +2,7 @@ use app::models::{Firm, User};
 use laravel::testing::prelude::*;
 
 use crate::common::gemini_transport;
+use crate::common::site_identity::current_form;
 
 async fn enable_website_assistant(app: &Application) -> laravel::Result<()> {
     let firm = Firm::query()
@@ -14,13 +15,13 @@ async fn enable_website_assistant(app: &Application) -> laravel::Result<()> {
         .await?;
     app.patch(format!("/adm/site-identity/{}", firm.id))
         .acting_as(&admin)
-        .json(json!({
+        .json(current_form(&format!("/adm/site-identity/{}", firm.id), json!({
             "responsible_name": "Sociedade Gammaro",
             "registrations": "SP 12345",
             "revocation_email": "privacidade@example.test",
             "transfer_mechanism": "anpd_standard_contractual_clauses",
             "transfer_destination_countries": "Estados Unidos e demais países onde o Google mantém infraestrutura",
-        }))
+        })).await)
         .await
         .assert_redirect();
     app.post(format!("/adm/site-identity/{}/website-assistant", firm.id))

@@ -10,6 +10,7 @@ use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 
 fn form() -> Value {
     json!({
+        "revision": 0,
         "phone": "(11) 3456-7890",
         "email": "contato@example.test",
         "address": "  Rua Nova, 10 \n São Paulo/SP ",
@@ -46,6 +47,7 @@ async fn an_administrator_saves_the_content_and_the_demo_look_stays(app: Applica
     let page = app.get("/adm/site-identity").acting_as(&admin).await;
     page.assert_ok()
         .assert_inertia()
+        .equals("website.revision", 1)
         .equals("website.phone", "(11) 3456-7890")
         .equals("website.enabled", true)
         .equals("website.lawyers.0.name", "Ana Lima");
@@ -116,6 +118,36 @@ async fn wrong_values_are_named_and_change_nothing(app: Application) -> laravel:
     }
     let after = Firm::find_or_fail(firm.id).await?;
     assert_eq!(after.public_site_content, firm.public_site_content);
+    Ok(())
+}
+
+/// Another administrator removed the address and a lawyer. A tab that was opened before still has both.
+#[laravel::test]
+async fn an_older_tab_cannot_bring_removed_content_back(app: Application) -> laravel::Result<()> {
+    let (firm, admin) = (seeded_firm().await?, seeded_user(ADMIN_EMAIL).await?);
+    let path = format!("/adm/site-identity/{}/website", firm.id);
+    let save = async |form: &Value| app.put(&path).acting_as(&admin).json(form.clone()).await;
+    let first = form();
+    save(&first).await.assert_redirect_to("/adm/site-identity");
+    let mut removed = form();
+    removed["revision"] = json!(1);
+    removed["address"] = json!("");
+    removed["lawyers"] = json!("SP 12345 Ana Lima");
+    save(&removed).await.assert_redirect_to("/adm/site-identity");
+    let saved = Firm::find_or_fail(firm.id).await?.public_site_content;
+
+    let mut older_tab = form();
+    older_tab["office_hours"] = json!("9h às 18h");
+    for revision in [json!(1), json!(3), Value::Null] {
+        older_tab["revision"] = revision;
+        save(&older_tab).await.assert_invalid(&["revision"]);
+    }
+    let after = Firm::find_or_fail(firm.id).await?.public_site_content;
+    assert_eq!(after, saved);
+    assert_eq!(
+        after.map(|content| (content.revision, content.address)),
+        Some((2, None))
+    );
     Ok(())
 }
 

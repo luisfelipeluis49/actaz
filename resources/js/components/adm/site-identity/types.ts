@@ -5,6 +5,7 @@ export interface SiteIdentityProps {
     firm_id: number;
     firm_name: string;
     identity: {
+        revision: number;
         responsible_name: string | null;
         registrations: { state: string; number: string }[];
         revocation_email: string | null;
@@ -38,6 +39,7 @@ export interface Website {
     enabled: boolean;
     /** False until the content is saved: the values are then a suggestion, and nobody sees them on the website. */
     saved: boolean;
+    revision: number;
     phone: string | null;
     email: string | null;
     address: string | null;

@@ -39,6 +39,10 @@ pub const SITE_IDENTITY_ASSISTANT_DISABLE_BEFORE_TRANSFER_CHANGE_PT_BR: &str =
 
 pub const SITE_IDENTITY_REVOCATION_REQUIRED_PT_BR: &str =
     "Mantenha um e-mail ou telefone para pedidos de revogação de consentimento.";
+pub const SITE_IDENTITY_WEBSITE_ON_PT_BR: &str =
+    "O site público está ligado. Desligue o site antes de apagar este dado.";
+pub const SITE_IDENTITY_STALE_PT_BR: &str =
+    "A identificação foi alterada em outra aba. Copie o que você digitou, recarregue a página e tente novamente.";
 pub const SITE_IDENTITY_ERP_AI_ACTION_PT_BR: &str = "Escolha ativar ou desativar a IA no ERP.";
 pub const SITE_IDENTITY_ERP_AI_TRANSFER_REQUIRED_PT_BR: &str =
     "Preencha e salve o mecanismo e os países de destino antes de ativar a IA no ERP.";
@@ -57,6 +61,8 @@ pub const WEBSITE_ENABLED_PT_BR: &str = "Site público ligado.";
 pub const WEBSITE_DISABLED_PT_BR: &str = "Site público desligado.";
 pub const WEBSITE_ACTION_PT_BR: &str = "Escolha ligar ou desligar o site público.";
 pub const WEBSITE_IDENTITY_REQUIRED_PT_BR: &str = "Antes de ligar o site, salve o responsável, uma inscrição na OAB e um canal de privacidade em Identificação pública.";
+pub const WEBSITE_STALE_PT_BR: &str =
+    "O conteúdo do site foi alterado em outra aba. Copie o que você digitou, recarregue a página e tente novamente.";
 pub const WEBSITE_ADDRESS_PT_BR: &str = "Use no máximo 200 caracteres no endereço.";
 pub const WEBSITE_HOURS_PT_BR: &str = "Use no máximo 80 caracteres no horário.";
 pub const WEBSITE_AREAS_PT_BR: &str = "Selecione áreas de atuação da lista.";

@@ -7,12 +7,11 @@ use super::seo::{canonical_origin, merge_site_title, public_identity, site_seo};
 use crate::config::services::Gemini;
 use crate::http::handlers::marketing;
 use crate::http::middleware::resolve_firm::{is_marketing_request, require_public_firm};
-use crate::models::firm::{LegacyRevocationContact, WebsiteTransferMechanism};
+use crate::models::firm::WebsiteTransferMechanism;
 use crate::models::{Firm, LgpdGovernanceRecord};
 use crate::services::public_site::PublicSite;
 use crate::services::site_assistant;
 use crate::services::site_theme;
-use crate::support::br_phone::normalize_phone;
 
 /// A page of the website: the one designed for the demo firm, and the one that every other firm has.
 struct SitePage {
@@ -179,22 +178,16 @@ async fn dpo_json(firm: &Firm) -> laravel::Result<Option<serde_json::Value>> {
 
 /// The data controller shown on the privacy page, with the contact through which consent can be revoked.
 fn controller_json(firm: Firm) -> serde_json::Value {
-    let legacy_contact = firm.legacy_revocation_contact();
-    let identity = firm.public_site_identity.unwrap_or_default();
-    let email = identity.revocation_email;
-    let mut phone = identity.revocation_phone.as_deref().and_then(normalize_phone);
-    let mut institutional_email = None;
-    if email.is_none() && phone.is_none() {
-        match legacy_contact {
-            Some(LegacyRevocationContact::InstitutionalEmail(address)) => institutional_email = Some(address),
-            Some(LegacyRevocationContact::Phone(number)) => phone = Some(number),
-            None => {}
-        }
-    }
+    let contact = firm.revocation_contact().unwrap_or_default();
+    let (email, institutional_email) = if contact.is_institutional {
+        (None, contact.email)
+    } else {
+        (contact.email, None)
+    };
     json!({
         "name": firm.name,
         "email": email,
-        "phone": phone,
+        "phone": contact.phone,
         "uses_institutional_email": institutional_email.is_some(),
         "institutional_email": institutional_email,
     })

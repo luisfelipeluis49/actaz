@@ -193,11 +193,7 @@ async fn ensure_revocation_contact(ctx: &CaptureCtx<'_>) -> laravel::Result<()> 
         return Ok(());
     }
     let firm = Firm::find_or_fail(ctx.firm_id).await?;
-    let has_configured_contact = firm
-        .public_site_identity
-        .as_ref()
-        .is_some_and(|identity| identity.revocation_email.is_some() || identity.revocation_phone.is_some());
-    if !has_configured_contact && firm.legacy_revocation_contact().is_none() {
+    if firm.revocation_contact().is_none() {
         return Err(laravel::abort_with(403, SITE_INTAKE_UNAVAILABLE_PT_BR));
     }
     Ok(())
