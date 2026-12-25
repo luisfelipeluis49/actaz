@@ -109,5 +109,7 @@ pub(super) fn confirm_from_preview(p: &nfse::NfsePreview) -> PreviewConfirmation
         csrf_cents: p.amounts.csrf_cents.parse().expect("csrf"),
         taker_digest: p.taker_digest.clone(),
         purchase: None,
+        answers: p.answers.clone(),
+        late_notice_seen: p.note_questions.late_notice.is_some(),
     }
 }

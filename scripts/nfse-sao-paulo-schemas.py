@@ -3,14 +3,18 @@
 
 Usage:
     python3 -I scripts/nfse-sao-paulo-schemas.py <new or empty folder outside the repository>
-    SP_NFSE_SCHEMAS_DIR=<that folder> cargo test --test integration nfse_issuance::sao_paulo_xml::
+    SP_NFSE_SCHEMAS_DIR=<that folder> cargo test --test integration nfse_issuance::sao_paulo
 
 The city publishes the schemas without a licence, so they are never committed. The script reads only the
 public documentation site, never the web service. The archive and every file must match the SHA-256 seen
 on 2026-12-22; a difference means that the city changed them, and then the layout has to be compared
 again before the values here are updated. Python stdlib only.
+
+Exit code 1: the files are not the expected ones. Exit code 3: the site did not answer with an archive, so
+nothing is known about the files; CI then runs without this check.
 """
 import hashlib
+import http.client
 import io
 import sys
 import urllib.parse
@@ -32,6 +36,11 @@ FILES = {
     "xmldsig-core-schema_v02.xsd": "a4d2873908765c0d856ba94f549524e70eefb0e2d1a7d28a691ab3a9b0a7f60c",
 }
 MAX_BYTES = 2 * 1024 * 1024
+UNAVAILABLE = 3
+
+
+class Unavailable(Exception):
+    """The site gave no archive."""
 
 
 class SameSiteOnly(urllib.request.HTTPRedirectHandler):
@@ -40,7 +49,7 @@ class SameSiteOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = urllib.parse.urlsplit(newurl)
         if (target.scheme, target.hostname) != ("https", SITE):
-            raise SystemExit(f"FAIL unexpected redirect to {newurl}")
+            raise Unavailable(f"unexpected redirect to {newurl}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -54,8 +63,14 @@ def checked(name: str, data: bytes, expected: str) -> bytes:
 def download() -> bytes:
     request = urllib.request.Request(URL, headers={"User-Agent": "schema-check"})
     opener = urllib.request.build_opener(SameSiteOnly)
-    with opener.open(request, timeout=60) as reply:
-        return checked("archive", reply.read(MAX_BYTES + 1), ARCHIVE_SHA256)
+    try:
+        with opener.open(request, timeout=60) as reply:
+            data = reply.read(MAX_BYTES + 1)
+    except (OSError, http.client.HTTPException) as error:
+        raise Unavailable(str(error)) from error
+    if not data.startswith(b"PK"):
+        raise Unavailable("the answer is not a ZIP archive")
+    return checked("archive", data, ARCHIVE_SHA256)
 
 
 def main(argv: list[str]) -> int:
@@ -67,7 +82,11 @@ def main(argv: list[str]) -> int:
         raise SystemExit("FAIL choose a folder outside the repository: the schemas are never committed")
     if folder.exists() and any(folder.iterdir()):
         raise SystemExit(f"FAIL {folder} is not empty")
-    archive = zipfile.ZipFile(io.BytesIO(download()))
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(download()))
+    except Unavailable as reason:
+        print(f"UNAVAILABLE {SITE}: {reason}", file=sys.stderr)
+        return UNAVAILABLE
     # Every file is checked before the first one is written, and only names listed above are used.
     schemas = {name: checked(name, archive.read(name), expected) for name, expected in FILES.items()}
     folder.mkdir(parents=True, exist_ok=True)
