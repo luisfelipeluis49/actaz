@@ -569,3 +569,19 @@ await test('the settings open the part that the address names, and say who chang
     );
     await finance.unmount();
 });
+
+await test('a closed month shows the stored estimate, the way to the closing and no button to confirm', async () => {
+    const closed = await render(
+        ImpostosIndex,
+        indexProps({ month_closed: true, stored_estimate: true, can_confirm: false }),
+    );
+    const said = spaces(closed.container.textContent);
+    assert.match(said, /Este mês está fechado\. Estes são os valores guardados no fechamento\./);
+    assert.match(said, /a estimativa não muda e não precisa de nova conferência/);
+    const link = [...closed.container.querySelectorAll('a')].find((a) => a.textContent === 'Ver o fechamento');
+    assert.equal(link.getAttribute('href'), '/erp/financeiro/fechamento?month=2027-06');
+    await closed.unmount();
+    const live = await render(ImpostosIndex, indexProps({ month_closed: false }));
+    assert.doesNotMatch(live.container.textContent, /Este mês está fechado/);
+    await live.unmount();
+});
