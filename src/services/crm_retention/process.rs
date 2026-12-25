@@ -149,6 +149,17 @@ async fn erase_consents_and_opportunities(firm_id: i64, contact_id: i64) -> lara
     )
     .delete()
     .await?;
+    // The reason of a clearance may name the person. Without it the case counts as not checked.
+    query!(
+        "DELETE FROM conflict_clearances c USING legal_cases l
+         WHERE c.firm_id = {firm_id} AND l.firm_id = c.firm_id AND c.legal_case_id = l.id
+           AND l.contact_id = {contact_id}"
+    )
+    .delete()
+    .await?;
+    query!("UPDATE legal_cases SET conflict_status = NULL WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
+        .update()
+        .await?;
     query!("DELETE FROM opportunities WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;

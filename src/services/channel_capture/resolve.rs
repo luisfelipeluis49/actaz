@@ -5,7 +5,7 @@ use laravel::model::create;
 use serde_json::json;
 
 use super::pipeline::CaptureCtx;
-use super::{CaptureChannel, MatchedBy, matching};
+use super::{CaptureChannel, CaptureSender, MatchedBy, matching};
 use crate::events::{ContactCreated, ContactInteractionLogged};
 use crate::models::contact_interaction::ContactInteraction;
 use crate::models::{Contact, record_activity};
@@ -211,8 +211,10 @@ pub(super) async fn log_activity(
     Ok(())
 }
 
+pub(super) const DUPLICATE_FLAGGED: &str = "crm.contact.potential_duplicate_flagged";
+
 async fn log_duplicate_flag(ctx: &CaptureCtx<'_>, contact_id: i64, details: serde_json::Value) -> laravel::Result<()> {
-    log_activity(ctx, "crm.contact.potential_duplicate_flagged", contact_id, details).await
+    log_activity(ctx, DUPLICATE_FLAGGED, contact_id, details).await
 }
 
 async fn announce_contact(ctx: &CaptureCtx<'_>, contact: &Contact) -> laravel::Result<()> {
@@ -265,22 +267,20 @@ async fn create_lead(
     })
 }
 
+pub(super) fn lead_name(sender: &CaptureSender) -> String {
+    let name = sender.name.as_deref().map(str::trim).filter(|name| !name.is_empty());
+    name.unwrap_or("Contato").to_owned()
+}
+
 async fn insert_lead_contact(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> laravel::Result<Contact> {
     let sender = ctx.sender;
-    let name = sender
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Contato")
-        .to_owned();
     let contact = create!(Contact {
         firm_id: ctx.firm_id,
         contact_type: "lead",
         is_company: false,
         status: "new",
         source: ctx.channel.key(),
-        name: name,
+        name: lead_name(sender),
         email: sender.email.clone(),
         phone: sender.phone.clone(),
         subject: ctx.payload.subject.clone(),
