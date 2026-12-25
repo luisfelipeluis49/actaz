@@ -348,9 +348,18 @@ async fn erasure_takes_the_answers_about_who_pays(app: Application) -> laravel::
         json!({"contact_id":id,"public_body_level":"2","csll_agreement":true}),
     )
     .await;
+    // A number that waited for a person since before ADR 0096, and whom to talk to at the company.
+    query!("UPDATE contacts SET tax_document_encrypted='old', contact_person='Joana Teste' WHERE id={id}")
+        .update()
+        .await?;
     assert_eq!(sweep_firm(firm_id, date(2040, 1, 1)).await?, 1);
     app.assert_database_missing("finance_contact_documents", json!({"contact_id":id}))
         .await;
+    app.assert_database_has(
+        "contacts",
+        json!({"id":id,"tax_document_encrypted":null,"contact_person":null}),
+    )
+    .await;
     Ok(())
 }
 

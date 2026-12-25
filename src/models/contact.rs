@@ -21,6 +21,8 @@ pub struct Contact {
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
+    /// Whom to talk to at a company (#519). Personal data of a third person.
+    pub contact_person: Option<String>,
     #[default]
     pub timezone: String,
     #[serde(skip)]
@@ -85,6 +87,16 @@ impl ContactPolicy {
         FirmUser::user_has_permission(user.id, firm_id, "crm.contacts.manage")
             .await
             .unwrap_or(false)
+    }
+
+    /// Registering and editing need the same permission. An anonymized contact stays as it is.
+    pub async fn update(user: &User, contact: &Contact) -> bool {
+        contact.anonymized_at.is_none() && Self::create(user, contact.firm_id).await
+    }
+
+    /// The whole CPF or CNPJ and the address: who may type them may read them. Others see the last four digits.
+    pub async fn see_document(user: &User, firm_id: i64) -> bool {
+        Self::create(user, firm_id).await
     }
 }
 
