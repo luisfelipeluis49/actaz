@@ -30,8 +30,8 @@ use crate::services::agent_routing::{
 };
 use crate::services::agent_run_creation::{CreatedRun, NewRequest, NewSession, continue_session, start_session};
 use crate::services::agent_runtime::{
-    LegalWorkflowKey, LegalWorkflowSpec, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan,
-    effective_erp_ai_enabled, legal_workflow_catalog, list_visible_cases_for_picker, proposals, workflow_spec_from_opt,
+    LegalWorkflowKey, LegalWorkflowSpec, MAX_SUBTASKS, StoredCitations, SubagentType, SubtaskPlan, erp_ai_off,
+    erp_ai_off_notice, legal_workflow_catalog, list_visible_cases_for_picker, proposals, workflow_spec_from_opt,
 };
 use crate::services::connectors::ConnectorTransport;
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES};

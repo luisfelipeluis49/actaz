@@ -164,7 +164,7 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
 - **That deadline has a date set by hand, or is filed (#519):** it stays the only deadline of the act and its date does not move.
   The portal date is stored as a fact, the communication is linked to it, and its responsible person (or whoever can
   take it) gets a notice with the date the portal would give.
-- Deadline titles never name the client or the case; the assignee is the case's responsible lawyer if they can do the work, else the deadline waits in triage and the people who can take it get a notice at once (#519).
+- Deadline titles never name the client or the case; the assignee is the case's responsible lawyer if they can do the work, else (they left the firm, for example) the deadline exists all the same, waits in triage, and the people who can take it get a notice at once. When nobody can, the managers of the team hear it without the case (#519).
 - A linked deadline that was cancelled is shown as "prazo cancelado" in the list and on the page.
 
 Hand-derived dates (TJSP 2027, with Thu 25/03 and Fri 26/03 as Holy Week holidays), in `tests/domicilio.rs`:

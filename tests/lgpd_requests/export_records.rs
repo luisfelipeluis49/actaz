@@ -105,3 +105,19 @@ async fn the_readable_export_has_the_answers_for_the_tax_note(app: Application) 
     }
     Ok(())
 }
+
+/// A number with wrong check digits is kept until a person looks at it (ADR 0096), so the person gets it too.
+#[laravel::test]
+async fn export_has_a_number_under_review(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
+    let contact_id = intake(&app, &f).await?;
+    let old = crypt::encrypt_string("12345678901")?;
+    db::query!("UPDATE contacts SET tax_document_encrypted = {old} WHERE id = {contact_id}")
+        .update()
+        .await?;
+    let (package, text) = exported(f.firm_a.id, contact_id).await?;
+    assert_eq!(package["document_to_review"], "12345678901");
+    assert_eq!(package["payer_document"], Value::Null);
+    assert!(text.contains("12345678901"), "{text}");
+    Ok(())
+}

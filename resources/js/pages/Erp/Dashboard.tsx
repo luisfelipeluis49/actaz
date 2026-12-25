@@ -1,6 +1,7 @@
 import { Head, usePage } from '@inertiajs/react';
 
 import { AskCard } from '../../components/dashboard/AskCard';
+import { FirstSteps, type FirstStep } from '../../components/dashboard/FirstSteps';
 import { HomeAgenda } from '../../components/dashboard/HomeAgenda';
 import { HomeDeadlines } from '../../components/dashboard/HomeDeadlines';
 import { HomePublications } from '../../components/dashboard/HomePublications';
@@ -24,6 +25,8 @@ import ErpLayout from '../../layouts/ErpLayout';
 type DashboardProps = {
     firm: { id: number; name: string; slug: string };
     today: Today;
+    /** Only for administrators, until every step is done or the list is hidden. */
+    first_steps: FirstStep[] | null;
     kpis: Kpis;
     deadlines: HomeDeadline[] | null;
     /** Open deadlines without anybody who can answer for them. */
@@ -78,6 +81,7 @@ export default function Dashboard(props: DashboardProps) {
         <ErpLayout firmName={firm.name} title={greeting(today)} lead={dateLine(today)}>
             <Head title="Início — ActaZ" />
             <div className="grid gap-6">
+                {props.first_steps && <FirstSteps steps={props.first_steps} />}
                 <KpiRow kpis={kpis} today={today.date} />
                 {publication_ops && <StaleTribunals tribunals={publication_ops.stale_tribunals} />}
                 <Lists {...props} />

@@ -6,6 +6,7 @@
 
 mod agenda;
 mod deadlines;
+mod first_steps;
 mod kpis;
 mod publications;
 
@@ -23,11 +24,13 @@ use crate::support::local_time::TIMEZONE;
 
 use agenda::{AgendaEntry, Span};
 use deadlines::DeadlineEntry;
+use first_steps::Step;
 use kpis::Kpis;
 use publications::PublicationEntry;
 
 pub struct Board {
     pub today: Today,
+    pub first_steps: Option<Vec<Step>>,
     pub stagnation_alerts: Option<DashboardSummary>,
     pub publication_ops: Option<PublicationOpsWidget>,
     pub kpis: Kpis,
@@ -106,6 +109,7 @@ pub async fn board(user: &User, ctx: &FirmContext, filters: &BoardFilters) -> la
         agenda: block(Box::pin(agenda::own_items(&viewer, agenda_span)).await),
         agenda_span,
         agenda_until: agenda_span.last_day(viewer.today),
+        first_steps: block(Box::pin(first_steps::load(&viewer)).await),
         stagnation_alerts,
         publication_ops,
     })

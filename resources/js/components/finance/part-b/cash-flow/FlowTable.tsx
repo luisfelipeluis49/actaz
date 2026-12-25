@@ -27,7 +27,9 @@ function Line({ line, personal }: { line: FlowLine; personal: boolean }) {
             <th scope="row" className={NAME}>
                 <span className="tabular-nums">{line.name}</span>
                 {line.name === 'Vencidos' && (
-                    <span className="ml-2 text-xs text-foreground-muted">contados como se fossem pagos hoje</span>
+                    <span className="block text-xs whitespace-normal text-foreground-muted sm:ml-2 sm:inline">
+                        contados como se fossem pagos hoje
+                    </span>
                 )}
             </th>
             <Amount cents={line.income} />
@@ -73,11 +75,12 @@ export function FlowTable({ page, balanceToday, now }: FlowTableProps) {
         <Table
             caption="Fluxo de caixa: o que entrou e saiu e o que está previsto, em reais"
             captionHidden
-            className="table-fixed"
+            /* On a phone the columns take what they need: narrower, and the table scrolls if it must. */
+            className="max-sm:text-xs sm:table-fixed max-sm:[&_td]:px-2 max-sm:[&_th]:px-2"
         >
             <TableHead>
                 <tr>
-                    <TableHeaderCell className="w-[34%]">Período</TableHeaderCell>
+                    <TableHeaderCell className="sm:w-[34%]">Período</TableHeaderCell>
                     {headers.map((label) => (
                         <TableHeaderCell key={label} className="text-right">
                             {label}

@@ -134,6 +134,44 @@ export const inicioText = {
         all: 'Ver em Prazos',
         kinds: { cancelled: 'Publicação cancelada', changed: 'Publicação alterada' },
     },
+    firstSteps: {
+        title: 'Primeiros passos',
+        progress: (done: number, total: number) => `${done} de ${total} concluídos`,
+        hide: 'Ocultar',
+        done: 'Concluído',
+        steps: {
+            team: {
+                title: 'Convide a equipe',
+                body: 'Cada pessoa entra com o próprio acesso e vê só o que o perfil permite.',
+                href: '/adm/users',
+            },
+            oab: {
+                title: 'Cadastre os números da OAB',
+                body: 'Sem a inscrição, as intimações dos advogados não são encontradas no DJEN.',
+                href: '/adm/users',
+            },
+            client: {
+                title: 'Cadastre o primeiro cliente',
+                body: 'Comece pela triagem: ela registra o contato e o consentimento.',
+                href: '/erp/crm/triagem',
+            },
+            case: {
+                title: 'Cadastre o primeiro processo',
+                body: 'Prazos, documentos e publicações ficam ligados a ele.',
+                href: '/erp/juridico/processos/novo',
+            },
+            rates: {
+                title: 'Defina valores por hora',
+                body: 'As horas lançadas passam a ter valor para o faturamento.',
+                href: '/erp/horas/tarifas',
+            },
+            two_factor: {
+                title: 'Ative a verificação em duas etapas',
+                body: 'Guarde os códigos de recuperação fora do computador: sem eles, perder o celular bloqueia a conta.',
+                href: '/seguranca/2fa',
+            },
+        },
+    },
     nothing: {
         title: 'Ainda não há nada para mostrar aqui',
         body: 'Seu perfil não tem acesso aos módulos que aparecem nesta página. Fale com quem administra o sistema no escritório.',

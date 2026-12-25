@@ -347,7 +347,7 @@ async fn retention_index(Authenticated(user): Authenticated<User>) -> laravel::R
     Ok(inertia::render(
         "Erp/Finance/Retention",
         props! { firm => ctx.firm, tax_proceeding, clients, can_manage,
-        purge_note => "A eliminação automática ainda não está habilitada (TODO(M7))." },
+        purge_note => "A eliminação automática ainda não está habilitada." },
     )
     .without_ssr()
     .encrypt_history(true)

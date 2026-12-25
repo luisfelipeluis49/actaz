@@ -4,13 +4,16 @@
 //! Kept beside the client's document in `finance_contact_documents`. The address is encrypted as one JSON
 //! value; nothing searches it.
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
+use laravel::validation::InvalidInput;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::record_activity;
+use crate::services::client_documents::readable;
+use crate::support::municipalities::Municipality;
 
 use super::xml::TakerData;
 
@@ -79,10 +82,23 @@ impl ClientAddress {
         )
     }
 
-    /// Trims, keeps only digits where the field is a number, and refuses an incomplete address.
-    fn normalized(self) -> laravel::Result<Self> {
+    /// For a letter or a contract: with the name of the city, without its code.
+    pub fn postal_line(&self) -> String {
+        let city = Municipality::find(&self.city_ibge).map_or_else(|| self.state.clone(), |city| city.label());
+        let mut parts = vec![self.street.clone(), self.number.clone()];
+        parts.extend(Some(self.complement.clone()).filter(|text| !text.is_empty()));
+        parts.extend([self.district.clone(), city]);
+        let cep = match self.postal_code.len() {
+            8 => format!("{}-{}", &self.postal_code[..5], &self.postal_code[5..]),
+            _ => self.postal_code.clone(),
+        };
+        format!("{}, CEP {cep}", parts.join(", "))
+    }
+
+    /// Trims and keeps only digits where the field is a number.
+    fn trimmed(self) -> Self {
         let digits = |raw: &str| raw.chars().filter(char::is_ascii_digit).collect::<String>();
-        let clean = Self {
+        Self {
             street: self.street.trim().to_owned(),
             number: self.number.trim().to_owned(),
             complement: self.complement.trim().to_owned(),
@@ -90,45 +106,80 @@ impl ClientAddress {
             city_ibge: digits(&self.city_ibge),
             state: self.state.trim().to_ascii_uppercase(),
             postal_code: digits(&self.postal_code),
-        };
+        }
+    }
+
+    /// Refuses an incomplete address.
+    fn normalized(self) -> laravel::Result<Self> {
+        let clean = self.trimmed();
         if clean.is_blank() {
             return Ok(clean);
         }
-        clean.ensure_complete()?;
-        Ok(clean)
+        let problems = clean.problems();
+        if problems.is_empty() {
+            return Ok(clean);
+        }
+        let mut errors = InvalidInput::new();
+        for (field, message) in problems {
+            errors.add(field, message);
+        }
+        Err(errors.into())
     }
 
-    fn ensure_complete(&self) -> laravel::Result<()> {
-        let texts = [
-            ("address_street", &self.street, "Informe o logradouro."),
+    /// The same check for a form that asks for the city and not for the state: the city says it. A blank address is none.
+    pub fn checked(self) -> Result<Option<Self>, Vec<(&'static str, &'static str)>> {
+        let mut clean = self.trimmed();
+        clean.state = Municipality::find(&clean.city_ibge).map_or_else(String::new, |city| city.state.to_owned());
+        if clean.is_blank() {
+            return Ok(None);
+        }
+        let mut problems = clean.problems();
+        if clean.state.is_empty() {
+            problems.retain(|(field, _)| !matches!(*field, "address_state" | "address_city_ibge"));
+            problems.push(("address_city_ibge", "Escolha a cidade na lista."));
+        }
+        if problems.is_empty() {
+            Ok(Some(clean))
+        } else {
+            Err(problems)
+        }
+    }
+
+    /// Every field to correct, with its message.
+    fn problems(&self) -> Vec<(&'static str, &'static str)> {
+        let too_long = |text: &str| text.chars().count() > MAX_FIELD_CHARS;
+        let bad_text = |text: &str| text.is_empty() || too_long(text);
+        let state = STATES.iter().find(|(state, _)| *state == self.state);
+        let city_fits = |prefix: &str| self.city_ibge.len() == 7 && self.city_ibge.starts_with(prefix);
+        let checks = [
             (
+                self.postal_code.len() != 8,
+                "address_postal_code",
+                "Informe o CEP com 8 dígitos.",
+            ),
+            (bad_text(&self.street), "address_street", "Informe o logradouro."),
+            (
+                bad_text(&self.number),
                 "address_number",
-                &self.number,
                 "Informe o número. Se não houver, escreva S/N.",
             ),
-            ("address_district", &self.district, "Informe o bairro."),
-        ];
-        for (field, value, message) in texts {
-            if value.is_empty() || value.chars().count() > MAX_FIELD_CHARS {
-                return Err(invalid(field, message));
-            }
-        }
-        if self.complement.chars().count() > MAX_FIELD_CHARS {
-            return Err(invalid("address_complement", "O complemento é longo demais."));
-        }
-        if self.postal_code.len() != 8 {
-            return Err(invalid("address_postal_code", "Informe o CEP com 8 dígitos."));
-        }
-        let Some((_, prefix)) = STATES.iter().find(|(state, _)| *state == self.state) else {
-            return Err(invalid("address_state", "Informe a UF com 2 letras (ex.: SP)."));
-        };
-        if self.city_ibge.len() != 7 || !self.city_ibge.starts_with(prefix) {
-            return Err(invalid(
+            (
+                too_long(&self.complement),
+                "address_complement",
+                "O complemento é longo demais.",
+            ),
+            (bad_text(&self.district), "address_district", "Informe o bairro."),
+            (state.is_none(), "address_state", "Informe a UF com 2 letras (ex.: SP)."),
+            (
+                state.is_some_and(|(_, prefix)| !city_fits(prefix)),
                 "address_city_ibge",
                 "Informe o código IBGE do município com 7 dígitos, da mesma UF.",
-            ));
-        }
-        Ok(())
+            ),
+        ];
+        checks
+            .into_iter()
+            .filter_map(|(wrong, field, message)| wrong.then_some((field, message)))
+            .collect()
     }
 }
 
@@ -225,6 +276,28 @@ pub(crate) async fn update_client_details_tx(
     Ok(())
 }
 
+/// Stores the address of a contact that has a document, or removes it.
+pub(crate) async fn save_address_tx(
+    tx: &mut Transaction<'_>,
+    (firm_id, contact_id): (i64, i64),
+    address: Option<&ClientAddress>,
+) -> laravel::Result<()> {
+    let encrypted = match address {
+        Some(address) => Some(crypt::encrypt_string(&serde_json::to_string(address)?)?),
+        None => None,
+    };
+    tx.query(
+        "UPDATE finance_contact_documents SET address_encrypted = $3, updated_at = clock_timestamp()
+         WHERE firm_id = $1 AND contact_id = $2",
+    )
+    .bind(firm_id)
+    .bind(contact_id)
+    .bind(encrypted)
+    .update()
+    .await?;
+    Ok(())
+}
+
 /// Which answers changed, never the answers themselves.
 fn answered(details: &ClientDetails) -> serde_json::Value {
     json!({
@@ -286,12 +359,17 @@ pub async fn export_client_details(firm_id: i64, contact_id: i64) -> laravel::Re
     Ok(row.map(ClientRow::into_details))
 }
 
+pub async fn client_address(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ClientAddress>> {
+    let details = export_client_details(firm_id, contact_id).await?;
+    Ok(details.and_then(|details| details.address))
+}
+
 /// The client's number and answers as they are stored.
 #[derive(db::FromRow)]
 pub(super) struct ClientRow {
     pub(super) document_kind: String,
-    pub(super) document_encrypted: Encrypted<String>,
-    address_encrypted: Option<Encrypted<String>>,
+    document_encrypted: String,
+    address_encrypted: Option<String>,
     personal_use: Option<bool>,
     public_body_level: Option<String>,
     federal_state_company: Option<bool>,
@@ -304,7 +382,7 @@ impl ClientRow {
         ClientDetails {
             address: self
                 .address_encrypted
-                .and_then(|raw| serde_json::from_str(raw.as_str()).ok()),
+                .and_then(|raw| serde_json::from_str(&readable(&raw)?).ok()),
             personal_use: self.personal_use,
             public_body_level: self.public_body_level,
             federal_state_company: self.federal_state_company,
@@ -343,13 +421,14 @@ pub(crate) async fn load_taker_data(
     )
     .select_one_as::<ClientRow>()
     .await?;
-    Ok(row.map(|row| taker_from_row(row, name, email)))
+    Ok(row.and_then(|row| taker_from_row(row, name, email)))
 }
 
-pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> TakerData {
-    let (document_kind, document_digits) = (row.document_kind.clone(), row.document_encrypted.as_str().to_owned());
+/// `None` when the number cannot be read: the note then asks for the CPF or CNPJ, as for a client without one.
+pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) -> Option<TakerData> {
+    let (document_kind, document_digits) = (row.document_kind.clone(), readable(&row.document_encrypted)?);
     let details = row.into_details();
-    TakerData {
+    Some(TakerData {
         document_kind,
         document_digits,
         name: name.to_owned(),
@@ -359,5 +438,5 @@ pub(super) fn taker_from_row(row: ClientRow, name: &str, email: Option<&str>) ->
         public_body_level: details.public_body_level,
         federal_state_company: details.federal_state_company,
         csll_agreement: details.csll_agreement,
-    }
+    })
 }

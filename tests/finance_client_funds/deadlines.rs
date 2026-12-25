@@ -300,3 +300,37 @@ async fn statement_numbers_are_gapless_for_successful_statements(_: Application)
     assert_eq!(numbers, vec![(1,), (2,)]);
     Ok(())
 }
+
+/// A closed case keeps the lawyer who left the firm. The task needs somebody who is still there (#519).
+#[laravel::test]
+async fn a_critical_task_never_goes_to_a_removed_lawyer(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let contact = client(firm.id, "Cliente de caso encerrado").await?;
+    let account_id = account(firm.id, &admin, "transitoria_terceiros", "Transitória").await?;
+    let gone = create!(User::factory() {}).await?;
+    let case = create!(LegalCase::factory() {
+        firm_id: firm.id,
+        contact_id: Some(contact),
+        responsible_user_id: Some(gone.id),
+    })
+    .await?;
+    let on = "2027-05-10";
+    receipt(
+        firm.id,
+        &admin,
+        member_id,
+        contact,
+        account_id,
+        Some(case.id),
+        on,
+        10_000,
+    )
+    .await?;
+    app.travel_to("2027-05-17T15:00:00Z".parse::<Timestamp>()?);
+    assert_eq!(client_funds::sweep_critical_tasks().await?, 1);
+    let assignee = query!("SELECT assignee_id FROM tasks WHERE firm_id={firm.id} AND legal_case_id={case.id}")
+        .scalar::<Option<i64>>()
+        .await?;
+    assert_eq!(assignee, Some(Some(admin.id)));
+    Ok(())
+}

@@ -1,4 +1,5 @@
 use super::*;
+use app::services::member_handover::{Answer, Answers, WorkKind};
 
 // --- J3: "Abrir teor" ---------------------------------------------------------------------------------------------
 
@@ -144,7 +145,9 @@ async fn assert_removed_member_keeps_a_pseudonymous_record(w: &World) -> laravel
         .first()
         .await?
         .expect("membership");
-    app::services::member_removal::remove(&membership).await?;
+    let kinds = [WorkKind::Cases, WorkKind::Deadlines, WorkKind::Tasks];
+    let answers = Answers::from(kinds.map(|kind| (kind, Answer::Person(w.admin.id))));
+    app::services::member_removal::remove(w.admin.id, &membership, &answers).await?;
     let opening = DomicilioOpening::query().first().await?.expect("opening log");
     assert_eq!(opening.user_id, None);
     assert!(opening.cpf.is_none());

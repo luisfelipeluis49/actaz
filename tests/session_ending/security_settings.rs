@@ -171,3 +171,28 @@ async fn a_later_logout_elsewhere_does_not_end_the_device_that_changed_the_secon
     assert_signed_in(&app, &here).await;
     Ok(())
 }
+
+#[laravel::test(app = default_sessions)]
+async fn signing_out_everywhere_ends_every_device_and_nobody_else(app: Application) -> laravel::Result<()> {
+    let here = sign_in(&app, true).await;
+    let other = sign_in(&app, true).await;
+    let colleague = app
+        .post("/login")
+        .json(json!({ "email": "admin@gammarogoncalves.com.br", "password": "password" }))
+        .await;
+
+    app.post("/seguranca/sair-de-todos")
+        .with_cookies_from(&here)
+        .await
+        .assert_redirect_to("/login");
+
+    assert_eq!(stored_sessions(user().await?.id).await?, 0);
+    for device in [&here, &other] {
+        assert_signed_out(&app, device).await;
+        only_remember_cookie(&app, device, "/erp")
+            .await
+            .assert_redirect_to("/login");
+    }
+    assert_signed_in(&app, &colleague).await;
+    Ok(())
+}

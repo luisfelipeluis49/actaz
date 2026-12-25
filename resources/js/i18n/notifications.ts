@@ -17,6 +17,12 @@ export const notificationKindLabels: Record<string, string> = {
     publication_review: 'Revisão de publicação',
     stagnation_alert: 'Processo parado',
     deadline_assigned: 'Prazo atribuído',
+    work_handed_over: 'Trabalho transferido',
+    hidden_work_left: 'Trabalho sem responsável',
+    deadline_needs_assignee: 'Prazo sem responsável',
+    deadline_changed: 'Prazo alterado',
+    deadline_cancelled: 'Prazo cancelado',
+    deadline_portal_kept: 'Ciência no portal',
     deadline_filed: 'Prazo protocolado',
     deadline_returned: 'Prazo devolvido',
     deadline_soft_reminder: 'Prazo interno',
@@ -30,6 +36,7 @@ export const notificationKindLabels: Record<string, string> = {
 const KIND_TONES: Record<string, BadgeTone> = {
     deadline_fatal_reminder: 'danger',
     deadline_returned: 'warning',
+    deadline_needs_assignee: 'warning',
     stagnation_alert: 'warning',
     deadline_soft_reminder: 'info',
     hearing_reminder: 'gold',
@@ -52,6 +59,8 @@ export const outboxCategoryLabels: Record<string, string> = {
     portal_login: 'Acesso ao portal',
     portal_document_request: 'Solicitação de documento',
     scheduled_report: 'Relatório agendado',
+    password_reset: 'Redefinição de senha',
+    password_changed: 'Aviso de senha alterada',
 };
 
 export const outboxStatusLabels: Record<string, { label: string; tone: BadgeTone }> = {

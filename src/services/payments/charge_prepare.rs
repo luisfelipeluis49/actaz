@@ -2,6 +2,8 @@ use laravel::crypt::{self, Encrypted};
 use laravel::db::Transaction;
 use serde_json::json;
 
+use crate::services::client_documents::readable;
+
 use super::{Connection, Credentials, NewCharge, Payer, audit, credentials, lock_firm_share_tx, validation_error};
 
 /// What the caller asked for; `amount_cents` defaults to the title's open balance.
@@ -62,7 +64,7 @@ struct ChargeTerms {
 struct Draft<'a> {
     request: &'a ChargeRequest<'a>,
     title: ChargeTitle,
-    document: Encrypted<String>,
+    document: String,
     amount_cents: i64,
     description: String,
     terms: ChargeTerms,
@@ -257,20 +259,15 @@ async fn ensure_boleto_released_tx(
     Ok(())
 }
 
-async fn contact_document_tx(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    contact_id: i64,
-) -> laravel::Result<Encrypted<String>> {
+/// A number that cannot be read counts as missing, as on every other page.
+async fn contact_document_tx(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<String> {
     let document = tx
-        .query(
-            "SELECT document_kind,document_encrypted FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2",
-        )
+        .query("SELECT document_encrypted FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2")
         .bind(firm_id)
         .bind(contact_id)
-        .select_one_as::<(String, Encrypted<String>)>()
+        .scalar::<String>()
         .await?;
-    let Some((_, document)) = document else {
+    let Some(document) = document.as_deref().and_then(readable) else {
         return validation_error(
             "document",
             "Complete o CPF ou CNPJ do contato antes de gerar a cobrança.",

@@ -1,14 +1,16 @@
 import { Head, Link } from '@inertiajs/react';
 
-import { conversationName, FollowUp, SessionRuns, useSessionRuns } from '../../../components/assistant';
+import { conversationName, FollowUp, NotConfigured, SessionRuns, useSessionRuns } from '../../../components/assistant';
 import type { AgentRun, AgentTypeOption, AskContext } from '../../../components/assistant/types';
-import { buttonClasses } from '../../../components/ui';
+import { buttonClasses, Card } from '../../../components/ui';
+import type { AiOff } from '../../../i18n/ai-off';
 import { assistantText, assistenteText as text } from '../../../i18n/assistente';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
     firm_name: string;
     ai_enabled: boolean;
+    ai_off?: AiOff | null;
     agent_types: AgentTypeOption[];
     session: {
         id: number;
@@ -31,7 +33,7 @@ function aboutOf({ legal_case_id: id, is_sealed: sealed = false }: Props['sessio
 }
 
 /** One conversation (#394): its tasks, newest first, and the next question about the same subject. */
-export default function AssistenteSession({ firm_name, ai_enabled, session, runs: sent }: Props) {
+export default function AssistenteSession({ firm_name, ai_enabled, ai_off, session, runs: sent }: Props) {
     const runs = useSessionRuns(session.id, sent);
     const about = aboutOf(session, runs);
     return (
@@ -47,7 +49,13 @@ export default function AssistenteSession({ firm_name, ai_enabled, session, runs
         >
             <Head title={`${text.title} — ${conversationName(session.title)}`} />
             <div className="space-y-6">
-                {ai_enabled && <FollowUp session={session.id} about={about} sealed={Boolean(session.is_sealed)} />}
+                {ai_enabled ? (
+                    <FollowUp session={session.id} about={about} sealed={Boolean(session.is_sealed)} />
+                ) : (
+                    <Card className="p-5">
+                        <NotConfigured as="h2" off={ai_off} />
+                    </Card>
+                )}
                 <SessionRuns runs={runs} />
             </div>
         </ErpLayout>

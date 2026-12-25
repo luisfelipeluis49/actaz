@@ -4,11 +4,11 @@ use laravel::time::civil::Date;
 
 use crate::models::legal_case::SEALED_TITLE;
 use crate::models::{Deadline, LegalCase};
-use crate::services::deadline_assignees::recipients;
+use crate::services::deadline_assignees::{recipients, who_can_decide};
 use crate::services::notifications::{NotificationCategory, NotifyPayload, notify_users};
 use crate::support::deadlines::format_date_br;
 
-use super::{is_case_sealed, others, safe_case_label};
+use super::{is_case_sealed, others, safe_case_label, team_managers};
 
 /// The date moved, or the deadline was corrected without moving it.
 pub async fn notify_deadline_date_changed(
@@ -47,7 +47,7 @@ pub async fn notify_deadline_cancelled(
 }
 
 /// Nobody answers for the deadline, or a person who can no longer do the work. Once for each person and fatal date; the
-/// reminders go on.
+/// reminders go on. When nobody can take it, those who manage the team hear about it too, without the case.
 pub async fn notify_needs_assignee(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<u64> {
     let people = recipients(deadline, legal_case).await?;
     let (title, why) = match deadline.assignee_id {
@@ -68,15 +68,33 @@ pub async fn notify_needs_assignee(deadline: &Deadline, legal_case: &LegalCase) 
         deadline.fatal_deadline
     );
     let what = (title, change.as_str());
-    send(
-        &people,
-        deadline,
-        legal_case,
-        "deadline_needs_assignee",
-        what,
-        Some(once),
-    )
-    .await
+    let kind = "deadline_needs_assignee";
+    let sent = send(&people, deadline, legal_case, kind, what, Some(once.clone())).await?;
+    if !who_can_decide(legal_case).await?.is_empty() {
+        return Ok(sent);
+    }
+    let mut managers = team_managers(deadline.firm_id).await?;
+    managers.retain(|id| !people.contains(id));
+    let hidden = without_the_case(deadline, kind, once);
+    Ok(sent + notify_users(&managers, &hidden).await?)
+}
+
+/// For people who may not know which case it is: only that somebody has to be given access.
+fn without_the_case(deadline: &Deadline, kind: &str, once: String) -> NotifyPayload {
+    let fatal = format_date_br(deadline.fatal_deadline);
+    NotifyPayload {
+        firm_id: deadline.firm_id,
+        legal_case_id: None,
+        category: NotificationCategory::DeadlineWorkflow,
+        kind: kind.to_string(),
+        title: "Prazo sem responsável".to_string(),
+        body: format!(
+            "Um prazo com data fatal em {fatal}, em um processo de acesso restrito, está sem responsável. Peça a quem \
+             vê todos os processos que escolha alguém."
+        ),
+        link_url: None,
+        dedupe_key: Some(once),
+    }
 }
 
 /// A portal date of the same act arrived for a deadline whose date stays as it is: set by hand, or already filed.
