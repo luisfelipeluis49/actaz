@@ -51,6 +51,16 @@ async fn copy_to_target(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<(
     .bind(ids.target_id)
     .insert()
     .await?;
+    // The number says whether the contact is a person or a company, so both come together.
+    tx.query(
+        "UPDATE contacts SET is_company = EXISTS (SELECT 1 FROM finance_contact_documents d
+             WHERE d.firm_id = $1 AND d.contact_id = $2 AND d.document_kind = 'cnpj')
+         WHERE firm_id = $1 AND id = $2",
+    )
+    .bind(ids.firm_id)
+    .bind(ids.target_id)
+    .update()
+    .await?;
     Ok(())
 }
 

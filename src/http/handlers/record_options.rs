@@ -10,6 +10,7 @@ use serde_json::json;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{Contact, ContactPolicy, LegalCase, LegalCasePolicy, User};
 use crate::support::cnj::CnjNumber;
+use crate::support::municipalities::Municipality;
 
 const MAX_OPTIONS: u64 = 20;
 /// No title or name is longer.
@@ -18,6 +19,7 @@ const MAX_LETTERS: usize = 255;
 pub fn routes(route: &mut Router) {
     route.get("/erp/opcoes/processos", cases);
     route.get("/erp/opcoes/contatos", contacts);
+    route.get("/erp/opcoes/municipios", municipalities);
 }
 
 #[laravel::query]
@@ -95,6 +97,29 @@ pub async fn contacts(
         label: contact.name,
         detail: contact.email.or(contact.phone),
         is_sealed: None,
+    });
+    Ok(answer(options.collect()))
+}
+
+/// The cities of Brazil for an address, by their IBGE code. Nothing without letters: there is no "most recent" city.
+pub async fn municipalities(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<OptionFilters>,
+) -> laravel::Result<impl IntoResponse> {
+    FirmContext::resolve_for_user(&user).await?;
+    let typed = filters.typed();
+    let found = if typed.is_empty() {
+        Vec::new()
+    } else {
+        Municipality::search(&typed, MAX_OPTIONS as usize)
+    };
+    let options = found.into_iter().filter_map(|city| {
+        Some(RecordOption {
+            id: city.code.parse().ok()?,
+            label: city.label(),
+            detail: None,
+            is_sealed: None,
+        })
     });
     Ok(answer(options.collect()))
 }

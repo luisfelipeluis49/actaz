@@ -260,10 +260,16 @@ async fn client_retention_uses_the_later_basis_and_has_an_audited_write_path(app
 async fn create_retention_clients(firm: &Firm, admin: &User) -> laravel::Result<(i64, i64)> {
     let first = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:false,status:"active",name:"Cliente atividade" }).await?;
     let second = create!(Contact::factory() { firm_id:firm.id,contact_type:"client",is_company:true,status:"active",name:"Cliente mandato" }).await?;
-    finance_books::update_client_retention(firm.id, first.id, Some("2025-01-01"), Some("12345678901"), admin.id)
+    finance_books::update_client_retention(firm.id, first.id, Some("2025-01-01"), Some("529.982.247-25"), admin.id)
         .await?;
-    finance_books::update_client_retention(firm.id, second.id, Some("2026-08-15"), Some("12345678000199"), admin.id)
-        .await?;
+    finance_books::update_client_retention(
+        firm.id,
+        second.id,
+        Some("2026-08-15"),
+        Some("11.222.333/0001-81"),
+        admin.id,
+    )
+    .await?;
     Ok((first.id, second.id))
 }
 
@@ -326,16 +332,17 @@ async fn assert_retention_rows(firm: &Firm, first_id: i64, second_id: i64) -> la
     let first_row = clients.iter().find(|client| client.contact_id == first_id).unwrap();
     assert_eq!(first_row.last_billing_or_payment_on.as_deref(), Some("2027-07-20"));
     assert_eq!(first_row.retention_ends_on.as_deref(), Some("2033-01-01"));
-    assert_eq!(first_row.tax_document_masked.as_deref(), Some("••••8901"));
+    assert_eq!(first_row.tax_document_masked.as_deref(), Some("••••4725"));
     let second_row = clients.iter().find(|client| client.contact_id == second_id).unwrap();
     assert_eq!(second_row.last_billing_or_payment_on.as_deref(), Some("2024-03-01"));
     assert_eq!(second_row.retention_ends_on.as_deref(), Some("2031-08-15"));
-    let encrypted_document =
-        query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id={firm.id} AND id={first_id}")
-            .scalar::<String>()
-            .await?
-            .unwrap();
-    assert!(!encrypted_document.contains("12345678901"));
+    let encrypted_document = query!(
+        "SELECT document_encrypted FROM finance_contact_documents WHERE firm_id={firm.id} AND contact_id={first_id}"
+    )
+    .scalar::<String>()
+    .await?
+    .unwrap();
+    assert!(!encrypted_document.contains("52998224725"));
     let metadata = query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.client_updated' AND subject_id={first_id}")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(metadata, json!({"kind":"client_retention"}));
@@ -361,6 +368,7 @@ async fn assert_retention_write_path(
             .as_deref(),
         Some("2025-02-01")
     );
+    assert_document_errors_at_the_field(app, admin, first_id).await?;
     grant_permission(firm.id, collaborator.id, "finance.view").await?;
     app.post(format!("/erp/financeiro/retencao/clientes/{first_id}"))
         .acting_as(collaborator)
@@ -377,4 +385,39 @@ async fn assert_retention_write_path(
         .await
         .assert_not_found();
     Ok(())
+}
+
+/// A person, so no CNPJ fits. Before #519 each of these answers was a whole page with "422".
+async fn assert_document_errors_at_the_field(app: &Application, admin: &User, client_id: i64) -> laravel::Result<()> {
+    let path = format!("/erp/financeiro/retencao/clientes/{client_id}");
+    for (field, value) in [
+        ("tax_document", "111.111.111-11"),
+        ("tax_document", "11.222.333/0001-00"),
+        ("tax_document", "12ABC34501DE35"),
+        ("contract_mandate_ended_on", "2025-02-31"),
+    ] {
+        app.post(&path)
+            .acting_as(admin)
+            .form([(field, value)])
+            .await
+            .assert_invalid(&[field]);
+    }
+    assert_eq!(stored_number(client_id).await?.as_deref(), Some("52998224725"));
+    query!("UPDATE contacts SET is_company=true WHERE id={client_id}")
+        .update()
+        .await?;
+    app.post(&path)
+        .acting_as(admin)
+        .form([("tax_document", "12.abc.345/01de-35")])
+        .await
+        .assert_redirect();
+    assert_eq!(stored_number(client_id).await?.as_deref(), Some("12ABC34501DE35"));
+    Ok(())
+}
+
+async fn stored_number(contact_id: i64) -> laravel::Result<Option<String>> {
+    let stored = query!("SELECT document_encrypted FROM finance_contact_documents WHERE contact_id={contact_id}")
+        .scalar::<String>()
+        .await?;
+    stored.map(|number| laravel::crypt::decrypt_string(&number)).transpose()
 }

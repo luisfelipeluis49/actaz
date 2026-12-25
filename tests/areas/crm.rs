@@ -8,6 +8,8 @@ mod common;
 mod channel_capture;
 #[path = "../client_portal/mod.rs"]
 mod client_portal;
+#[path = "../client_registration/mod.rs"]
+mod client_registration;
 #[path = "../contact_consent_migration.rs"]
 mod contact_consent_migration;
 #[path = "../contact_key_rotation.rs"]

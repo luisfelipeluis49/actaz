@@ -1,3 +1,4 @@
+import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { Reveal } from '../../motion';
@@ -24,8 +25,6 @@ export type RetentionClient = {
     retention_ends_on: string | null;
     tax_document_masked: string | null;
 };
-
-type ClientSubmit = (event: FormEvent<HTMLFormElement>, contactId: number) => void;
 
 export const displayDate = (value: string | null) =>
     value ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`)) : '—';
@@ -72,39 +71,49 @@ export function RetentionSettings({ open, setOpen, canManage, note, onSubmit }: 
     );
 }
 
-function ClientForm({ client, onSubmit }: { client: RetentionClient; onSubmit: ClientSubmit }) {
+/** Errors stay at the field of the client they belong to; what was typed stays too. */
+function ClientForm({ client }: { client: RetentionClient }) {
+    const form = useForm({ contract_mandate_ended_on: client.contract_mandate_ended_on ?? '', tax_document: '' });
+    const submit = (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        form.post(`/erp/financeiro/retencao/clientes/${client.contact_id}`, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => form.setData('tax_document', ''),
+        });
+    };
     return (
-        <form onSubmit={(event) => onSubmit(event, client.contact_id)} className="grid min-w-56 gap-2">
-            <FormField label="Data de encerramento">
+        <form onSubmit={submit} className="grid min-w-56 gap-2">
+            <FormField label="Data de encerramento" error={form.errors.contract_mandate_ended_on}>
                 <Input
                     type="date"
                     name="contract_mandate_ended_on"
-                    defaultValue={client.contract_mandate_ended_on ?? ''}
+                    value={form.data.contract_mandate_ended_on}
+                    onChange={(event) => form.setData('contract_mandate_ended_on', event.target.value)}
                 />
             </FormField>
             <FormField
-                label="CPF ou CNPJ (somente dígitos)"
+                label="CPF ou CNPJ"
                 hint={`Documento atual: ${client.tax_document_masked ?? 'não informado'}. O novo documento é criptografado.`}
+                error={form.errors.tax_document}
                 id={`retention-document-input-${client.contact_id}`}
             >
-                <Input type="text" name="tax_document" inputMode="numeric" maxLength={14} autoComplete="off" />
+                <Input
+                    name="tax_document"
+                    maxLength={30}
+                    autoComplete="off"
+                    value={form.data.tax_document}
+                    onChange={(event) => form.setData('tax_document', event.target.value)}
+                />
             </FormField>
-            <Button type="submit" size="sm">
+            <Button type="submit" size="sm" loading={form.processing}>
                 Salvar dados
             </Button>
         </form>
     );
 }
 
-function ClientRow({
-    client,
-    canManage,
-    onSubmit,
-}: {
-    client: RetentionClient;
-    canManage: boolean;
-    onSubmit: ClientSubmit;
-}) {
+function ClientRow({ client, canManage }: { client: RetentionClient; canManage: boolean }) {
     return (
         <TableRow>
             <th scope="row" className="px-4 py-3 text-left align-top font-medium">
@@ -113,11 +122,7 @@ function ClientRow({
             <TableCell className="tabular-nums">{displayDate(client.last_billing_or_payment_on)}</TableCell>
             <TableCell>{client.tax_document_masked ?? 'Não informado'}</TableCell>
             <TableCell>
-                {canManage ? (
-                    <ClientForm client={client} onSubmit={onSubmit} />
-                ) : (
-                    (client.contract_mandate_ended_on ?? '—')
-                )}
+                {canManage ? <ClientForm client={client} /> : (client.contract_mandate_ended_on ?? '—')}
             </TableCell>
             <TableCell className="tabular-nums">
                 {client.retention_ends_on ? displayDate(client.retention_ends_on) : 'Sem data-base'}
@@ -126,15 +131,7 @@ function ClientRow({
     );
 }
 
-export function RetentionTable({
-    clients,
-    canManage,
-    onSubmit,
-}: {
-    clients: RetentionClient[];
-    canManage: boolean;
-    onSubmit: ClientSubmit;
-}) {
+export function RetentionTable({ clients, canManage }: { clients: RetentionClient[]; canManage: boolean }) {
     if (clients.length === 0) return <EmptyState title="Nenhum cliente com prazo informativo" />;
     return (
         <Table
@@ -152,7 +149,7 @@ export function RetentionTable({
             </TableHead>
             <TableBody>
                 {clients.map((client) => (
-                    <ClientRow key={client.contact_id} client={client} canManage={canManage} onSubmit={onSubmit} />
+                    <ClientRow key={client.contact_id} client={client} canManage={canManage} />
                 ))}
             </TableBody>
         </Table>

@@ -429,6 +429,8 @@ async fn absorb_source(tx: &mut Transaction<'_>, ids: Ids) -> laravel::Result<()
         tx,
         ids,
         "UPDATE contacts t SET email = COALESCE(t.email, s.email), phone = COALESCE(t.phone, s.phone),
+             contact_person = COALESCE(t.contact_person, s.contact_person),
+             tax_document_encrypted = COALESCE(t.tax_document_encrypted, s.tax_document_encrypted),
              subject = COALESCE(t.subject, s.subject), description = COALESCE(t.description, s.description),
              is_simples_nacional = CASE WHEN t.is_company THEN COALESCE(t.is_simples_nacional, s.is_simples_nacional) ELSE NULL END,
              legal_basis = COALESCE(t.legal_basis, s.legal_basis),

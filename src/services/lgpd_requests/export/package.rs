@@ -204,7 +204,7 @@ async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {
 
 async fn load_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ExportedContact>> {
     db::query!(
-        "SELECT id, name, email, phone, contact_type, is_simples_nacional, source, subject, description,
+        "SELECT id, name, email, phone, contact_person, contact_type, is_company, is_simples_nacional, source, subject, description,
                 EXTRACT(EPOCH FROM privacy_acknowledged_at)::bigint AS privacy_acknowledged_at,
                 legal_basis,
                 EXTRACT(EPOCH FROM created_at)::bigint AS created_at

@@ -25,14 +25,15 @@ struct CandidateRow {
     finance_document_encrypted: Option<Encrypted<String>>,
 }
 
-/// Normalizes a Brazilian CPF (11 digits) or CNPJ (14 digits) to digits only.
+/// A CPF (11 digits) or CNPJ (14 characters) without its separators. A CNPJ may hold letters since July 2026 (#519).
 pub fn normalize_document(raw: &str) -> Option<String> {
-    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
-    if digits.len() == 11 || digits.len() == 14 {
-        Some(digits)
-    } else {
-        None
-    }
+    let document: String = raw
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let is_cpf = document.len() == 11 && document.bytes().all(|b| b.is_ascii_digit());
+    (is_cpf || document.len() == 14).then_some(document)
 }
 
 fn candidate_sql(open_leads_only: bool) -> &'static str {

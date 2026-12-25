@@ -1,0 +1,80 @@
+//! The same CPF or CNPJ on two contacts.
+
+use super::*;
+
+#[laravel::test]
+async fn the_same_document_names_the_other_contact_and_can_be_confirmed(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = user("admin").await?;
+    let first = registered(&app, &admin, firm_id, person("Marina Teste", CPF)).await?;
+
+    app.post("/erp/crm/contatos/mesmo-documento")
+        .acting_as(&admin)
+        .json(json!({ "document": "52998224725" }))
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "contacts": [{ "id": first.id, "name": "Marina Teste", "contact_type": "client" }]
+        }));
+    let form = person("Marina T. Teste", CPF);
+    register(&app, &admin, form.clone())
+        .await
+        .assert_invalid(&["confirm_same_document"]);
+    register(&app, &admin, with(form, json!({ "confirm_same_document": true })))
+        .await
+        .assert_redirect();
+    let second = named(firm_id, "Marina T. Teste").await?;
+    assert_eq!(number_of(&second).await?, number_of(&first).await?);
+
+    // An edit asks again only when the number changes, and never about the contact itself.
+    save(&app, &admin, &second, person("Marina Tereza Teste", CPF))
+        .await
+        .assert_redirect();
+    let third = registered(&app, &admin, firm_id, person("Outra Pessoa", OTHER_CPF)).await?;
+    save(&app, &admin, &third, person("Outra Pessoa", CPF))
+        .await
+        .assert_invalid(&["confirm_same_document"]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_cnpj_with_letters_is_found_too(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = user("admin").await?;
+    let form = json!({ "kind": "company", "name": "Padaria Teste Ltda.", "document": CNPJ_WITH_LETTERS });
+    let bakery = registered(&app, &admin, firm_id, form).await?;
+    app.post("/erp/crm/contatos/mesmo-documento")
+        .acting_as(&admin)
+        .json(json!({ "document": "12abc34501de35" }))
+        .await
+        .assert_ok()
+        .assert_json_path("contacts.0.id", bakery.id);
+    app.post("/erp/crm/contatos/mesmo-documento")
+        .acting_as(&admin)
+        .json(json!({ "document": "12abc34501de35", "contact_id": bakery.id }))
+        .await
+        .assert_ok()
+        .assert_json(json!({ "contacts": [] }));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_merge_brings_the_document_with_its_kind(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = user("admin").await?;
+    let form = json!({
+        "kind": "company", "name": "Padaria Teste Ltda.", "document": CNPJ, "contact_person": "Joana Teste",
+    });
+    let source = registered(&app, &admin, firm_id, form).await?;
+    let target = create!(Contact::factory() { firm_id: firm_id, contact_type: "client", name: "Padaria" }).await?;
+    app.post(format!("/erp/crm/contatos/{}/mesclar", source.id))
+        .acting_as(&admin)
+        .json(json!({ "target_contact_id": target.id }))
+        .await
+        .assert_redirect();
+    let merged = Contact::find_or_fail(target.id).await?;
+    assert!(merged.is_company);
+    assert_eq!(merged.contact_person.as_deref(), Some("Joana Teste"));
+    assert_eq!(number_of(&merged).await?.as_deref(), Some("11222333000181"));
+    Ok(())
+}

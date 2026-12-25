@@ -3,6 +3,7 @@ use crate::common::pdf::{change_while_drawing, fake_renderer};
 use super::{Fixture, all_drafts_for_case, clause_input, draft_count, fixture, publish_template};
 use app::config::filesystems::VAULT_DISK;
 use app::models::{Contact, LEVEL_CONFIDENCIAL, LEVEL_SIGILOSO, LegalCase, VaultDocument};
+use app::services::client_documents::{self, ClientDocument, Writer};
 use app::services::document_templates::generation;
 use app::services::document_templates::versioning::{self, TemplateInput};
 use app::services::pdf::FakePdfRenderer;
@@ -69,7 +70,7 @@ fn assert_drawn_with_case_data(renderer: &FakePdfRenderer) {
         .collect::<Vec<_>>()
         .join(" ");
     assert!(
-        drawn.contains("Cliente: Maria Teste, CPF 12345678901. Honorários de R$ 1.500,00."),
+        drawn.contains("Cliente: Maria Teste, CPF 529.982.247-25. Honorários de R$ 1.500,00."),
         "{drawn}"
     );
 }
@@ -81,13 +82,8 @@ async fn seed_contact_with_tax_id(firm_id: i64) -> laravel::Result<Contact> {
         name: "Maria Teste",
     })
     .await?;
-    let contact_id = contact.id;
-    let document = laravel::crypt::encrypt_string("12345678901")?;
-    db::query!(
-        "UPDATE contacts SET tax_document_encrypted = {document} WHERE firm_id = {firm_id} AND id = {contact_id}"
-    )
-    .update()
-    .await?;
+    let document = ClientDocument::parse("52998224725").unwrap();
+    client_documents::save(firm_id, contact.id, &document, Writer::default()).await?;
     Ok(contact)
 }
 

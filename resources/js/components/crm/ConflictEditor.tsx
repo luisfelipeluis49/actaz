@@ -62,7 +62,6 @@ function AddPartyForm({ editor, close }: Model & { close: () => void }) {
                         value={add.data.document}
                         onChange={(event) => add.setData('document', event.target.value)}
                         maxLength={24}
-                        inputMode="numeric"
                         autoComplete="off"
                     />
                 </FormField>

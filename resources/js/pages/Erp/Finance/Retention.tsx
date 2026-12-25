@@ -17,7 +17,7 @@ type Props = {
     purge_note: string;
 };
 
-function useRetentionActions(open: boolean) {
+function useSettingsForm(open: boolean) {
     function submit(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
         const data = new FormData(event.currentTarget);
@@ -26,20 +26,12 @@ function useRetentionActions(open: boolean) {
             tax_proceeding_note: open ? data.get('tax_proceeding_note') : null,
         });
     }
-    function updateClient(event: FormEvent<HTMLFormElement>, contactId: number) {
-        event.preventDefault();
-        const data = new FormData(event.currentTarget);
-        router.post(`/erp/financeiro/retencao/clientes/${contactId}`, {
-            contract_mandate_ended_on: data.get('contract_mandate_ended_on') || null,
-            tax_document: data.get('tax_document') || null,
-        });
-    }
-    return { submit, updateClient };
+    return submit;
 }
 
 export default function FinanceRetention({ firm, tax_proceeding, clients, can_manage, purge_note }: Props) {
     const [open, setOpen] = useState(tax_proceeding[0]);
-    const { submit, updateClient } = useRetentionActions(open);
+    const submit = useSettingsForm(open);
     return (
         <ErpLayout
             firmName={firm.name}
@@ -63,7 +55,7 @@ export default function FinanceRetention({ firm, tax_proceeding, clients, can_ma
                     <h2 id="retention-clients-heading" className="font-serif text-2xl text-foreground">
                         Prazo informativo por cliente
                     </h2>
-                    <RetentionTable clients={clients} canManage={can_manage} onSubmit={updateClient} />
+                    <RetentionTable clients={clients} canManage={can_manage} />
                 </section>
             </div>
         </ErpLayout>

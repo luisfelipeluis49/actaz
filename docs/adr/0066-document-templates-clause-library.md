@@ -70,8 +70,8 @@ The catalogue is fixed and documented in the UI (`FIELDS`):
 | Field | Source | Visibility rule |
 | --- | --- | --- |
 | `cliente.nome` | contact | `ContactPolicy::view`; anonymized contacts yield nothing |
-| `cliente.documento` | `contacts.tax_document_encrypted` | Masked to the last four digits unless the user has `modelos.gerir` |
-| `cliente.endereco` | none stored | Always manual (see gaps) |
+| `cliente.documento` | `finance_contact_documents` ([ADR 0095](0095-client-registration-and-document.md)) | Masked to the last four digits unless the user has `modelos.gerir` or `crm.contacts.manage` |
+| `cliente.endereco` | `finance_contact_documents` | Missing, so manual, unless the user has `modelos.gerir` or `crm.contacts.manage` |
 | `processo.numero`, `processo.tribunal`, `processo.area`, `processo.parte_contraria`, `honorarios.contratados` | legal case | Only when `case_data_visible` holds (below) |
 | `advogado.nome`, `advogado.oab` | responsible lawyer and their active principal OAB registration | Same gate as the case |
 | `escritorio.nome`, `escritorio.endereco`, `escritorio.oab` | firm | Always |

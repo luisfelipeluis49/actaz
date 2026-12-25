@@ -2,6 +2,7 @@ use laravel::db::{self, FromRow};
 use serde::Serialize;
 
 use crate::models::{LegalCase, SealedCaseView};
+use crate::services::client_documents;
 use crate::services::client_funds::ClientFundSubledgerBalance;
 
 #[derive(Debug, Serialize, FromRow)]
@@ -170,7 +171,7 @@ async fn withholding_sections(
     from: &str,
     until: &str,
 ) -> laravel::Result<(Vec<WithholdingRow>, Vec<WithholdingTotalRow>)> {
-    let withholding = db::query!(
+    let mut withholding = db::query!(
         "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,c.id AS payer_id,
          COALESCE((SELECT '••••' || right(d.cnpj,4) FROM domicilio_clients d WHERE d.firm_id=c.firm_id AND d.contact_id=c.id LIMIT 1),'não informado') AS payer_document_masked,
          COALESCE(i.invoice_number,'') AS invoice_number,
@@ -184,7 +185,7 @@ async fn withholding_sections(
           AND i.issued_on < (({until}||'-01')::date + interval '1 month')
           AND (i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents>0 OR NOT i.contributions_calculated) ORDER BY i.issued_on,c.id,i.invoice_number"
     ).select_as::<WithholdingRow>().await?;
-    let withholding_totals = db::query!(
+    let mut withholding_totals = db::query!(
         "SELECT to_char(i.issued_on,'YYYY-MM') AS month,c.name AS payer,c.id AS payer_id,
          COALESCE((SELECT '••••' || right(d.cnpj,4) FROM domicilio_clients d WHERE d.firm_id=c.firm_id AND d.contact_id=c.id LIMIT 1),'não informado') AS payer_document_masked,
          sum(i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents+COALESCE(i.typed_withheld_cents,0))::text AS total_cents,
@@ -195,7 +196,31 @@ async fn withholding_sections(
           AND i.issued_on < (({until}||'-01')::date + interval '1 month')
           AND (i.irrf_cents+i.csll_cents+i.csrf_cents+i.iss_cents>0 OR NOT i.contributions_calculated) GROUP BY 1,c.id,c.name,c.firm_id ORDER BY 1,c.id"
     ).select_as::<WithholdingTotalRow>().await?;
+    show_client_documents(firm_id, &mut withholding, &mut withholding_totals).await?;
     Ok((withholding, withholding_totals))
+}
+
+/// The document of the client counts; the monitored CNPJ of the Domicílio only fills in for a client without one.
+async fn show_client_documents(
+    firm_id: i64,
+    rows: &mut [WithholdingRow],
+    totals: &mut [WithholdingTotalRow],
+) -> laravel::Result<()> {
+    let documents = client_documents::masked_by_contact(firm_id).await?;
+    let shown = rows
+        .iter_mut()
+        .map(|row| (row.payer_id, &mut row.payer_document_masked));
+    let shown = shown.chain(
+        totals
+            .iter_mut()
+            .map(|row| (row.payer_id, &mut row.payer_document_masked)),
+    );
+    for (payer_id, masked) in shown {
+        if let Some(document) = documents.get(&payer_id) {
+            masked.clone_from(document);
+        }
+    }
+    Ok(())
 }
 
 /// Autónomo rows and their yearly summary; both empty unless the firm is an autônomo (PF).
@@ -293,8 +318,7 @@ async fn basis_rows(firm_id: i64, from: &str, until: &str, basis: &str) -> larav
 async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<AutonomoRow>> {
     db::query!(
         "SELECT to_char(e.occurred_on,'YYYY-MM') AS month,
-          CASE WHEN fc.nature='receita' THEN CASE WHEN c.id IS NULL OR c.tax_document_encrypted IS NULL THEN 'Não classificado'
-             WHEN c.is_company THEN 'PJ' ELSE 'PF' END ELSE '—' END AS payer_type,
+          CASE WHEN fc.nature='receita' THEN CASE d.document_kind WHEN 'cnpj' THEN 'PJ' WHEN 'cpf' THEN 'PF' ELSE 'Não classificado' END ELSE '—' END AS payer_type,
           CASE WHEN fc.nature='receita' THEN CASE WHEN e.direction='entrada' THEN 'entrada' ELSE 'saida' END
                ELSE CASE WHEN e.direction='saida' THEN 'saida' ELSE 'entrada' END END AS direction,
           sum(CASE
@@ -302,7 +326,7 @@ async fn autonomo_rows(firm_id: i64, from: &str, until: &str) -> laravel::Result
             ELSE -e.amount_cents END)::text AS total_cents
          FROM finance_entries e JOIN finance_categories fc ON fc.firm_id=e.firm_id AND fc.id=e.category_id
          LEFT JOIN finance_entry_links l ON l.firm_id=e.firm_id AND l.entry_id=COALESCE(e.reverses_entry_id,e.id)
-         LEFT JOIN contacts c ON c.firm_id=l.firm_id AND c.id=l.contact_id
+         LEFT JOIN finance_contact_documents d ON d.firm_id=l.firm_id AND d.contact_id=l.contact_id
          WHERE e.firm_id={firm_id} AND e.occurred_on >= ({from}||'-01')::date AND e.occurred_on < (({until}||'-01')::date + interval '1 month')
            AND ((e.direction='entrada' AND fc.nature='receita') OR (e.direction='saida' AND fc.nature='despesa')
              OR (e.direction='saida' AND fc.nature='receita') OR (e.direction='entrada' AND fc.nature='despesa'))

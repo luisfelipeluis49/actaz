@@ -69,6 +69,12 @@ fn write_contact(out: &mut String, pkg: &ExportPackage) {
     if let Some(phone) = &c.phone {
         let _ = writeln!(out, "Telefone: {phone}");
     }
+    if c.is_company {
+        let _ = writeln!(out, "Pessoa jurídica: sim");
+    }
+    if let Some(person) = &c.contact_person {
+        let _ = writeln!(out, "Pessoa de contato: {person}");
+    }
     if let Some(document) = &pkg.personal.payer_document {
         let kind = document.kind.to_uppercase();
         let _ = writeln!(out, "{kind}: {}", document.number);

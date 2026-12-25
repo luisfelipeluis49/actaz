@@ -85,6 +85,11 @@ async fn activate_portal_access_tx(
     Ok(())
 }
 
+/// Ends the logins that were sent to an e-mail address that the contact no longer has.
+pub(crate) async fn end_open_logins_tx(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    invalidate_other_tokens_tx(tx, firm_id, contact_id, laravel::now().timestamp()).await
+}
+
 /// Invalidates remaining unused tokens for `contact_id` once a real login succeeds.
 async fn invalidate_other_tokens_tx(
     tx: &mut Transaction<'_>,
