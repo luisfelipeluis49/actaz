@@ -328,7 +328,7 @@ fn invoice_data(invoice: &ClientInvoice, description: &str, total_minutes: i64, 
     json!({"id":invoice.id,"status":invoice.status,"number":invoice.invoice_number,"issued_on":invoice.issued_on,"due_on":invoice.due_on,
         "competence_month":invoice.competence_month,"description":description,"gross_cents":invoice.gross_cents,"expense_cents":invoice.expense_cents,"irrf_cents":invoice.irrf_cents,"csll_cents":invoice.csll_cents,
         "typed_withheld_cents":invoice.typed_withheld_cents,"typed_withheld_kind":invoice.typed_withheld_kind,"csrf_cents":invoice.csrf_cents,"iss_cents":invoice.iss_cents,"net_cents":invoice.net_cents,"nsfe_number":invoice.nsfe_number,"nsfe_issued_on":invoice.nsfe_issued_on,
-        "public_body_payer":invoice.public_body_payer,"withholding_notes":invoice.withholding_notes(),"irrf_rate_bps":invoicing::irrf_rate_bps(invoice.rule),
+        "public_body_payer":invoice.public_body_payer,"withholding_basis":invoice.withholding_basis(),"irrf_rate_bps":invoicing::irrf_rate_bps(invoice.rule),
         "legacy_tax_rules":invoice.legacy_tax_rules,"autonomous":invoice.autonomous,"simples_nacional":invoice.simples_nacional,
         "total_minutes":total_minutes,"has_free_text":lines.iter().any(|item| item["kind"] == "manual")})
 }
@@ -425,11 +425,9 @@ impl ClientInvoice {
         }
     }
 
-    /// See `WithholdingPreview::withholding_notes`.
-    pub(super) fn withholding_notes(&self) -> Vec<&'static str> {
-        let cents = |amount: Option<&str>| amount.and_then(|cents| cents.parse().ok()).unwrap_or(0_i64);
-        let withheld = (cents(self.irrf_cents.as_deref()), cents(self.csll_cents.as_deref()));
-        invoicing::rule_notes(self.rule, withheld, cents(Some(&self.expense_cents)))
+    /// The rule behind the amounts, when it is not the one of an ordinary company.
+    pub(super) fn withholding_basis(&self) -> Option<&'static str> {
+        invoicing::rule_basis(self.rule)
     }
 
     pub(super) fn is_cancelled(&self) -> bool {

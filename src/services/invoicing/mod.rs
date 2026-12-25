@@ -25,7 +25,7 @@ pub use lifecycle::*;
 pub use nsfe::*;
 pub use payer_answers::{PayerAnswersInput, set_payer_answers};
 pub use public_body::{PayerAnswers, PublicRule};
-pub use public_body::{irrf_rate_bps, rule_notes, withheld_now};
+pub use public_body::{irrf_rate_bps, rule_basis, rule_notes, withheld_now};
 pub use queue::*;
 pub use rotation::*;
 pub use rows::*;

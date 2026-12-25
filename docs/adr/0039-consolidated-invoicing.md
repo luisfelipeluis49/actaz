@@ -127,8 +127,8 @@ Open legal questions (`TODO(legal)` in `withholding.rs`, `public_body.rs` and `f
 1. **Base of IRRF and CSLL.** No official text says whether "the gross value of the note" includes the CBS and IBS that the note states apart. ActaZ uses the whole fee, which never withholds too little.
 2. **CSLL alone in January and February 2027.** IN RFB 2.356/2026 is older than the Supreme Court agreement and does not mention it. ActaZ reads that the agreement postpones this rule too.
 3. **Base of ISS.** The Constitution (arts. 156-A §1 IX and 195 §17) takes CBS and IBS out of the base of other taxes but does not name ISS, and a city may want them inside it. ActaZ follows the national layout.
-4. **Reimbursed expenses paid by a public body.** Arts. 14, 16 and 18 speak of the amount paid and of the gross value of the document, and no official text says whether expenses shown apart are in it. ActaZ keeps them out of the base and says so on the invoice.
-5. **Small amounts of a federal body.** Art. 135 keeps them withheld when the body pays by an electronic Darf in Siafi, which ActaZ cannot know. It waives them and says so on the invoice.
+4. **Reimbursed expenses paid by a public body.** Arts. 14, 16 and 18 speak of the amount paid and of the gross value of the document, and no official text says whether expenses shown apart are in it. ActaZ keeps them out of the base and says so on the draft and in the note preview, never on the client's document.
+5. **Small amounts of a federal body.** Art. 135 keeps them withheld when the body pays by an electronic Darf in Siafi, which ActaZ cannot know. It waives them and says so in the same two places.
 6. **OAB and professional councils.** The Supreme Court treats the councils as federal autarchies (MS 22.643) and says that the OAB is not part of the administration of the Union (ADI 3.026, Tema 1.054). The IN names neither as a payer. The form gives this reading as a hint, and the person who fills it in decides.
 
 ## Consequences

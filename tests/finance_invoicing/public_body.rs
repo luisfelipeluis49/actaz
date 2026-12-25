@@ -113,7 +113,7 @@ async fn the_client_sees_the_rates_of_the_rule(app: Application) -> laravel::Res
         .assert_ok()
         .assert_inertia();
     assert_eq!(page.prop("invoice.irrf_rate_bps").unwrap(), 480);
-    let note = page.prop("invoice.withholding_notes.0").unwrap().to_string();
+    let note = page.prop("invoice.withholding_basis").unwrap().to_string();
     assert!(note.contains("Empresa estatal federal"), "{note}");
     let html = client_pdf(&app, &s, draft).await;
     assert!(
@@ -145,7 +145,8 @@ async fn a_firm_in_simples_receives_the_whole_fee(app: Application) -> laravel::
     Ok(())
 }
 
-/// No official text says whether reimbursed expenses are in the base, so they stay out and the invoice says it.
+/// No official text says whether reimbursed expenses are in the base, so they stay out and the draft says it. The
+/// client's document has the rule, and never the request to check it with the client.
 #[laravel::test]
 async fn reimbursed_expenses_stay_out_of_the_base_with_a_warning(app: Application) -> laravel::Result<()> {
     let _receipts = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
@@ -172,7 +173,8 @@ async fn reimbursed_expenses_stay_out_of_the_base_with_a_warning(app: Applicatio
     s.emit(draft, "2027-06-05").await?;
     assert_eq!(stored(draft).await?, (48_000, 10_000, 0, None, 942_000 + 25_000));
     let html = client_pdf(&app, &s, draft).await;
-    assert!(html.contains("O reembolso de despesas ficou fora"), "{html}");
+    assert!(html.contains("Órgão público federal: retém 4,8% de IRRF"), "{html}");
+    assert!(!html.contains("O reembolso de despesas ficou fora"), "{html}");
     Ok(())
 }
 
@@ -275,11 +277,45 @@ async fn an_issued_invoice_keeps_its_rule(app: Application) -> laravel::Result<(
     answer(&app, &s, "1", "").await;
     assert_eq!(client_pdf(&app, &s, draft).await, before);
     assert_eq!(stored(draft).await?, (48_000, 0, 0, None, 952_000));
-    let changed = query!("UPDATE invoices SET withholding_rule='uniao' WHERE id={draft}")
-        .update()
-        .await;
-    assert!(changed.is_err(), "the rule is immutable");
+    // The database lets these updates change an issued invoice: the number of the note, the encryption key, and the
+    // cancellation. None of them may take another rule along.
+    for (setting, update, refusal) in [
+        (
+            "actaz.invoice_nsfe_replace",
+            "UPDATE invoices SET nsfe_number='1',nsfe_issued_on='2027-06-05',withholding_rule='uniao' WHERE id=$1",
+            "NFS-e data is immutable",
+        ),
+        (
+            "actaz.invoice_key_rotation",
+            "UPDATE invoices SET service_description='outra',withholding_rule='uniao' WHERE id=$1",
+            "invoice state is immutable",
+        ),
+        (
+            "actaz.invoice_cancel",
+            "UPDATE invoices SET status='cancelada',withholding_rule='uniao' WHERE id=$1",
+            "invoice state is immutable",
+        ),
+    ] {
+        let said = refused_update(setting, update, draft).await;
+        assert!(said.contains(refusal), "{setting}: {said}");
+    }
+    assert_eq!(rule(draft).await?.as_deref(), Some("estado_municipio"));
     Ok(())
+}
+
+/// What the database answers to an update of an issued invoice, with the setting that opens the way for it.
+async fn refused_update(setting: &'static str, update: &'static str, invoice: i64) -> String {
+    let done = db::transaction(async |tx| {
+        tx.query("SELECT set_config($1,'on',true)")
+            .bind(setting)
+            .statement()
+            .await?;
+        tx.query(update).bind(invoice).update().await?;
+        Ok(())
+    })
+    .await;
+    done.err()
+        .map_or_else(|| "accepted".to_owned(), |error| format!("{error:?}"))
 }
 
 /// The answers belong to the CNPJ and to the level they were given for.
@@ -351,9 +387,17 @@ async fn a_government_withholds_although_the_contact_is_no_company(app: Applicat
 async fn only_finance_managers_answer_and_only_for_their_clients(app: Application) -> laravel::Result<()> {
     let s = june(&app).await?;
     let form = || [("payer", "1"), ("document", CNPJ)];
-    let member = create!(User::factory() {}).await?;
-    let refused = app.patch(answer_url(s.client_id)).acting_as(&member).form(form()).await;
-    assert!(matches!(refused.status().as_u16(), 403 | 404), "{}", refused.status());
+    let reader = User::query()
+        .filter(User::email.eq("supervisionado@gammarogoncalves.com.br"))
+        .first_or_fail()
+        .await?;
+    grant_finance_permission(s.firm_id, reader.id, "finance.view").await?;
+    app.patch(answer_url(s.client_id))
+        .acting_as(&reader)
+        .form(form())
+        .await
+        .assert_status(403);
+    assert_eq!(answers(s.client_id).await?, Answers::default());
 
     let lead = create!(Contact::factory() { firm_id: s.firm_id, contact_type: "lead", status: "active", name: "Lead" })
         .await?;

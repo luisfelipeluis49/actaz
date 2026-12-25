@@ -157,7 +157,12 @@ pub fn withheld_now(gross_cents: i64, used: Option<PublicRule>, payer: PayerAnsw
     }
 }
 
-/// What the person who bills must know about an amount that this rule gave, and what ActaZ leaves open.
+/// Rates and articles behind an amount, for the client's own document.
+pub fn rule_basis(rule: Option<PublicRule>) -> Option<&'static str> {
+    rule.map(PublicRule::basis)
+}
+
+/// The same for the person who bills, with what ActaZ leaves open. The client's document never has these requests.
 // TODO(legal): no official text says whether reimbursed expenses that the invoice shows apart are in the base ("valor a ser
 // pago", arts. 14 and 16; "valor bruto do documento fiscal", art. 18).
 pub fn rule_notes(

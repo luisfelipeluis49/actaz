@@ -99,11 +99,11 @@ fn heading(body: &mut Html, document: &ClientDocument, title: &str) {
         .markup("</p><p>")
         .text(&dates)
         .markup("</p>");
-    let calculated = invoice.withholding_notes();
-    for note in &calculated {
-        body.markup("<p class=\"note\">").text(note).markup("</p>");
+    let basis = invoice.withholding_basis();
+    if let Some(basis) = basis {
+        body.markup("<p class=\"note\">").text(basis).markup("</p>");
     }
-    if invoice.public_body_payer && calculated.is_empty() {
+    if invoice.public_body_payer && basis.is_none() {
         let notice = if invoice.legacy_tax_rules {
             "Conferir retenções aplicáveis a órgão público pagador (IN RFB nº 1.234/2012)."
         } else {

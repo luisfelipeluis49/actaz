@@ -85,14 +85,14 @@ await test('the rule takes the place of the warning, on the draft and for the cl
         total_minutes: 60,
         public_body_payer: true,
     };
-    const ruled = { ...client, withholding_notes: [NOTE], irrf_rate_bps: 480 };
+    const ruled = { ...client, withholding_basis: NOTE, irrf_rate_bps: 480 };
     const page = await show(InvoiceClient, { invoice: ruled, items: [] });
     assert.match(page.container.textContent, /IRRF retido \(4,8%\)/);
     assert.match(page.container.textContent, /Órgão público federal/);
     assert.doesNotMatch(page.container.textContent, WARNING);
     await page.unmount();
 
-    const older = await show(InvoiceClient, { invoice: { ...client, withholding_notes: [] }, items: [] });
+    const older = await show(InvoiceClient, { invoice: { ...client, withholding_basis: null }, items: [] });
     assert.match(older.container.textContent, /IRRF retido \(1,5%\)/);
     assert.match(older.container.textContent, WARNING);
     await older.unmount();

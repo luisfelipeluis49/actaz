@@ -30,7 +30,7 @@ type Invoice = {
     nsfe_issued_on: string | null;
     public_body_payer: boolean;
     /** The rule of a public payer and what it leaves open. Empty when it was not calculated by one. */
-    withholding_notes?: string[];
+    withholding_basis?: string | null;
     irrf_rate_bps?: number;
     legacy_tax_rules?: boolean;
     autonomous: boolean;
@@ -92,15 +92,15 @@ function federalNotice(invoice: Invoice): string | null {
 
 function InvoiceNotices({ invoice }: { invoice: Invoice }) {
     const federal = federalNotice(invoice);
-    const notes = invoice.withholding_notes ?? [];
+    const basis = invoice.withholding_basis ?? null;
     return (
         <>
-            {notes.map((note) => (
-                <p key={note} role="status" className={noticeClass}>
-                    {note}
+            {basis !== null && (
+                <p role="status" className={noticeClass}>
+                    {basis}
                 </p>
-            ))}
-            {invoice.public_body_payer && notes.length === 0 && (
+            )}
+            {invoice.public_body_payer && basis === null && (
                 <p role="status" className={noticeClass}>
                     {invoice.legacy_tax_rules ? text.publicPayerLegacyClientNotice : text.publicPayerClientNotice}
                 </p>
