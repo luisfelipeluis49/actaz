@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 
 import { FormField, Input, Select } from '@/components/ui';
 
+import { courtArticles } from '../deadlines/courtArticles';
 import { doublingLabels, hearingStrings as t, triggerKindLabels } from '../../i18n/hearings';
 import { PreviewSection, ruleChooser, useDeadlinePreview } from './deadline-preview';
 import { FormDialog, LabelSelectField, MemberSelectField } from './form-parts';
@@ -65,10 +66,12 @@ interface RuleProps {
     rule: DerivedRule | undefined;
     value: string;
     error?: string;
+    /** The court typed in the form, or else the case's CNJ number. */
+    court: string | null;
     onChoose: (code: string) => void;
 }
 
-function RuleField({ rules, rule, value, error, onChoose }: RuleProps) {
+function RuleField({ rules, rule, value, error, court, onChoose }: RuleProps) {
     return (
         <>
             <FormField id="derived-rule" label={`${t.derived.rule}*`} error={error}>
@@ -82,7 +85,7 @@ function RuleField({ rules, rule, value, error, onChoose }: RuleProps) {
             </FormField>
             {rule && (
                 <p className="rounded-control bg-surface-subtle p-2 text-xs text-foreground">
-                    {t.derived.length(rule.length)} · {rule.legal_basis}
+                    {t.derived.length(rule.length, courtArticles(court)?.businessDays)} · {rule.legal_basis}
                 </p>
             )}
         </>
@@ -121,6 +124,14 @@ interface FieldsProps {
     data: DerivedForm;
     errors: Errors;
     setField: SetField;
+}
+
+function TitleField({ data, errors, setField }: FieldsProps) {
+    return (
+        <FormField id="derived-title" label={`${t.derived.deadlineTitle}*`} error={errors.title}>
+            <Input value={data.title} onChange={(e) => setField('title', e.target.value)} maxLength={200} />
+        </FormField>
+    );
 }
 
 function CourtFields({ data, errors, setField }: FieldsProps) {
@@ -179,6 +190,7 @@ export default function DerivedDeadlineDialog({ examination, rules, members, onC
     const { data, setData, errors, processing } = form;
     const rule = rules.find((r) => r.code === data.rule) ?? rules[0];
     const chooseRule = ruleChooser<DerivedForm>(rules, setData);
+    const ruleProps = { rules, rule, value: data.rule, error: errors.rule, onChoose: chooseRule };
     const preview = useDeadlinePreview(previewQuery(examination.legal_case_id, rule, data));
     const fields: FieldsProps = { data, errors, setField: (field, value) => setData(field, value) };
 
@@ -196,10 +208,8 @@ export default function DerivedDeadlineDialog({ examination, rules, members, onC
             processing={processing}
             submitLabel={t.derived.save}
         >
-            <RuleField rules={rules} rule={rule} value={data.rule} error={errors.rule} onChoose={chooseRule} />
-            <FormField id="derived-title" label={`${t.derived.deadlineTitle}*`} error={errors.title}>
-                <Input value={data.title} onChange={(e) => fields.setField('title', e.target.value)} maxLength={200} />
-            </FormField>
+            <RuleField {...ruleProps} court={data.court_ref || examination.case_number} />
+            <TitleField {...fields} />
             <TriggerFields {...fields} hint={rule ? t.derived.triggerHint(rule.trigger_event) : undefined} />
             <CourtFields {...fields} />
             <AssigneeFields {...fields} members={members} />

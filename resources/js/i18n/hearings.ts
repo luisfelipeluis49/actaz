@@ -98,7 +98,7 @@ export const hearingStrings = {
         courtHint: 'Em branco: usa o tribunal do número CNJ do processo.',
         assignee: 'Responsável pelo prazo',
         softOffset: 'Antecedência do prazo interno (dias úteis)',
-        length: (n: number) => `${n} dias úteis (prazo processual, Art. 219 CPC)`,
+        length: (n: number, article?: string) => `${n} dias úteis (prazo processual${article ? `, ${article}` : ''})`,
         preview: 'Prévia do cálculo',
         previewPending: 'Preencha o marco inicial para ver a prévia.',
         save: 'Criar prazo',
@@ -107,7 +107,8 @@ export const hearingStrings = {
         button: 'Prazos da audiência',
         buttonLabel: (date: string) => `Prazos da audiência de ${date}`,
         title: 'Criar prazo contado para trás da audiência',
-        intro: 'O prazo é contado para trás a partir do dia da audiência (excluído), em dias úteis, pulando feriados, dias sem expediente, suspensões e o recesso do Art. 220 CPC. A data nunca é adiada.',
+        intro: (article?: string) =>
+            `O prazo é contado para trás a partir do dia da audiência (excluído), em dias úteis, pulando feriados, dias sem expediente, suspensões e o recesso ${article ? `do ${article}` : 'de 20/12 a 20/01'}. A data nunca é adiada.`,
         rule: 'Prazo',
         actor: (actor: string) => `Quem deve agir: ${actor}`,
         length: (n: number) => `${n} dias úteis antes da audiência`,

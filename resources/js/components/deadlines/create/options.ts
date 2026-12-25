@@ -1,5 +1,7 @@
 /** Options and pure helpers of the "Novo prazo" form (Deadlines/Create). */
 
+import { courtArticles } from '../courtArticles';
+
 export interface CaseOption {
     id: number;
     title: string;
@@ -98,10 +100,14 @@ export const PRESETS = [
     },
 ];
 
-export const KINDS = [
-    { value: 'procedural', label: 'Processual', hint: 'Dias úteis (art. 219 CPC).' },
-    { value: 'substantive', label: 'Material', hint: 'Dias corridos, meses ou anos (art. 132 CC).' },
-];
+/** The two kinds of deadline; the hint of the procedural one names the article of the chosen court (#429). */
+export function kindOptions(court: string | null) {
+    const article = courtArticles(court)?.businessDays.replace('Art.', 'art.');
+    return [
+        { value: 'procedural', label: 'Processual', hint: article ? `Dias úteis (${article}).` : 'Dias úteis.' },
+        { value: 'substantive', label: 'Material', hint: 'Dias corridos, meses ou anos (art. 132 CC).' },
+    ];
+}
 
 /** CNJ segment J = 1 (Supremo Tribunal Federal), from a `J.TR[/unit]` code. */
 export const isStfCode = (code: string | null | undefined) => (code ?? '').split('/')[0].split('.')[0] === '1';
