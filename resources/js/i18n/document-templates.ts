@@ -62,14 +62,21 @@ export const documentTemplatesPtBR = {
         receipt: 'Recibo',
         other: 'Outro',
     } as Record<string, string>,
+    choose: {
+        title: 'Gerar documento',
+        description: 'Escolha o modelo.',
+        hint: 'Os campos são preenchidos com os dados do processo ou do cliente de onde você veio. Você confere tudo antes de gerar.',
+        none: 'Nenhum modelo publicado.',
+        noneHint: 'Publique um modelo em “Modelos e cláusulas” para gerar documentos.',
+    },
     generate: {
         title: 'Gerar documento',
         description:
             'Confira os campos resolvidos a partir dos dados do escritório. Campos sem valor precisam ser preenchidos antes de gerar. O documento entra no Cofre como rascunho.',
         caseLabel: 'Processo',
         contactLabel: 'Cliente ou contato',
-        noCase: 'Sem processo',
-        noContact: 'Sem contato',
+        caseHint: 'Escolher um processo já traz o cliente dele.',
+        subjectLegend: 'De quem são os dados',
         missingTitle: 'Campo',
         valueHeader: 'Valor',
         statusHeader: 'Situação',
@@ -78,7 +85,6 @@ export const documentTemplatesPtBR = {
         hiddenValue: 'Oculto sem permissão',
         submit: 'Gerar minuta no Cofre',
         back: 'Voltar aos modelos',
-        caseHidden: 'Dados do processo não podem ser usados por você. Os campos do processo ficam em branco.',
         sealedNote: 'Dados de processos sigilosos nunca são preenchidos automaticamente.',
     },
 };

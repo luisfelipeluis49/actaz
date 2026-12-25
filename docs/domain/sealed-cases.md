@@ -172,7 +172,7 @@ anyone outside the allow-list can see the case. Who: `LegalCasePolicy::lift_secr
    strict secrecy is turned off, and `legal_case.unsealed`, `legal_case.released` (and
    `legal_case.strict_seal_disabled` if it was strict) are logged with `{}`.
 
-The allow-list rows are **kept** but have no effect while the case is unsealed; sealing again restores the same members
+The allow-list rows are **kept**. While the case is `normal` they have no effect; while it is `confidencial` they are its team (ADR 0064, #519); sealing again restores the same members
 (plus the actor and responsible lawyer) and clears the previous lifting. After the release the panel shows
 "Segredo de justiça levantado por decisão de dd/MM/yyyy".
 
@@ -245,8 +245,9 @@ remove members.
 | POST | `/erp/juridico/cases/{id}/membros` | `law::case_members::store` | `CaseMemberPolicy::manage`; `user_id` must be an active member of the firm |
 | DELETE | `/erp/juridico/cases/{id}/membros/{user_id}` | `law::case_members::destroy` | same; the last member can't be removed ("O processo sigiloso precisa de pelo menos um membro autorizado.") |
 
-Both routes 404 for unsealed cases and for users who can't see the case. Activity: `legal_case.member_added` and
-`legal_case.member_removed` with `{ "user_id": ... }`.
+The same routes change the team of a confidential case (`cases.md`). They 404 for normal cases and for users who can't see the case. Activity: `legal_case.member_added` and
+`legal_case.member_removed` with `{ "user_id": ... }`. Sealing a case in the form logs `member_added` for the people it puts on the
+list, and needs standing access: with emergency access only, it is refused (ADR 0064).
 
 ## Encryption at rest
 

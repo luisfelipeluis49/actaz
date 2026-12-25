@@ -14,6 +14,7 @@
 //! to eproc under Res. TJSP 963/2025).
 
 use crate::services::court_filing::CourtFilerError;
+use crate::services::court_filing::mni_address_book::MniAddressBook;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CourtInstance {
@@ -219,7 +220,7 @@ pub fn verified_mni_endpoint_for_court(court_code: &str) -> Option<&'static str>
         .map(|entry| entry.url)
 }
 
-/// Production endpoint lookup for `PjeMniCourtFiler` requiring both court code and matching instance.
+/// Production endpoint lookup requiring both court code and matching instance.
 pub fn mni_endpoint_for_court_instance(
     court_code: &str,
     instance: Option<CourtInstance>,
@@ -227,13 +228,7 @@ pub fn mni_endpoint_for_court_instance(
     let Some(inst) = instance else {
         return Err(CourtFilerError::validation("instance_unknown"));
     };
-    let Some(entry) = mni_endpoint_entry_for_instance(court_code, inst) else {
-        return Err(CourtFilerError::validation("instance_unsupported"));
-    };
-    if entry.is_enabled() && entry.url.starts_with("https://") {
-        return Ok(entry.url);
-    }
-    Err(CourtFilerError::failure("unsupported_court_endpoint", false))
+    MniAddressBook::LIVE.production_url(court_code, inst)
 }
 
 /// Production endpoint lookup for `PjeMniCourtFiler`: refuses unverified, unhomologated, or unknown courts.
@@ -289,11 +284,7 @@ pub fn verified_homologation_endpoint_for_court_instance(
     court_code: &str,
     instance: CourtInstance,
 ) -> Option<&'static str> {
-    let trimmed = court_code.trim();
-    PJE_MNI_HOMOLOGATION_ENDPOINTS
-        .iter()
-        .find(|e| e.court_code == trimmed && e.instance == instance && e.is_enabled() && e.url.starts_with("https://"))
-        .map(|e| e.url)
+    MniAddressBook::LIVE.homologation_url(court_code, instance)
 }
 
 /// True only when `url` exactly matches a verified HTTPS entry in `PJE_MNI_HOMOLOGATION_ENDPOINTS`
@@ -308,7 +299,7 @@ pub fn is_allowlisted_endpoint(url: &str) -> bool {
     production_allows(url, PJE_MNI_ENDPOINTS, PJE_MNI_HOMOLOGATION_ENDPOINTS)
 }
 
-fn homologation_allows(
+pub(super) fn homologation_allows(
     url: &str,
     production: &[MniEndpointEntry],
     homologation: &[MniHomologationEndpointEntry],
@@ -318,7 +309,7 @@ fn homologation_allows(
         && homologation.iter().any(|h| h.is_enabled() && h.url == url)
 }
 
-fn production_allows(
+pub(super) fn production_allows(
     url: &str,
     production: &[MniEndpointEntry],
     homologation: &[MniHomologationEndpointEntry],

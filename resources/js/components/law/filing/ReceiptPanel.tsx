@@ -1,7 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { formatDateTime, filingText as t } from '../../../i18n/filingPackages';
+import { formatDateTime, filingText as t, toBrasiliaInput } from '../../../i18n/filingPackages';
 import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { Button, buttonClasses, FormField, Input } from '../../ui';
 import { Detail, Notice, SectionCard } from '../../deadlines/surface';
@@ -23,7 +23,7 @@ function useReceiptForm(pkg: PackageDetail) {
     const form = useForm<ReceiptData>({
         revision: String(pkg.revision),
         protocol_number: pkg.protocol_unconfirmed ? '' : (pkg.protocol_number ?? ''),
-        filed_at: '',
+        filed_at: pkg.protocol_unconfirmed ? '' : toBrasiliaInput(pkg.court_filed_at),
         receipt: null,
     });
     const check = useUploadCheck('proof');
@@ -45,7 +45,7 @@ function useReceiptForm(pkg: PackageDetail) {
 
 type ReceiptForm = ReturnType<typeof useReceiptForm>['form'];
 
-function ProtocolFields({ form }: { form: ReceiptForm }) {
+function ProtocolFields({ form, fromCourt }: { form: ReceiptForm; fromCourt: boolean }) {
     return (
         <>
             <FormField
@@ -64,7 +64,7 @@ function ProtocolFields({ form }: { form: ReceiptForm }) {
             <FormField
                 id="filed_at"
                 label={t.receipt.filedAt}
-                hint={t.receipt.filedAtHint}
+                hint={fromCourt ? t.receipt.filedAtCourtHint : t.receipt.filedAtHint}
                 error={form.errors.filed_at}
             >
                 <Input
@@ -88,7 +88,7 @@ function ReceiptUploadForm({ pkg }: { pkg: PackageDetail }) {
             className="space-y-4"
             data-filing="receipt-form"
         >
-            <ProtocolFields form={form} />
+            <ProtocolFields form={form} fromCourt={Boolean(pkg.court_filed_at) && !pkg.protocol_unconfirmed} />
             <FormField
                 id="receipt"
                 label={t.receipt.file}
@@ -135,6 +135,21 @@ function FiledRecord({ pkg }: { pkg: PackageDetail }) {
     );
 }
 
+/** Every number the panel does not already show. A second number can mean that the court has the petition twice. */
+function numbersToExplain(pkg: PackageDetail): string[] {
+    const secondary = pkg.status === 'filed' && pkg.secondary_protocol_number ? [pkg.secondary_protocol_number] : [];
+    return [...secondary, ...(pkg.other_court_numbers ?? [])];
+}
+
+function OtherNumbersNotice({ numbers, registered }: { numbers: string[]; registered: boolean }) {
+    if (numbers.length === 0) return null;
+    return (
+        <Notice tone="warning" data-filing="other-court-numbers">
+            {registered ? t.receipt.otherNumbersNotice(numbers) : t.receipt.discardedNumbersNotice(numbers)}
+        </Notice>
+    );
+}
+
 function Pending({
     pkg,
     access,
@@ -174,7 +189,8 @@ function receiptDescription(pkg: PackageDetail, hasReceiptForm: boolean): string
 
 /** Assisted filing: records the protocol number and receipt in the Vault (also directly after handoff). */
 export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; access: FilingAccess }) {
-    if (pkg.status === 'cancelled' && !isFlaggedProtocolRecovery(pkg)) return null;
+    const otherNumbers = numbersToExplain(pkg);
+    if (pkg.status === 'cancelled' && !isFlaggedProtocolRecovery(pkg) && otherNumbers.length === 0) return null;
     const hasReceiptForm = canRecordManualReceipt(pkg, access);
     return (
         <SectionCard
@@ -183,12 +199,16 @@ export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; acce
             description={receiptDescription(pkg, hasReceiptForm)}
             className="space-y-4"
         >
+            <OtherNumbersNotice numbers={otherNumbers} registered={Boolean(pkg.protocol_number)} />
             {pkg.status === 'filed' ? (
                 <FiledRecord pkg={pkg} />
             ) : (
                 <Pending pkg={pkg} access={access} hasReceiptForm={hasReceiptForm} />
             )}
-            {hasReceiptForm && <ReceiptUploadForm pkg={pkg} />}
+            {/* The answer to a send can bring the number and its time while the empty form is already on the screen. */}
+            {hasReceiptForm && (
+                <ReceiptUploadForm key={`${pkg.protocol_number ?? ''}|${pkg.court_filed_at ?? ''}`} pkg={pkg} />
+            )}
         </SectionCard>
     );
 }

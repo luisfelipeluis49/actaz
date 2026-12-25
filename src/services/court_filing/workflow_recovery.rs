@@ -11,12 +11,12 @@ use crate::models::filing_package::{
 };
 use crate::models::{FilingAttempt, FilingPackage, LegalCase, User, record_activity};
 use crate::services::court_filing::FilingSubmissionResult;
+use crate::services::court_filing::workflow_attempts::{NewAttempt, insert_attempt_tx};
 use crate::services::court_filing::workflow_helpers::{
     conflicting_protocol_sha256, insert_activity_tx, lock_package, protocol_sha256,
     replaced_unconfirmed_protocol_sha256,
 };
 use crate::services::court_filing::workflow_outcome::SubmitOutcome;
-use crate::services::court_filing::workflow_receipt::insert_attempt_returning;
 use crate::services::court_filing::workflow_storage::ReceiptStorage;
 
 pub use crate::services::court_filing::workflow_court_check::{
@@ -116,9 +116,29 @@ pub(super) struct LateReplyInput<'a> {
     pub receipt_sha256: &'a str,
     pub result: Option<&'a FilingSubmissionResult>,
     pub storage_timeout: Duration,
+    /// Set when the answer waited on the storage disk (`workflow_unsaved`).
+    pub recovery_key: Option<&'a str>,
+    /// The court's date and time for this number.
+    pub court_filed_at: Option<Timestamp>,
 }
 
-enum LateReplyTxResult {
+impl LateReplyInput<'_> {
+    fn attempt<'a>(&'a self, actor_user_id: i64, status: &'a str, error_code: &'a str) -> NewAttempt<'a> {
+        NewAttempt {
+            channel: self.channel,
+            actor_user_id,
+            status,
+            error_code: Some(error_code),
+            receipt_sha256: Some(self.receipt_sha256),
+            protocol_plain: Some(self.protocol_plain),
+            recovery_key: self.recovery_key,
+            court_filed_at: self.court_filed_at,
+            ..NewAttempt::default()
+        }
+    }
+}
+
+pub(super) enum LateReplyTxResult {
     AlreadyFiled {
         package: FilingPackage,
         attempt: FilingAttempt,
@@ -135,8 +155,8 @@ enum LateReplyTxResult {
 /// Persists a late court reply in two strict phases:
 /// 1. First transaction immediately saves `protocol_number_encrypted` (never overwriting an existing
 ///    protocol), sets `handoff_requires_court_check = TRUE`, and records the attempt + audit entry.
-///    If the row is already `filed`, logs the conflict and returns `AlreadyFiledLateReply` without
-///    storing any file or touching the package.
+///    If the row is already `filed`, keeps the number on the attempt and returns `AlreadyFiledLateReply`
+///    without storing any file or touching the package.
 /// 2. Only for unfiled rows, archives the court receipt in Vault only (NEVER creating a deadline
 ///    `filing_proof`), then attaches the Vault document ID in a short second transaction if the row
 ///    is still unfiled and holds the same protocol.
@@ -160,6 +180,7 @@ pub(super) async fn record_late_reply(
             attempt,
             error_code: error_code.to_string(),
             matches_existing,
+            other_protocol: (!matches_existing).then(|| input.protocol_plain.to_string()),
         }),
         LateReplyTxResult::Recorded {
             package: saved_pkg,
@@ -202,7 +223,7 @@ async fn store_and_attach_late_receipt(
         .unwrap_or(saved_pkg)
 }
 
-async fn record_late_reply_tx(
+pub(super) async fn record_late_reply_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
     package_id: i64,
@@ -246,17 +267,8 @@ async fn insert_late_reply_attempt_tx(
     actor_id: i64,
     input: &LateReplyInput<'_>,
 ) -> laravel::Result<FilingAttempt> {
-    insert_attempt_returning(
-        tx,
-        locked.firm_id,
-        locked.id,
-        input.channel,
-        actor_id,
-        ATTEMPT_STATUS_HANDOFF_REQUIRED,
-        Some(LATE_REPLY_ERROR_CODE),
-        Some(input.receipt_sha256),
-    )
-    .await
+    let new_attempt = input.attempt(actor_id, ATTEMPT_STATUS_HANDOFF_REQUIRED, LATE_REPLY_ERROR_CODE);
+    insert_attempt_tx(tx, locked, new_attempt).await
 }
 
 async fn log_late_reply_recorded_tx(
@@ -304,17 +316,7 @@ async fn record_late_reply_on_filed_tx(
     } else {
         (ATTEMPT_STATUS_HANDOFF_REQUIRED, LATE_REPLY_ALREADY_FILED_CODE)
     };
-    let attempt = insert_attempt_returning(
-        tx,
-        locked.firm_id,
-        locked.id,
-        input.channel,
-        actor_id,
-        attempt_status,
-        Some(error_code),
-        Some(input.receipt_sha256),
-    )
-    .await?;
+    let attempt = insert_attempt_tx(tx, &locked, input.attempt(actor_id, attempt_status, error_code)).await?;
     log_already_filed_late_reply_tx(tx, &locked, actor_id, attempt.id, input, error_code, conflict_sha).await?;
     Ok(LateReplyTxResult::AlreadyFiled {
         package: locked,

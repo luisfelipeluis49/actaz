@@ -8,22 +8,19 @@
 //! loses the court's reply, and never triggers a second send.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::models::{FilingPackage, LegalCase, User};
 use crate::services::court_filing::workflow_claim::prepare_filing_request;
+use crate::services::court_filing::workflow_entry::SubmitLimits;
 use crate::services::court_filing::workflow_errors::revert_submitting_status;
 use crate::services::court_filing::workflow_outcome::SubmitOutcome;
 use crate::services::court_filing::workflow_protocol::validate_filed_at;
 use crate::services::court_filing::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
-use crate::services::court_filing::workflow_submit::{
-    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, run_claimed_submission,
-};
+use crate::services::court_filing::workflow_submit::run_claimed_submission;
 use crate::services::court_filing::{CourtFiler, ManualReceiptInput};
 
 pub struct DetachedStorageConfig {
-    pub submit_timeout: Duration,
-    pub storage_timeout: Duration,
+    pub limits: SubmitLimits,
     pub storage: Arc<dyn ReceiptStorage>,
 }
 
@@ -43,8 +40,7 @@ pub async fn submit_filing_detached(
         manual_receipt,
         filer,
         DetachedStorageConfig {
-            submit_timeout: Duration::from_secs(SUBMIT_TIMEOUT_SECS),
-            storage_timeout: Duration::from_secs(RECEIPT_STORAGE_TIMEOUT_SECS),
+            limits: SubmitLimits::default(),
             storage: Arc::new(VaultReceiptStorage),
         },
     )
@@ -138,8 +134,7 @@ fn launch_detached_submission(
             &actor,
             claimed,
             filer.as_ref(),
-            config.submit_timeout,
-            config.storage_timeout,
+            config.limits,
             config.storage.as_ref(),
         )
         .await;

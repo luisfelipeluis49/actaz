@@ -108,6 +108,9 @@ pub struct FilingPackage {
     /// a different manual receipt or an explicit court-check clearance with a written reason.
     #[default]
     pub protocol_unconfirmed: bool,
+    /// The court's own date and time for a confirmed `protocol_number_encrypted`, saved together with it (#457).
+    /// `filed_at` is set only when the filing is complete.
+    pub court_filed_at: Option<Timestamp>,
     pub filing_proof_id: Option<i64>,
     pub receipt_vault_document_id: Option<i64>,
     #[default]
@@ -152,7 +155,29 @@ pub struct FilingAttempt {
     pub status: String,
     pub error_code: Option<String>,
     pub receipt_sha256: Option<String>,
+    /// The number of this answer of the court, kept whatever happens to the package afterwards (#457).
+    #[default]
+    #[serde(skip)]
+    pub protocol_number_encrypted: Option<Encrypted<String>>,
+    #[default]
+    #[serde(skip)]
+    pub secondary_protocol_encrypted: Option<Encrypted<String>>,
+    #[default]
+    #[serde(skip)]
+    pub recovery_key: Option<String>,
+    /// The court's own date and time for `protocol_number_encrypted` (#457).
+    pub court_filed_at: Option<Timestamp>,
     pub created_at: Timestamp,
+}
+
+impl FilingAttempt {
+    pub fn court_numbers(&self) -> Vec<String> {
+        [&self.protocol_number_encrypted, &self.secondary_protocol_encrypted]
+            .into_iter()
+            .flatten()
+            .map(|n| n.as_str().to_string())
+            .collect()
+    }
 }
 
 pub struct FilingPackagePolicy;

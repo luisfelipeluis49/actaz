@@ -137,6 +137,7 @@ async fn adm_settings_policy_and_cross_firm_isolation(app: Application) -> larav
         .await
         .assert_status(404);
 
+    assert_an_empty_form_is_refused_in_portuguese(&app, &admin_a, firm_a.id).await;
     assert_saved_tokens_are_never_returned(&app, &admin_a, firm_a.id).await;
     assert_revision_is_required_on_update(&app, &admin_a, firm_a.id).await;
 
@@ -157,6 +158,21 @@ async fn assert_cross_firm_thread_is_404(app: &Application, admin: &User, other_
         .assert_status(404);
 
     Ok(())
+}
+
+/// The required fields are refused with the screen's own words.
+async fn assert_an_empty_form_is_refused_in_portuguese(app: &Application, admin: &User, firm_id: i64) {
+    app.post(format!("/adm/whatsapp/{firm_id}"))
+        .acting_as(admin)
+        .json(json!({"waba_id": "", "phone_number_id": " "}))
+        .await
+        .assert_invalid_messages(&[
+            ("waba_id", "Informe o ID da conta comercial (WABA ID)."),
+            (
+                "phone_number_id",
+                "Informe o ID do número de telefone (Phone Number ID).",
+            ),
+        ]);
 }
 
 /// Admin A saves firm A connection -> token never returned

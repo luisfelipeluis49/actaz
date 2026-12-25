@@ -53,7 +53,7 @@ async fn assert_fallback_sent_with_one_handover_task(
     assert!(
         fake_wa.sent.lock().unwrap()[0]
             .body
-            .contains("atendimento automático está indisponível")
+            .contains("Uma pessoa da nossa equipe vai responder")
     );
     assert_eq!(crm_task_count(firm_id).await?, 1);
 

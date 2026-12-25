@@ -3,19 +3,22 @@
 //! Validates every envelope produced by `mni_schema::build_entregar_manifestacao_soap` against the
 //! structural rules of CNJ MNI 2.2.2 (`servico-intercomunicacao-2.2.2.wsdl`,
 //! `tipos-servico-intercomunicacao-2.2.2.xsd`, `intercomunicacao-2.2.2.xsd`, and the official CNJ
-//! specification PDF `interoperabilidade_2.2.2.pdf`, accessed 2026-12-23).
+//! specification PDF `interoperabilidade_2.2.2.pdf`, accessed 2026-12-25).
 //!
 //! Because CNJ's `.xsd` files carry no explicit open-source redistribution licence, ActaZ does not
 //! commit third-party XSD files into this public repository; instead, this first-party validator
 //! runs in CI (`cargo test`) to enforce element order, namespaces, attribute names, and payload
-//! encodings on generated requests.
+//! encodings on generated requests. The fixture in `tests/fixtures/mni` is the exact request the builder
+//! produces, and `scripts/mni-xsd-check.py` validates that fixture against the official files by hand.
 
 use std::collections::HashSet;
 
 use base64::Engine;
 use roxmltree::{Document, Node};
 
-use crate::services::court_filing::mni_schema::{NS_INTER, NS_SERVICE, NS_SOAP, NS_TYPES, parse_mni_datetime};
+use crate::services::court_filing::mni_schema::{
+    MNI_HASH_ALGORITHM, NS_INTER, NS_SERVICE, NS_SOAP, NS_TYPES, parse_mni_datetime,
+};
 
 const ALLOWED_DOC_ATTRS: &[&str] = &[
     "idDocumento",
@@ -255,7 +258,10 @@ fn validate_assinatura(node: Node<'_, '_>) -> Result<(), String> {
     {
         return Err("PEM cadeiaCertificado must preserve line breaks and PEM boundaries".to_string());
     }
-    let _alg = require_non_empty_attr(node, "algoritmoHash")?;
+    let algorithm = require_non_empty_attr(node, "algoritmoHash")?;
+    if algorithm != MNI_HASH_ALGORITHM {
+        return Err(format!("algoritmoHash must be {MNI_HASH_ALGORITHM}, got '{algorithm}'"));
+    }
     Ok(())
 }
 
@@ -307,7 +313,6 @@ mod tests {
             bytes: SecretBytes::new(b"%PDF-1.4\n%%EOF\n".to_vec()),
             signature: Some(DetachedDocumentSignature {
                 signature_b64: "U0lHTkFUVVJF".to_string(),
-                algorithm: "SHA256withRSA".to_string(),
                 signed_at_mni: "20261223120000".to_string(),
                 cert_chain_pem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n".to_string(),
             }),
@@ -359,6 +364,35 @@ mod tests {
 
         let flat_pem = xml.replace("&#10;", " ");
         assert!(validate_mni_222_request(&flat_pem).is_err());
+    }
+
+    /// The file that `scripts/mni-xsd-check.py` validates against the official schema of the CNJ. When the
+    /// request changes on purpose, run the test with `MNI_WRITE_FIXTURE=1` and then run the script again.
+    #[test]
+    fn the_fixture_checked_against_the_official_schema_is_our_request() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/mni/entregar-manifestacao-2.2.2.xml"
+        );
+        let docs = ["petition", "procuracao", "guia", "evidence", "other"]
+            .iter()
+            .enumerate()
+            .map(|(i, role)| signed_doc(&(i + 1).to_string(), (i > 0).then_some("1"), u8::from(i == 1), role))
+            .collect::<Vec<_>>();
+        let soap = build_entregar_manifestacao_soap(&MniManifestacaoRequest {
+            id_manifestante: Some("12345678909"),
+            senha_manifestante: None,
+            numero_processo: "00012343220235020001",
+            data_envio: "20261223120000",
+            documents: &docs,
+        });
+        let request = soap.as_str().expect("utf8");
+        if std::env::var_os("MNI_WRITE_FIXTURE").is_some() {
+            std::fs::write(path, format!("{request}\n")).expect("write the fixture");
+        }
+        validate_mni_222_request(request).expect("valid MNI 2.2.2 request");
+        let fixture = std::fs::read_to_string(path).expect("fixture");
+        assert_eq!(fixture.trim_end(), request);
     }
 
     #[test]
