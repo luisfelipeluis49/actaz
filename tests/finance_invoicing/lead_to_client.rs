@@ -246,7 +246,7 @@ async fn a_lead_without_an_open_deal_is_sent_to_open_one(app: Application) -> la
 
 fn with_screening_limit() -> Application {
     app::testing::configure()
-        .with_env("CRM_CONFLICT_MAX_CANDIDATES", "1")
+        .with_env("CRM_CONFLICT_MAX_ROWS", "1")
         .create()
 }
 

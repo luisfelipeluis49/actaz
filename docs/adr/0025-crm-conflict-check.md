@@ -104,9 +104,9 @@ Screening pages through candidates by ID. The guard of daily work is the time: f
 (`CRM_CONFLICT_TIME_LIMIT_MS`), because other intakes of the firm wait for the lock. The other limits only stop a firm of a
 size that nobody planned for: 200,000 rows for each source (`CRM_CONFLICT_MAX_ROWS`), 20 million pairs of names, 200,000
 documents and 10,000 matches. Before, one limit of 10,000 rows was shared by all eight sources, so an ordinary firm never
-got an answer. A firm with 10,000 cases, 5,000 clients and 5,000 leads has about 45,000 names. The whole check took 2.6
-to 3.5 seconds with the program that CI builds, which is not optimized, on a busy development machine, and at most 15 MB of
-memory. Optimized code compares the names in 0.2 seconds. The production server is small, so the limit leaves room.
+got an answer. A firm with 10,000 cases, 5,000 clients and 5,000 leads has about 45,000 names. The whole check took 2.8
+to 3.9 seconds with the program that CI builds, which is not optimized, on a busy development machine, and at most 15 MB of
+memory. Optimized code reads the names in 0.3 seconds. The whole check was not measured with an optimized program. The production server is small, so the limit leaves room.
 
 An incomplete check returns no partial results or clearance token and blocks winning with “Verificação de conflitos não
 concluída.” Any error during the check has the same outcome, and the log gets the IDs and the error code of the database
