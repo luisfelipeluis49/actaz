@@ -29,7 +29,7 @@ fn now_message(applied: &Applied) -> &'static str {
         Applied::DeadlineKept(_) => {
             "Ciência registrada. O prazo deste ato já existe e a data dele foi mantida: confira se ela está certa."
         }
-        Applied::DeadlineFailed => "Ciência registrada, mas o prazo não pôde ser calculado: crie-o manualmente agora.",
+        Applied::DeadlineFailed => "Ciência registrada, mas o prazo não foi criado: crie-o manualmente agora.",
         _ => "Ciência registrada.",
     }
 }
@@ -42,6 +42,9 @@ fn before_message(applied: &Applied) -> &'static str {
         Applied::DeadlineKept(_) => {
             "A ciência já tinha sido registrada no Domicílio. O prazo deste ato já existe e a data dele foi mantida: \
              confira se ela está certa."
+        }
+        Applied::DeadlineFailed => {
+            "A ciência já tinha sido registrada no Domicílio, mas o prazo não foi criado: crie-o manualmente agora."
         }
         _ => "A ciência já tinha sido registrada no Domicílio.",
     }

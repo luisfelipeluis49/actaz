@@ -70,7 +70,7 @@ async fn hand_hidden_work_over(
 /// The person chosen for this kind; `None` is "sem responsável".
 fn chosen<'a>(kind: WorkKind, answers: &Answers, team: &'a [Successor]) -> laravel::Result<Option<&'a Successor>> {
     match answers.get(&kind) {
-        None => Err(field_error(kind.as_str(), "Escolha quem assume antes de remover.")),
+        None => Err(field_error(kind.as_str(), "Escolha quem assume.")),
         Some(Answer::Nobody) if kind.needs_a_person() => {
             Err(field_error(kind.as_str(), "Um prazo não pode ficar sem responsável."))
         }
@@ -188,7 +188,7 @@ async fn keeper<'a>(
     if item.kind().needs_a_person() {
         return Err(field_error(
             "member",
-            "Não foi possível remover este membro. Peça a um administrador que vê todos os processos do escritório.",
+            "Não foi possível concluir. Peça a um administrador que vê todos os processos do escritório.",
         ));
     }
     Ok(None)
