@@ -4,7 +4,6 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use app::services::certificates::LoadedA1Certificate;
-use app::services::nfse::PublicSale;
 use app::services::nfse::provider::{
     CancelNfseRequest, NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryDpsRequest,
 };
@@ -14,6 +13,7 @@ use app::services::nfse::sao_paulo::signature_text::{
     RpsSignatureFields, TakerKind, cancellation_signature_text, rps_signature_text,
 };
 use app::services::nfse::sao_paulo::text::{to_city_multiline, to_city_text};
+use app::services::nfse::{FixedIssForm, PublicSale};
 
 use crate::certificates::xmldsig::verify_xmldsig_independently;
 
@@ -279,7 +279,7 @@ async fn a_public_purchase_follows_the_layout() {
 #[tokio::test]
 async fn a_lot_is_never_built_with_a_missing_or_unsupported_value() {
     let (_, cert) = test_certificate().await;
-    let cases: [(&str, Change); 13] = [
+    let cases: [(&str, Change); 17] = [
         ("client", |p| p.taker = None),
         ("address", |p| p.taker.as_mut().expect("taker").address = None),
         ("personal use", |p| p.taker.as_mut().expect("taker").personal_use = None),
@@ -294,7 +294,18 @@ async fn a_lot_is_never_built_with_a_missing_or_unsupported_value() {
         ("PIS, COFINS and CSLL in one amount", |p| p.csrf_cents = 4_650),
         ("public body answer", |p| set_level(p, None)),
         ("kind of purchase", |p| set_level(p, Some("4"))),
+        ("a fixed ISS beside withheld ISS", |p| {
+            p.national.split = Some(split_of(None, None));
+            p.municipal_tax.fixed_iss_form = Some(FixedIssForm::Zero);
+        }),
         ("another month", |p| p.competence_date = "2027-02-01".to_owned()),
+        ("day of the service", |p| p.service_date = None),
+        ("a day in another month", |p| {
+            p.service_date = Some("2027-02-28".to_owned())
+        }),
+        ("a day in the future", |p| {
+            p.service_date = Some("2027-03-06".to_owned())
+        }),
     ];
     let provider = SaoPauloNfseProvider::new();
     for (what, change) in cases {
@@ -317,7 +328,7 @@ fn child<'a, 'i>(node: roxmltree::Node<'a, 'i>, name: &str) -> roxmltree::Node<'
 }
 
 /// The city's schemas are not in the repository. `scripts/nfse-sao-paulo-schemas.py` downloads them, and
-/// this check runs only when `SP_NFSE_SCHEMAS_DIR` names their folder. CI does not have them.
+/// this check runs only when `SP_NFSE_SCHEMAS_DIR` names their folder. CI downloads them when the city's site answers.
 fn assert_city_schema(file: &str, xml: &str) {
     if let Ok(dir) = std::env::var("SP_NFSE_SCHEMAS_DIR") {
         assert_valid_xsd(&format!("{dir}/{file}"), xml);

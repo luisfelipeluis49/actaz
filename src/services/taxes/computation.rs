@@ -2,7 +2,7 @@ use laravel::time::ToSpan;
 use laravel::time::civil::Date;
 use serde::{Deserialize, Serialize};
 
-use super::calc::RULE_VERSION;
+use super::calc::{PresumptionIncrease, RULE_VERSION};
 use super::profile::{FirmFiscal, TaxProfile};
 use super::revenue::{revenue, withholding_warnings};
 use super::{REGIME_PRESUMIDO, REGIME_SIMPLES, cents_str, presumido, simples};
@@ -76,6 +76,10 @@ pub struct TaxComputation {
     pub gross_revenue_cents: i64,
     pub rbt12: Option<Rbt12>,
     pub simples: Option<SimplesInfo>,
+    /// Revenue of the month above the limit of LC 224/2025. Left out when there is none, so that the digest of an older
+    /// snapshot stays the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presumption_increase: Option<PresumptionIncrease>,
     pub lines: Vec<TaxLine>,
     pub credits: Credits,
     #[serde(with = "cents_str")]
@@ -180,7 +184,7 @@ pub async fn compute(firm_id: i64, month: Date) -> laravel::Result<TaxComputatio
     let fiscal = firm_fiscal(firm_id).await?;
     let regime = fiscal.regime.ok_or_else(not_applicable)?;
     let profile = profile(firm_id).await?;
-    let basis = fiscal.revenue_recognition.clone();
+    let basis = revenue_basis(regime, &fiscal.revenue_recognition, month);
     let current = revenue(firm_id, &basis, month, next_month(month)?).await?;
     let input = TaxMonth {
         firm_id,
@@ -204,6 +208,7 @@ pub async fn compute(firm_id: i64, month: Date) -> laravel::Result<TaxComputatio
         profile_revision: profile.revision,
         rbt12: draft.rbt12,
         simples: draft.simples,
+        presumption_increase: draft.presumption_increase,
         lines: draft.lines,
         credits: draft.credits,
         estimated_cents,
@@ -213,6 +218,16 @@ pub async fn compute(firm_id: i64, month: Date) -> laravel::Result<TaxComputatio
         warnings: draft.warnings.into_iter().map(str::to_owned).collect(),
         not_calculated: draft.not_calculated.map(str::to_owned),
     })
+}
+
+/// From 2027 the Simples Nacional has no cash basis, whatever the firm is set to: the base is the revenue earned
+/// (art. 16 of Resolução CGSN 140/2018 as written by Resolução CGSN 190/2026).
+fn revenue_basis(regime: &str, chosen: &str, month: Date) -> String {
+    if regime == REGIME_SIMPLES && month.year() >= 2027 {
+        "competencia".to_owned()
+    } else {
+        chosen.to_owned()
+    }
 }
 
 /// ActaZ does not have the rules from before the start date, so it does not calculate those months.
@@ -244,6 +259,7 @@ pub(super) struct Draft {
     pub(super) lines: Vec<TaxLine>,
     pub(super) rbt12: Option<Rbt12>,
     pub(super) simples: Option<SimplesInfo>,
+    pub(super) presumption_increase: Option<PresumptionIncrease>,
     pub(super) credits: Credits,
     pub(super) warnings: Vec<&'static str>,
     pub(super) not_calculated: Option<&'static str>,

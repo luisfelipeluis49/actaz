@@ -91,7 +91,11 @@ async fn the_split_is_the_one_of_the_national_note_and_the_request_carries_the_f
         "R$ 46,74 (5,00% sobre R$ 934,73)"
     );
     let city = line(&shown, "Cálculo da prefeitura");
-    for part in ["o ISS da nota será R$ 50,00", "descontou R$ 46,74 de ISS retido"] {
+    for part in [
+        "pode chegar a outro ISS",
+        "o ISS da nota será R$ 50,00",
+        "descontou R$ 46,74 de ISS retido",
+    ] {
         assert!(city.contains(part), "{part}: {city}");
     }
     assert!(line(&shown, "IBS e CBS").contains("redução de 30% confirmada em "));
@@ -171,12 +175,12 @@ async fn nothing_is_issued_before_the_first_day_of_the_rules(app: Application) -
 
 /// The city takes the RPS date as the day of the service, and an invoice knows only the month.
 #[laravel::test]
-async fn an_earlier_month_and_a_year_without_rates_are_refused(app: Application) -> laravel::Result<()> {
+async fn an_earlier_month_needs_its_day_and_a_year_without_rates_is_refused(app: Application) -> laravel::Result<()> {
     let mut fx = city_firm(&app, "homologacao").await?;
     travel(&app, "2027-04-01T15:00:00Z")?;
     let issues = issues_of(&fx).await?;
     assert_eq!(issues.len(), 1, "{issues:?}");
-    assert!(issues[0].contains("não é o mês atual"), "{issues:?}");
+    assert!(issues[0].contains("Informe na prévia o dia do serviço"), "{issues:?}");
 
     travel(&app, "2028-01-25T15:00:00Z")?;
     invoice_without_withheld_iss(&mut fx, 500, "2028-01-01").await?;
@@ -219,19 +223,19 @@ async fn an_unknown_answer_or_an_unconfirmed_reduction_is_never_sent(app: Applic
 }
 
 #[laravel::test]
-async fn a_fixed_iss_and_the_old_contributions_are_refused(app: Application) -> laravel::Result<()> {
+async fn an_unmatched_fixed_iss_and_the_old_contributions_are_refused(app: Application) -> laravel::Result<()> {
     let fx = city_firm(&app, "homologacao").await?;
     as_old_invoice(fx.firm.id, fx.invoice_id).await?;
     let issues = issues_of(&fx).await?;
     assert_eq!(issues.len(), 1, "{issues:?}");
     assert!(issues[0].contains("reteve PIS, COFINS e CSLL juntos") && issues[0].contains("portal da prefeitura"));
 
-    // The answer of the invoicing settings alone is enough.
+    // The invoicing settings and the ones of the note must agree.
     db::query!("UPDATE firms SET iss_fixo = TRUE WHERE id = {fx.firm.id}")
         .update()
         .await?;
     let issues = issues_of(&fx).await?.join("\n");
-    assert!(issues.contains("sociedade de profissionais com ISS fixo"), "{issues}");
+    assert!(issues.contains("Divergência de ISS fixo"), "{issues}");
     Ok(())
 }
 

@@ -71,6 +71,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
         environment: NfseEnvironment::Homologacao,
         issued_at_iso: "2027-01-05T14:30:00-03:00".to_owned(),
         competence_date: "2027-01-01".to_owned(),
+        service_date: Some("2027-01-05".to_owned()),
         document_series: "00001".to_owned(),
         document_number: 1,
         municipality_ibge: IBGE_SAO_PAULO.to_owned(),
@@ -87,7 +88,6 @@ fn sample_emission_payload() -> NfseEmissionPayload {
             cst: "000".to_owned(),
             c_class_trib: "000001".to_owned(),
         }),
-        public_body_payer: false,
         service_description: "Servicos advocaticios conforme fatura 2026-0001".to_owned(),
         service_gross_cents: 100_000,
         iss_retained: false,
@@ -102,7 +102,7 @@ fn sample_emission_payload() -> NfseEmissionPayload {
 
 #[tokio::test]
 async fn sefin_provider_round_trips_emit_query_and_cancel_over_loopback_mtls() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WirePass#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -197,7 +197,7 @@ async fn assert_cancel_and_event_query_round_trip(provider: &SefinNacionalProvid
 
 #[tokio::test]
 async fn sefin_wire_keeps_what_e0014_and_a_missing_document_prove_and_omits_missing_nfse_number() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let pfx = generate_ecnpj_pfx(TEST_CNPJ, "WireEdge#2026");
     let cert = LoadedA1Certificate::open_async(
         SecretBytes::new(pfx.pfx_bytes),
@@ -213,6 +213,11 @@ async fn sefin_wire_keeps_what_e0014_and_a_missing_document_prove_and_omits_miss
         (
             400,
             json!({"erros": [{"codigo": "E0014", "descricao": "DPS ja existe"}]}).to_string(),
+        ),
+        (
+            400,
+            json!({"erros": [{"codigo": "E9999", "descricao": "CPF 123.456.789-09 e CNPJ 11222333000181 invalidos"}]})
+                .to_string(),
         ),
         (429, json!({"message": "rate limited"}).to_string()),
         (200, json!({"chaveAcesso": ACCESS_KEY}).to_string()),
@@ -246,9 +251,15 @@ fn note_seen<T>(result: Result<T, NfseTransportError>) -> String {
     }
 }
 
-/// In order: `E0014`, HTTP 429, an access key whose document answers 404, and a note without a number.
+/// In order: `E0014`, a refusal that repeats a CPF and a CNPJ, HTTP 429, an access key whose document answers 404, and a note without a number.
 async fn assert_sefin_edge_responses(provider: &SefinNacionalProvider, cert: &LoadedA1Certificate) {
     note_seen(provider.emit_dps(dummy_emit_req(cert)).await);
+    let refused = provider.emit_dps(dummy_emit_req(cert)).await;
+    assert!(
+        matches!(&refused, Ok(EmitDpsOutcome::Rejected { message, .. })
+            if message == "CPF [CPF oculto] e CNPJ [CNPJ oculto] invalidos"),
+        "{refused:?}"
+    );
     assert!(matches!(
         provider.emit_dps(dummy_emit_req(cert)).await,
         Err(NfseTransportError::Ambiguous(_))
@@ -292,13 +303,16 @@ pub(super) async fn spawn_scripted_sefin_server(
 }
 
 pub(super) fn build_tls_acceptor(ca_der: &[u8], ca_key_pem: &str) -> TlsAcceptor {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(ca_der.to_vec())).expect("add root");
-    let verifier = WebPkiClientVerifier::builder(Arc::new(roots))
+    let verifier = WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
         .build()
         .expect("verifier");
     let (server_cert, server_key) = generate_localhost_server_cert(ca_key_pem);
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
         .with_client_cert_verifier(verifier)
         .with_single_cert(
             vec![CertificateDer::from(server_cert)],

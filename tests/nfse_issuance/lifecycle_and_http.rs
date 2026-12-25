@@ -414,6 +414,7 @@ async fn rejection_shows_pt_br_guidance_and_validate_only_does_not_issue_a_note(
         summary: "Lote validado pela prefeitura sem emissão de nota.".to_owned(),
         raw_xml: "<RetornoEnvioLoteRPS><Sucesso>true</Sucesso></RetornoEnvioLoteRPS>".to_owned(),
         names_a_note: false,
+        alerts: Vec::new(),
     }));
     let tested = nfse::issue_for_invoice(fx.firm.id, fx.invoice_id, &fx.admin, &confirm, &validate_fake).await?;
     assert_eq!(tested.status, "validada_teste");
