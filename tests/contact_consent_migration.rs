@@ -113,6 +113,8 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "DROP TRIGGER case_expense_client_fund_invoice_guard ON case_expenses",
     "DROP TRIGGER case_expense_client_fund_pointer_guard ON case_expenses",
     "DROP TRIGGER case_expense_client_fund_reservation_agreement ON case_expenses",
+    // It takes rows of invoice_items, and the update guards of that table call it.
+    "DROP FUNCTION hides_sealed_case(invoice_items, invoice_items) CASCADE",
     "DROP TABLE invoice_items",
     "DROP FUNCTION check_case_expense_reservation_from_item()",
     "DROP FUNCTION check_case_expense_reservation_from_expense()",
