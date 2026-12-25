@@ -3,8 +3,8 @@
 use crate::services::nfse::NFSE_PRODUCTION_RELEASED;
 use crate::services::nfse::provider::NfseTransportError;
 
-/// Proof that real notes may be created or cancelled. The operations that do so ask for it, so they
-/// cannot be called without passing the barrier.
+/// Proof that ActaZ may work with real notes. Every operation on them asks for it, also a lookup, so none can be called
+/// without passing the barrier.
 pub(super) struct ReleasePermit(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

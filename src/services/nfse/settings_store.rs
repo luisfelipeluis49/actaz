@@ -43,6 +43,10 @@ const SELECT_SETTINGS_SQL: &str = "SELECT firm_id, enabled, environment,
         'approx_federal_bps', approx_federal_bps, 'approx_state_bps', approx_state_bps,
         'approx_city_bps', approx_city_bps, 'approx_source', approx_source,
         'approx_source_date', approx_source_date::text) AS tax_rules,
+    jsonb_build_object(
+        'fixed_iss_form', fixed_iss_form,
+        'fixed_iss_form_accepted_on', (fixed_iss_form_accepted_at AT TIME ZONE 'America/Sao_Paulo')::date::text,
+        'fixed_iss_zero_refused_on', (fixed_iss_zero_refused_at AT TIME ZONE 'America/Sao_Paulo')::date::text) AS fixed_iss,
     dps_series, next_dps_number, revision
  FROM firm_nfse_settings WHERE firm_id = $1";
 

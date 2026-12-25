@@ -99,7 +99,7 @@ const MISSING_CITY_DATA: [(Change, &str); 6] = [
         },
         "cIndOp",
     ),
-    (|s| s.reg_esp_trib = "6".to_owned(), "sociedade de profissionais"),
+    (|s| s.reg_esp_trib = "6".to_owned(), "Divergência de ISS fixo"),
 ];
 
 #[laravel::test]

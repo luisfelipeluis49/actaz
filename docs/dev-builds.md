@@ -52,8 +52,23 @@ One line changed, then `cargo test --test filing --no-run` with four jobs. Measu
 - rustc needed 2.8 GB for a handler edit instead of 6.0 GB, and 3.5 GB for a service edit instead of 4.8 GB.
 - kache gives a fresh worktree `actaz-core` when its sources are the same and a build without incremental state has stored it. Builds after an edit are not stored.
 
-- `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`), but only a build updates `target/debug/app`. After `cargo test`, `make test` or `cargo build -p app` that program is missing or old, because it belongs to `actaz-server`: run `make dev-build` before you start or migrate the app. CI builds it after the tests with `cargo build --bins --tests`, and on `main` once more without the test dependencies, so a link error still shows up. `--tests` keeps the dependency features of the tests: a plain `cargo build` turns off a few of them (`cms`, `num-bigint`, `displaydoc`) and compiles both large crates again. A build without the test dependencies runs in `release.yml` and in `make dev-build`, not in the CI of a pull request.
+- `cargo build`, `cargo run` and `cargo test` in the root cover all packages (`default-members`), but only a build updates `target/debug/app`. After `cargo test`, `make test` or `cargo build -p app` that program is missing or old, because it belongs to `actaz-server`: run `make dev-build` before you start or migrate the app. CI builds it before the tests with `cargo build --bins --tests`, and on `main` once more without the test dependencies, so a link error still shows up. `--tests` keeps the dependency features of the tests: a plain `cargo build` turns off a few of them (`cms`, `num-bigint`, `displaydoc`) and compiles both large crates again. A build without the test dependencies runs in `release.yml` and in `make dev-build`, not in the CI of a pull request.
 - `target/debug/actaz` is a small program for the `laravel` command, which starts only a program of the root package. It hands over to `target/debug/app`.
+
+## The program that CI built
+
+For every push to a pull request and to `main`, CI keeps the server program and the built screens for five days (artifacts `server-program` and `screens` of the workflow `CI`). They are there a few minutes after the push, also when a test fails later. So a check in a browser needs no build of its own:
+
+```sh
+run=$(gh run list -w CI -c "$(git rev-parse HEAD)" -L 1 --json databaseId -q '.[0].databaseId')
+gh run download "$run" -n server-program -D target/ci && tar --zstd -xf target/ci/server-program.tar.zst -C target/ci
+gh run download "$run" -n screens -D target/ci/screens && rm -rf public/build && mv target/ci/screens public/build
+DATABASE_URL=... target/ci/app migrate
+```
+
+- In a pull request CI builds the merge with `main`, so the program can be newer than the checkout.
+- It has the dependency features of the tests, no debug information, and is made by Cranelift: never put it on a server.
+- It runs on Ubuntu 24.04 or newer. Use only runs of branches of this repository, not of a fork.
 
 ## One integration-test binary
 
