@@ -14,12 +14,14 @@ mod ai_limits;
 mod erp_ai;
 mod microsoft_connector;
 mod save;
+mod website;
 mod website_assistant;
 
 pub use ai_limits::set_ai_limits;
 pub use erp_ai::{set_erp_ai, set_erp_ai_auto_run};
 pub use microsoft_connector::set_microsoft_connector;
 pub use save::save;
+pub use website::{save_website, set_website_status};
 pub use website_assistant::set_website_assistant;
 
 const SETTINGS_PATH: &str = "/adm/site-identity";
@@ -41,6 +43,7 @@ fn identity_props(
     ai_monthly_tokens_used: impl serde::Serialize,
 ) -> serde_json::Value {
     json!({
+        "revision": identity.revision,
         "responsible_name": identity.responsible_name,
         "registrations": identity.registrations,
         "revocation_email": identity.revocation_email,
@@ -68,6 +71,7 @@ fn identity_props(
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmPolicy::manage_site_identity, &ctx.firm).await?;
+    let website = website::website_props(&ctx.firm);
     let identity = ctx.firm.public_site_identity.unwrap_or_default();
     let ai_monthly_tokens_used = FirmMonthlyUsage::load(ctx.firm.id).await?.tokens_used;
     let ai_max_tier = agent_routing::tier_label(identity.effective_ai_max_tier());
@@ -86,6 +90,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
             firm_name => ctx.firm.name,
             firm_id => ctx.firm.id,
             identity => props_identity,
+            website,
             theme => theme,
             theme_presets => site_theme::PALETTE_PRESETS,
             font_pair_presets => site_theme::FONT_PAIR_PRESETS,

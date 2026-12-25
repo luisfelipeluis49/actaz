@@ -2,9 +2,10 @@ use laravel::head::{self, Head};
 use serde_json::{Value, json};
 
 use crate::models::Firm;
+use crate::services::public_site::PublicSite;
 
-pub(super) fn public_identity(firm: Option<&Firm>) -> Option<Value> {
-    let identity = firm?.published_site_identity()?;
+pub(super) fn public_identity(firm: &Firm) -> Option<Value> {
+    let identity = firm.published_site_identity().filter(|_| firm.website_enabled)?;
     let registrations: Vec<_> = identity
         .registrations
         .iter()
@@ -13,38 +14,41 @@ pub(super) fn public_identity(firm: Option<&Firm>) -> Option<Value> {
     Some(json!({ "name": identity.responsible_name, "registrations": registrations }))
 }
 
-pub(super) fn merge_site_title(firm: Option<&Firm>, title: &str) {
-    let name = firm.map(|firm| firm.name.as_str()).unwrap_or("Gammaro & Gonçalves");
-    head::merge(Head::new().exact_title(format!("{title} | {name}")));
+pub(super) fn merge_site_title(firm: &Firm, title: &str) {
+    head::merge(Head::new().exact_title(format!("{title} | {}", firm.name)));
 }
 
-pub(super) fn site_seo(firm: Option<&Firm>, path: &str) -> laravel::Result<Value> {
+pub(super) fn site_seo(firm: &Firm, site: &PublicSite, path: &str) -> Value {
     let origin = canonical_origin(firm);
-    let name = firm
-        .map(|firm| firm.name.as_str())
-        .unwrap_or("Gammaro & Gonçalves Advogados");
-    let mut service = json!({
-        "@context": "https://schema.org",
-        "@type": "LegalService",
-        "name": name,
+    let mut metadata = json!({
+        "firmName": site.name,
+        "jsonLd": service_json_ld(&legal_service(site, origin.as_deref())),
     });
-    if let Some(origin) = origin.as_deref() {
-        service["url"] = json!(format!("{origin}/"));
-    }
-    if let Some(firm) = firm {
-        if let Some(phone) = firm.phone.as_deref().filter(|value| is_public_phone(value)) {
-            service["telephone"] = json!(phone);
-        }
-        if let Some(address) = firm.address.as_deref().filter(|value| is_public_metadata(value)) {
-            service["address"] = json!({ "@type": "PostalAddress", "streetAddress": address });
-        }
-    }
-    let json_ld = service_json_ld(&service);
-    let mut metadata = json!({ "firmName": name, "jsonLd": json_ld });
     if let Some(origin) = origin {
         metadata["canonicalUrl"] = json!(format!("{origin}{path}"));
     }
-    Ok(metadata)
+    metadata
+}
+
+fn legal_service(site: &PublicSite, origin: Option<&str>) -> Value {
+    let mut service = json!({
+        "@context": "https://schema.org",
+        "@type": "LegalService",
+        "name": site.name,
+    });
+    if let Some(origin) = origin {
+        service["url"] = json!(format!("{origin}/"));
+    }
+    if let Some(phone) = &site.phone {
+        service["telephone"] = json!(phone.number);
+    }
+    if let Some(email) = &site.email {
+        service["email"] = json!(email);
+    }
+    if let Some(address) = &site.address {
+        service["address"] = json!({ "@type": "PostalAddress", "streetAddress": address });
+    }
+    service
 }
 
 fn service_json_ld(service: &Value) -> String {
@@ -55,11 +59,8 @@ fn service_json_ld(service: &Value) -> String {
         .replace('&', "\\u0026")
 }
 
-pub(super) fn canonical_origin(firm: Option<&Firm>) -> Option<String> {
-    if let Some(domain) = firm
-        .and_then(|firm| firm.domain.as_deref())
-        .filter(|domain| is_trusted_domain(domain))
-    {
+pub(super) fn canonical_origin(firm: &Firm) -> Option<String> {
+    if let Some(domain) = firm.domain.as_deref().filter(|domain| is_trusted_domain(domain)) {
         return Some(format!("https://{domain}"));
     }
 
@@ -92,28 +93,9 @@ fn is_trusted_domain(domain: &str) -> bool {
         })
 }
 
-fn is_public_metadata(value: &str) -> bool {
-    let value = value.trim();
-    !value.is_empty()
-        && !value.to_ascii_lowercase().contains("placeholder")
-        && !value.to_ascii_lowercase().contains("confirmar")
-        && !value
-            .chars()
-            .all(|character| !character.is_ascii_digit() || character == '0')
-}
-
-fn is_public_phone(value: &str) -> bool {
-    if !is_public_metadata(value) {
-        return false;
-    }
-
-    let digits = value.chars().filter(char::is_ascii_digit).collect::<String>();
-    !digits.is_empty() && !digits.chars().all(|digit| digit == '0') && !digits.ends_with("00000000")
-}
-
 #[cfg(test)]
 mod seo_serialization_tests {
-    use super::{is_public_phone, service_json_ld};
+    use super::service_json_ld;
     use serde_json::json;
 
     #[test]
@@ -121,12 +103,5 @@ mod seo_serialization_tests {
         let encoded = service_json_ld(&json!({ "name": "Firm <script>&" }));
         assert!(encoded.contains("\\u003cscript\\u003e\\u0026"));
         assert!(!encoded.contains('<'));
-    }
-
-    #[test]
-    fn placeholder_phone_numbers_are_not_public_metadata() {
-        assert!(!is_public_phone("+55 11 0000-0000"));
-        assert!(!is_public_phone("placeholder"));
-        assert!(is_public_phone("+55 11 98765-4321"));
     }
 }

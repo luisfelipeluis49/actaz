@@ -1,4 +1,5 @@
 use super::{app_with_gemini, enable_erp_ai, seeded_user, setup_firm_and_admin};
+use crate::common::site_identity::current_form;
 use app::models::{AgentSession, Firm, FirmUser, LegalCase, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -54,10 +55,19 @@ async fn assert_gate_closed_for_admin(app: &Application, admin: &User) {
 /// Stale revision guard on /adm/site-identity/{firm_id}/erp-ai, then revision 1 enables it.
 async fn enable_erp_ai_with_revision_guard(app: &Application, firm_id: i64, admin: &User) {
     app.patch(format!("/adm/site-identity/{firm_id}"))
-        .json(json!({
-            "transfer_mechanism": "anpd_standard_contractual_clauses",
-            "transfer_destination_countries": "Estados Unidos"
-        }))
+        .json(
+            current_form(
+                &format!("/adm/site-identity/{firm_id}"),
+                json!({
+                    "responsible_name": "Responsável",
+                    "registrations": "SP 12345",
+                    "revocation_email": "privacidade@example.test",
+                    "transfer_mechanism": "anpd_standard_contractual_clauses",
+                    "transfer_destination_countries": "Estados Unidos"
+                }),
+            )
+            .await,
+        )
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -85,13 +95,19 @@ async fn assert_site_identity_edits_keep_erp_ai(app: &Application, firm_id: i64,
     assert!(id_before.erp_ai_is_enabled());
 
     app.patch(format!("/adm/site-identity/{firm_id}"))
-        .json(json!({
-            "responsible_name": "Novo Responsável",
-            "registrations": "SP 12345",
-            "revocation_email": "privacidade@example.test",
-            "transfer_mechanism": "anpd_standard_contractual_clauses",
-            "transfer_destination_countries": "Estados Unidos"
-        }))
+        .json(
+            current_form(
+                &format!("/adm/site-identity/{firm_id}"),
+                json!({
+                    "responsible_name": "Novo Responsável",
+                    "registrations": "SP 12345",
+                    "revocation_email": "privacidade@example.test",
+                    "transfer_mechanism": "anpd_standard_contractual_clauses",
+                    "transfer_destination_countries": "Estados Unidos"
+                }),
+            )
+            .await,
+        )
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -117,10 +133,16 @@ async fn gate_rbac_and_opt_in_flow_enforce_prerequisites(app: Application) -> la
 
     // Changing transfer settings while IA no ERP is enabled is rejected.
     app.patch(format!("/adm/site-identity/{}", firm.id))
-        .json(json!({
-            "transfer_mechanism": "anpd_standard_contractual_clauses",
-            "transfer_destination_countries": "Brasil"
-        }))
+        .json(
+            current_form(
+                &format!("/adm/site-identity/{}", firm.id),
+                json!({
+                    "transfer_mechanism": "anpd_standard_contractual_clauses",
+                    "transfer_destination_countries": "Brasil"
+                }),
+            )
+            .await,
+        )
         .acting_as(&admin)
         .await
         .assert_unprocessable();

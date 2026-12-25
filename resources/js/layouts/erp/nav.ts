@@ -344,7 +344,11 @@ export const NAV_SECTIONS: NavSection[] = [MAIN, LAW, AI, CLIENTS, FINANCE, ADMI
 /** The personal account page, reached from the sidebar account menu (not a section link). */
 export const ACCOUNT_PATH = '/seguranca/2fa';
 
-export type SiteIdentityChecklist = { missing: Array<keyof typeof siteIdentityText.missing> };
+export type SiteIdentityChecklist = {
+    missing: Array<keyof typeof siteIdentityText.missing>;
+    /** Off, nobody waits for the forms of the website, so nothing is missing yet. */
+    website_enabled?: boolean;
+};
 export const SITE_IDENTITY_PATH = '/adm/site-identity';
 
 export type NavAuth = {

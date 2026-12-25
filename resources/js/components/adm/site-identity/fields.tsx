@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react';
+import { type ComponentProps, type ReactNode, useState } from 'react';
 
 import { Input } from '../../ui';
 import { labelClass } from '../AdmUi';
@@ -34,6 +34,25 @@ export function IdentityField({
             />
             <FieldError name={name}>{error}</FieldError>
         </div>
+    );
+}
+
+/**
+ * The revision that the fields of a form were loaded with. After a refused save the server sends the newer one, while
+ * the fields still hold the old values, so only a save of this form moves it on.
+ */
+export function useFormRevision(loaded: number) {
+    const [revision, setRevision] = useState(loaded);
+    return { revision, onSuccess: () => setRevision((current) => current + 1) };
+}
+
+/** Sends the revision and shows the refusal of an outdated form. */
+export function RevisionField({ revision, error }: { revision: number; error?: string }) {
+    return (
+        <>
+            <input type="hidden" name="revision" value={String(revision)} />
+            <FieldError name="revision">{error}</FieldError>
+        </>
     );
 }
 

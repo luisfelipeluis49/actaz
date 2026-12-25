@@ -8,8 +8,9 @@ interface Props {
     firm: {
         name: string;
         oab_registration: string | null;
-        phone: string | null;
     };
+    /** Where the firm receives privacy requests, when it has published that. */
+    privacy_contact: { email: string | null; phone: string | null };
     privacy_version: string;
 }
 
@@ -23,9 +24,10 @@ function NoticeSection({ heading, children }: { heading: string; children: strin
     );
 }
 
-export default function PortalPrivacy({ firm, privacy_version }: Props) {
+export default function PortalPrivacy({ firm, privacy_contact, privacy_version }: Props) {
     const t = portalStrings.privacy;
-    const controller = `${firm.name}${firm.oab_registration ? ` — ${firm.oab_registration}` : ''}${firm.phone ? ` — ${firm.phone}` : ''}`;
+    const controller = `${firm.name}${firm.oab_registration ? ` — ${firm.oab_registration}` : ''}`;
+    const contact = [privacy_contact.email, privacy_contact.phone].filter(Boolean).join(' ou ');
     return (
         <PortalLayout title={t.title} firmName={firm.name}>
             <Card as="article" className="space-y-6 p-6">
@@ -37,7 +39,9 @@ export default function PortalPrivacy({ firm, privacy_version }: Props) {
                 <NoticeSection heading={t.controllerHeading}>{controller}</NoticeSection>
                 <NoticeSection heading={t.purposeHeading}>{t.purposeBody}</NoticeSection>
                 <NoticeSection heading={t.securityHeading}>{t.securityBody}</NoticeSection>
-                <NoticeSection heading={t.retentionHeading}>{t.retentionBody}</NoticeSection>
+                <NoticeSection
+                    heading={t.retentionHeading}
+                >{`${t.retentionBody} ${t.rightsBody(contact)}`}</NoticeSection>
                 <div className="pt-2">
                     <Link href="/portal" className={buttonClasses('secondary')}>
                         {t.backToPortal}

@@ -85,6 +85,7 @@ pub(super) async fn administrator_profile() -> laravel::Result<Profile> {
         })
 }
 
+/// The public website stays off: its administrator turns it on when there is something to publish (ADR 0091).
 async fn insert_firm(identity: &FirmIdentity) -> laravel::Result<Firm> {
     if Firm::query().filter(Firm::slug.eq(&identity.slug)).exists().await? {
         return Err(field_error("slug", "Já existe um escritório com este slug."));
@@ -96,6 +97,7 @@ async fn insert_firm(identity: &FirmIdentity) -> laravel::Result<Firm> {
         name: &identity.name,
         slug: &identity.slug,
         domain: Some(identity.domain.clone()),
+        website_enabled: false,
     })
     .await?;
     record_activity(
@@ -104,7 +106,11 @@ async fn insert_firm(identity: &FirmIdentity) -> laravel::Result<Firm> {
         "firm.created",
         Some("Firm"),
         Some(firm.id),
-        json!({ "source": "console", "slug": firm.slug, "domain": firm.domain }),
+        json!({
+            "source": "console",
+            "slug": firm.slug,
+            "domain": firm.domain,
+        }),
     )
     .await?;
     Ok(firm)

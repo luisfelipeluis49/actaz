@@ -2,8 +2,10 @@ use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::resolve_public_firm;
 use crate::services::crm_funnel::field_error;
 use crate::services::portal::{self};
+use crate::support::br_phone::display_phone;
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
+use serde_json::json;
 
 use super::{
     ConfirmMagicInput, MagicQuery, PortalFirmView, RequestLoginInput, VerifyOtpInput, enforce_firm_auth_limit,
@@ -137,10 +139,12 @@ pub async fn privacy(request: Request) -> laravel::Result<Page> {
     let firm = resolve_public_firm(&request)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let contact = firm.revocation_contact().unwrap_or_default();
     Ok(inertia::render(
         "Portal/Privacy",
         props! {
             firm => PortalFirmView::from(&firm),
+            privacy_contact => json!({ "email": contact.email, "phone": contact.phone.as_deref().map(display_phone) }),
             privacy_version => portal::PRIVACY_NOTICE_VERSION,
         },
     )

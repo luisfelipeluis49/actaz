@@ -1,7 +1,8 @@
 import { Link } from '@inertiajs/react';
 
-import { areaHref, practiceAreas, teamIntro } from '../../components/site/content';
-import { CtaBand, ExperienceSection, ValuesSection } from '../../components/site/sections';
+import { ClosingBand } from '../../components/site/ClosingBand';
+import { areaHref, usePublicSite } from '../../components/site/publicSite';
+import { ExperienceSection, ValuesSection } from '../../components/site/sections';
 import { Button, Container, CroppedImage, cx, Eyebrow, Line, type } from '../../components/site/ui';
 import arrowRight from '../../../images/site/arrow-right-light.svg';
 import divider479 from '../../../images/site/divider-479.svg';
@@ -69,7 +70,9 @@ const specialties = [
     },
 ] as const;
 
+/** The home page designed for the demo firm. */
 export default function Home() {
+    const { demo, practice_areas: practiceAreas } = usePublicSite();
     return (
         <SiteLayout
             title="Advocacia empresarial em São Paulo"
@@ -128,7 +131,7 @@ export default function Home() {
                             </h2>
                         </div>
                         <p className={cx(type.body, 'max-w-prose lg:max-w-[max(25.47dvw,19rem)] lg:leading-[1.28]')}>
-                            {teamIntro}
+                            {demo?.team_intro}
                         </p>
                         <Button href="/escritorio" variant="navy" wide>
                             Detalhes
@@ -204,7 +207,7 @@ export default function Home() {
                 </Container>
             </section>
 
-            <CtaBand />
+            <ClosingBand />
             <div className="xl:pt-[4.844dvw]">
                 <ExperienceSection />
             </div>

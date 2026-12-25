@@ -243,7 +243,7 @@ async fn privacy_keeps_the_previously_published_channel_while_intake_is_closed(
         .assert_ok()
         .assert_inertia()
         .equals("controller.uses_institutional_email", false)
-        .equals("controller.phone", "+559932345678")
+        .equals("controller.phone", serde_json::Value::Null)
         .equals("publicIdentity", serde_json::Value::Null);
     Ok(())
 }

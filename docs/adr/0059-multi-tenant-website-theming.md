@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-06
 - **Issue:** [#63](https://github.com/luisfelipeluis49/actaz/issues/63)
+- **Extended by:** [ADR 0091](0091-own-public-website.md): the default logo and icon are the firm's initials; only the demo firm keeps its designed logo
 
 ## Context
 

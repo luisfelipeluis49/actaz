@@ -8,6 +8,7 @@ use serde_json::json;
 
 use crate::events::UserLoggedIn;
 use crate::http::handlers::erp;
+use crate::http::middleware::resolve_firm::resolve_public_firm;
 use crate::models::{FirmUser, User, record_activity};
 use crate::services::security_hardening::{
     PENDING_PASSWORD, REMEMBERED_BY, TwoFactorVerifyOutcome, check_login_locked, clear_login_attempts, note_password,
@@ -35,8 +36,10 @@ pub struct TwoFactorChallengeInput {
 }
 
 #[laravel::auth::page(login)]
-pub async fn show_login() -> Page {
-    inertia::render("Auth/Login", props! {}).without_ssr()
+pub async fn show_login(request: Request) -> laravel::Result<Page> {
+    // The login page answers on every host that ActaZ serves, but only the host of a firm has a client portal.
+    let has_portal = resolve_public_firm(&request).await?.is_some();
+    Ok(inertia::render("Auth/Login", props! { has_portal }).without_ssr())
 }
 
 /// Checks the lockout and the credentials; failed attempts are counted and audited.

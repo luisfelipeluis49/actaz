@@ -1,7 +1,10 @@
 import { Link } from '@inertiajs/react';
 
-import { areaHref, practiceAreas, heroText } from '../../components/site/content';
-import { CtaBand, ExperienceSection, InnerHero } from '../../components/site/sections';
+import { ClosingBand } from '../../components/site/ClosingBand';
+import { demoHeroText } from '../../components/site/demo/content';
+import { InnerHero } from '../../components/site/InnerHero';
+import { areaHref, usePublicSite } from '../../components/site/publicSite';
+import { ExperienceSection } from '../../components/site/sections';
 import { Container, CroppedImage, cx, Line, type } from '../../components/site/ui';
 import arrowRight from '../../../images/site/arrow-right-dark.svg';
 import divider727 from '../../../images/site/divider-727.svg';
@@ -30,13 +33,15 @@ function AreaList({ areas }: { areas: readonly { slug: string; title: string }[]
     );
 }
 
+/** The list of areas, designed for the demo firm. */
 export default function PracticeAreas() {
+    const { practice_areas: practiceAreas } = usePublicSite();
     return (
         <SiteLayout
             title="Áreas de Atuação"
             description="Direito Empresarial, do Trabalho, Tributário, Societário, Recuperação Judicial e Falência, Consumidor, Imobiliário e Administrativo."
         >
-            <InnerHero title="Áreas de Atuação" current="atuacao" text={heroText.atuacao} />
+            <InnerHero title="Áreas de Atuação" current="atuacao" text={demoHeroText.atuacao} />
 
             <section className="pt-[clamp(3rem,8dvw,5rem)] lg:pt-[9.375dvw]">
                 <Container>
@@ -68,7 +73,7 @@ export default function PracticeAreas() {
             <div className="xl:pt-[4.167dvw]">
                 <ExperienceSection />
             </div>
-            <CtaBand />
+            <ClosingBand />
         </SiteLayout>
     );
 }

@@ -1,0 +1,1929 @@
+{
+    "demo": [
+        {
+            "path": "/",
+            "component": "Site/Home",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/agendamento",
+            "component": "Site/Booking",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/agendamento"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/atuacao",
+            "component": "Site/PracticeAreas",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/atuacao"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/atuacao/direito-do-consumidor",
+            "component": "Site/PracticeArea",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/atuacao/direito-do-consumidor"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                },
+                "slug": "direito-do-consumidor",
+                "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços.",
+                "title": "Direito do Consumidor"
+            }
+        },
+        {
+            "path": "/atuacao/direito-imobiliario",
+            "component": "Site/PracticeArea",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/atuacao/direito-imobiliario"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                },
+                "slug": "direito-imobiliario",
+                "summary": "Trata de compra, venda, locação, registro e uso de imóveis.",
+                "title": "Direito Imobiliário"
+            }
+        },
+        {
+            "path": "/atuacao/direito-tributario",
+            "component": "Site/PracticeArea",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/atuacao/direito-tributario"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                },
+                "slug": "direito-tributario",
+                "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial.",
+                "title": "Direito Tributário"
+            }
+        },
+        {
+            "path": "/clientes",
+            "component": "Site/Clients",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/clientes"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/contato",
+            "component": "Site/Contact",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/contato"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/escritorio",
+            "component": "Site/Office",
+            "props": {
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/escritorio"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/privacidade",
+            "component": "Site/Privacy",
+            "props": {
+                "assistantEnabled": false,
+                "assistantTransfer": {
+                    "mechanism": null,
+                    "destination_countries": null
+                },
+                "controller": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "email": "privacidade@example.test",
+                    "phone": null,
+                    "uses_institutional_email": false,
+                    "institutional_email": null
+                },
+                "dpo": null,
+                "publicIdentity": {
+                    "name": "Escritório de Demonstração",
+                    "registrations": ["OAB/SP 9999999"]
+                },
+                "seo": {
+                    "firmName": "Gammaro & Gonçalves Advogados",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Gammaro \\u0026 Gonçalves Advogados\",\"url\":\"http://localhost:8000/\",\"telephone\":\"+5511972728282\",\"email\":\"contato@gammaroegoncalves.com.br\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200\"}}",
+                    "canonicalUrl": "http://localhost:8000/privacidade"
+                },
+                "site": {
+                    "name": "Gammaro & Gonçalves Advogados",
+                    "initials": "GG",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5511972728282",
+                        "text": "(11) 97272-8282"
+                    },
+                    "email": "contato@gammaroegoncalves.com.br",
+                    "address": "Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200",
+                    "office_hours": "09:00 - 18:00",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-empresarial",
+                            "title": "Direito Empresarial",
+                            "summary": "Trata da atividade das empresas: contratos, obrigações e relações comerciais."
+                        },
+                        {
+                            "slug": "direito-do-trabalho",
+                            "title": "Direito do Trabalho",
+                            "summary": "Trata das relações entre empregados e empregadores, individuais e coletivas."
+                        },
+                        {
+                            "slug": "direito-tributario",
+                            "title": "Direito Tributário",
+                            "summary": "Trata de impostos, taxas e contribuições, na esfera administrativa e na judicial."
+                        },
+                        {
+                            "slug": "direito-societario",
+                            "title": "Direito Societário",
+                            "summary": "Trata da constituição e da alteração de sociedades e das relações entre sócios."
+                        },
+                        {
+                            "slug": "recuperacao-judicial-e-falencia",
+                            "title": "Recuperação Judicial e Falência",
+                            "summary": "Trata dos procedimentos da Lei 11.101/2005 para empresas em crise e seus credores."
+                        },
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        },
+                        {
+                            "slug": "direito-administrativo",
+                            "title": "Direito Administrativo",
+                            "summary": "Trata das relações com a administração pública, como licitações, contratos e servidores."
+                        }
+                    ],
+                    "lawyers": [],
+                    "has_office": true,
+                    "demo": {
+                        "legal_name": "Gammaro & Gonçalves Sociedade de Advogados",
+                        "tagline": "Soluções estratégicas para o seu sucesso empresarial",
+                        "closing_title": "soluções personalizadas para empresas",
+                        "team_intro": "Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as diversas áreas do direito para suprir integralmente as necessidades jurídicas das empresas."
+                    }
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        }
+    ],
+    "own": [
+        {
+            "path": "/",
+            "component": "Site/Firm/Home",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/agendamento",
+            "component": "Site/Booking",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/agendamento"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/atuacao",
+            "component": "Site/Firm/PracticeAreas",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/atuacao"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/atuacao/direito-do-consumidor",
+            "component": "Site/Firm/PracticeArea",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/atuacao/direito-do-consumidor"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                },
+                "slug": "direito-do-consumidor",
+                "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços.",
+                "title": "Direito do Consumidor"
+            }
+        },
+        {
+            "path": "/atuacao/direito-imobiliario",
+            "component": "Site/Firm/PracticeArea",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/atuacao/direito-imobiliario"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                },
+                "slug": "direito-imobiliario",
+                "summary": "Trata de compra, venda, locação, registro e uso de imóveis.",
+                "title": "Direito Imobiliário"
+            }
+        },
+        {
+            "path": "/clientes",
+            "component": "Site/Clients",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/clientes"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/contato",
+            "component": "Site/Contact",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/contato"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/escritorio",
+            "component": "Site/Firm/Office",
+            "props": {
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/escritorio"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/privacidade",
+            "component": "Site/Privacy",
+            "props": {
+                "assistantEnabled": false,
+                "assistantTransfer": {
+                    "mechanism": null,
+                    "destination_countries": null
+                },
+                "controller": {
+                    "name": "Moura & Tavares Advocacia",
+                    "email": "privacidade@mouratavares.example.test",
+                    "phone": null,
+                    "uses_institutional_email": false,
+                    "institutional_email": null
+                },
+                "dpo": null,
+                "publicIdentity": {
+                    "name": "Beatriz Moura",
+                    "registrations": ["OAB/RJ 54321"]
+                },
+                "seo": {
+                    "firmName": "Moura & Tavares Advocacia",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Moura \\u0026 Tavares Advocacia\",\"url\":\"https://mouratavares.example.test/\",\"telephone\":\"+5521977776666\",\"email\":\"contato@mouratavares.example.test\",\"address\":{\"@type\":\"PostalAddress\",\"streetAddress\":\"Rua Jatobá, 4321, Niterói/RJ\"}}",
+                    "canonicalUrl": "https://mouratavares.example.test/privacidade"
+                },
+                "site": {
+                    "name": "Moura & Tavares Advocacia",
+                    "initials": "MT",
+                    "enabled": true,
+                    "phone": {
+                        "number": "+5521977776666",
+                        "text": "(21) 97777-6666"
+                    },
+                    "email": "contato@mouratavares.example.test",
+                    "address": "Rua Jatobá, 4321, Niterói/RJ",
+                    "office_hours": "10h-17h",
+                    "practice_areas": [
+                        {
+                            "slug": "direito-do-consumidor",
+                            "title": "Direito do Consumidor",
+                            "summary": "Trata das relações entre consumidores e fornecedores de produtos e serviços."
+                        },
+                        {
+                            "slug": "direito-imobiliario",
+                            "title": "Direito Imobiliário",
+                            "summary": "Trata de compra, venda, locação, registro e uso de imóveis."
+                        }
+                    ],
+                    "lawyers": [
+                        {
+                            "name": "Beatriz Moura",
+                            "registration": "OAB/RJ 54321"
+                        }
+                    ],
+                    "has_office": true,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        }
+    ],
+    "bare": [
+        {
+            "path": "/",
+            "component": "Site/Firm/Home",
+            "props": {
+                "publicIdentity": null,
+                "seo": {
+                    "firmName": "Escritório Recém Criado",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Escritório Recém Criado\",\"url\":\"https://mouratavares.example.test/\"}",
+                    "canonicalUrl": "https://mouratavares.example.test/"
+                },
+                "site": {
+                    "name": "Escritório Recém Criado",
+                    "initials": "ER",
+                    "enabled": true,
+                    "phone": null,
+                    "email": null,
+                    "address": null,
+                    "office_hours": null,
+                    "practice_areas": [],
+                    "lawyers": [],
+                    "has_office": false,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/agendamento",
+            "component": "Site/Booking",
+            "props": {
+                "publicIdentity": null,
+                "seo": {
+                    "firmName": "Escritório Recém Criado",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Escritório Recém Criado\",\"url\":\"https://mouratavares.example.test/\"}",
+                    "canonicalUrl": "https://mouratavares.example.test/agendamento"
+                },
+                "site": {
+                    "name": "Escritório Recém Criado",
+                    "initials": "ER",
+                    "enabled": true,
+                    "phone": null,
+                    "email": null,
+                    "address": null,
+                    "office_hours": null,
+                    "practice_areas": [],
+                    "lawyers": [],
+                    "has_office": false,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/clientes",
+            "component": "Site/Clients",
+            "props": {
+                "publicIdentity": null,
+                "seo": {
+                    "firmName": "Escritório Recém Criado",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Escritório Recém Criado\",\"url\":\"https://mouratavares.example.test/\"}",
+                    "canonicalUrl": "https://mouratavares.example.test/clientes"
+                },
+                "site": {
+                    "name": "Escritório Recém Criado",
+                    "initials": "ER",
+                    "enabled": true,
+                    "phone": null,
+                    "email": null,
+                    "address": null,
+                    "office_hours": null,
+                    "practice_areas": [],
+                    "lawyers": [],
+                    "has_office": false,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/contato",
+            "component": "Site/Contact",
+            "props": {
+                "publicIdentity": null,
+                "seo": {
+                    "firmName": "Escritório Recém Criado",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Escritório Recém Criado\",\"url\":\"https://mouratavares.example.test/\"}",
+                    "canonicalUrl": "https://mouratavares.example.test/contato"
+                },
+                "site": {
+                    "name": "Escritório Recém Criado",
+                    "initials": "ER",
+                    "enabled": true,
+                    "phone": null,
+                    "email": null,
+                    "address": null,
+                    "office_hours": null,
+                    "practice_areas": [],
+                    "lawyers": [],
+                    "has_office": false,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        },
+        {
+            "path": "/privacidade",
+            "component": "Site/Privacy",
+            "props": {
+                "assistantEnabled": false,
+                "assistantTransfer": null,
+                "controller": {
+                    "name": "Escritório Recém Criado",
+                    "email": null,
+                    "phone": null,
+                    "uses_institutional_email": false,
+                    "institutional_email": null
+                },
+                "dpo": null,
+                "publicIdentity": null,
+                "seo": {
+                    "firmName": "Escritório Recém Criado",
+                    "jsonLd": "{\"@context\":\"https://schema.org\",\"@type\":\"LegalService\",\"name\":\"Escritório Recém Criado\",\"url\":\"https://mouratavares.example.test/\"}",
+                    "canonicalUrl": "https://mouratavares.example.test/privacidade"
+                },
+                "site": {
+                    "name": "Escritório Recém Criado",
+                    "initials": "ER",
+                    "enabled": true,
+                    "phone": null,
+                    "email": null,
+                    "address": null,
+                    "office_hours": null,
+                    "practice_areas": [],
+                    "lawyers": [],
+                    "has_office": false,
+                    "demo": null
+                },
+                "siteTheme": {
+                    "palette_key": "default",
+                    "colors": {
+                        "primary": "#1e2e45",
+                        "primary_deep": "#172435",
+                        "accent": "#9a9162",
+                        "accent_on_primary": "#9e9566",
+                        "surface": "#e8e9e1",
+                        "text": "#3a3a38",
+                        "text_strong": "#1a1a1a",
+                        "field": "#022a3a",
+                        "muted": "#777777"
+                    },
+                    "font_pair_key": "dm_serif_dm_sans",
+                    "font_display": "'DM Serif Display', ui-serif, Georgia, serif",
+                    "font_body": "'DM Sans', ui-sans-serif, system-ui, sans-serif",
+                    "logo_url": null,
+                    "logo_width": null,
+                    "logo_height": null,
+                    "favicon_url": null,
+                    "revision": 0,
+                    "updated_on": null
+                }
+            }
+        }
+    ]
+}

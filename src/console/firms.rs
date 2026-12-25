@@ -39,6 +39,7 @@ pub async fn create(
     };
     let created = create_firm(&request, delivery(print_invite_link)).await?;
     console.success(format!("Escritório {} criado.", created.firm.name));
+    console.info("Site público desligado. O administrador liga em Administração > Identificação pública do site.");
     report(console, &created.invite, print_invite_link);
     Ok(())
 }

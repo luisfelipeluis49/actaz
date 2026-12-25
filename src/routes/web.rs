@@ -10,7 +10,7 @@ use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{adm, auth, erp, invites, marketing, portal, site};
-use crate::http::middleware::resolve_firm::{require_marketing_host, require_public_intake};
+use crate::http::middleware::resolve_firm::{require_marketing_host, require_public_intake, require_public_website};
 use crate::http::middleware::{portal_security_headers, private_no_store, require_portal_session, secure_upload_csrf};
 
 pub fn routes(route: &mut Router) {
@@ -55,32 +55,35 @@ fn marketing_routes(route: &mut Router) {
         .middleware(Throttle::per_minute(5).bucket("marketing-contact"));
 }
 
+/// Public institutional website. A page or form that shows content belongs in the group: the switch "Site público"
+/// closes it (ADR 0091).
 fn site_routes(route: &mut Router) {
-    // Public institutional website
     route.get("/", site::home);
-    route.get("/escritorio", site::office);
-    route.get("/atuacao", site::practice_areas);
-    route.get("/atuacao/{slug}", site::practice_area);
-    route.get("/agendamento", site::booking);
-    route.get("/clientes", site::clients);
-    route.get("/contato", site::contact);
     route.get("/privacidade", site::privacy);
-    route
-        .post("/contato", site::store_contact)
-        .middleware(require_public_intake)
-        .middleware(Throttle::per_minute(5));
-    route
-        .post("/agendamento", site::store_booking)
-        .middleware(require_public_intake)
-        .middleware(Throttle::per_minute(5));
-    route
-        .post("/chatbot/messages", site::store_chatbot_message)
-        .middleware(require_public_intake)
-        .middleware(Throttle::per_minute(20));
-    route
-        .post("/chatbot/leads", site::store_chatbot_lead)
-        .middleware(require_public_intake)
-        .middleware(Throttle::per_minute(5));
+    route.middleware(require_public_website).group(|route| {
+        route.get("/escritorio", site::office);
+        route.get("/atuacao", site::practice_areas);
+        route.get("/atuacao/{slug}", site::practice_area);
+        route.get("/agendamento", site::booking);
+        route.get("/clientes", site::clients);
+        route.get("/contato", site::contact);
+        route
+            .post("/contato", site::store_contact)
+            .middleware(require_public_intake)
+            .middleware(Throttle::per_minute(5));
+        route
+            .post("/agendamento", site::store_booking)
+            .middleware(require_public_intake)
+            .middleware(Throttle::per_minute(5));
+        route
+            .post("/chatbot/messages", site::store_chatbot_message)
+            .middleware(require_public_intake)
+            .middleware(Throttle::per_minute(20));
+        route
+            .post("/chatbot/leads", site::store_chatbot_lead)
+            .middleware(require_public_intake)
+            .middleware(Throttle::per_minute(5));
+    });
 }
 
 fn portal_routes(route: &mut Router) {

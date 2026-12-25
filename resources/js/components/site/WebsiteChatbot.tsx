@@ -10,11 +10,10 @@ import { siteIdentityText } from '../../i18n/siteIdentity';
 
 type ChatTurn = { role: 'user' | 'assistant'; content: string };
 
-const WELCOME: ChatTurn = {
+const welcome = (firmName?: string): ChatTurn => ({
     role: 'assistant',
-    content:
-        'Olá! Sou o assistente virtual da Gammaro & Gonçalves. Posso tirar dúvidas sobre o escritório, as áreas de atuação e o atendimento. Como posso ajudar?',
-};
+    content: `Olá! Sou o assistente virtual ${firmName ? `de ${firmName}` : 'do escritório'}. Posso tirar dúvidas sobre o escritório, as áreas de atuação e o atendimento. Como posso ajudar?`,
+});
 const UNAVAILABLE =
     'Não consegui responder agora. Você pode falar com a nossa equipe pelo botão "Prefiro falar com a equipe".';
 
@@ -52,10 +51,12 @@ async function askAssistant(message: string, history: ChatTurn[]): Promise<strin
 }
 
 /** Website assistant: answers about the firm from the site's content and hands specific cases to the team. */
-export default function WebsiteChatbot({ identity }: { identity: PublicIdentity | null }) {
+type Props = { identity: PublicIdentity | null; firmName?: string };
+
+export default function WebsiteChatbot({ identity, firmName }: Props) {
     const [open, setOpen] = useState(false);
     const [question, setQuestion] = useState('');
-    const [messages, setMessages] = useState<ChatTurn[]>([WELCOME]);
+    const [messages, setMessages] = useState<ChatTurn[]>([welcome(firmName)]);
     const [busy, setBusy] = useState(false);
     const [chat, setChat] = useState(initialChatState);
     const [fieldValue, setFieldValue] = useState('');
@@ -144,7 +145,7 @@ export default function WebsiteChatbot({ identity }: { identity: PublicIdentity 
     function restart() {
         setChat(initialChatState);
         setQuestion('');
-        setMessages([WELCOME]);
+        setMessages([welcome(firmName)]);
         setFieldValue('');
         form.reset();
     }

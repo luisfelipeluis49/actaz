@@ -13,6 +13,7 @@ pub use uploads::upload_document;
 use crate::config::deployment::counts_as_production;
 use crate::models::Firm;
 use crate::services::portal::{AuthenticatedPortalClient, PORTAL_SESSION_COOKIE, SESSION_MAX_HOURS};
+use crate::services::public_site::PublicSite;
 use axum::extract::FromRequestParts;
 use http::request::Parts;
 use laravel::cookie::{Cookie, SameSite};
@@ -71,6 +72,7 @@ struct PortalFirmView {
     name: String,
     slug: String,
     oab_registration: Option<String>,
+    /// The phone on the firm's website: these pages open without an account.
     phone: Option<String>,
     whatsapp_number: Option<String>,
 }
@@ -81,7 +83,7 @@ impl From<&Firm> for PortalFirmView {
             name: firm.name.clone(),
             slug: firm.slug.clone(),
             oab_registration: firm.oab_registration.clone(),
-            phone: firm.phone.clone(),
+            phone: PublicSite::of(firm).phone.map(|phone| phone.text),
             whatsapp_number: firm.whatsapp_number.clone(),
         }
     }

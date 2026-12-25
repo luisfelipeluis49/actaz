@@ -1,10 +1,10 @@
 //! The demo firm for a developer's machine and for the automated tests. Never for a server: the password is public.
 
 use laravel::db::query;
-use laravel::model::create;
+use laravel::model::{create, update};
 
-use crate::models::firm::{PublicOabRegistration, PublicSiteIdentity};
-use crate::models::{FaqItem, Firm, FirmUser, Profile, User};
+use crate::models::firm::{DEMO_FIRM_SLUG, PublicOabRegistration, PublicSiteIdentity};
+use crate::models::{FaqItem, Firm, FirmUser, Profile, PublicSiteContent, User};
 use crate::services::demo_account_check::{DEMO_ACCOUNTS, DEMO_PASSWORD};
 use crate::services::firm_setup;
 
@@ -40,7 +40,24 @@ async fn seed_nfse_settings(firm: &Firm) -> laravel::Result<()> {
 }
 
 async fn seed_firm() -> laravel::Result<Firm> {
-    if let Some(existing) = Firm::query().filter(Firm::slug.eq("gammaro-goncalves")).first().await? {
+    if let Some(mut existing) = Firm::query().filter(Firm::slug.eq(DEMO_FIRM_SLUG)).first().await? {
+        // A demo firm from before the content moved out of the code (#495) keeps its designed website, also when somebody
+        // has saved other content in the meantime.
+        let seeded = super::demo_website::content();
+        let content = match existing.public_site_content.clone() {
+            None => Some(seeded),
+            Some(saved) if saved.demo.is_none() => Some(PublicSiteContent {
+                demo: seeded.demo,
+                ..saved
+            }),
+            Some(_) => None,
+        };
+        if content.is_some() {
+            update!(existing {
+                public_site_content: content
+            })
+            .await?;
+        }
         return Ok(existing);
     }
 
@@ -68,13 +85,15 @@ async fn seed_firm() -> laravel::Result<Firm> {
 
     create!(Firm {
         name: "Gammaro & Gonçalves Advogados",
-        slug: "gammaro-goncalves",
+        slug: DEMO_FIRM_SLUG,
         oab_registration: Some("OAB/SP (placeholder — confirmar com sócios)".to_string()),
         address: Some("São Paulo, SP (placeholder — confirmar com Figma)".to_string()),
         phone: Some("+55 11 0000-0000".to_string()),
         whatsapp_number: Some("5511900000000".to_string()),
         faq_items: serde_json::to_value(&faqs).unwrap_or_default(),
         public_site_identity: Some(identity),
+        website_enabled: true,
+        public_site_content: Some(super::demo_website::content()),
     })
     .await
 }

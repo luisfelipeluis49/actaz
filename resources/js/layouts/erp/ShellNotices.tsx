@@ -37,7 +37,7 @@ type NoticesProps = {
 export function ShellNotices({ siteIdentity, supervisorName, currentUrl }: NoticesProps) {
     return (
         <>
-            {siteIdentity && siteIdentity.missing.length > 0 && (
+            {siteIdentity && siteIdentity.website_enabled !== false && siteIdentity.missing.length > 0 && (
                 <SiteIdentityAlert checklist={siteIdentity} currentUrl={currentUrl} />
             )}
             {supervisorName && (

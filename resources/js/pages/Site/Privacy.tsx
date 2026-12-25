@@ -1,6 +1,6 @@
 import { Container, cx, type } from '../../components/site/ui';
-import { InnerHero } from '../../components/site/sections';
-import { firm, heroText } from '../../components/site/content';
+import { InnerHero } from '../../components/site/InnerHero';
+import { usePublicSite } from '../../components/site/publicSite';
 import SiteLayout from '../../layouts/SiteLayout';
 import { siteIdentityText } from '../../i18n/siteIdentity';
 
@@ -8,7 +8,7 @@ interface Controller {
     name: string;
     email: string | null;
     phone: string | null;
-    uses_institutional_email: boolean;
+    institutional_email?: string | null;
 }
 
 interface AssistantTransfer {
@@ -33,14 +33,24 @@ export default function Privacy({
     assistantEnabled: boolean;
     assistantTransfer: AssistantTransfer | null;
 }) {
-    const email = controller?.uses_institutional_email ? firm.email : controller?.email;
+    const { enabled, address } = usePublicSite();
+    const email = controller?.email ?? controller?.institutional_email;
     const phone = controller?.phone;
     return (
         <SiteLayout title="Política de Privacidade" description="Como o escritório trata os dados enviados pelo site.">
-            <InnerHero title="Política de Privacidade" text={heroText.privacidade} />
+            <InnerHero
+                title="Política de Privacidade"
+                text="Saiba como o escritório usa os dados que você envia pelo site e quais serviços externos são carregados nas páginas."
+            />
             <article className="py-16 lg:py-24">
                 <Container className="max-w-4xl">
                     <p className="mb-10 text-sm text-ink">Informações sobre o funcionamento atual deste site.</p>
+                    {!enabled && (
+                        <p className="mb-10">
+                            No momento, as páginas públicas, os formulários e o assistente deste site estão desligados.
+                            Continuam em funcionamento o Portal do Cliente e o acesso da equipe.
+                        </p>
+                    )}
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Quem recebe os dados</h2>
                         <p>
@@ -177,24 +187,31 @@ export default function Privacy({
                                 </li>
                             )}
                             {!email && !phone && <li>{siteIdentityText.fallbackRevocation}</li>}
-                            <li>
-                                <a className="underline" href="/contato">
-                                    Formulário de contato do escritório
-                                </a>{' '}
-                                (ou, para clientes com acesso ativo, pela área «Meus dados» no Portal do Cliente).
-                            </li>
+                            {enabled ? (
+                                <li>
+                                    <a className="underline" href="/contato">
+                                        Formulário de contato do escritório
+                                    </a>{' '}
+                                    (ou, para clientes com acesso ativo, pela área «Meus dados» no Portal do Cliente).
+                                </li>
+                            ) : (
+                                <li>Para clientes com acesso ativo, a área «Meus dados» no Portal do Cliente.</li>
+                            )}
                             <li>{siteIdentityText.assistantPrivacy.petition}</li>
                         </ul>
                     </section>
-                    <section className="mb-10">
-                        <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Mapa e conteúdo externo</h2>
-                        <p>
-                            A página de contato exibe um mapa incorporado do Google. Ao abrir essa página, o navegador
-                            carrega o mapa diretamente do Google, que recebe informações técnicas da conexão, como o
-                            endereço IP, e pode usar cookies próprios. O Google trata esses dados conforme os termos e a
-                            política de privacidade do serviço. O mesmo vale para o link que abre rotas no Google Maps.
-                        </p>
-                    </section>
+                    {address && (
+                        <section className="mb-10">
+                            <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Mapa e conteúdo externo</h2>
+                            <p>
+                                A página de contato exibe um mapa incorporado do Google. Ao abrir essa página, o
+                                navegador carrega o mapa diretamente do Google, que recebe informações técnicas da
+                                conexão, como o endereço IP, e pode usar cookies próprios. O Google trata esses dados
+                                conforme os termos e a política de privacidade do serviço. O mesmo vale para o link que
+                                abre rotas no Google Maps.
+                            </p>
+                        </section>
+                    )}
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Sessão e segurança</h2>
                         <p>
@@ -207,8 +224,8 @@ export default function Privacy({
                     <section className="mb-10">
                         <h2 className={cx(type.h5, 'mb-4 text-ink-strong')}>Fontes do site</h2>
                         <p>
-                            O navegador solicita as fontes usadas no site ao serviço Bunny Fonts. Para entregar os
-                            arquivos, o serviço recebe informações técnicas da conexão, como o endereço IP.
+                            As fontes são entregues pelo próprio site. O navegador não as solicita a nenhum serviço
+                            externo.
                         </p>
                     </section>
                     <section className="mb-10">

@@ -1,8 +1,6 @@
-import { SiteHeader } from '../../layouts/SiteLayout';
+// Sections of the pages designed for the demo firm: they hold its claims, so no other page may import them (ADR 0091).
 import dividerTick from '../../../images/site/divider-821.svg';
 import dividerVertical from '../../../images/site/divider-vertical-500.svg';
-import innerHeroDivider from '../../../images/site/inner-hero-divider.svg';
-import innerHero from '../../../images/site/inner-hero.webp';
 import scales from '../../../images/site/scales.webp';
 import tickSquare from '../../../images/site/tick-square.svg';
 import valueEffortA from '../../../images/site/value-effort-a.svg';
@@ -12,43 +10,7 @@ import valueExcellenceA from '../../../images/site/value-excellence-a.svg';
 import valueExcellenceB from '../../../images/site/value-excellence-b.svg';
 import valueIntegrityA from '../../../images/site/value-integrity-a.svg';
 import valueIntegrityB from '../../../images/site/value-integrity-b.svg';
-import { type NavKey, teamIntro } from './content';
-import { Button, Container, CroppedImage, cx, Line, type } from './ui';
-
-/** Navy hero shared by the inner pages (Figma "Hero"). */
-export function InnerHero({ title, current, text }: { title: string; current?: NavKey; text: string }) {
-    return (
-        <section className="relative overflow-hidden rounded-b-[1rem] bg-navy pb-16 lg:min-h-[33.854dvw] lg:pt-[13.021dvw] lg:pb-[7.5dvw]">
-            <img
-                src={innerHero}
-                alt=""
-                aria-hidden
-                className="pointer-events-none absolute top-0 left-0 size-full max-w-none -scale-x-100 object-cover object-[65%_center] lg:-left-[7.708dvw] lg:h-[62.448dvw] lg:w-[110.938dvw] lg:object-center"
-            />
-            <div className="absolute inset-0 bg-navy/85 backdrop-blur-[0.3125rem]" aria-hidden />
-            <div className="lg:absolute lg:inset-x-0 lg:top-0">
-                <SiteHeader current={current} />
-            </div>
-            <Container className="relative mt-[clamp(2.5rem,6dvw,4rem)] flex flex-col items-center gap-6 text-center text-white lg:mt-0 lg:flex-row lg:gap-[4.167dvw] lg:text-left">
-                <h1 className={cx(type.display2, 'min-w-0 wrap-break-word lg:shrink-0')}>{title}</h1>
-                <img
-                    src={innerHeroDivider}
-                    alt=""
-                    aria-hidden
-                    className="hidden h-[10.417dvw] w-0.5 shrink-0 lg:block"
-                />
-                <p
-                    className={cx(
-                        type.body,
-                        'min-w-0 max-w-prose wrap-break-word lg:max-w-[40.156dvw] lg:leading-[1.28]',
-                    )}
-                >
-                    {text}
-                </p>
-            </Container>
-        </section>
-    );
-}
+import { Container, CroppedImage, cx, Line, type } from './ui';
 
 /** "Nossos Valores" – four pictograms separated by vertical rules. */
 export function ValuesSection() {
@@ -167,23 +129,6 @@ export function ExperienceSection() {
                         ))}
                     </ul>
                 </div>
-            </Container>
-        </section>
-    );
-}
-
-/** Navy call-to-action band (Figma component "Pqq"). */
-export function CtaBand() {
-    return (
-        <section className="rounded-b-[1rem] bg-navy py-[clamp(3rem,7dvw,5rem)] text-center text-white lg:py-[5.365dvw]">
-            <Container className="flex flex-col items-center gap-[clamp(2rem,4.167dvw,5rem)]">
-                <div className="flex flex-col items-center gap-[clamp(1.5rem,2.604dvw,3.125rem)]">
-                    <h2 className={type.h1}>soluções personalizadas para empresas</h2>
-                    <p className={cx(type.body, 'max-w-prose lg:max-w-[55.313dvw] lg:leading-[1.28]')}>{teamIntro}</p>
-                </div>
-                <Button href="/contato" className="lg:px-[1.042dvw] lg:py-[max(0.5rem,0.521dvw)]">
-                    Entre em Contato
-                </Button>
             </Container>
         </section>
     );

@@ -31,6 +31,8 @@ export const ptBR = {
         rememberHint:
             'Se o seu escritório definiu um limite de inatividade ou de duração da sessão, a senha será pedida de novo mesmo com esta opção marcada.',
         submit: 'Entrar',
+        clientQuestion: 'É cliente do escritório?',
+        clientPortal: 'Acesse o Portal do Cliente',
         logout: 'Sair',
     },
     emptyState: {
