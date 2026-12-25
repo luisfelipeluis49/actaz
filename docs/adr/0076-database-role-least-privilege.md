@@ -29,8 +29,11 @@ In production, when the process serves HTTP, the app reads the attributes of `cu
 - Owning tables is never flagged.
 - The check runs from the `booted` hook in `src/app.rs`. The framework boots before it picks a command, so the hook inspects the
   process arguments and skips `migrate`, `db:seed` and every other console command. It never runs in Local or Testing.
-- If the query fails, or `pg_roles` has no row for the role, the app logs a warning and keeps booting. Only a confirmed
-  superuser stops it.
+- **Changed on 2026-12-24 (#486, [ADR 0090](0090-first-production-start.md)):** when the query fails, the app asks again for
+  up to 30 seconds and then refuses to start. Before, it logged a warning and kept booting, so a server that started
+  before its database skipped the check. When `pg_roles` has no row for the role, it still logs a warning and keeps booting.
+- **Also since then**, the check runs for every `APP_ENV` except `local`, `testing` and `staging`, so a misspelled
+  `production` does not turn it off.
 
 **Why a superuser is refused:** it bypasses every grant and can read files and run programs on the database host, so one SQL
 injection or a leaked `DATABASE_URL` would expose all firms, sealed cases and the encrypted columns' ciphertext at once.

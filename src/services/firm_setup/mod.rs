@@ -5,6 +5,7 @@
 
 mod create;
 mod identity;
+mod invite_again;
 
 use laravel::db;
 use laravel::model::create;
@@ -14,6 +15,7 @@ use crate::models::StagnationRule;
 
 pub use create::{CreatedFirm, FirmRequest, InviteDelivery, create_firm};
 pub use identity::normalize_domain;
+pub use invite_again::{RightPerson, invite_administrator_again};
 
 /// Alert for a case without movement, in days (#31). An administrator can change or delete the rule.
 const FIRST_STAGNATION_DAYS: i32 = 60;

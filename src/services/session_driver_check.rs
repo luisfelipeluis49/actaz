@@ -18,9 +18,9 @@ pub fn unsafe_driver(driver: &Driver) -> Option<&'static str> {
     }
 }
 
-/// Fails when `env` is production, `args` serve HTTP and `driver` cannot end a session safely.
+/// Fails when `env` counts as production, `args` serve HTTP and `driver` cannot end a session safely.
 pub fn check(env: Environment, args: &[String], driver: &Driver) -> laravel::Result<()> {
-    if !enforced(env, args) {
+    if !enforced(&env, args) {
         return Ok(());
     }
     let Some(name) = unsafe_driver(driver) else {
@@ -56,6 +56,7 @@ mod tests {
         for driver in ["database", "redis", "memcached"] {
             assert!(starts(Environment::Production, "serve", driver), "{driver}");
         }
+        assert!(!starts(Environment::Other("prod".to_owned()), "serve", "cookie"));
     }
 
     #[test]

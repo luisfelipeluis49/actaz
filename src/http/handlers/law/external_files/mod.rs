@@ -10,6 +10,7 @@ use laravel::validation::{Rule, Rules, ValidatesRequest};
 use serde::Serialize;
 
 use crate::config::services::MicrosoftConnector;
+use crate::http::links::return_address;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::http::middleware::secure_upload_csrf;
 use crate::models::connector::{
@@ -108,13 +109,7 @@ fn request_session(request: &Request) -> laravel::Result<laravel::session::Sessi
 }
 
 fn callback_redirect_uri(request: &Request) -> String {
-    let origin = request.origin();
-    let base = origin.trim_end_matches('/');
-    if base.is_empty() {
-        format!("http://localhost:8000{CALLBACK_PATH}")
-    } else {
-        format!("{base}{CALLBACK_PATH}")
-    }
+    format!("{}{CALLBACK_PATH}", return_address(request))
 }
 
 async fn index(

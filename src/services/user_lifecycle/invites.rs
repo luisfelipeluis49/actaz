@@ -6,11 +6,12 @@ use laravel::str;
 use laravel::time::Timestamp;
 use serde_json::json;
 
-use super::{INVITE_TTL_DAYS, field_error, hash_invite_token, is_existing_account, member_error};
+use super::{INVITE_TTL_DAYS, field_error, hash_invite_token, is_existing_account};
 use crate::mail::MemberInviteMail;
 use crate::models::profile::{MEMBER_STATUS_ACTIVE, MEMBER_STATUS_INVITED};
 use crate::models::{Firm, FirmUser, Profile, User, record_activity};
 use crate::services::crm_funnel;
+use crate::services::mail_delivery::mail_goes_to_the_log;
 
 pub struct InviteParams<'a> {
     pub firm: &'a Firm,
@@ -25,15 +26,15 @@ pub struct InviteParams<'a> {
 }
 
 /// A fresh invite token: the raw value goes to the invitee, only its hash is stored.
-struct InviteToken {
-    raw: String,
-    hash: String,
-    now: laravel::time::ZonedDateTime,
-    expires_at: laravel::time::ZonedDateTime,
+pub(super) struct InviteToken {
+    pub(super) raw: String,
+    pub(super) hash: String,
+    pub(super) now: laravel::time::ZonedDateTime,
+    pub(super) expires_at: laravel::time::ZonedDateTime,
 }
 
 impl InviteToken {
-    fn issue() -> laravel::Result<Self> {
+    pub(super) fn issue() -> laravel::Result<Self> {
         let raw = str::random(48);
         let hash = hash_invite_token(&raw);
         let now = laravel::now();
@@ -52,10 +53,10 @@ pub struct IssuedInvite {
     pub membership: FirmUser,
     /// Secret: whoever opens it first gets the membership.
     pub accept_url: String,
-    raw_token: String,
-    email: String,
-    name: String,
-    firm_name: String,
+    pub(super) raw_token: String,
+    pub(super) email: String,
+    pub(super) name: String,
+    pub(super) firm_name: String,
 }
 
 impl IssuedInvite {
@@ -65,9 +66,21 @@ impl IssuedInvite {
 }
 
 pub async fn invite_member(params: InviteParams<'_>) -> laravel::Result<(FirmUser, String)> {
+    ensure_invite_can_leave("email")?;
     let invite = issue_invite(params).await?;
     invite.send().await?;
     Ok((invite.membership, invite.raw_token))
+}
+
+/// Refuses an invitation whose secret link would end in the log of a production server.
+pub(super) fn ensure_invite_can_leave(field: &str) -> laravel::Result<()> {
+    if mail_goes_to_the_log(&laravel::config()) {
+        return Err(field_error(
+            field,
+            "Este servidor não está configurado para enviar e-mails. Avise o responsável pelo sistema.",
+        ));
+    }
+    Ok(())
 }
 
 /// Stores the invitation without sending it.
@@ -96,27 +109,38 @@ pub async fn issue_invite(params: InviteParams<'_>) -> laravel::Result<IssuedInv
 }
 
 async fn record_invited(params: &InviteParams<'_>, membership: &FirmUser, token: &InviteToken) -> laravel::Result<()> {
-    let mut metadata = json!({
+    let metadata = json!({
         "membership_id": membership.id,
         "profile_id": params.profile_id,
         "expires_at": token.expires_at.to_string(),
     });
-    if params.actor_user_id.is_none() {
+    let subject = (params.firm.id, membership.user_id);
+    record_invite_activity(subject, params.actor_user_id, "firm_user.invited", metadata).await
+}
+
+/// Without an actor, the operator did it on the console.
+pub(super) async fn record_invite_activity(
+    (firm_id, user_id): (i64, i64),
+    actor_user_id: Option<i64>,
+    action: &str,
+    mut metadata: serde_json::Value,
+) -> laravel::Result<()> {
+    if actor_user_id.is_none() {
         metadata["source"] = json!("console");
     }
     record_activity(
-        Some(params.firm.id),
-        params.actor_user_id,
-        "firm_user.invited",
+        Some(firm_id),
+        actor_user_id,
+        action,
         Some("User"),
-        Some(membership.user_id),
+        Some(user_id),
         metadata,
     )
     .await?;
     Ok(())
 }
 
-fn accept_url(base_origin: &str, raw_token: &str) -> String {
+pub(super) fn accept_url(base_origin: &str, raw_token: &str) -> String {
     format!("{}/convites/{raw_token}", base_origin.trim_end_matches('/'))
 }
 
@@ -227,106 +251,6 @@ async fn send_invite_mail(email: &str, firm_name: &str, invitee_name: &str, acce
             ttl_days: INVITE_TTL_DAYS,
         })
         .await?;
-    Ok(())
-}
-
-pub async fn resend_invite(
-    firm: &Firm,
-    actor_user_id: i64,
-    member_id: i64,
-    expected_revision: i64,
-    base_origin: &str,
-) -> laravel::Result<String> {
-    let firm_id = firm.id;
-    let token = InviteToken::issue()?;
-    let target_user_id = replace_invite_token((firm_id, member_id), (actor_user_id, expected_revision), &token).await?;
-
-    let target_user = User::find_or_fail(target_user_id).await?;
-    record_activity(
-        Some(firm_id),
-        Some(actor_user_id),
-        "firm_user.invite_resent",
-        Some("User"),
-        Some(target_user_id),
-        json!({
-            "membership_id": member_id,
-            "expires_at": token.expires_at.to_string(),
-        }),
-    )
-    .await?;
-    send_invite_mail(
-        &target_user.email,
-        &firm.name,
-        &target_user.name,
-        &accept_url(base_origin, &token.raw),
-    )
-    .await?;
-    Ok(token.raw)
-}
-
-async fn replace_invite_token(
-    (firm_id, member_id): (i64, i64),
-    (actor_user_id, expected_revision): (i64, i64),
-    token: &InviteToken,
-) -> laravel::Result<i64> {
-    let (token_hash, now, expires_at) = (&token.hash, &token.now, &token.expires_at);
-    db::query!(
-        "UPDATE firm_user
-         SET invite_token_hash = {token_hash}, invited_at = {now}, invite_expires_at = {expires_at},
-             invited_by_user_id = {actor_user_id}, revision = revision + 1, updated_at = {now}
-         WHERE id = {member_id} AND firm_id = {firm_id} AND status = {MEMBER_STATUS_INVITED}
-           AND removed_at IS NULL AND revision = {expected_revision}
-         RETURNING user_id"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| member_error(STALE_INVITE))
-}
-
-const STALE_INVITE: &str = "O convite foi alterado em outra aba ou não está mais pendente. Atualize a página.";
-
-pub async fn cancel_invite(
-    firm_id: i64,
-    actor_user_id: i64,
-    member_id: i64,
-    expected_revision: i64,
-) -> laravel::Result<()> {
-    let deleted_user_id = db::query!(
-        "DELETE FROM firm_user
-         WHERE id = {member_id} AND firm_id = {firm_id} AND status = {MEMBER_STATUS_INVITED}
-           AND removed_at IS NULL AND revision = {expected_revision}
-         RETURNING user_id"
-    )
-    .scalar::<i64>()
-    .await?
-    .ok_or_else(|| member_error(STALE_INVITE))?;
-    delete_unused_invitee(deleted_user_id).await?;
-
-    record_activity(
-        Some(firm_id),
-        Some(actor_user_id),
-        "firm_user.invite_cancelled",
-        Some("User"),
-        Some(deleted_user_id),
-        json!({
-            "membership_id": member_id,
-        }),
-    )
-    .await?;
-
-    Ok(())
-}
-
-/// Deletes the account created for an invite when it has no other membership and never signed in.
-async fn delete_unused_invitee(user_id: i64) -> laravel::Result<()> {
-    let has_other_memberships = FirmUser::query().filter(FirmUser::user_id.eq(user_id)).exists().await?;
-    if has_other_memberships {
-        return Ok(());
-    }
-    let user = User::find(user_id).await?;
-    if user.is_some_and(|u| u.email_verified_at.is_none() && u.deleted_at.is_none()) {
-        db::query!("DELETE FROM users WHERE id = {user_id}").delete().await?;
-    }
     Ok(())
 }
 

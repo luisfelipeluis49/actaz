@@ -1,3 +1,5 @@
+import { optionalCents } from '../../part-b/money';
+
 /** Budget grid helpers (moved verbatim from `pages/Erp/Finance/Budget.tsx`). Money stays in i64 cents strings. */
 export type Category = { id: number; name: string; nature: string; active: boolean };
 export type BudgetLine = {
@@ -41,16 +43,11 @@ export const centsToInput = (value: string) => {
     const absolute = amount < 0n ? -amount : amount;
     return `${amount < 0n ? '-' : ''}${absolute / 100n},${(absolute % 100n).toString().padStart(2, '0')}`;
 };
-export function inputToCents(value: string): string | null {
-    const normalized = value.trim().replace(/\./g, '').replace(',', '.');
-    if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
-    const [reais, cents = ''] = normalized.split('.');
-    try {
-        return (BigInt(reais) * 100n + BigInt(cents.padEnd(2, '0') || '0')).toString();
-    } catch {
-        return null;
-    }
-}
+/** The cells whose text is no amount. They must never reach the server as a number. */
+export const unclearCells = (rows: Category[], values: Record<string, string>) =>
+    rows
+        .flatMap((category) => months.map((_, index) => keyFor(category.id, index + 1)))
+        .filter((key) => optionalCents(values[key] ?? '') === null);
 
 export function initialValues(lines: BudgetLine[]): Record<string, string> {
     const initial: Record<string, string> = {};
@@ -79,7 +76,7 @@ export function serializeLines(rows: Category[], values: Record<string, string>,
     return rows.flatMap((category) =>
         months.map((_, index) => {
             const month = index + 1;
-            const planned = inputToCents(values[keyFor(category.id, month)] ?? '0');
+            const planned = optionalCents(values[keyFor(category.id, month)] ?? '');
             const existing = lines.find((line) => line.category_id === category.id && line.month === month);
             return {
                 line_id: existing && existing.id > 0 ? existing.id : undefined,

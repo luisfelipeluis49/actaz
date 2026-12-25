@@ -1,4 +1,5 @@
 import { Link, router } from '@inertiajs/react';
+import { useRef, useState } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { useSingleFlight } from '../../../lib/useSingleFlight';
@@ -42,6 +43,7 @@ import {
     type WithholdingPreview,
 } from './invoicing-types';
 import { NfseInvoicePanel } from './NfseInvoicePanel';
+import { TypedWithholdingForm } from './TypedWithholdingForm';
 import { useFocusFallback } from './useFocusFallback';
 
 export type InvoiceListProps = {
@@ -85,6 +87,43 @@ function RemoveDraft({ invoiceId }: { invoiceId: number }) {
 
 type ActionsProps = { invoice: Invoice; props: InvoiceListProps };
 
+type IssueProps = ActionsProps & { preview: WithholdingPreview | undefined };
+
+/** An amount that is typed but not saved would be left out of the invoice, so it stops the issue at its field. */
+function IssueDraft({ invoice, preview, props }: IssueProps) {
+    const amount = useRef<HTMLInputElement>(null);
+    const [unsaved, setUnsaved] = useState(false);
+    const [tried, setTried] = useState(false);
+    const isReady = () => {
+        if (!unsaved) return true;
+        setTried(true);
+        amount.current?.focus();
+        return false;
+    };
+    return (
+        <>
+            {preview?.typed_field && (
+                <TypedWithholdingForm
+                    invoiceId={invoice.id}
+                    field={preview.typed_field}
+                    cents={preview.typed_withheld_cents ?? null}
+                    inputRef={amount}
+                    onUnsaved={setUnsaved}
+                    stopped={tried && unsaved ? text.typedWithholding.saveFirst : undefined}
+                />
+            )}
+            <EmitForm
+                invoiceId={invoice.id}
+                categories={props.categories}
+                defaultCategory={props.defaultCategory}
+                legalForm={props.legalForm}
+                today={props.today}
+                isReady={isReady}
+            />
+        </>
+    );
+}
+
 function DraftActions({ invoice, props }: ActionsProps) {
     const preview = props.withholdingPreviews?.[invoice.id];
     const forClient = <T extends { client_id: number }>(rows: T[]) =>
@@ -105,13 +144,7 @@ function DraftActions({ invoice, props }: ActionsProps) {
                     value={invoice.client_is_simples_nacional ?? null}
                 />
             )}
-            <EmitForm
-                invoiceId={invoice.id}
-                categories={props.categories}
-                defaultCategory={props.defaultCategory}
-                legalForm={props.legalForm}
-                today={props.today}
-            />
+            <IssueDraft invoice={invoice} preview={preview} props={props} />
             <RemoveDraft invoiceId={invoice.id} />
         </>
     );
@@ -211,6 +244,17 @@ function InvoiceActions({ invoice, props }: ActionsProps) {
     );
 }
 
+/** A draft still shows its amount before withholding, so its typed amount is in the preview. */
+function FederalNote({ invoice }: { invoice: Invoice }) {
+    const typed = invoice.typed_withheld_cents ?? null;
+    if (invoice.status === 'rascunho' || (typed === null && invoice.csll_cents !== null)) return null;
+    return (
+        <p className="mt-0.5 whitespace-normal text-xs text-warning-emphasis">
+            {typed === null ? text.contributionsNotCalculatedShort : text.typedWithholding.shortAmount(money(typed))}
+        </p>
+    );
+}
+
 function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListProps }) {
     return (
         <TableRow>
@@ -226,11 +270,7 @@ function InvoiceRow({ invoice, props }: { invoice: Invoice; props: InvoiceListPr
             <TableCell className="whitespace-nowrap tabular-nums">{money(invoice.expense_cents)}</TableCell>
             <TableCell className="whitespace-nowrap tabular-nums">
                 <p>{money(invoice.net_cents)}</p>
-                {invoice.csll_cents === null && (
-                    <p className="mt-0.5 whitespace-normal text-xs text-warning-emphasis">
-                        {text.contributionsNotCalculatedShort}
-                    </p>
-                )}
+                <FederalNote invoice={invoice} />
             </TableCell>
             <TableCell className="min-w-72">
                 <InvoiceActions invoice={invoice} props={props} />

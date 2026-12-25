@@ -60,7 +60,7 @@ pub async fn charges(firm_id: i64) -> laravel::Result<Vec<Charge>> {
     let rows = db::query!(
         "SELECT c.id,c.title_id,l.legal_case_id,c.kind,c.amount_cents,c.due_on::text AS due_on,c.status,
          c.generic_description,c.payment_payload_encrypted,c.payment_line_encrypted,
-         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=c.firm_id AND i.receivable_title_id=c.title_id AND NOT i.contributions_calculated) AS contributions_not_calculated
+         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=c.firm_id AND i.receivable_title_id=c.title_id AND NOT i.contributions_calculated AND i.typed_withheld_cents IS NULL) AS contributions_not_calculated
          FROM finance_charges c LEFT JOIN finance_title_links l ON l.firm_id=c.firm_id AND l.title_id=c.title_id
          WHERE c.firm_id={firm_id} ORDER BY c.created_at DESC,c.id DESC LIMIT 200"
     )

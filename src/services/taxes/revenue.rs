@@ -23,8 +23,8 @@ pub(super) async fn revenue(firm_id: i64, basis: &str, from: Date, until: Date) 
 /// Cash basis: the money received plus the withholdings of the invoices settled within the period.
 async fn cash_revenue(firm_id: i64, from: String, until: String) -> laravel::Result<Revenue> {
     let received = cash_received(firm_id, from.clone(), until.clone()).await?;
-    let credits = cash_withholdings(firm_id, from, until).await?;
-    let withheld = credits.irrf_cents + credits.csll_cents + credits.csrf_cents + credits.iss_cents;
+    let (credits, typed_cents) = cash_withholdings(firm_id, from, until).await?;
+    let withheld = credits.irrf_cents + credits.csll_cents + credits.csrf_cents + credits.iss_cents + typed_cents;
     Ok(Revenue {
         gross_cents: received + withheld,
         credits,
@@ -45,12 +45,14 @@ async fn cash_received(firm_id: i64, from: String, until: String) -> laravel::Re
     Ok(received)
 }
 
-/// Withholdings of the invoices settled within the period, shared out per settled part of their fee title.
-async fn cash_withholdings(firm_id: i64, from: String, until: String) -> laravel::Result<Credits> {
+/// Withholdings of the invoices settled within the period, shared out per settled part of their fee title. The second
+/// number is what people typed: it is revenue that never came in as cash, but no credit, because ActaZ does not know
+/// which taxes it is made of.
+async fn cash_withholdings(firm_id: i64, from: String, until: String) -> laravel::Result<(Credits, i64)> {
     // The cash received is net of the withholdings. Each settled part of an invoice's fee title carries the same
     // share of the withheld amounts, taken from the cumulative settled total so the parts add up exactly.
     let invoices = db::query!(
-            "SELECT i.irrf_cents, i.csll_cents, i.csrf_cents, i.iss_cents, t.amount_cents AS fee_net,
+            "SELECT i.irrf_cents, i.csll_cents, i.csrf_cents, i.iss_cents, COALESCE(i.typed_withheld_cents, 0), t.amount_cents AS fee_net,
                 COALESCE(sum(ev.principal) FILTER (WHERE ev.d < {from}::date), 0)::bigint AS settled_before,
                 COALESCE(sum(ev.principal) FILTER (WHERE ev.d < {until}::date), 0)::bigint AS settled_until
              FROM invoices i
@@ -64,13 +66,15 @@ async fn cash_withholdings(firm_id: i64, from: String, until: String) -> laravel
                   FROM finance_title_settlements s JOIN finance_entries r ON r.firm_id = s.firm_id AND r.id = s.reversed_by_entry_id
                  WHERE s.firm_id = i.firm_id AND s.title_id = i.receivable_title_id
              ) ev ON TRUE
-             WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND (i.irrf_cents + i.csll_cents + i.csrf_cents + i.iss_cents) > 0
+             WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND (i.irrf_cents + i.csll_cents + i.csrf_cents + i.iss_cents
+                + COALESCE(i.typed_withheld_cents, 0)) > 0
              GROUP BY i.id, t.amount_cents"
         )
-        .select_as::<(i64, i64, i64, i64, i64, i64, i64)>()
+        .select_as::<(i64, i64, i64, i64, i64, i64, i64, i64)>()
         .await?;
     let mut credits = Credits::default();
-    for (irrf, csll, csrf, iss, fee_net, before, until_sum) in invoices {
+    let mut typed_cents = 0;
+    for (irrf, csll, csrf, iss, typed, fee_net, before, until_sum) in invoices {
         let part = |total: i64| {
             calc::round_div(i128::from(until_sum.max(0)) * i128::from(total), i128::from(fee_net))
                 - calc::round_div(i128::from(before.max(0)) * i128::from(total), i128::from(fee_net))
@@ -79,8 +83,9 @@ async fn cash_withholdings(firm_id: i64, from: String, until: String) -> laravel
         credits.csll_cents += part(csll);
         credits.csrf_cents += part(csrf);
         credits.iss_cents += part(iss);
+        typed_cents += part(typed);
     }
-    Ok(credits)
+    Ok((credits, typed_cents))
 }
 
 /// Accrual basis: the gross revenue plus the withholdings of the invoices, by competence month.
@@ -142,27 +147,34 @@ async fn accrual_withholdings(firm_id: i64, from: String, until: String) -> lara
     })
 }
 
-/// The period has an invoice whose PIS, COFINS and CSLL were never calculated: received in it (cash) or of its
-/// competence (accrual). The client may have withheld an amount that the revenue and the credits do not show.
-pub(super) async fn has_uncalculated_withholding(
+/// What the revenue and the credits of a period cannot show, as warning codes: an invoice whose PIS, COFINS and CSLL
+/// were never calculated, and one whose federal withholding was typed, so the kind of each tax is not known. An invoice
+/// belongs to the period in which it was received (cash) or to its competence (accrual).
+pub(super) async fn withholding_warnings(
     firm_id: i64,
     basis: &str,
     from: Date,
     until: Date,
-) -> laravel::Result<bool> {
+) -> laravel::Result<Vec<&'static str>> {
     let (from, until, cash) = (from.to_string(), until.to_string(), basis == "caixa");
-    let found = db::query!(
-        "SELECT EXISTS (
-            SELECT 1 FROM invoices i WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND NOT i.contributions_calculated
-               AND CASE WHEN {cash} THEN EXISTS (
+    let (missing, typed) = db::query!(
+        "SELECT COALESCE(bool_or(i.typed_withheld_cents IS NULL), false),
+                COALESCE(bool_or(i.typed_withheld_cents IS NOT NULL), false)
+           FROM invoices i WHERE i.firm_id = {firm_id} AND i.status = 'emitida' AND NOT i.contributions_calculated
+            AND CASE WHEN {cash} THEN EXISTS (
                     SELECT 1 FROM finance_title_settlements s JOIN finance_entries e ON e.firm_id = s.firm_id AND e.id = s.entry_id
                      WHERE s.firm_id = i.firm_id AND s.title_id = i.receivable_title_id AND s.reversed_by_entry_id IS NULL
                        AND e.occurred_on >= {from}::date AND e.occurred_on < {until}::date)
-                   ELSE i.competence_month >= {from}::date AND i.competence_month < {until}::date END)"
+                ELSE i.competence_month >= {from}::date AND i.competence_month < {until}::date END"
     )
-    .scalar::<bool>()
-    .await?;
-    Ok(found.unwrap_or(false))
+    .select_one_as::<(bool, bool)>()
+    .await?
+    .unwrap_or_default();
+    let found = [(missing, "retencao_nao_calculada"), (typed, "retencao_digitada")];
+    Ok(found
+        .into_iter()
+        .filter_map(|(found, code)| found.then_some(code))
+        .collect())
 }
 
 /// First competence month with any revenue, to tell whether the 12 months before a period are fully known.

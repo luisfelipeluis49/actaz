@@ -5,7 +5,7 @@ import { formatFinanceCents } from '../../../i18n/finance-money';
 import { AskAssistant } from '../../../components/assistant/AskAssistant';
 import { Notice } from '../../../components/finance/part-a/shared';
 import { BudgetCopyForm, BudgetYearForm } from '../../../components/finance/part-a/budget/BudgetControls';
-import { BudgetGrid } from '../../../components/finance/part-a/budget/BudgetGrid';
+import { BudgetGrid, cellId } from '../../../components/finance/part-a/budget/BudgetGrid';
 import { BudgetActualSection, BudgetSummarySection } from '../../../components/finance/part-a/budget/BudgetReports';
 import {
     type BudgetLine,
@@ -14,6 +14,7 @@ import {
     initialValues,
     serializeLines,
     summarized,
+    unclearCells,
 } from '../../../components/finance/part-a/budget/budget-math';
 
 type Props = {
@@ -72,14 +73,25 @@ function postBudget({ budgets, year, lines }: Props, rows: Category[], values: R
     });
 }
 
+/** Moves to a cell, out from under the category column that stays at the left. */
+function showCell(key: string) {
+    const cell = document.getElementById(cellId(key));
+    cell?.focus({ preventScroll: true });
+    cell?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+}
+
 /** Year choices and the grid. Keyed by year, so typed values never move from one year to another. */
 function BudgetWorkspace(props: Props) {
     const { year, lines, budgets, categories, can_manage } = props;
     const rows = categories.filter(eligible);
     const [values, setValues] = useState(() => initialValues(lines));
+    const [marked, setMarked] = useState<string[]>([]);
+    const unclear = unclearCells(rows, values);
     const save = (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        postBudget(props, rows, values);
+        setMarked(unclear);
+        if (unclear.length > 0) showCell(unclear[0]);
+        else postBudget(props, rows, values);
     };
     return (
         <>
@@ -98,6 +110,7 @@ function BudgetWorkspace(props: Props) {
                 values={values}
                 setValues={setValues}
                 canManage={can_manage}
+                unclear={marked.filter((key) => unclear.includes(key))}
                 onSubmit={save}
             />
             <BudgetActualSection lines={lines} />

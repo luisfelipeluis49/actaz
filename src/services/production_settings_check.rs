@@ -1,23 +1,25 @@
 //! Production start check for settings that lose files or trust everybody (#450, #486, ADR 0090).
 
 use laravel::config::Config;
+use laravel::config::app::Environment;
 
-use super::db_role_check::serves_http;
-use crate::config::deployment::Deployment;
+use super::db_role_check::{enforced, serves_http};
+use super::mail_delivery::mail_goes_to_the_log;
+use crate::config::deployment::{Deployment, counts_as_production};
 use crate::config::filesystems::ephemeral_durable_disks;
 use crate::config::services::Whatsapp;
 
 /// Fails when a production web server (`args` serve HTTP) has a setting that is never right there.
 pub fn check(config: &Config, args: &[String]) -> laravel::Result<()> {
-    if !config.app.env.is_production() || !serves_http(args) {
+    if !enforced(&config.app.env, args) {
         return Ok(());
     }
     let deployment = config.section::<Deployment>();
-    if deployment.trusts_everyone() {
-        return Err(refusal(
-            "TRUSTED_PROXIES trusts every address, so any visitor could choose the address that ActaZ records; list only \
-             the addresses of your proxies",
-        ));
+    if let Some(proxy) = deployment.too_wide_proxy() {
+        return Err(refusal(&format!(
+            "TRUSTED_PROXIES trusts {proxy}, a large part of all addresses, so strangers could choose the address that \
+             ActaZ records; list only your proxies"
+        )));
     }
     let local = ephemeral_durable_disks(config.section());
     if !local.is_empty() && !deployment.accepts_durable_files_on_local_disk() {
@@ -36,12 +38,18 @@ fn refusal(reason: &str) -> laravel::Error {
 
 /// Logs the production settings that work but need attention. Every production process says it, workers and commands
 /// included. Call it after boot has begun: before that, the framework has no logger and drops the message (#450).
-pub fn warn(config: &Config) {
-    if !config.app.env.is_production() {
+pub fn warn(config: &Config, args: &[String]) {
+    if !counts_as_production(&config.app.env) {
         return;
+    }
+    if let Environment::Other(name) = &config.app.env {
+        tracing::warn!("APP_ENV={name} is not a known name; it counts as production. Write `production`");
     }
     if !config.section::<Whatsapp>().is_meta_provider() {
         tracing::warn!("WHATSAPP_PROVIDER is set to fake in production; WhatsApp Cloud API delivery is disabled");
+    }
+    if mail_goes_to_the_log(config) {
+        tracing::warn!("MAIL_MAILER delivers nothing and writes e-mails, with their secret links, to the log");
     }
     let local = ephemeral_durable_disks(config.section());
     if !local.is_empty() {
@@ -50,13 +58,29 @@ pub fn warn(config: &Config) {
             "durable files are on a local disk in production; they are lost with this disk, so back it up"
         );
     }
+    if serves_http(args) {
+        warn_about_the_way_in(config);
+    }
+}
+
+/// How visitors reach the web server.
+fn warn_about_the_way_in(config: &Config) {
+    if !config.app.url.starts_with("https://") {
+        tracing::warn!("APP_URL does not start with https://, so the session cookies are not `Secure`");
+    }
+    if config.section::<Deployment>().trusted_proxies().is_empty() {
+        tracing::warn!(
+            "TRUSTED_PROXIES is empty; behind a proxy, all visitors share its address and its login lock, and https is \
+             not seen"
+        );
+    }
 }
 
 /// Part of the boot hook (`booted` in `src/app.rs`). It needs no database.
 pub fn boot_check() -> laravel::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let config = laravel::config();
-    check(&config, &args)?;
-    warn(&config);
-    Ok(())
+    // The warnings come first: an unknown APP_ENV explains why a refusal applies.
+    warn(&config, &args);
+    check(&config, &args)
 }

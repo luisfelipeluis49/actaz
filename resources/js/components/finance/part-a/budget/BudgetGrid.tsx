@@ -12,18 +12,25 @@ type CellProps = {
     values: Values;
     setValues: Dispatch<SetStateAction<Values>>;
     canManage: boolean;
+    unclear: string[];
 };
 
+const UNCLEAR_ID = 'budget-unclear';
+export const cellId = (key: string) => `budget-${key}`;
+
 /** One planned-amount cell. Plain `Input` (no FormField provider) to keep the 12×N grid cheap. */
-function BudgetCell({ category, month, monthNumber, values, setValues, canManage }: CellProps) {
+function BudgetCell({ category, month, monthNumber, values, setValues, canManage, unclear }: CellProps) {
     const cellKey = keyFor(category.id, monthNumber);
+    const wrong = unclear.includes(cellKey);
     return (
         <td className="p-2">
-            <label className="sr-only" htmlFor={`budget-${cellKey}`}>
+            <label className="sr-only" htmlFor={cellId(cellKey)}>
                 {category.name} — {month} — valor planejado em reais
             </label>
             <Input
-                id={`budget-${cellKey}`}
+                id={cellId(cellKey)}
+                aria-invalid={wrong || undefined}
+                aria-describedby={wrong ? UNCLEAR_ID : undefined}
                 type="text"
                 inputMode="decimal"
                 value={values[cellKey] ?? '0,00'}
@@ -67,11 +74,13 @@ type GridProps = {
     values: Values;
     setValues: Dispatch<SetStateAction<Values>>;
     canManage: boolean;
+    /** Cells whose text is no amount, marked after a try to save. */
+    unclear: string[];
     onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
 /** Editable monthly budget grid (category × month). Solid surface, sticky first column. */
-export function BudgetGrid({ year, rows, values, setValues, canManage, onSubmit }: GridProps) {
+export function BudgetGrid({ year, rows, values, setValues, canManage, unclear, onSubmit }: GridProps) {
     return (
         <form onSubmit={onSubmit} className="space-y-4">
             <FinanceTable
@@ -89,10 +98,16 @@ export function BudgetGrid({ year, rows, values, setValues, canManage, onSubmit 
                             values={values}
                             setValues={setValues}
                             canManage={canManage}
+                            unclear={unclear}
                         />
                     ))}
                 </TableBody>
             </FinanceTable>
+            {unclear.length > 0 && (
+                <p id={UNCLEAR_ID} role="alert" className="text-sm font-medium text-danger">
+                    O orçamento não foi salvo. Corrija os campos marcados: escreva o valor em reais, como 1.500,00.
+                </p>
+            )}
             {canManage && <Button type="submit">Salvar orçamento</Button>}
         </form>
     );

@@ -124,6 +124,7 @@ fn register_services(services: &mut Registrar) {
     services.instance(WebhookTransportOverride::default());
     services.instance(PublicApiRateLimitOverride::default());
     services.instance(crate::services::nfse::TaxStartOverride::default());
+    services.instance(crate::services::firm_hosts::FirmHosts::default());
     services.instance_as(Arc::new(RuntimeChannelCapabilities) as Arc<dyn ChannelCapabilitySource>);
     services.instance_as(Arc::new(LiveFilerSource) as Arc<dyn AutomatedFilerSource>);
     register_pdf_renderer(services, testing);
@@ -146,6 +147,12 @@ fn web_middleware(web: &mut MiddlewareGroup) {
 }
 
 pub fn configure() -> ApplicationBuilder {
+    // Runs once after every provider boots, before the first request; an error stops the app (ADR 0076).
+    without_start_checks().booted(async |_| start_checks().await)
+}
+
+/// The application without the checks of its start, for a test of a production application that has no database.
+pub fn without_start_checks() -> ApplicationBuilder {
     Application::configure()
         // laravel-rust searches only this crate by itself (ADR 0089).
         .with_providers(|providers| {
@@ -182,13 +189,11 @@ pub fn configure() -> ApplicationBuilder {
             middleware.web(web_middleware);
         })
         .with_services(register_services)
-        // Runs once after every provider boots, before the first request; an error stops the app (ADR 0076).
-        .booted(async |_| start_checks().await)
 }
 
 /// Which proxies and hosts count (ADR 0090).
 fn trust_senders(middleware: &mut MiddlewareConfig, deployment: &Deployment) {
-    // An empty list trusts nobody. Without this call, laravel-rust trusts any sender on Laravel Cloud.
+    // An empty list trusts nobody. Without this call, the framework decides by the hosting platform.
     middleware.trust_proxies(deployment.trusted_proxies());
     // `refuse_unknown_hosts` checks the hosts instead: the domains of the firms are in the database.
     middleware.trust_hosts(["*"]);

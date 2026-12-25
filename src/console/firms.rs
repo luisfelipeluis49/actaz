@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
 
-use crate::services::firm_setup::{CreatedFirm, FirmRequest, InviteDelivery, create_firm};
-use crate::services::user_lifecycle::INVITE_TTL_DAYS;
+use crate::services::firm_setup::{FirmRequest, InviteDelivery, RightPerson, create_firm, invite_administrator_again};
+use crate::services::user_lifecycle::{INVITE_TTL_DAYS, IssuedInvite};
 
 /// Create a law firm and invite its first administrator.
 ///
@@ -42,7 +42,45 @@ pub async fn create(
         website_enabled: publish_website,
     };
     let created = create_firm(&request, delivery(print_invite_link)).await?;
-    report(console, &created, print_invite_link);
+    console.success(format!("Escritório {} criado.", created.firm.name));
+    console.info(if created.firm.website_enabled {
+        "Site público ligado. Confira os textos no domínio do escritório."
+    } else {
+        "Site público desligado. O administrador liga em Administração > Identificação pública do site."
+    });
+    report(console, &created.invite, print_invite_link);
+    Ok(())
+}
+
+/// Invite the first administrator of a firm again.
+///
+/// Use it when the invitation of `firm:create` expired or went to a wrong address. The old link stops working. It is
+/// refused as soon as somebody has accepted an invitation of the firm: from then on, its administrators invite people.
+#[command("firm:invite")]
+pub async fn invite(
+    /// Short name of the firm, as given to `firm:create`.
+    #[arg(long)]
+    slug: String,
+    /// The right e-mail of the administrator, when the address or the name was wrong. Needs `--admin-name`.
+    #[arg(long, requires = "admin_name")]
+    admin_email: Option<String>,
+    /// Name of the administrator with this e-mail.
+    #[arg(long, requires = "admin_email")]
+    admin_name: Option<String>,
+    /// Print the invitation link instead of sending it, for a server that cannot send e-mail yet. The link is SECRET:
+    /// whoever opens it first becomes administrator. Do not run this where the output is recorded.
+    #[arg(long)]
+    print_invite_link: bool,
+    console: &mut Console,
+) -> laravel::Result<()> {
+    let delivery = delivery(print_invite_link);
+    let person = match admin_name.zip(admin_email) {
+        Some((name, email)) => Some(RightPerson::check(&name, &email).await?),
+        None => None,
+    };
+    let invite = invite_administrator_again(&slug, person, delivery).await?;
+    console.success("Novo convite criado. O link anterior não vale mais.");
+    report(console, &invite, print_invite_link);
     Ok(())
 }
 
@@ -54,18 +92,12 @@ fn delivery(print_invite_link: bool) -> InviteDelivery {
     }
 }
 
-fn report(console: &mut Console, created: &CreatedFirm, print_invite_link: bool) {
-    console.success(format!("Escritório {} criado.", created.firm.name));
-    console.info(if created.firm.website_enabled {
-        "Site público ligado. Confira os textos no domínio do escritório."
-    } else {
-        "Site público desligado. O administrador liga em Administração > Identificação pública do site."
-    });
+fn report(console: &mut Console, invite: &IssuedInvite, print_invite_link: bool) {
     if print_invite_link {
         console.warn(format!(
             "Link secreto, válido por {INVITE_TTL_DAYS} dias. Entregue-o só ao administrador:"
         ));
-        console.line(&created.invite.accept_url);
+        console.line(&invite.accept_url);
     } else {
         console.info(format!(
             "Convite enviado por e-mail ao administrador, válido por {INVITE_TTL_DAYS} dias."

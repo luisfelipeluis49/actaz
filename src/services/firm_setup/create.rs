@@ -1,11 +1,12 @@
-use laravel::config::app::App;
 use laravel::db;
 use laravel::model::create;
 use serde_json::json;
 
 use super::identity::FirmIdentity;
 use super::{add_first_stagnation_rule, add_missing_defaults};
+use crate::config::public_address::firm_origin;
 use crate::models::{Firm, Profile, record_activity};
+use crate::services::mail_delivery::mail_goes_to_the_log;
 use crate::services::user_lifecycle::{InviteParams, IssuedInvite, issue_invite};
 use crate::support::validation::field_error;
 
@@ -37,9 +38,7 @@ pub struct CreatedFirm {
 /// inside it: nobody could send the invitation again in a firm without members, so a failed e-mail undoes the firm.
 pub async fn create_firm(request: &FirmRequest<'_>, delivery: InviteDelivery) -> laravel::Result<CreatedFirm> {
     let identity = FirmIdentity::check(request).await?;
-    if delivery == InviteDelivery::Email {
-        ensure_mail_leaves()?;
-    }
+    ensure_delivery(delivery)?;
     db::transaction(async |_| {
         let administrator = administrator_profile().await?;
         let firm = insert_firm(&identity, request.website_enabled).await?;
@@ -53,7 +52,7 @@ pub async fn create_firm(request: &FirmRequest<'_>, delivery: InviteDelivery) ->
             profile_id: administrator.id,
             supervision_kind: None,
             supervisor_membership_id: None,
-            base_origin: &firm_origin(&laravel::config().app, &identity.domain),
+            base_origin: &firm_origin(&laravel::config().app, Some(&identity.domain)),
         })
         .await?;
         if delivery == InviteDelivery::Email {
@@ -64,11 +63,9 @@ pub async fn create_firm(request: &FirmRequest<'_>, delivery: InviteDelivery) ->
     .await
 }
 
-/// In production the `log` mailer would write the secret link to the log and deliver nothing.
-fn ensure_mail_leaves() -> laravel::Result<()> {
-    let config = laravel::config();
-    let mailer = config.mail.mailers.get(&config.mail.default);
-    if config.app.env.is_production() && mailer.is_none_or(|mailer| mailer.driver() == "log") {
+/// Fails when the invitation should leave as an e-mail and this server only writes e-mails to its log.
+pub(super) fn ensure_delivery(delivery: InviteDelivery) -> laravel::Result<()> {
+    if delivery == InviteDelivery::Email && mail_goes_to_the_log(&laravel::config()) {
         return Err(field_error(
             "mail",
             "O envio de e-mail não está configurado (MAIL_MAILER). Configure-o ou use --print-invite-link.",
@@ -77,7 +74,7 @@ fn ensure_mail_leaves() -> laravel::Result<()> {
     Ok(())
 }
 
-async fn administrator_profile() -> laravel::Result<Profile> {
+pub(super) async fn administrator_profile() -> laravel::Result<Profile> {
     Profile::query()
         .filter(Profile::name.eq("Administrator"))
         .first()
@@ -119,50 +116,4 @@ async fn insert_firm(identity: &FirmIdentity, website_enabled: bool) -> laravel:
     )
     .await?;
     Ok(firm)
-}
-
-/// Where the members of the firm reach ActaZ. Outside production, with the scheme and port of `APP_URL`.
-fn firm_origin(app: &App, domain: &str) -> String {
-    if app.env.is_production() {
-        return format!("https://{domain}");
-    }
-    let (scheme, rest) = app.url.split_once("://").unwrap_or(("http", &app.url));
-    let authority = rest.split('/').next().unwrap_or_default();
-    let port = authority.rsplit_once(':').map(|(_, port)| format!(":{port}"));
-    format!("{scheme}://{domain}{}", port.unwrap_or_default())
-}
-
-#[cfg(test)]
-mod tests {
-    use laravel::config::app::Environment;
-
-    use super::*;
-
-    fn origin(env: Environment, url: &str) -> String {
-        let app = App {
-            env,
-            url: url.to_owned(),
-            ..App::default()
-        };
-        firm_origin(&app, "escritorio.com.br")
-    }
-
-    #[test]
-    fn production_links_use_https_whatever_app_url_says() {
-        for url in ["https://erp.actaz.test", "http://localhost:8000"] {
-            assert_eq!(origin(Environment::Production, url), "https://escritorio.com.br");
-        }
-    }
-
-    #[test]
-    fn other_environments_keep_the_scheme_and_port_of_app_url() {
-        assert_eq!(
-            origin(Environment::Local, "http://127.0.0.1:8000"),
-            "http://escritorio.com.br:8000"
-        );
-        assert_eq!(
-            origin(Environment::Staging, "https://staging.test/"),
-            "https://escritorio.com.br"
-        );
-    }
 }

@@ -13,8 +13,8 @@ use laravel::testing::prelude::*;
 use super::all_rows;
 use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 
-const DOMAIN: &str = "silvasouza.example.test";
-const NEW_ADMIN: &str = "marina@silvasouza.example.test";
+pub(super) const DOMAIN: &str = "silvasouza.example.test";
+pub(super) const NEW_ADMIN: &str = "marina@silvasouza.example.test";
 
 /// The options of a good call, with some of them replaced or added.
 fn command_line(changes: &[(&str, &str)]) -> Vec<String> {
@@ -38,16 +38,16 @@ fn command_line(changes: &[(&str, &str)]) -> Vec<String> {
         .collect()
 }
 
-async fn run(app: &Application, changes: &[(&str, &str)]) -> TestCommandResult {
+pub(super) async fn run(app: &Application, changes: &[(&str, &str)]) -> TestCommandResult {
     app.command_args(command_line(changes)).await
 }
 
-async fn new_firm() -> laravel::Result<Firm> {
+pub(super) async fn new_firm() -> laravel::Result<Firm> {
     Firm::query().filter(Firm::slug.eq("silva-souza")).first_or_fail().await
 }
 
 /// The path of the link, after checking that it leads to the firm's own host.
-fn path_on_own_host(link: &str) -> String {
+pub(super) fn path_on_own_host(link: &str) -> String {
     let (origin, token) = link.split_once("/convites/").expect("invitation link");
     let host = origin.split_once("://").expect("address").1;
     assert_eq!(host.split(':').next(), Some(DOMAIN));

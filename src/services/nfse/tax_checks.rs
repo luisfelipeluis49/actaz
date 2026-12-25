@@ -12,12 +12,21 @@ use super::tax_start::TaxStart;
 /// `tax_start`: moving it would open months whose rules ActaZ does not have.
 pub(super) const FIRST_REFUSED_DATE: &str = "2027-01-01";
 
+/// The note has a field for each tax and its base, and a typed amount says neither. Sending it, or sending zero in its
+/// place, would state a calculation that ActaZ never made. This is the only reason to give: the invoice itself cannot
+/// become a note, whatever else is missing.
+const TYPED_WITHHOLDING: &str = "Esta fatura tem um valor de tributos federais retidos digitado à mão, e a NFS-e emitida pelo ActaZ só leva o que ele calculou. Emita a nota no portal da prefeitura ou da NFS-e, com os valores confirmados pelo seu contador, e registre a nota manualmente.";
+
 /// Checks tax consistency between `firms` (invoicing source) and `firm_nfse_settings` (H6).
 pub(crate) fn collect_tax_consistency_issues(
     inv: &InvoiceForNfse,
     check: &EmissionCheck<'_>,
     issues: &mut Vec<String>,
 ) {
+    if inv.typed_withheld_cents.is_some() {
+        issues.push(TYPED_WITHHOLDING.to_owned());
+        return;
+    }
     let settings = check.settings;
     let firm_is_simples = inv.firm_tax_regime == "simples_nacional";
     if firm_is_simples && settings.op_simp_nac.as_deref() == Some("1") {

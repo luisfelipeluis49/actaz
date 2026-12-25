@@ -207,7 +207,7 @@ const INSERT_OUTBOX_SQL: &str = "INSERT INTO collection_outbox(firm_id,reminder_
     'Honorários advocatícios. Título nº ' || t.id::text || '. Valor: R$ ' ||
         ((balance.outstanding_cents / 100)::text || ',' || lpad((balance.outstanding_cents % 100)::text,2,'0')) ||
         ', vencimento em ' || to_char(t.due_on,'DD/MM/YYYY') || '.' ||
-        CASE WHEN EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND NOT i.contributions_calculated)
+        CASE WHEN EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND NOT i.contributions_calculated AND i.typed_withheld_cents IS NULL)
              THEN E'\nObservação: a retenção de PIS, COFINS e CSLL não está calculada na fatura. Se aplicável ao pagamento, o valor líquido será menor.'
              ELSE '' END ||
         E'\n' || f.name || ' — ' || COALESCE(f.phone,''),

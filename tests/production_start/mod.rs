@@ -6,8 +6,11 @@ use laravel::db;
 
 mod demo_accounts;
 mod firm_command;
+mod firm_invite;
 mod hosts;
+mod links;
 mod proxies;
+mod secret_links;
 mod seeding;
 mod settings;
 

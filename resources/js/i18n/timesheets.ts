@@ -9,5 +9,5 @@ export const billingModeLabels: Record<string, string> = {
     por_hora: 'Por hora',
     fixo: 'Fixo',
     mensal: 'Mensal',
-    blended: 'Blended',
+    blended: 'Tarifa única',
 };

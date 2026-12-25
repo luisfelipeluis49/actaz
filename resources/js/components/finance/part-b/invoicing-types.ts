@@ -31,11 +31,14 @@ export type Invoice = {
     competence_month: string;
     gross_cents: string;
     expense_cents: string;
-    irrf_cents: string;
+    /** `null` when a typed amount replaces it. */
+    irrf_cents: string | null;
     /** `null` when it was not calculated. */
     csll_cents: string | null;
     csrf_cents: string;
     iss_cents: string;
+    /** Federal taxes withheld by the client, typed by a person; `null` when nobody typed them. */
+    typed_withheld_cents?: string | null;
     net_cents: string;
     nsfe_number: string | null;
     nsfe_issued_on: string | null;
@@ -50,8 +53,13 @@ export type DraftItem = {
     quantity_minutes: number | null;
     amount_cents: string;
 };
+/** What a typed federal withholding stood for when a person typed it. */
+export type TypedKind = 'contribuicoes' | 'orgao_publico' | 'recibo';
+/** What it would stand for now, which picks the text of its field. */
+export type TypedField = TypedKind | 'nao_se_aplica';
 export type WithholdingPreview = {
     gross_cents: string;
+    /** `null` when a typed amount replaces it. */
     irrf_cents: string | null;
     /** `null` when it is not calculated. */
     csll_cents: string | null;
@@ -63,6 +71,9 @@ export type WithholdingPreview = {
     contributions_from: string | null;
     /** True when the draft checkbox is ticked or the client's stored `public_body_level` names a government. */
     public_body_payer?: boolean;
+    /** `null` when there is nothing to type on this draft. */
+    typed_field?: TypedField | null;
+    typed_withheld_cents?: string | null;
 };
 /** The one ISS rate of the firm, for the invoice and the note. */
 export type IssSettings = { iss_rate_bps: number | null; iss_withheld: boolean; iss_fixo: boolean };
@@ -223,11 +234,15 @@ export type NfsePreview = {
     expense_excluded_cents: string;
     iss_cents: string;
     irrf_cents: string;
+    /** False when a typed amount replaces the IRRF, so its zero means nothing. */
+    irrf_calculated?: boolean;
     csll_cents: string;
     csrf_cents: string;
     net_cents: string;
     /** False when nothing says how much CSLL the client withholds. */
     contributions_calculated: boolean;
+    /** Typed by a person. The server refuses the note. */
+    typed_withheld_cents?: string | null;
     /** Present when the issuer states CBS and IBS apart from the service. */
     fee_split: NfseFeeSplit | null;
     provider_lines: { label: string; value: string }[];
