@@ -23,6 +23,26 @@ pub fn normalize_name(name: &str) -> String {
     }
 }
 
+/// How many people of one text are compared by their own name.
+const MAX_NAMES_IN_TEXT: usize = 12;
+
+/// The names in the opposing party of a case, which is free text: the whole text first, then each person in
+/// "Banco Aurora S.A.; João Lima e outros". A part needs two words, because one word says too little about who it is.
+pub(super) fn party_names(text: &str) -> Vec<String> {
+    let mut names = vec![normalize_name(text)];
+    for part in text.split([';', ',', '(', ')', '\n']) {
+        let words: Vec<_> = part.split_whitespace().collect();
+        for person in words.split(|word| word.eq_ignore_ascii_case("e")) {
+            let name = normalize_name(&person.join(" "));
+            let others = name.starts_with("outro") || name.starts_with("outra");
+            if name.contains(' ') && !others && !names.contains(&name) && names.len() <= MAX_NAMES_IN_TEXT {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MatchKind {
@@ -86,6 +106,24 @@ mod tests {
         assert_eq!(normalize_name("Ltda.   EPP"), "");
         assert_eq!(normalize_name("João d’Ávila"), "joao d avila");
         assert_eq!(normalize_name("Companhia A\u{301}rvore L.T.D.A."), "companhia arvore");
+    }
+
+    #[test]
+    fn finds_each_person_in_the_text_of_a_case() {
+        assert_eq!(party_names("Maria Meireles"), ["maria meireles"]);
+        assert_eq!(party_names("João Lima e outros"), ["joao lima e outros", "joao lima"]);
+        assert_eq!(
+            party_names("Banco Aurora S.A.; JOÃO LIMA E ANA REIS"),
+            [
+                "banco aurora s a joao lima e ana reis",
+                "banco aurora",
+                "joao lima",
+                "ana reis"
+            ]
+        );
+        assert_eq!(party_names("Reis e Lima Ltda."), ["reis e lima"]);
+        assert_eq!(party_names("Ltda."), [""]);
+        assert!(party_names(&"Ana Reis Um, Bia Reis Dois; ".repeat(40)).len() <= MAX_NAMES_IN_TEXT + 1);
     }
 
     #[test]

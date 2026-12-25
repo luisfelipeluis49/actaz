@@ -1,11 +1,10 @@
-import { useState } from 'react';
-
 import { conflictText as text } from '../../i18n/crm';
 import { Lively, Unfold } from '../motion';
-import { Badge, Button, Dialog, FormField, Input, Notice, Textarea } from '../ui';
+import { Badge, Button, FormField, Input, Notice } from '../ui';
 import { CrmIcon } from './icons';
+import { ConflictClearance } from './ConflictClearance';
 import { type ConflictBlock, ConflictResults } from './ConflictResults';
-import { type ConflictEditorModel, type Party, type Report, useConflictEditor } from './useConflictEditor';
+import { type ConflictEditorModel, type Party, useConflictEditor } from './useConflictEditor';
 
 type Model = { editor: ConflictEditorModel };
 
@@ -95,70 +94,6 @@ function AddParty({ editor }: Model) {
     );
 }
 
-function ClearanceForm({ editor, id }: Model & { id: string }) {
-    const { release, clearanceError } = editor;
-    return (
-        <form id={id} className="space-y-4" onSubmit={editor.submitClearance}>
-            <FormField
-                id={`${id}-justification`}
-                label={text.justification}
-                hint={text.justificationHelp}
-                error={release.errors.justification}
-                required
-            >
-                <Textarea
-                    ref={editor.justificationField}
-                    value={release.data.justification}
-                    onChange={(event) => release.setData('justification', event.target.value)}
-                    minLength={20}
-                    maxLength={2000}
-                />
-            </FormField>
-            {clearanceError && (
-                <Notice tone="danger" role="alert">
-                    {clearanceError}
-                </Notice>
-            )}
-        </form>
-    );
-}
-
-/** Stays open while it saves: neither Escape nor a click outside loses the justification. */
-function Clearance({ editor, report }: Model & { report: Report }) {
-    const [open, setOpen] = useState(false);
-    const { release, prefix } = editor;
-    const id = `${prefix}-release`;
-    const close = () => {
-        if (release.processing) return;
-        setOpen(false);
-        release.resetAndClearErrors();
-    };
-    const start = () => {
-        editor.startClearance(report.snapshot, () => setOpen(false));
-        setOpen(true);
-    };
-    const footer = (
-        <>
-            <Button variant="secondary" onClick={close}>
-                {text.cancel}
-            </Button>
-            <Button type="submit" form={id} loading={release.processing}>
-                {text.saveClearance}
-            </Button>
-        </>
-    );
-    return (
-        <>
-            <Button size="sm" variant="secondary" disabled={editor.busy} onClick={start}>
-                {text.release}
-            </Button>
-            <Dialog open={open} onClose={close} closeOnBackdrop={false} title={text.release} footer={footer}>
-                <ClearanceForm editor={editor} id={id} />
-            </Dialog>
-        </>
-    );
-}
-
 function CheckButton({ editor }: Model) {
     if (!editor.state) return null;
     return (
@@ -178,7 +113,9 @@ type EditorProps = {
 function CheckResult({ editor, refused }: Model & Pick<EditorProps, 'refused'>) {
     const report = refused ?? editor.state?.report;
     if (!report) return null;
-    const clearance = report.unresolved && report.can_clear && <Clearance editor={editor} report={report} />;
+    const clearance = report.unresolved && report.can_clear && (
+        <ConflictClearance clearance={editor.clearance} snapshot={report.snapshot} disabled={editor.busy} />
+    );
     return (
         <div tabIndex={-1} data-autofocus={refused ? '' : undefined} className="outline-none">
             <ConflictResults report={report} message={refused?.message} action={clearance || undefined} />

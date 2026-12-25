@@ -13,6 +13,7 @@ import {
     newDeadlinePath,
     useCanAddDeadline,
 } from '../../../../components/law/cases/CaseHeader';
+import CaseConflicts, { CaseConflictNotice } from '../../../../components/law/cases/CaseConflicts';
 import CaseParties, { type CaseClient, ClientName } from '../../../../components/law/cases/CaseParties';
 import CaseParts, { type CasePart } from '../../../../components/law/cases/CaseParts';
 import CaseSummary, { type CaseView } from '../../../../components/law/cases/CaseSummary';
@@ -26,6 +27,11 @@ import {
     TasksSection,
 } from '../../../../components/law/cases/CaseWork';
 import FlashToast from '../../../../components/law/cases/FlashToast';
+import {
+    type CaseConflictsModel,
+    type ConflictStatus,
+    useCaseConflicts,
+} from '../../../../components/law/cases/useCaseConflicts';
 import NextSteps from '../../../../components/law/cases/NextSteps';
 import CaseConfidentialityPanel, { type Confidentiality } from '../../../../components/law/CaseConfidentialityPanel';
 import CaseDocumentRequirements, {
@@ -50,6 +56,7 @@ import ErpLayout from '../../../../layouts/ErpLayout';
 interface Props {
     firm: { id: number; name: string };
     can_manage: boolean;
+    conflict_status?: ConflictStatus;
     can_log_expenses: boolean;
     can_view_fees: boolean;
     can_validate_documents: boolean;
@@ -225,7 +232,7 @@ function courtPart({ legal_case }: Props): CasePart {
 }
 
 /** The parts of the case, in the order people look for them. The row of names comes from the same list. */
-function usePartsOf(props: Props): CasePart[] {
+function usePartsOf(props: Props, conflicts: CaseConflictsModel): CasePart[] {
     const { legal_case: c } = props;
     const { court_events, process_monitoring } = usePage<{
         court_events?: CourtEventsSection;
@@ -245,7 +252,12 @@ function usePartsOf(props: Props): CasePart[] {
         {
             id: 'partes',
             label: 'Partes',
-            content: <CaseParties client={props.client} opposingParty={c.opposing_party} polo={c.client_polo} />,
+            content: (
+                <>
+                    <CaseParties client={props.client} opposingParty={c.opposing_party} polo={c.client_polo} />
+                    <CaseConflicts conflicts={conflicts} canManage={props.can_manage} />
+                </>
+            ),
         },
         { id: 'portal', label: 'Portal e sigilo', content: <PortalAndSecrecy {...props} /> },
     ];
@@ -253,7 +265,8 @@ function usePartsOf(props: Props): CasePart[] {
 
 export default function Show(props: Props) {
     const { firm, legal_case: c, client, confidentiality } = props;
-    const parts = usePartsOf(props);
+    const conflicts = useCaseConflicts(c.id, props.conflict_status ?? null);
+    const parts = usePartsOf(props, conflicts);
     return (
         <ErpLayout
             firmName={firm.name}
@@ -281,6 +294,7 @@ export default function Show(props: Props) {
                 showExpenses={props.can_log_expenses}
                 showFees={props.can_view_fees}
             />
+            <CaseConflictNotice status={conflicts.status} />
             <CaseParts label="Partes do processo" parts={parts} />
         </ErpLayout>
     );

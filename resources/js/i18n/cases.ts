@@ -54,6 +54,21 @@ export const taskStatusLabels: Record<string, string> = {
     done: 'Concluída',
 };
 
+/** The conflict check of a case (#519). A case that nobody checked is not a case without a conflict. */
+export const caseConflictText = {
+    title: 'Conflitos de interesses',
+    check: 'Verificar conflitos',
+    details: 'Ver detalhes',
+    unchecked: 'Conflitos ainda não verificados.',
+    nothingToCompare: 'Informe o cliente ou a parte contrária para verificar conflitos.',
+    clear: 'Nenhum possível conflito na última verificação.',
+    released: 'Possíveis conflitos liberados com justificativa.',
+    possible: 'Possível conflito de interesses',
+    possibleHelp: 'O cliente ou a parte contrária deste processo coincide com outro registro do escritório.',
+    incomplete: 'Verificação de conflitos não concluída',
+    incompleteHelp: 'Ainda não se sabe se há conflito. Verifique novamente.',
+} as const;
+
 export const activityLabels: Record<string, string> = {
     'legal_case.created': 'Caso cadastrado',
     'legal_case.updated': 'Caso atualizado',
@@ -73,6 +88,9 @@ export const activityLabels: Record<string, string> = {
     'legal_case.stall_periods_updated': 'Prazos legais de paralisação atualizados',
     // #71
     'legal_case.outcome_updated': 'Desfecho do processo atualizado',
+    // #519
+    'legal_case.conflict_checked': 'Conflitos de interesses verificados',
+    'legal_case.conflict_cleared': 'Possíveis conflitos liberados com justificativa',
     // #74
     'legal_case.confidentiality_changed': 'Nível de confidencialidade alterado',
     // #204

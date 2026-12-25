@@ -198,6 +198,56 @@ async fn checks_cnpj_and_similarity_and_supports_exact_only_fallback(app: Applic
     Ok(())
 }
 
+/// The CPF or CNPJ of a client is in `finance_contact_documents`. It matches under another name, in both directions, and
+/// a number that cannot be decrypted does not stop the check.
+#[laravel::test]
+async fn checks_the_registered_document_of_a_client(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    let unreadable = client(firm.id, "Nair Quintela Prado").await?;
+    register_document(firm.id, unreadable.id, admin.id, "not a ciphertext").await?;
+    let known = client(firm.id, "Rosa Amália Teixeira").await?;
+    let cpf = laravel::crypt::encrypt_string("52998224725")?;
+    register_document(firm.id, known.id, admin.id, &cpf).await?;
+    let (lead, id) = opportunity(firm.id, "Pessoa atendida").await?;
+
+    let party = json!({"party_name": "Outra Grafia Qualquer", "document": "529.982.247-25"});
+    app.post(path(id, "partes-contrarias"))
+        .acting_as(&admin)
+        .json(party)
+        .await
+        .assert_ok()
+        .assert_json_path("report.message", json!(null))
+        .assert_json_path("report.hits.0.kind", "document")
+        .assert_json_path("report.hits.0.contact_id", known.id)
+        .assert_json_path("report.hits.1", json!(null));
+
+    let (_, own) = opportunity(firm.id, "Terceira Pessoa Distinta").await?;
+    let contact_id = db::query!("SELECT contact_id FROM opportunities WHERE id = {own}")
+        .scalar::<i64>()
+        .await?
+        .unwrap();
+    register_document(firm.id, contact_id, admin.id, &cpf).await?;
+    app.post(path(own, "verificacoes-de-conflito"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_json_path("report.hits.0.kind", "document")
+        .assert_json_path("report.hits.0.source", "lead_opponent")
+        .assert_json_path("report.hits.0.contact_id", lead.id);
+    Ok(())
+}
+
+async fn register_document(firm_id: i64, contact_id: i64, user_id: i64, value: &str) -> laravel::Result<()> {
+    let member = FirmUser::active_in_firm(user_id, firm_id).await?.unwrap();
+    db::query!(
+        "INSERT INTO finance_contact_documents (firm_id, contact_id, document_kind, document_encrypted, updated_by)
+         VALUES ({firm_id}, {contact_id}, 'cpf', {value}, {member.id})"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
+
 async fn assert_document_is_encrypted_and_firm_indexed(firm_id: i64, id: i64) -> laravel::Result<()> {
     let (ciphertext, index) = db::query!(
         "SELECT document, document_index FROM opportunity_opposing_parties
@@ -294,7 +344,7 @@ async fn sealed_case_hits_reuse_visibility_and_stay_redacted_in_win_errors(app: 
         .json(json!({"stage_id": stage}))
         .await
         .assert_status(409)
-        .assert_json_path("hits.0.name", "Possível conflito com processo sigiloso")
+        .assert_json_path("hits.0.name", "Possível conflito com processo restrito")
         .assert_json_path("hits.0.case_id", json!(null));
     Ok(())
 }
@@ -322,7 +372,7 @@ async fn assert_hit_is_redacted_for_unauthorized_lawyer(app: &Application, lawye
         .await;
     saved
         .assert_ok()
-        .assert_json_path("report.hits.0.name", "Possível conflito com processo sigiloso")
+        .assert_json_path("report.hits.0.name", "Possível conflito com processo restrito")
         .assert_json_path("report.hits.0.case_id", json!(null))
         .assert_json_path("report.hits.0.kind", json!(null));
     assert!(!saved.json().to_string().contains(party_name));

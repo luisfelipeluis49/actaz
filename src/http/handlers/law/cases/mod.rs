@@ -26,6 +26,8 @@ use crate::models::{
     ActivityLog, ConfidentialAccessLog, Contact, Deadline, FirmSecurityPolicy, FirmUser, LEVEL_CONFIDENCIAL,
     LEVEL_NORMAL, LEVEL_SIGILOSO, LegalCase, LegalCasePolicy, SealedCaseView, Task, User, record_activity,
 };
+use crate::services::crm_conflicts;
+use crate::services::crm_funnel::lock_funnel;
 use crate::services::follow_ups::{self, Scope};
 use crate::support::cnj::{CnjError, CnjNumber};
 use crate::support::money::{Money, parse_brl_cents};

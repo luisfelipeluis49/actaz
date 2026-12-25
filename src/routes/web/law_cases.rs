@@ -24,6 +24,7 @@ fn case_registry(route: &mut Router) {
     route.get("/erp/juridico/processos/novo", law::cases::create);
     route.post("/erp/juridico/processos", law::cases::store);
     route.get("/erp/juridico/cases/{id}", law::cases::show);
+    law::case_conflicts::routes(route);
     law::case_fees::routes(route);
     route.get("/erp/juridico/cases/{id}/editar", law::cases::edit);
     route.put("/erp/juridico/cases/{id}", law::cases::update);

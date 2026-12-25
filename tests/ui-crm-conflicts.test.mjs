@@ -1,0 +1,89 @@
+// The result of a check for conflicts of interest (#519): who, where, and what stays hidden.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { bundle } from './support/bundle.mjs';
+import { installDom, mount } from './support/dom.mjs';
+import { setPage } from './support/inertia-stub.mjs';
+
+installDom();
+const React = await import('react');
+const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
+const { ConflictResults } = await bundle('resources/js/components/crm/ConflictResults.tsx', 'ui-crm-conflicts', alias);
+
+const EMPTY = { case_id: null, title: null, number: null, contact_id: null, contact_name: null, record_id: null };
+const hit = (group, source, name, extra = {}) => ({
+    ...EMPTY,
+    kind: 'exact_name',
+    side: 'contact',
+    source,
+    name,
+    group,
+    cleared: false,
+    ...extra,
+});
+
+async function show(hits, extra = {}) {
+    installDom();
+    setPage({});
+    const report = {
+        hits,
+        snapshot: '',
+        unresolved: true,
+        similar_names_available: true,
+        can_clear: true,
+        message: null,
+        ...extra,
+    };
+    const { container } = await mount(React.createElement(ConflictResults, { report }));
+    return [...container.querySelectorAll('ul > li')].filter((item) => item.querySelector(':scope > p'));
+}
+const linksOf = (item) => [...item.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent]);
+
+await test('five cases of one person are one entry, and each row says which case it is', async () => {
+    const cases = [1, 2, 3, 4, 5].map((id) =>
+        hit(0, 'case_client', 'Marina Costa', { case_id: id, title: `Ação ${id}`, number: id === 1 ? '0001' : null }),
+    );
+    const people = await show([...cases, hit(1, 'case_opponent', 'Marina Costa', { case_id: 6, title: 'Despejo' })]);
+    assert.equal(people.length, 2, 'the same name on the other side is another person');
+    assert.equal(people[0].textContent.split('Marina Costa').length, 2, 'the name stands once');
+    assert.deepEqual(linksOf(people[0]).slice(0, 2), [
+        ['/erp/juridico/cases/1', 'Ação 1 · 0001'],
+        ['/erp/juridico/cases/2', 'Ação 2'],
+    ]);
+    assert.equal(linksOf(people[0]).length, 5);
+    assert.match(people[1].textContent, /Parte contrária no processo Despejo/);
+    assert.match(people[1].textContent, /Nome igual ao do contato/);
+});
+
+await test('contacts, other matters and records of former clients say where they are', async () => {
+    const people = await show([
+        hit(0, 'client', 'Ana Lima', { contact_id: 4, side: 'opposing_party', kind: 'document' }),
+        hit(1, 'lead_opponent', 'Beto Reis', { contact_id: 5, contact_name: 'Carla Dias' }),
+        hit(2, 'former_client_record', 'Ex-cliente', { record_id: 7 }),
+        hit(3, 'former_lead_record', 'Ex-lead'),
+    ]);
+    assert.deepEqual(linksOf(people[0]), [['/erp/crm/contacts/4', 'Abrir contato']]);
+    assert.match(people[0].textContent, /CPF ou CNPJ igual ao da parte contrária/);
+    assert.deepEqual(linksOf(people[1]), [['/erp/crm/contacts/5', 'Carla Dias']]);
+    assert.deepEqual(linksOf(people[2]), [['/erp/crm/registros-de-conflito/7', 'Registro de conflito nº 7']]);
+    assert.deepEqual(linksOf(people[3]), []);
+});
+
+await test('a restricted case says only that it exists', async () => {
+    const restricted = { kind: null, side: null };
+    const people = await show([
+        hit(0, 'restricted_case', 'Possível conflito com processo restrito', restricted),
+        hit(1, 'restricted_crm', 'Possível conflito com atendimento restrito', restricted),
+    ]);
+    assert.match(people[0].textContent, /Existe um processo que você não pode ver/);
+    assert.match(people[1].textContent, /Existe um registro do atendimento que você não pode ver/);
+    assert.equal(people.flatMap(linksOf).length, 0);
+    assert.doesNotMatch(people[0].textContent, /null|undefined|ao do contato/);
+});
+
+await test('a check that did not end is never "no conflict"', async () => {
+    await show([], { message: 'Verificação de conflitos não concluída.', can_clear: false });
+    assert.match(document.body.textContent, /não concluída/);
+    assert.doesNotMatch(document.body.textContent, /Nenhum possível conflito/);
+});

@@ -147,7 +147,9 @@ pub async fn move_to_stage(
     if status == "won" {
         let screening = crm_conflicts::screen(&opportunity, actor, true).await?;
         if screening.report.unresolved {
-            crm_conflicts::log(&opportunity, actor, "opportunity.conflict_blocked", json!({})).await?;
+            crm_conflicts::Subject::from(&opportunity)
+                .log(actor, "conflict_blocked", json!({}))
+                .await?;
             return Ok(Some(screening.report));
         }
     }

@@ -90,7 +90,7 @@ async fn movements(firm_id: i64, case_id: Option<i64>, now: Timestamp) -> larave
     Ok(result)
 }
 
-/// Recording a milestone or a pending act (#106) is bookkeeping, not movement. A deadline cancelled after a
+/// Recording a milestone or a pending act (#106) or checking for conflicts (#519) is bookkeeping, not movement. A deadline cancelled after a
 /// publication review (#91) counts as movement too.
 async fn movement_rows(
     firm_id: i64,
@@ -112,7 +112,7 @@ async fn movement_rows(
                 created_at
             FROM activity_log
             WHERE firm_id = {firm_id}
-              AND action NOT LIKE {excluded}
+              AND action NOT LIKE {excluded} AND action NOT LIKE 'legal_case.conflict_%'
               AND action <> {settings_action}
               AND ((subject_type = {case_type} AND subject_id IS NOT NULL)
                    OR json_typeof(metadata->'legal_case_id') = 'number')

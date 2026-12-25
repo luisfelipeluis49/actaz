@@ -105,6 +105,7 @@ pub async fn show(
     insert_dossier_extras(&mut props, &user, &legal_case, &process_config, &process_override).await?;
     props.insert("practice_areas", practice_area_options());
     props.insert("firm", ctx.firm);
+    props.insert("conflict_status", legal_case.conflict_status.clone());
     props.insert("legal_case", CaseView::from(legal_case));
     Ok(inertia::render("Erp/Law/Cases/Show", props)
         .without_ssr()

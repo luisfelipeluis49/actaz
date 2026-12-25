@@ -1,9 +1,14 @@
 //! CED arts. 19–21 and LGPD art. 6º III. Screening is a firm-scoped point-in-time check.
+mod budget;
 #[doc(hidden)]
 pub mod candidates;
+mod cases;
 mod disclose;
+mod documents;
 mod matching;
+mod places;
 mod screening;
+mod subject;
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -13,18 +18,20 @@ use laravel::db::{self, query};
 use serde::Serialize;
 use serde_json::json;
 
-use crate::models::opportunity::Opportunity;
 use crate::models::sealed_case_view::SURFACE_CRM_CONFLICTS;
-use crate::models::{SealedCaseView, User, record_activity};
+use crate::models::{SealedCaseView, User};
 use crate::support::blind_index::firm_index;
 
 use candidates::Source;
+pub use cases::{check_case, save_status};
 #[doc(hidden)]
 pub use disclose::disclose_hits;
+pub use documents::contact_document;
 #[doc(hidden)]
 pub use matching::MatchKind;
 pub use matching::normalize_name;
 use screening::run_screening;
+pub use subject::Subject;
 
 const PAGE_SIZE: i64 = 128;
 const MAX_COMPARISONS: usize = 100_000;
@@ -33,6 +40,9 @@ const MAX_VISIBLE_CASES: u64 = 100_000;
 const MAX_MATCHES: usize = 10_000;
 const TIME_LIMIT: Duration = Duration::from_secs(2);
 pub const INCOMPLETE_MESSAGE: &str = "Verificação de conflitos não concluída.";
+
+/// The fewest characters of a reason that clears a match.
+pub const MIN_JUSTIFICATION: usize = 20;
 
 const DOCUMENT_LABEL: &[u8] = b"actaz.crm.conflict-document.v1";
 const HIT_LABEL: &[u8] = b"actaz.crm.conflict-hit.v1";
@@ -47,26 +57,39 @@ pub struct PartySummary {
     has_document: bool,
 }
 
-#[derive(db::FromRow)]
-struct PartyKey {
-    id: i64,
-    name_key: String,
-    document_index: Option<String>,
+/// Which side of the subject matched. The two mean opposite things to the lawyer: the firm acts against the person who
+/// asks for its help, or it would act against a person it helps.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Contact,
+    OpposingParty,
 }
 
 #[doc(hidden)]
 pub struct Hit {
     pub fingerprints: Vec<String>,
     pub kind: MatchKind,
+    pub side: Side,
     pub cleared: bool,
 }
 
-#[derive(Serialize)]
+/// One row of the result. A restricted row has only `source`, `name` and `cleared`.
+#[derive(Default, Serialize)]
 struct VisibleHit {
     kind: Option<MatchKind>,
+    side: Option<Side>,
     source: &'static str,
     name: String,
+    /// The same for all rows of one person.
+    group: usize,
     case_id: Option<i64>,
+    title: Option<String>,
+    number: Option<String>,
+    contact_id: Option<i64>,
+    /// Whose opportunity names the person as the opposing party.
+    contact_name: Option<String>,
+    record_id: Option<i64>,
     cleared: bool,
 }
 
@@ -94,6 +117,8 @@ pub struct Screening {
 #[doc(hidden)]
 pub struct MatchedCandidate {
     pub id: i64,
+    /// The contact that the candidate is, when it is one.
+    pub contact_id: Option<i64>,
     pub source: Source,
     pub label: &'static str,
     pub was_sealed: bool,
@@ -116,30 +141,27 @@ pub fn document_index(firm_id: i64, digits: &str) -> laravel::Result<String> {
 }
 
 pub async fn record_clearance(
-    opportunity: &Opportunity,
+    subject: impl Into<Subject<'_>>,
     actor: &User,
     screening: Screening,
     justification: &str,
 ) -> laravel::Result<Report> {
-    let firm_id = opportunity.firm_id;
-    let opportunity_id = opportunity.id;
-    let actor_id = actor.id;
+    let subject = subject.into();
+    let (firm_id, actor_id) = (subject.firm_id(), actor.id);
+    let (opportunity_id, case_id) = (subject.opportunity_id(), subject.case_id());
     let encrypted = crypt::encrypt_string(justification)?;
     let fingerprints = json!(screening.fingerprints);
     let id = query!(
-        "INSERT INTO conflict_clearances (firm_id, opportunity_id, actor_user_id, fingerprints, justification)
-        VALUES ({firm_id}, {opportunity_id}, {actor_id}, {fingerprints}, {encrypted}) RETURNING id"
+        "INSERT INTO conflict_clearances
+             (firm_id, opportunity_id, legal_case_id, actor_user_id, fingerprints, justification)
+        VALUES ({firm_id}, {opportunity_id}, {case_id}, {actor_id}, {fingerprints}, {encrypted}) RETURNING id"
     )
     .scalar::<i64>()
     .await?
     .ok_or_else(|| laravel::abort(500))?;
-    log(
-        opportunity,
-        actor,
-        "opportunity.conflict_cleared",
-        json!({"clearance_id": id}),
-    )
-    .await?;
+    subject
+        .log(actor, "conflict_cleared", json!({"clearance_id": id}))
+        .await?;
     let mut report = screening.report;
     for hit in &mut report.hits {
         if hit.kind.is_some() {
@@ -152,24 +174,6 @@ pub async fn record_clearance(
     Ok(report)
 }
 
-pub async fn log(
-    opportunity: &Opportunity,
-    actor: &User,
-    event: &str,
-    metadata: serde_json::Value,
-) -> laravel::Result<()> {
-    record_activity(
-        Some(opportunity.firm_id),
-        Some(actor.id),
-        event,
-        Some("Opportunity"),
-        Some(opportunity.id),
-        metadata,
-    )
-    .await?;
-    Ok(())
-}
-
 impl Report {
     pub async fn record_disclosures(&self, firm_id: i64, actor_id: i64) -> laravel::Result<()> {
         for &case_id in &self.sealed_disclosures {
@@ -179,12 +183,15 @@ impl Report {
     }
 }
 
-pub async fn screen(opportunity: &Opportunity, actor: &User, redact_sealed: bool) -> laravel::Result<Screening> {
+/// Compares the subject with the records of the firm and writes the outcome to the audit log. A check that hits a limit
+/// says so in its report: it is never "no conflict".
+pub async fn screen(subject: impl Into<Subject<'_>>, actor: &User, redact_sealed: bool) -> laravel::Result<Screening> {
+    let subject = subject.into();
     let deadline = Instant::now() + TIME_LIMIT;
     // A savepoint recovers a canceled statement so the enclosing write can still audit the blocked check.
     let result = Box::pin(db::transaction(async |_| {
         let previous_timeout = query!("SHOW statement_timeout").scalar::<String>().await?.unwrap();
-        let result = Box::pin(run_screening(opportunity, actor, redact_sealed, deadline)).await?;
+        let result = Box::pin(run_screening(subject, actor, redact_sealed, deadline)).await?;
         query!("SELECT set_config('statement_timeout', {previous_timeout}, true)")
             .statement()
             .await?;
@@ -197,7 +204,7 @@ pub async fn screen(opportunity: &Opportunity, actor: &User, redact_sealed: bool
         Err(error) => return Err(error),
     };
     let (screening, metadata) = completed.unwrap_or_else(incomplete_screening);
-    log(opportunity, actor, "opportunity.conflict_checked", metadata).await?;
+    subject.log(actor, "conflict_checked", metadata).await?;
     Ok(screening)
 }
 

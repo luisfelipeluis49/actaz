@@ -102,9 +102,21 @@ pub struct LegalCase {
     pub sealed_monitoring_reason_encrypted: Option<Encrypted<String>>,
     pub sealed_monitoring_revoked_at: Option<Timestamp>,
     pub sealed_monitoring_revoked_by: Option<i64>,
+    /// Outcome of the last conflict check (#519, ADR 0025): one of the `CONFLICT_*` values. `None` means that nobody
+    /// checked the case, never that it has no conflict.
+    #[serde(skip)]
+    pub conflict_status: Option<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
+
+pub const CONFLICT_CLEAR: &str = "clear";
+/// There are matches that nobody cleared.
+pub const CONFLICT_POSSIBLE: &str = "possible";
+/// The check hit a limit, so it found nothing out.
+pub const CONFLICT_INCOMPLETE: &str = "incomplete";
+/// Every match was cleared with a reason.
+pub const CONFLICT_RELEASED: &str = "released";
 
 /// Neutral title stored in the plain `title` column of a sealed case, so a query that forgets the
 /// visibility helper shows this rather than the real title.

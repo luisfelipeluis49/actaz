@@ -63,6 +63,14 @@ the form with `?oportunidade={id}`. The form chooses the client and the practice
 opportunity that is not won suggests nothing, because winning runs the conflict check. Nothing is saved before the person
 saves the form, and the case keeps no link to the opportunity.
 
+### Conflicts of interest (#519)
+
+Saving a new case, or a new client or opposing party of a case, compares both with the clients, opportunities and cases of
+the firm (CED arts. 19–21, [ADR 0025](../adr/0025-crm-conflict-check.md)). The case is always saved. A possible conflict, or
+a check that did not end, stands as a warning above the dossier. **Conflitos de interesses**, in the part **Partes**, shows
+the matches on demand and clears them with a justification. Cases from before this check say “Conflitos ainda não
+verificados.”, which is not “no conflict”.
+
 ### Type switch
 
 One form serves create and edit. Choosing **Judicial** shows the CNJ number and the court fields

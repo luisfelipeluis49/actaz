@@ -23,9 +23,12 @@ pub async fn store(
 
     let (sealed, confidentiality_level) = new_case_level(&user, ctx.firm.id, &input).await?;
     let attrs = CaseAttributes::resolve(input, ctx.firm.id, None).await?;
-    let legal_case = db::transaction(async |_| {
+    let legal_case = db::transaction(async |tx| {
+        lock_funnel(tx, ctx.firm.id).await?;
         let legal_case = insert_case(ctx.firm.id, sealed, &confidentiality_level, attrs).await?;
         finish_new_case(&user, ctx.firm.id, &legal_case, sealed, &confidentiality_level).await?;
+        // The case is saved whatever the check finds: the warning stands in the dossier until somebody clears it.
+        Box::pin(crm_conflicts::check_case(&legal_case, &user)).await?;
         Ok(legal_case)
     })
     .await?;
@@ -160,22 +163,43 @@ pub async fn update(
     let before = legal_case.clone();
     db::transaction(async |tx| {
         let firm_id = ctx.firm.id;
+        lock_funnel(tx, firm_id).await?;
         apply_attributes(&mut legal_case, attrs, sealed).await?;
         let user_id = user.id;
         reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;
         record_seal_changes(firm_id, user_id, &before, &legal_case).await?;
         record_update_activity(firm_id, user_id, &before, &legal_case).await?;
-        if before.status != legal_case.status || before.closed_on != legal_case.closed_on {
-            let (status, closed_on) = (&legal_case.status, legal_case.closed_on);
-            crate::services::ged::recompute_case_documents_retention_in(tx, firm_id, legal_case.id, status, closed_on)
-                .await?;
-        }
+        recompute_retention(tx, &before, &legal_case).await?;
         notify_case_updated(firm_id, &legal_case).await?;
-        cancel_contact_follow_ups(firm_id, user_id, &legal_case).await
+        cancel_contact_follow_ups(firm_id, user_id, &legal_case).await?;
+        if names_other_people(&before, &legal_case) {
+            Box::pin(crm_conflicts::check_case(&legal_case, &user)).await?;
+        }
+        Ok(())
     })
     .await?;
 
     Ok(Redirect::to(show_path(legal_case.id)).with("status", "Caso atualizado com sucesso."))
+}
+
+/// The retention of the documents counts from the day the case was closed.
+async fn recompute_retention(
+    tx: &mut db::Transaction<'_>,
+    before: &LegalCase,
+    legal_case: &LegalCase,
+) -> laravel::Result<()> {
+    let (status, closed_on) = (&legal_case.status, legal_case.closed_on);
+    if before.status == *status && before.closed_on == closed_on {
+        return Ok(());
+    }
+    let (firm_id, id) = (legal_case.firm_id, legal_case.id);
+    crate::services::ged::recompute_case_documents_retention_in(tx, firm_id, id, status, closed_on).await?;
+    Ok(())
+}
+
+/// Whether the client or the opposing party changed: only then can the conflicts be others.
+fn names_other_people(before: &LegalCase, legal_case: &LegalCase) -> bool {
+    before.contact_id != legal_case.contact_id || before.text().opposing_party != legal_case.text().opposing_party
 }
 
 async fn notify_case_updated(firm_id: i64, legal_case: &LegalCase) -> laravel::Result<()> {

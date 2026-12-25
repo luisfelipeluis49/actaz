@@ -33,12 +33,12 @@ pub(super) async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) ->
     if parties.is_empty() && !has_issued_proposal(firm_id, contact_id).await? {
         return Ok(false);
     }
-    let (name, triage_date, document) = query!(
-        "SELECT c.name, COALESCE((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date, {today}),
-                (SELECT min(d.cnpj) FROM domicilio_clients d WHERE d.firm_id = c.firm_id AND d.contact_id = c.id)
+    let document = crm_conflicts::contact_document(firm_id, contact_id).await?;
+    let (name, triage_date) = query!(
+        "SELECT c.name, COALESCE((c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date, {today})
          FROM contacts c WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
     )
-    .select_one_as::<(String, Date, Option<String>)>()
+    .select_one_as::<(String, Date)>()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
     let purge_on = add_years_cc132(today, 5);
@@ -82,7 +82,8 @@ pub(super) async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: D
     if !has_conflict_material(firm_id, contact_id).await? {
         return Ok(false);
     }
-    let (name, triage_date, document, start_year, end_year) = load_engagement(firm_id, contact_id, today).await?;
+    let document = crm_conflicts::contact_document(firm_id, contact_id).await?;
+    let (name, triage_date, start_year, end_year) = load_engagement(firm_id, contact_id, today).await?;
     let mut parties = load_opposing_parties(firm_id, contact_id).await?;
     let case_parties = query!(
         "SELECT opposing_party FROM legal_cases
@@ -133,15 +134,10 @@ async fn has_conflict_material(firm_id: i64, contact_id: i64) -> laravel::Result
     Ok(has_opposing_party || has_linked_case.unwrap_or(false))
 }
 
-async fn load_engagement(
-    firm_id: i64,
-    contact_id: i64,
-    today: Date,
-) -> laravel::Result<(String, Date, Option<String>, i32, i32)> {
+async fn load_engagement(firm_id: i64, contact_id: i64, today: Date) -> laravel::Result<(String, Date, i32, i32)> {
     query!(
         "SELECT c.name,
                 (c.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date,
-                (SELECT min(d.cnpj) FROM domicilio_clients d WHERE d.firm_id = c.firm_id AND d.contact_id = c.id),
                 LEAST(
                     COALESCE((SELECT min(EXTRACT(YEAR FROM l.opened_on)::int)
                               FROM legal_cases l WHERE l.firm_id = c.firm_id AND l.contact_id = c.id), e.end_year),
@@ -165,7 +161,7 @@ async fn load_engagement(
          ) e
          WHERE c.firm_id = {firm_id} AND c.id = {contact_id}"
     )
-    .select_one_as::<(String, Date, Option<String>, i32, i32)>()
+    .select_one_as::<(String, Date, i32, i32)>()
     .await?
     .ok_or_else(|| laravel::abort(404))
 }

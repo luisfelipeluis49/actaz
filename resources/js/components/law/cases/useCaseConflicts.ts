@@ -1,0 +1,57 @@
+import { useHttp } from '@inertiajs/react';
+import { useRef, useState } from 'react';
+
+import { caseConflictText } from '../../../i18n/cases';
+import { conflictText } from '../../../i18n/crm';
+import { useClearance } from '../../crm/useClearance';
+import type { Report } from '../../crm/useConflictEditor';
+
+/** The outcome of the last check. `null`: nobody checked the case, which is not "no conflict". */
+export type ConflictStatus = 'clear' | 'possible' | 'incomplete' | 'released' | null;
+
+interface CaseConflictState {
+    status: ConflictStatus;
+    /** `null` when the case names neither a client nor an opposing party. */
+    report: Report | null;
+}
+
+/** The conflict check of one case. The matches are read only when somebody asks: they name other clients. */
+export function useCaseConflicts(caseId: number, saved: ConflictStatus) {
+    const root = `/erp/juridico/cases/${caseId}`;
+    const checking = useHttp<Record<string, never>, CaseConflictState>();
+    const [state, setState] = useState<{ saved: ConflictStatus; checked: CaseConflictState } | null>(null);
+    const [error, setError] = useState('');
+    const checkButton = useRef<HTMLButtonElement>(null);
+    // An edit of the case brings a new status, and what was checked before it says nothing any more.
+    const checked = state?.saved === saved ? state.checked : null;
+    const update = (response: CaseConflictState) => {
+        setState({ saved, checked: response });
+        setError(response.report ? '' : caseConflictText.nothingToCompare);
+    };
+    const clearance = useClearance<CaseConflictState>(root, (response) => {
+        update(response);
+        requestAnimationFrame(() => checkButton.current?.focus());
+    });
+    const check = () => {
+        if (checking.processing) return;
+        setError('');
+        const options = {
+            onSuccess: update,
+            onHttpException: ({ status }: { status: number }) =>
+                setError(status === 403 ? conflictText.forbidden : conflictText.failed),
+            onNetworkError: () => setError(conflictText.failed),
+        };
+        void checking.post(`${root}/verificacoes-de-conflito`, options).catch(() => {});
+    };
+    return {
+        status: checked ? checked.status : saved,
+        report: checked?.report ?? null,
+        busy: checking.processing,
+        error,
+        check,
+        checkButton,
+        clearance,
+    };
+}
+
+export type CaseConflictsModel = ReturnType<typeof useCaseConflicts>;
