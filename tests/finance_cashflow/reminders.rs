@@ -456,7 +456,7 @@ async fn assert_escalation_task(firm: &Firm, custom_schedule_title: i64) -> lara
 /// A closed case keeps the lawyer who left the firm. The collection task needs somebody who is still there (#519).
 #[laravel::test]
 async fn a_collection_task_never_goes_to_a_removed_lawyer(app: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup().await?;
+    let (firm, admin, ..) = setup().await?;
     app.travel_to("2027-02-08T12:00:00Z".parse::<Timestamp>()?);
     let fees = category(firm.id, "honorarios_contratuais").await?;
     let contact_id = contact(firm.id, "Cliente de caso encerrado", true, false).await?;

@@ -6,7 +6,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 
-use super::{deadline_of, world};
+use super::{World, deadline_of, world};
 use crate::common::members::member;
 
 #[laravel::test]
