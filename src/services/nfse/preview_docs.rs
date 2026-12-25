@@ -228,7 +228,7 @@ pub async fn printable_document_for_invoice(firm_id: i64, invoice_id: i64) -> la
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let provider = super::resolve_provider_by_code(firm_id, &doc.provider).ok_or_else(|| laravel::abort(500))?;
-    let invoice_fee_net = inv.gross_cents - inv.irrf_cents - inv.csll_cents - inv.csrf_cents - inv.iss_cents;
+    let invoice_fee_net = inv.gross_cents - inv.withheld_cents();
     provider
         .printable_document(&PrintableSource {
             xml: &xml,

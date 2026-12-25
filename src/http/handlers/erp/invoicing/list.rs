@@ -193,6 +193,12 @@ async fn draft_details(
     Ok((drafts, withholding_previews))
 }
 
+/// Empty for a draft: its amounts are not final, and its net amount does not have the typed one yet.
+fn issued_typed_amount(invoice: &invoicing::InvoiceRow) -> &str {
+    let typed = invoice.typed_withheld_cents.as_deref();
+    typed.filter(|_| invoice.status != "rascunho").unwrap_or_default()
+}
+
 pub(super) async fn export_csv(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -202,10 +208,10 @@ pub(super) async fn export_csv(
     crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
     let (invoices, _) = filtered_invoices(ctx.firm.id, &request).await?;
     let row_count = invoices.len();
-    let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe".to_owned()];
+    let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe,tributos_federais_retidos_digitados_centavos".to_owned()];
     for invoice in invoices {
         csv.push(format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             crate::services::timesheets::csv_cell(invoice.invoice_number.as_deref().unwrap_or("Rascunho")),
             crate::services::timesheets::csv_cell(&invoice.client_name),
             crate::services::timesheets::csv_cell(&invoice.status),
@@ -214,12 +220,13 @@ pub(super) async fn export_csv(
             invoice.competence_month,
             invoice.gross_cents,
             invoice.expense_cents,
-            invoice.irrf_cents,
-            invoice.csll_cents.unwrap_or_default(),
+            invoice.irrf_cents.as_deref().unwrap_or_default(),
+            invoice.csll_cents.as_deref().unwrap_or_default(),
             invoice.csrf_cents,
             invoice.iss_cents,
             invoice.net_cents,
-            crate::services::timesheets::csv_cell(invoice.nsfe_number.as_deref().unwrap_or(""))
+            crate::services::timesheets::csv_cell(invoice.nsfe_number.as_deref().unwrap_or("")),
+            issued_typed_amount(&invoice)
         ));
     }
     crate::services::export_guard::record_export(ctx.firm.id, user.id, "invoicing_csv", row_count).await?;

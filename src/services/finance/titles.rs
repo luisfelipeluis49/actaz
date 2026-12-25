@@ -30,8 +30,11 @@ pub struct FinanceTitle {
     #[serde(skip)]
     pub legal_case_id: Option<i64>,
     pub case_reference: Option<String>,
-    /// True when the linked invoice was issued before `tax_start` without calculating PIS/COFINS/CSLL.
+    /// True when the linked invoice was issued before `tax_start` without calculating PIS/COFINS/CSLL, and nobody
+    /// typed the amount.
     pub contributions_not_calculated: bool,
+    /// True when a person typed the federal withholding of the linked invoice. The amount is already less it.
+    pub withholding_typed: bool,
 }
 
 #[derive(FromRow)]
@@ -59,6 +62,7 @@ struct StoredFinanceTitle {
     legal_case_id: Option<i64>,
     case_reference: Option<String>,
     contributions_not_calculated: bool,
+    withholding_typed: bool,
 }
 
 pub struct NewTitle<'a> {
@@ -163,7 +167,8 @@ async fn titles_matching(firm_id: i64, kind: &str, only: Option<Vec<i64>>) -> la
          t.installment_index, t.installment_total, l.contact_id, ct.name AS contact_name,
          (ct.email IS NOT NULL) AS contact_email_available,(ct.phone IS NOT NULL) AS contact_phone_available,l.legal_case_id,
          NULL::text AS case_reference,
-         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND NOT i.contributions_calculated) AS contributions_not_calculated
+         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND NOT i.contributions_calculated AND i.typed_withheld_cents IS NULL) AS contributions_not_calculated,
+         EXISTS (SELECT 1 FROM invoices i WHERE i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.typed_withheld_cents IS NOT NULL) AS withholding_typed
          FROM finance_titles t JOIN finance_categories c ON c.firm_id=t.firm_id AND c.id=t.category_id
          LEFT JOIN finance_title_links l ON l.firm_id=t.firm_id AND l.title_id=t.id
          LEFT JOIN contacts ct ON ct.firm_id=l.firm_id AND ct.id=l.contact_id
@@ -306,5 +311,6 @@ fn to_finance_title(row: StoredFinanceTitle) -> laravel::Result<FinanceTitle> {
         legal_case_id: row.legal_case_id,
         case_reference: row.case_reference,
         contributions_not_calculated: row.contributions_not_calculated,
+        withholding_typed: row.withholding_typed,
     })
 }

@@ -17,17 +17,22 @@ function AmountRow({ label, cents, total }: { label: string; cents: string | nul
 }
 
 export function PreviewAmounts({ preview }: { preview: NfsePreview }) {
+    const typed = preview.typed_withheld_cents ?? null;
     return (
         <section aria-label={t.valuesTitle} data-nfse="amounts">
             <dl className="grid gap-1 text-sm">
                 <AmountRow label={t.amounts.gross} cents={preview.service_gross_cents} />
                 <AmountRow label={t.amounts.expenses} cents={preview.expense_excluded_cents} />
                 <AmountRow label={t.amounts.iss} cents={preview.iss_cents} />
-                <AmountRow label={t.amounts.irrf} cents={preview.irrf_cents} />
-                <AmountRow
-                    label={t.amounts.csll}
-                    cents={preview.contributions_calculated ? preview.csll_cents : null}
-                />
+                {preview.irrf_calculated !== false && <AmountRow label={t.amounts.irrf} cents={preview.irrf_cents} />}
+                {typed === null ? (
+                    <AmountRow
+                        label={t.amounts.csll}
+                        cents={preview.contributions_calculated ? preview.csll_cents : null}
+                    />
+                ) : (
+                    <AmountRow label={t.amounts.typed} cents={typed} />
+                )}
                 {preview.csrf_cents !== '0' && <AmountRow label={t.amounts.csrf} cents={preview.csrf_cents} />}
                 <AmountRow label={t.amounts.net} cents={preview.net_cents} total />
             </dl>

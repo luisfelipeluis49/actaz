@@ -218,7 +218,7 @@ async fn draft_with_snapshot(firm_id: i64, admin_id: i64, client_id: i64, case_i
     Ok(draft)
 }
 
-async fn create_fee_title(
+pub(super) async fn create_fee_title(
     firm_id: i64,
     cat: i64,
     client_id: i64,
@@ -298,7 +298,11 @@ async fn public_body_level_sets_warning_across_draft_client_and_pdf(app: Applica
     Ok(())
 }
 
-async fn mark_client_as_union_public_body(firm_id: i64, admin_id: i64, client_id: i64) -> laravel::Result<()> {
+pub(super) async fn mark_client_as_union_public_body(
+    firm_id: i64,
+    admin_id: i64,
+    client_id: i64,
+) -> laravel::Result<()> {
     query!("UPDATE contacts SET is_company=true WHERE id={client_id}")
         .update()
         .await?;

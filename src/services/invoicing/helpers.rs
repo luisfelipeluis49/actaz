@@ -17,6 +17,18 @@ pub(super) fn valid_date(value: &str) -> bool {
             .enumerate()
             .all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
 }
+/// The due date and the issue date (today in Sao Paulo by default); both must be valid.
+pub(super) fn valid_dates<'a>(due_on: Option<&'a str>, issued_on: Option<&str>) -> laravel::Result<(&'a str, String)> {
+    let due_on = due_on.ok_or_else(|| field_error("due_on", "Informe uma data de vencimento válida."))?;
+    let issued_on = match issued_on {
+        Some(date) => date.to_string(),
+        None => laravel::now().in_tz("America/Sao_Paulo")?.date().to_string(),
+    };
+    if !valid_date(due_on) || !valid_date(&issued_on) {
+        return Err(field_error("due_on", "Informe datas válidas."));
+    }
+    Ok((due_on, issued_on))
+}
 pub(super) fn month_ref(value: &str) -> String {
     let mut parts = value.split('-');
     let year = parts.next().unwrap_or("0000");
