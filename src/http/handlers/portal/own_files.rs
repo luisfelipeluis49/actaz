@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{ClientMeta, PortalClient, requirement_portal_status_pt};
-use crate::http::handlers::law::vault::download_name;
+use crate::http::handlers::law::vault::{download_name, extension_of};
 use crate::models::{DocumentRequirement, LegalCase, VaultDocument};
 use crate::services::portal::{self, AuthenticatedPortalClient};
 use crate::services::vault;
@@ -50,11 +50,10 @@ pub(super) async fn own_files(
 
 fn own_file_view(document: &VaultDocument, request: &DocumentRequirement) -> PortalOwnFileView {
     let current = request.vault_document_id == Some(document.id);
-    let name = download_name(document.id, &document.mime_type);
     PortalOwnFileView {
         id: document.id,
         sent_at: document.created_at,
-        format: name.rsplit('.').next().unwrap_or_default().to_uppercase(),
+        format: extension_of(&document.mime_type).to_uppercase(),
         status_label: if current {
             requirement_portal_status_pt(&request.status)
         } else {
@@ -109,7 +108,9 @@ pub async fn download_own_file(
         json!({ "requirement_id": document.portal_requirement_id, "vault_document_id": document.id }),
     )
     .await?;
-    Ok(Download::new(download_name(document.id, &mime_type), bytes)
+    // The title comes from the name of the request, which the client reads on the page.
+    let name = download_name(&document, Some(&legal_case), &mime_type, None)?;
+    Ok(Download::new(name, bytes)
         .content_type(mime_type)
         .with_headers([
             ("x-content-type-options", "nosniff"),

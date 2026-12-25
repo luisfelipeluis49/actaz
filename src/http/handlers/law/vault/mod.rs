@@ -2,8 +2,10 @@ use laravel::db;
 use laravel::prelude::*;
 
 use crate::http::middleware::{limit_secure_upload, secure_upload_csrf};
-use crate::models::{LegalCase, LegalCasePolicy, User, VaultDocument};
+use crate::models::{LEVEL_SIGILOSO, LegalCase, LegalCasePolicy, User, VaultDocument};
 use crate::services::crm_funnel::field_error;
+use crate::services::vault;
+use crate::support::file_name::file_stem;
 
 mod download;
 mod index;
@@ -78,8 +80,28 @@ async fn visible_case_for_document(
     Ok(Some(legal_case))
 }
 
-pub(in crate::http::handlers) fn download_name(id: i64, mime: &str) -> String {
-    let extension = match mime {
+/// The document's title as the name of the file, with its accents. A secret document (a sealed case, or marked
+/// "sigiloso") keeps a neutral name, so that its title does not stay in a downloads folder.
+pub(in crate::http::handlers) fn download_name(
+    document: &VaultDocument,
+    legal_case: Option<&LegalCase>,
+    mime: &str,
+    version: Option<i32>,
+) -> laravel::Result<String> {
+    let extension = extension_of(mime);
+    let secret = document.confidentiality_level == LEVEL_SIGILOSO || legal_case.is_some_and(|case| case.is_sealed);
+    let title = if secret {
+        None
+    } else {
+        file_stem(&vault::title(document)?, extension)
+    };
+    let stem = title.unwrap_or_else(|| format!("documento-{}", document.id));
+    let version = version.map_or_else(String::new, |number| format!("-v{number}"));
+    Ok(format!("{stem}{version}.{extension}"))
+}
+
+pub(in crate::http::handlers) fn extension_of(mime: &str) -> &'static str {
+    match mime {
         "application/pdf" => "pdf",
         "image/jpeg" => "jpg",
         "image/png" => "png",
@@ -94,8 +116,7 @@ pub(in crate::http::handlers) fn download_name(id: i64, mime: &str) -> String {
         "video/mp4" => "mp4",
         "text/plain" => "txt",
         _ => "bin",
-    };
-    format!("documento-{id}.{extension}")
+    }
 }
 
 async fn resolve_firm_user_name(firm_id: i64, user_id: Option<i64>) -> laravel::Result<Option<String>> {

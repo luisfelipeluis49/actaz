@@ -1,6 +1,6 @@
 //! The client sees and downloads what they sent, and nothing else (#519).
 
-use app::models::{DocumentRequirement, DocumentValidationResult, LegalCase, User, VaultDocument};
+use app::models::{DocumentRequirement, DocumentValidationResult, LEVEL_SIGILOSO, LegalCase, User, VaultDocument};
 use app::services::ged;
 use app::services::vault::{self, NewDocument};
 use laravel::db;
@@ -82,7 +82,9 @@ async fn clients_list_and_download_their_files_and_the_log_says_so(app: Applicat
     assert_ne!(files[0].1, "Substituído");
 
     let file = download(&app, &sent.login, sent.document_id).await;
-    file.assert_ok().assert_header("cache-control", "private, no-store");
+    file.assert_ok()
+        .assert_header("cache-control", "private, no-store")
+        .assert_download("Portal — Comprovante de residência.pdf");
     assert_eq!(file.bytes().as_ref(), minimal_pdf().as_slice());
     app.assert_database_has(
         "portal_audit_logs",
@@ -250,5 +252,21 @@ async fn the_finding_of_an_upload_with_the_ai_off_is_readable(app: Application) 
     for text in issues.iter().chain(summary.iter()) {
         assert!(!text.starts_with("eyJ"), "{text}");
     }
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_secret_document_keeps_a_neutral_name(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let sent = Box::pin(seed_sent_file(&app)).await?;
+    let mut document = VaultDocument::find_or_fail(sent.document_id).await?;
+    update!(document {
+        confidentiality_level: LEVEL_SIGILOSO.to_string()
+    })
+    .await?;
+    download(&app, &sent.login, sent.document_id)
+        .await
+        .assert_ok()
+        .assert_download(&format!("documento-{}.pdf", sent.document_id));
     Ok(())
 }

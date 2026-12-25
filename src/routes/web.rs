@@ -156,6 +156,7 @@ fn account_routes(route: &mut Router) {
         route.put("/erp/notificacoes/preferencias", erp::notifications::update_preferences);
 
         route.get("/erp", erp::dashboard);
+        route.post("/erp/primeiros-passos/ocultar", erp::hide_first_steps);
 
         crm::routes(route);
         law_cases::routes(route);

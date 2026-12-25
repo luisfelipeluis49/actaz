@@ -246,8 +246,8 @@ async fn issue_login_tokens_and_enqueue_mail(
     let ids = (firm.id, contact.id);
 
     db::transaction(async |tx| {
-        // The address was found before this transaction and may have changed since.
-        if !lock_address_tx(tx, ids, &hashes[0]).await? {
+        // The address and the access were found before this transaction and may have changed since.
+        if lock_address_tx(tx, ids, &hashes[0]).await?.is_none() {
             return Ok(None);
         }
         insert_token_tx(tx, ids, &hashes, now).await?;

@@ -16,6 +16,7 @@ export const documentTemplatesPtBR = {
     clauseVersion: (n: number) => `Versão ${n}`,
     templatesTitle: 'Modelos de documentos',
     templatesEmpty: 'Nenhum modelo cadastrado.',
+    templatesEmptyHint: 'Cadastre um modelo para gerar documentos já preenchidos com os dados do processo.',
     templateNew: 'Novo modelo',
     templateNewVersion: 'Salvar como nova versão (não publicada)',
     templatePublish: 'Publicar esta versão',

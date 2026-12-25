@@ -1,7 +1,7 @@
 # Início (the ERP's first page)
 
 Issue #392. `GET /erp` shows a person's day: what is due, what arrived, what is next. It is read-only and has no data
-of its own. Code lives in `src/http/handlers/erp/home/`, `resources/js/pages/Erp/Dashboard.tsx` and
+of its own (but for hiding the first steps). Code lives in `src/http/handlers/erp/home/`, `resources/js/pages/Erp/Dashboard.tsx` and
 `resources/js/components/dashboard/`; the words are in `resources/js/i18n/inicio.ts`.
 
 **The rule of the page:** each block uses the policy and the query of the module that owns the data, so it never shows
@@ -9,6 +9,23 @@ more than that module's page shows the same person. A block without permission i
 that fails is also `null`: the error is reported and the rest still loads.
 
 "Today" is the date in America/Sao_Paulo, read once per request.
+
+## First steps (#519)
+
+A new firm's page is empty, so its administrators (profile `Administrator`) get a list of where to begin
+(`home/first_steps.rs`, `FirstSteps.tsx`). Nothing is ticked by hand: a step is done when the data says so.
+
+| Step | Done when |
+| --- | --- |
+| Convide a equipe | The firm has a second member, invited or active |
+| Cadastre os números da OAB | An active OAB registration exists (publications of a lawyer are found by it) |
+| Cadastre o primeiro cliente | A contact exists |
+| Cadastre o primeiro processo | A case exists |
+| Defina valores por hora | A member has an hourly rate |
+| Ative a verificação em duas etapas | This administrator has two-factor on, which is when recovery codes are given |
+
+The list is gone once all are done. "Ocultar" (`POST /erp/primeiros-passos/ocultar`) hides it for that person only
+(`firm_user.first_steps_hidden_at`). Publicações also says when no OAB number is registered.
 
 ## Indicators
 

@@ -56,6 +56,7 @@ export const vencimentosStrings = {
         closed: 'Encerrados',
     },
     empty: 'Nenhum vencimento neste filtro.',
+    emptyHint: 'Cadastre uma validade, renovação ou obrigação para que o responsável seja avisado antes da data.',
     columns: {
         item: 'Vencimento',
         due: 'Data',

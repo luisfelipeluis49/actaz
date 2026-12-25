@@ -1,6 +1,7 @@
 mod auth;
 mod invitation;
 mod lifecycle;
+mod login_race;
 mod logout;
 mod notices;
 mod outbox_and_hardening;

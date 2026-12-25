@@ -34,6 +34,8 @@ mod notifications;
 mod oab_registrations;
 #[path = "../outbound_webhooks.rs"]
 mod outbound_webhooks;
+#[path = "../portuguese_messages.rs"]
+mod portuguese_messages;
 #[path = "../production_start/mod.rs"]
 mod production_start;
 #[path = "../public_api.rs"]
