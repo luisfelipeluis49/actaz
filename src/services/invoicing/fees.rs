@@ -1,5 +1,6 @@
 //! Agreed fees in the queue and on a draft (#519, ADR 0099). `fee_billing` says what is due.
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use laravel::crypt;
 use laravel::db::{self, Transaction};
@@ -270,10 +271,11 @@ pub(super) async fn ensure_fees_hold_tx(
         if contact != Some(client_id) {
             return Err(laravel::abort(404));
         }
-        if !books.contains_key(&case_id) {
-            books.insert(case_id, fee_billing::book_tx(tx, firm_id, case_id).await?);
-        }
-        let agreed = |month| books[&case_id].month_amount(Month::of(month));
+        let book = match books.entry(case_id) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(fee_billing::book_tx(tx, firm_id, case_id).await?),
+        };
+        let agreed = |month| book.month_amount(Month::of(month));
         // The amount of a billed instalment cannot change.
         if month.is_some_and(|month| agreed(month) != Some(amount)) {
             return Err(field_error(

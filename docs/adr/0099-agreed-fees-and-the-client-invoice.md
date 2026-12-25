@@ -19,7 +19,7 @@ An invoice could only be made from approved hours or a paid expense. A firm that
 - **Which fee a month has.** The agreement in force on the first day of the month; for the month in which the first agreement begins, that one. A month is never split by days: a firm that wants a part of a month adds a manual item or a fixed instalment. A month becomes due on its first day.
 - **Instalments.** The open instalments of a fixed fee must add up to what is still to be charged: the agreed amount, less what invoices and fee events took, less what was charged before. One payment is one instalment. An instalment can go on an invoice from 30 days before its due date. When the amount of the agreement changes and the plan no longer adds up, its instalments are held back and the case is listed as incomplete. An instalment on an invoice cannot be changed, also not through SQL.
 - **One way for each amount.** Fee events (ADR 0045) also make receivables. A month or an amount that an event has made receivable is not due on an invoice, and an event for something that an invoice holds is refused.
-- **A changed fee stops the draft.** The issue reads the amount again and refuses a draft whose fee, month or instalment is not due any more.
+- **A changed fee stops the draft.** The issue reads the agreed amount again and refuses a draft whose month has another amount now. The amount of an instalment on a draft cannot change.
 - **Hours of a case with an agreed fee** are not hidden. They are marked, and not ticked at first, because the fee normally pays for them. A person decides.
 - **Closed cases** still bill what became due, and are not asked for a plan.
 - Success fees and fees awarded by the court stay with fee events: no calendar makes them due.
