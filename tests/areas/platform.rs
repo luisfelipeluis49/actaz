@@ -62,6 +62,8 @@ mod signatures;
 mod tenancy_and_rbac;
 #[path = "../two_factor_reset.rs"]
 mod two_factor_reset;
+#[path = "../unreadable_key_rotation.rs"]
+mod unreadable_key_rotation;
 #[path = "../user_lifecycle/mod.rs"]
 mod user_lifecycle;
 #[path = "../vault/mod.rs"]

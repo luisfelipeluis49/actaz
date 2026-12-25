@@ -3,6 +3,8 @@ use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
+use crate::support::key_rotation::rotate_column;
+
 mod budgets;
 mod export;
 mod report;
@@ -60,33 +62,21 @@ pub async fn set_tax_proceeding(firm_id: i64, open: bool, note: Option<&str>, us
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     db::transaction(async |tx| {
-        let contacts = tx.query("SELECT id,firm_id,tax_document_encrypted FROM contacts WHERE tax_document_encrypted IS NOT NULL ORDER BY firm_id,id FOR UPDATE")
-            .select_as::<(i64,i64,Encrypted<String>)>().await?;
-        let mut client_documents = 0;
-        for (id,firm_id,document) in contacts {
-            if document.uses_previous_key() {
-                tx.query("UPDATE contacts SET tax_document_encrypted=$1 WHERE firm_id=$2 AND id=$3")
-                    .bind(crypt::encrypt_string(document.as_str())?).bind(firm_id).bind(id).update().await?;
-                client_documents += 1;
-            }
-        }
-        let rows = tx
-            .query("SELECT id,finance_tax_proceeding_note_encrypted FROM firms WHERE finance_tax_proceeding_note_encrypted IS NOT NULL ORDER BY id FOR UPDATE")
-            .select_as::<(i64, Encrypted<String>)>()
-            .await?;
-        let mut count = 0;
-        for (firm_id, note) in rows {
-            if note.uses_previous_key() {
-                let encrypted = crypt::encrypt_string(note.as_str())?;
-                tx.query("UPDATE firms SET finance_tax_proceeding_note_encrypted=$1 WHERE id=$2")
-                    .bind(encrypted)
-                    .bind(firm_id)
-                    .update()
-                    .await?;
-                count += 1;
-            }
-        }
-        Ok(count + client_documents)
+        let client_documents = rotate_column(
+            tx,
+            "contacts",
+            "SELECT id,firm_id,tax_document_encrypted FROM contacts WHERE tax_document_encrypted IS NOT NULL ORDER BY firm_id,id FOR UPDATE",
+            "UPDATE contacts SET tax_document_encrypted=$1 WHERE firm_id=$2 AND id=$3",
+        )
+        .await?;
+        let notes = rotate_column(
+            tx,
+            "firms",
+            "SELECT id,id,finance_tax_proceeding_note_encrypted FROM firms WHERE finance_tax_proceeding_note_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE firms SET finance_tax_proceeding_note_encrypted=$1 WHERE id=$2 AND id=$3",
+        )
+        .await?;
+        Ok(notes + client_documents)
     })
     .await
 }

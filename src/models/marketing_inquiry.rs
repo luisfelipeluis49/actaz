@@ -1,7 +1,9 @@
 use laravel::crypt::Encrypted;
-use laravel::model::{model, update};
-use laravel::stream::TryStreamExt;
+use laravel::db::{self, Transaction};
+use laravel::model::model;
 use laravel::time::Timestamp;
+
+use crate::support::key_rotation::rewrap;
 
 /// Commercial demo request submitted through the ActaZ marketing website (`/contato-comercial`, #210).
 ///
@@ -27,31 +29,42 @@ pub struct MarketingInquiry {
 
 /// Re-encrypts `marketing_inquiries` rows still sealed under a previous `APP_KEY` (ADR 0014).
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
-    let mut rows = MarketingInquiry::query().lazy_by_id(100);
-    let mut rotated = 0;
-    while let Some(mut inquiry) = rows.try_next().await? {
-        let stale = inquiry.name_encrypted.uses_previous_key()
-            || inquiry.email_encrypted.uses_previous_key()
-            || inquiry
-                .phone_encrypted
-                .as_ref()
-                .is_some_and(Encrypted::uses_previous_key)
-            || inquiry.message_encrypted.uses_previous_key();
-        if !stale {
-            continue;
+    db::transaction(async |tx| {
+        let rows = tx
+            .query(
+                "SELECT id, name_encrypted, email_encrypted, phone_encrypted, message_encrypted
+                 FROM marketing_inquiries ORDER BY id FOR UPDATE",
+            )
+            .select_as::<(i64, String, String, Option<String>, String)>()
+            .await?;
+        let mut rotated = 0;
+        for (id, name, email, phone, message) in rows {
+            let columns = [Some(&name), Some(&email), phone.as_ref(), Some(&message)];
+            rotated += u64::from(rotate_inquiry(tx, id, columns).await?);
         }
-        let name = inquiry.name_encrypted.as_str().to_owned();
-        let email = inquiry.email_encrypted.as_str().to_owned();
-        let phone = inquiry.phone_encrypted.as_deref().cloned();
-        let message = inquiry.message_encrypted.as_str().to_owned();
-        update!(inquiry {
-            name_encrypted: name,
-            email_encrypted: email,
-            phone_encrypted: phone,
-            message_encrypted: message,
-        })
-        .await?;
-        rotated += 1;
+        Ok(rotated)
+    })
+    .await
+}
+
+/// Name, e-mail, phone and message of one inquiry. Returns whether one of them was under a previous key.
+async fn rotate_inquiry(tx: &mut Transaction<'_>, id: i64, columns: [Option<&String>; 4]) -> laravel::Result<bool> {
+    let mut rewrapped = Vec::with_capacity(columns.len());
+    for column in columns {
+        rewrapped.push(rewrap("marketing_inquiries", id, column.map(String::as_str))?);
     }
-    Ok(rotated)
+    if rewrapped.iter().all(Option::is_none) {
+        return Ok(false);
+    }
+    let mut update = tx.query(
+        "UPDATE marketing_inquiries
+         SET name_encrypted = COALESCE($1, name_encrypted), email_encrypted = COALESCE($2, email_encrypted),
+             phone_encrypted = COALESCE($3, phone_encrypted), message_encrypted = COALESCE($4, message_encrypted)
+         WHERE id = $5",
+    );
+    for value in rewrapped {
+        update = update.bind(value);
+    }
+    update.bind(id).update().await?;
+    Ok(true)
 }

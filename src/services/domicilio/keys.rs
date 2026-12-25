@@ -1,88 +1,108 @@
 //! APP_KEY rotation for the Domicílio's encrypted columns (#82; ADR 0014 "Key handling and rotation"). Called by
 //! `sealed:rotate-keys`: re-encrypts values still under a previous key and recomputes the CNJ blind index.
 
-use laravel::model::update;
-use laravel::stream::TryStreamExt;
+use laravel::crypt;
+use laravel::db::{self, Transaction};
 
-use crate::models::domicilio::{
-    DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative,
-};
-use crate::services::retention::with_erasure;
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::CnjNumber;
+use crate::support::key_rotation::{open, rewrap, rotate_column};
 
 /// Rows rewritten.
 pub async fn rotate() -> laravel::Result<u64> {
-    let mut count = rotate_representatives().await?;
-    count += rotate_credentials().await?;
-    count += rotate_communications().await?;
-    count += rotate_openings().await?;
-    Ok(count)
-}
-
-async fn rotate_representatives() -> laravel::Result<u64> {
-    let mut count = 0;
-    let mut representatives = DomicilioRepresentative::query().lazy_by_id(100);
-    while let Some(mut representative) = representatives.try_next().await? {
-        if representative.cpf.uses_previous_key() {
-            let cpf = representative.cpf.as_str().to_string();
-            update!(representative { cpf: cpf }).await?;
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-async fn rotate_credentials() -> laravel::Result<u64> {
-    let mut count = 0;
-    let mut credentials = DomicilioCredential::query().lazy_by_id(100);
-    while let Some(mut credential) = credentials.try_next().await? {
-        if credential.secret.uses_previous_key() {
-            let secret = (*credential.secret).clone();
-            update!(credential { secret: secret }).await?;
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-async fn rotate_communications() -> laravel::Result<u64> {
-    let mut count = 0;
-    let mut communications = DomicilioCommunication::query().lazy_by_id(100);
-    while let Some(mut communication) = communications.try_next().await? {
-        let process = communication.process_number();
-        let index = match CnjNumber::parse(&process) {
-            Ok(number) => Some(cnj_index(communication.firm_id, &number)?),
-            Err(_) => None,
-        };
-        let content = communication.opened_content();
-        update!(communication {
-            source_process: process,
-            case_number_index: index,
-            content: content,
-        })
+    db::transaction(async |tx| {
+        let mut count = rotate_column(
+            tx,
+            "domicilio_representatives",
+            "SELECT id, firm_id, cpf FROM domicilio_representatives ORDER BY id FOR UPDATE",
+            "UPDATE domicilio_representatives SET cpf = $1 WHERE firm_id = $2 AND id = $3",
+        )
         .await?;
-        count += 1;
+        count += rotate_column(
+            tx,
+            "domicilio_credentials",
+            "SELECT id, firm_id, secret FROM domicilio_credentials ORDER BY id FOR UPDATE",
+            "UPDATE domicilio_credentials SET secret = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        count += rotate_communications(tx).await?;
+        count += rotate_openings(tx).await?;
+        Ok(count)
+    })
+    .await
+}
+
+#[derive(db::FromRow)]
+struct CommunicationRow {
+    id: i64,
+    firm_id: i64,
+    source_process: String,
+    content: Option<String>,
+}
+
+async fn rotate_communications(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
+    let mut after_id = 0_i64;
+    let mut count = 0;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT id, firm_id, source_process, content FROM domicilio_communications
+                 WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+            )
+            .bind(after_id)
+            .select_as::<CommunicationRow>()
+            .await?;
+        if rows.is_empty() {
+            return Ok(count);
+        }
+        for row in rows {
+            after_id = row.id;
+            count += u64::from(rotate_communication(tx, row).await?);
+        }
     }
-    Ok(count)
+}
+
+/// The index is computed again for every number that can be read. An unreadable number keeps the index it has.
+async fn rotate_communication(tx: &mut Transaction<'_>, row: CommunicationRow) -> laravel::Result<bool> {
+    let content = rewrap("domicilio_communications", row.id, row.content.as_deref())?;
+    let process = open("domicilio_communications", row.id, Some(&row.source_process))?;
+    let index = match process.as_ref().map(|process| CnjNumber::parse(&process.text)) {
+        Some(Ok(number)) => Some(cnj_index(row.firm_id, &number)?),
+        _ => None,
+    };
+    let process = process
+        .filter(|process| process.stale)
+        .map(|process| crypt::encrypt_string(&process.text))
+        .transpose()?;
+    if content.is_none() && index.is_none() && process.is_none() {
+        return Ok(false);
+    }
+    tx.query(
+        "UPDATE domicilio_communications
+         SET source_process = COALESCE($1, source_process), content = COALESCE($2, content),
+             case_number_index = COALESCE($3, case_number_index)
+         WHERE firm_id = $4 AND id = $5",
+    )
+    .bind(process)
+    .bind(content)
+    .bind(index)
+    .bind(row.firm_id)
+    .bind(row.id)
+    .update()
+    .await?;
+    Ok(true)
 }
 
 /// The opening log is append-only; the trigger lets only the CPF change, and only inside this transaction.
-async fn rotate_openings() -> laravel::Result<u64> {
-    let stale: Vec<DomicilioOpening> = DomicilioOpening::query()
-        .get()
-        .await?
-        .into_iter()
-        .filter(|o| o.cpf.as_ref().is_some_and(|cpf| cpf.uses_previous_key()))
-        .collect();
-    with_erasure(async || {
-        let mut rewritten = 0;
-        for mut opening in stale {
-            let cpf = opening.cpf.as_ref().map(|cpf| cpf.as_str().to_string());
-            update!(opening { cpf: cpf }).await?;
-            rewritten += 1;
-        }
-        Ok(rewritten)
-    })
+async fn rotate_openings(tx: &mut Transaction<'_>) -> laravel::Result<u64> {
+    tx.query("SELECT set_config('actaz.erasure', 'on', true)")
+        .select_one()
+        .await?;
+    rotate_column(
+        tx,
+        "domicilio_openings",
+        "SELECT id, firm_id, cpf FROM domicilio_openings WHERE cpf IS NOT NULL ORDER BY id",
+        "UPDATE domicilio_openings SET cpf = $1 WHERE firm_id = $2 AND id = $3",
+    )
     .await
 }

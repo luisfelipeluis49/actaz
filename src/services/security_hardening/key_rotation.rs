@@ -1,109 +1,73 @@
 use laravel::db;
-use laravel::model::update;
 
-use crate::models::{BreakGlassRequest, LgpdGovernanceRecord, SecurityIncident, SecurityIncidentEvent, UserTwoFactor};
-use crate::services::retention::with_erasure;
+use crate::support::key_rotation::{rotate_column, rotate_pairs_in_batches};
 
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
-    let mut rotated = rotate_break_glass().await?;
-    rotated += rotate_two_factor().await?;
-    rotated += rotate_incidents().await?;
-    rotated += with_erasure(async || rotate_incident_events().await).await?;
-    rotated += rotate_governance_records().await?;
+    let rotated = db::transaction(async |tx| {
+        let mut rotated = rotate_access_secrets(tx).await?;
+        rotated += rotate_governance_texts(tx).await?;
+        Ok(rotated)
+    })
+    .await?;
     record_rotation().await?;
     Ok(rotated)
 }
 
-async fn rotate_break_glass() -> laravel::Result<u64> {
-    let mut rotated = 0u64;
-    for mut row in BreakGlassRequest::query().get().await? {
-        let stale = row.justification_encrypted.uses_previous_key()
-            || row
-                .decision_note_encrypted
-                .as_ref()
-                .is_some_and(|n| n.uses_previous_key());
-        if !stale {
-            continue;
-        }
-        let just = row.justification_encrypted.as_str().to_string();
-        let note = row.decision_note_encrypted.as_ref().map(|n| n.as_str().to_string());
-        update!(row {
-            justification_encrypted: just,
-            decision_note_encrypted: note,
-        })
-        .await?;
-        rotated += 1;
-    }
+/// Break-glass requests and second factors.
+async fn rotate_access_secrets(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
+    let mut rotated = rotate_pairs_in_batches(
+        tx,
+        "break_glass_requests",
+        "SELECT id, firm_id, justification_encrypted, decision_note_encrypted FROM break_glass_requests
+         WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+        "UPDATE break_glass_requests
+         SET justification_encrypted = COALESCE($1, justification_encrypted),
+             decision_note_encrypted = COALESCE($2, decision_note_encrypted)
+         WHERE firm_id = $3 AND id = $4",
+    )
+    .await?;
+    // A second factor belongs to a user, not to a firm.
+    rotated += rotate_pairs_in_batches(
+        tx,
+        "user_two_factor",
+        "SELECT id, user_id, totp_secret_encrypted, recovery_codes_hashes_encrypted FROM user_two_factor
+         WHERE id > $1 ORDER BY id LIMIT 100 FOR UPDATE",
+        "UPDATE user_two_factor
+         SET totp_secret_encrypted = COALESCE($1, totp_secret_encrypted),
+             recovery_codes_hashes_encrypted = COALESCE($2, recovery_codes_hashes_encrypted)
+         WHERE user_id = $3 AND id = $4",
+    )
+    .await?;
     Ok(rotated)
 }
 
-async fn rotate_two_factor() -> laravel::Result<u64> {
-    let mut rotated = 0u64;
-    for mut row in UserTwoFactor::query().get().await? {
-        let stale =
-            row.totp_secret_encrypted.uses_previous_key() || row.recovery_codes_hashes_encrypted.uses_previous_key();
-        if !stale {
-            continue;
-        }
-        let secret = row.totp_secret_encrypted.as_str().to_string();
-        let codes = row.recovery_codes_hashes_encrypted.as_str().to_string();
-        update!(row {
-            totp_secret_encrypted: secret,
-            recovery_codes_hashes_encrypted: codes,
-        })
+/// Security incidents, their append-only history and the LGPD governance records.
+async fn rotate_governance_texts(tx: &mut db::Transaction<'_>) -> laravel::Result<u64> {
+    let mut rotated = rotate_column(
+        tx,
+        "security_incidents",
+        "SELECT id, firm_id, containment_measures_encrypted FROM security_incidents ORDER BY id FOR UPDATE",
+        "UPDATE security_incidents SET containment_measures_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+    )
+    .await?;
+    rotated += rotate_column(
+        tx,
+        "lgpd_governance_records",
+        "SELECT id, firm_id, notes_encrypted FROM lgpd_governance_records WHERE notes_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+        "UPDATE lgpd_governance_records SET notes_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+    )
+    .await?;
+    // The trigger of the history lets a change through only inside an erasure transaction. It ends with this one.
+    tx.query("SELECT set_config('actaz.erasure', 'on', true)")
+        .select_one()
         .await?;
-        rotated += 1;
-    }
-    Ok(rotated)
-}
-
-async fn rotate_incidents() -> laravel::Result<u64> {
-    let mut rotated = 0u64;
-    for mut row in SecurityIncident::query().get().await? {
-        if !row.containment_measures_encrypted.uses_previous_key() {
-            continue;
-        }
-        let measures = row.containment_measures_encrypted.as_str().to_string();
-        update!(row {
-            containment_measures_encrypted: measures,
-        })
-        .await?;
-        rotated += 1;
-    }
-    Ok(rotated)
-}
-
-async fn rotate_incident_events() -> laravel::Result<u64> {
-    let mut count = 0u64;
-    let rows = SecurityIncidentEvent::query()
-        .filter(SecurityIncidentEvent::summary_encrypted.is_not_null())
-        .get()
-        .await?;
-    for mut r in rows {
-        if let Some(enc) = r.summary_encrypted.as_ref()
-            && enc.uses_previous_key()
-        {
-            let text = enc.as_str().to_string();
-            update!(r {
-                summary_encrypted: Some(text),
-            })
-            .await?;
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
-async fn rotate_governance_records() -> laravel::Result<u64> {
-    let mut rotated = 0u64;
-    for mut row in LgpdGovernanceRecord::query().get().await? {
-        if !row.notes_encrypted.as_ref().is_some_and(|n| n.uses_previous_key()) {
-            continue;
-        }
-        let notes = row.notes_encrypted.as_ref().map(|n| n.as_str().to_string());
-        update!(row { notes_encrypted: notes }).await?;
-        rotated += 1;
-    }
+    rotated += rotate_column(
+        tx,
+        "security_incident_events",
+        "SELECT id, firm_id, summary_encrypted FROM security_incident_events WHERE summary_encrypted IS NOT NULL ORDER BY id",
+        "UPDATE security_incident_events SET summary_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+    )
+    .await?;
     Ok(rotated)
 }
 

@@ -48,9 +48,6 @@ fn build_keys(
     contact: &ContactIdentifiers,
     finance_doc: Option<&str>,
 ) -> laravel::Result<Vec<(ContactMatchKind, String)>> {
-    if contact.anonymized_at.is_some() {
-        return Ok(Vec::new());
-    }
     let mut keys = Vec::new();
     if let Some(email) = contact.email.as_deref().and_then(normalize_email) {
         push_unique_key(&mut keys, firm_id, ContactMatchKind::Email, &email)?;
@@ -80,11 +77,21 @@ fn build_keys(
 /// serialize with index replacement; leaves zero rows when missing or anonymized.
 pub async fn recompute_for_contact(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     let contact = load_contact_identifiers(tx, firm_id, contact_id).await?;
-    clear_for_contact(tx, firm_id, contact_id).await?;
-    let Some(contact) = contact else {
-        return Ok(());
+    let Some(contact) = contact.filter(|contact| contact.anonymized_at.is_none()) else {
+        return clear_for_contact(tx, firm_id, contact_id).await;
     };
     let finance_doc = load_finance_doc(tx, firm_id, contact_id).await?;
+    let documents = [contact.tax_document_encrypted.as_deref(), finance_doc.as_deref()];
+    if documents
+        .into_iter()
+        .flatten()
+        .any(|document| readable(document).is_none())
+    {
+        // Without the number its key cannot be computed again, so the keys of documents stay (#519).
+        clear_except_documents(tx, firm_id, contact_id).await?;
+    } else {
+        clear_for_contact(tx, firm_id, contact_id).await?;
+    }
     let keys = build_keys(firm_id, &contact, finance_doc.as_deref())?;
     insert_keys(tx, firm_id, contact_id, &keys).await
 }
@@ -145,6 +152,16 @@ async fn insert_keys(
 /// Recomputes all `contact_match_keys` rows for one contact atomically (transaction or savepoint).
 pub async fn recompute_for_contact_db(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     db::transaction(async |tx| recompute_for_contact(tx, firm_id, contact_id).await).await
+}
+
+async fn clear_except_documents(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    tx.query("DELETE FROM contact_match_keys WHERE firm_id = $1 AND contact_id = $2 AND kind <> $3")
+        .bind(firm_id)
+        .bind(contact_id)
+        .bind(ContactMatchKind::Document.as_str())
+        .delete()
+        .await?;
+    Ok(())
 }
 
 /// Deletes all `contact_match_keys` rows for one contact inside `tx`.

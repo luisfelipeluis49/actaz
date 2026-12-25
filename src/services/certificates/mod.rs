@@ -18,7 +18,7 @@ pub mod xmldsig;
 
 pub use cms::sign_cms_detached_at;
 pub use envelope::{
-    decrypt_field, encrypt_field, generate_dek, unwrap_dek_for_domain, wrap_dek_for_domain,
+    decrypt_field, encrypt_field, generate_dek, try_unwrap_dek_for_domain, unwrap_dek_for_domain, wrap_dek_for_domain,
     wrap_dek_with_app_key_for_domain,
 };
 pub use error::{CertificateError, IcpBrasilViolation};

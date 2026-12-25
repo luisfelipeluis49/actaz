@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::models::case_act_explanation::STATUS_REJECTED;
 use crate::models::confidentiality::LEVEL_NORMAL;
+use crate::support::key_rotation::rewrap;
 
 #[derive(Serialize)]
 pub struct ExportedCaseActExplanation {
@@ -36,9 +37,9 @@ struct ExportRow {
 struct EncryptedTripleRow {
     id: i64,
     firm_id: i64,
-    structured_facts_json_encrypted: Encrypted<String>,
-    draft_text_encrypted: Encrypted<String>,
-    approved_text_encrypted: Option<Encrypted<String>>,
+    structured_facts_json_encrypted: String,
+    draft_text_encrypted: String,
+    approved_text_encrypted: Option<String>,
 }
 
 /// Immediately hides and revokes all explanations when a case is sealed (`services::case_sealing`).
@@ -90,33 +91,27 @@ async fn fetch_rotation_batch(tx: &mut Transaction<'_>, cursor: i64) -> laravel:
 }
 
 async fn rotate_single_row(tx: &mut Transaction<'_>, row: &EncryptedTripleRow) -> laravel::Result<u64> {
-    let stale = row.structured_facts_json_encrypted.uses_previous_key()
-        || row.draft_text_encrypted.uses_previous_key()
-        || row
-            .approved_text_encrypted
-            .as_ref()
-            .is_some_and(|v| v.uses_previous_key());
-    if !stale {
+    let facts = rewrap(
+        "case_act_explanations",
+        row.id,
+        Some(&row.structured_facts_json_encrypted),
+    )?;
+    let draft = rewrap("case_act_explanations", row.id, Some(&row.draft_text_encrypted))?;
+    let approved = rewrap("case_act_explanations", row.id, row.approved_text_encrypted.as_deref())?;
+    if facts.is_none() && draft.is_none() && approved.is_none() {
         return Ok(0);
     }
-    let facts_enc = crypt::encrypt_string(row.structured_facts_json_encrypted.as_str())?;
-    let draft_enc = crypt::encrypt_string(row.draft_text_encrypted.as_str())?;
-    let approved_enc = row
-        .approved_text_encrypted
-        .as_ref()
-        .map(|v| crypt::encrypt_string(v.as_str()))
-        .transpose()?;
     tx.query(
         "UPDATE case_act_explanations
-         SET structured_facts_json_encrypted = $1,
-             draft_text_encrypted = $2,
-             approved_text_encrypted = $3,
+         SET structured_facts_json_encrypted = COALESCE($1, structured_facts_json_encrypted),
+             draft_text_encrypted = COALESCE($2, draft_text_encrypted),
+             approved_text_encrypted = COALESCE($3, approved_text_encrypted),
              updated_at = NOW()
          WHERE firm_id = $4 AND id = $5",
     )
-    .bind(facts_enc)
-    .bind(draft_enc)
-    .bind(approved_enc)
+    .bind(facts)
+    .bind(draft)
+    .bind(approved)
     .bind(row.firm_id)
     .bind(row.id)
     .update()

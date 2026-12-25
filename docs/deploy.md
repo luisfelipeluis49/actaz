@@ -387,7 +387,8 @@ It refuses the `actaz` database as a target, refuses a target that exists, and d
 1. `sudo actaz backup`.
 2. In `actaz.env`, move the old key to `APP_PREVIOUS_KEYS` and set the new `APP_KEY`.
 3. `sudo systemctl stop actaz.target`, `sudo actaz run sealed:rotate-keys`, `sudo actaz restart`. The command encrypts everything again and recomputes every blind index, among them `contact_match_keys` and the WhatsApp `phone_hash`. Visitors must not come in before it is done.
-4. Keep the old key in `APP_PREVIOUS_KEYS` and in the password manager until every backup that needs it has expired: 6 months.
+   Exit code 0 means that every value is under the new key. Exit code 1 after a list of tables means that everything else is under the new key, and that the listed values open with neither `APP_KEY` nor `APP_PREVIOUS_KEYS`. They stay as they are. The list has the table, the number of values and the IDs of the records, never the content (the first 200 IDs of a table). If an even older key wrote them, add it to `APP_PREVIOUS_KEYS`; if no key is left, type the value again on its page. Then run the command once more: it can run any number of times.
+4. Keep the old key in `APP_PREVIOUS_KEYS` and in the password manager until the command has ended with exit code 0 and every backup that needs it has expired: 6 months.
 
 ## Older databases
 

@@ -43,8 +43,7 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
    `middleware.md`), so each reveal asks for the password. Reveals are throttled (10/min) and logged without values.
 6. **Publications follow their case.** A publication linked to a sealed case keeps its text, payload and CNJ number
    only in `publications.sealed_content` (and revisions in `sealed_payload`), with empty placeholders in the plain
-   columns, the same shadow-storage pattern as decision 2. Sealing, unsealing and key rotation of a case rewrite its
-   publications.
+   columns, the same shadow-storage pattern as decision 2. Sealing and unsealing a case rewrite its publications.
 7. **Never leak by construction.** Activity metadata holds field names and ids only; `dont_flash` keeps sealed text
    and credential fields out of the session's old input; LLM services are fenced off by a structural test.
 
@@ -53,9 +52,14 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
 - `APP_KEY` is the only secret. It encrypts `sealed_text` and credentials and derives the blind-index key. Keep it
   out of the repository (AGENTS.md rule 7) and in the deployment's secret store.
 - To rotate: move the current key to `APP_PREVIOUS_KEYS`, generate a new `APP_KEY`, deploy, then run
-  `laravel sealed:rotate-keys` (`src/console/sealed_keys.rs`). It rewrites each numbered or sealed case through
-  `write_text` (recomputing the blind index with the new key; the framework re-encrypts values whose
-  `uses_previous_key()` is true) and re-encrypts stale credentials. Remove the old key only after it finishes.
+  `laravel sealed:rotate-keys` (`src/console/sealed_keys.rs`). It re-encrypts every value that a previous key opens and
+  recomputes the blind indexes with the new key. It writes only ciphertext and indexes, so it does not count as an edit
+  of a case. Remove the old key only after it ends with exit code 0.
+- A value that no key opens does not stop the command (#519). The value and everything computed from it stay as they
+  are, the other columns, rows and tables go on, and the command ends with exit code 1 and a list of tables, counts and
+  record IDs, without content. A second run is safe. For this, the rotation reads columns as plain strings and opens
+  them through `support::key_rotation`: reading an `Encrypted<T>` that cannot be opened fails for the whole query. New
+  encrypted columns go through the same helpers.
 - Between the deploy and the command, CNJ lookups of sealed cases miss (the old index no longer matches); decryption
   keeps working through `APP_PREVIOUS_KEYS`.
 - The same command rewraps CRM triage fields, encrypted consent evidence (IP and user-agent), and interaction

@@ -12,6 +12,7 @@ use crate::models::legal_case::CASE_TYPE_JUDICIAL;
 use crate::models::process_monitor::{MOVEMENT_LIDA, MOVEMENT_NOVA, MOVEMENT_TRIADA};
 use crate::models::{LegalCase, ProcessMonitor, record_activity};
 use crate::support::cnj::CnjNumber;
+use crate::support::key_rotation::rotate_column;
 
 pub const MAX_LIST: u64 = 500;
 const NOT_MONITORABLE: &str = "Este processo não pode ser monitorado.";
@@ -368,40 +369,21 @@ pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Resul
 /// transaction, under row locks. `raw_sha256` is keyed too but nothing looks it up, so it needs no re-computation.
 pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     db::transaction(async |tx| {
-        let mut changed = 0_u64;
-        let monitors = tx
-            .query("SELECT firm_id, id, cnj_number_encrypted FROM process_monitors ORDER BY firm_id, id FOR UPDATE")
-            .select_as::<(i64, i64, Encrypted<String>)>()
-            .await?;
-        for (firm_id, id, cnj) in monitors {
-            if cnj.uses_previous_key() {
-                let rewrapped = laravel::crypt::encrypt_string(cnj.as_str())?;
-                tx.query("UPDATE process_monitors SET cnj_number_encrypted = $3 WHERE firm_id = $1 AND id = $2")
-                    .bind(firm_id)
-                    .bind(id)
-                    .bind(rewrapped)
-                    .update()
-                    .await?;
-                changed += 1;
-            }
-        }
-        let movements = tx
-            .query("SELECT firm_id, id, description_encrypted FROM process_movements ORDER BY firm_id, id FOR UPDATE")
-            .select_as::<(i64, i64, Encrypted<String>)>()
-            .await?;
-        for (firm_id, id, description) in movements {
-            if description.uses_previous_key() {
-                let rewrapped = laravel::crypt::encrypt_string(description.as_str())?;
-                tx.query("UPDATE process_movements SET description_encrypted = $3 WHERE firm_id = $1 AND id = $2")
-                    .bind(firm_id)
-                    .bind(id)
-                    .bind(rewrapped)
-                    .update()
-                    .await?;
-                changed += 1;
-            }
-        }
-        Ok::<_, laravel::Error>(changed)
+        let monitors = rotate_column(
+            tx,
+            "process_monitors",
+            "SELECT id, firm_id, cnj_number_encrypted FROM process_monitors ORDER BY firm_id, id FOR UPDATE",
+            "UPDATE process_monitors SET cnj_number_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        let movements = rotate_column(
+            tx,
+            "process_movements",
+            "SELECT id, firm_id, description_encrypted FROM process_movements ORDER BY firm_id, id FOR UPDATE",
+            "UPDATE process_movements SET description_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        Ok(monitors + movements)
     })
     .await
 }

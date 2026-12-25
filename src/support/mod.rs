@@ -6,6 +6,7 @@ pub mod deadlines;
 pub mod fees;
 pub mod file_name;
 pub mod i18n;
+pub mod key_rotation;
 pub mod legal_notes;
 pub mod local_time;
 pub mod model_tier;
