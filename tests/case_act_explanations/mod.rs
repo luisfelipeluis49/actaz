@@ -132,13 +132,11 @@ pub async fn login_portal_client(app: &Application, fix: &CaseFixture) -> larave
     DeliverMailOutbox::default().handle().await?;
     let sent = fake_mail.sent::<OutboxPlainMail>();
     let otp = sent
-        .last()
+        .iter()
+        .flat_map(|mail| mail.mailable().body.lines())
+        .filter_map(|line| line.strip_prefix("Código de acesso: "))
+        .next_back()
         .expect("portal login mail")
-        .mailable()
-        .body
-        .lines()
-        .find_map(|line| line.strip_prefix("Código de acesso: "))
-        .expect("otp line")
         .trim()
         .to_string();
     let res = app

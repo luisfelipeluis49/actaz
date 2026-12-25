@@ -5,6 +5,7 @@ use app::models::{Contact, PortalAccess};
 use app::services::agent_runtime::load_portal_visible_cases_for_contact;
 use app::services::case_act_explanations::export_for_contact;
 use laravel::model::{create, update};
+use laravel::queue;
 use laravel::testing::prelude::*;
 
 use super::workflow::{portal_explanations, post_approve, seed_simple_draft};
@@ -21,7 +22,8 @@ async fn release(app: &Application, fix: &CaseFixture, summary: Option<&str>) {
         .assert_redirect();
 }
 
-/// Gives the case to another contact, as staff do, and makes that contact the client of the fixture.
+/// Gives the case to another contact, as staff do, and makes that contact the client of the fixture. The queue must be
+/// faked: saving an open case also starts the search index, which would ask the model provider.
 async fn change_client(app: &Application, fix: &mut CaseFixture) -> laravel::Result<()> {
     let next = create!(Contact::factory() {
         firm_id: fix.firm.id,
@@ -45,6 +47,7 @@ async fn change_client(app: &Application, fix: &mut CaseFixture) -> laravel::Res
 
 #[laravel::test(app = app_with_gemini)]
 async fn the_next_client_reads_nothing_that_was_published_for_the_former_one(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
     let mut fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
     let draft = seed_simple_draft(&fix).await?;
     let (firm_id, case_id) = (fix.firm.id, fix.legal_case.id);
@@ -82,6 +85,7 @@ async fn the_next_client_reads_nothing_that_was_published_for_the_former_one(app
 
 #[laravel::test(app = app_with_gemini)]
 async fn an_explanation_approved_again_belongs_to_the_next_client(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
     let mut fix = seed_open_case_with_publication("Despacho de 20/12/2026.").await?;
     let draft = seed_simple_draft(&fix).await?;
     let former = fix.contact.id;
