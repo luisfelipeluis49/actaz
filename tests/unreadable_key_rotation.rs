@@ -108,9 +108,12 @@ async fn one_lost_cpf_does_not_stop_the_other_columns_rows_and_tables(app: Appli
         .update()
         .await?;
     let note = previous("Processo fiscal em aberto")?;
-    db::query!("UPDATE firms SET finance_tax_proceeding_note_encrypted = {note} WHERE id = {firm_id}")
-        .update()
-        .await?;
+    db::query!(
+        "UPDATE firms SET finance_tax_proceeding_open = true, finance_tax_proceeding_note_encrypted = {note}
+         WHERE id = {firm_id}"
+    )
+    .update()
+    .await?;
 
     let expected = [
         format!("finance_contact_documents: 1 ilegíveis, registros {}", payer.id),
