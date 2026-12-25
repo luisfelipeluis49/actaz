@@ -1,0 +1,16 @@
+[Unit]
+Description=ActaZ backup
+After=network-online.target postgresql.service
+Wants=network-online.target
+OnFailure=actaz-alert@%N.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/actaz/backup.env
+Environment=RESTIC_CACHE_DIR=/var/cache/actaz-restic
+ExecStart=/opt/actaz/server/backup.sh run
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=600M
+TimeoutStartSec=4h
+UMask=0077
