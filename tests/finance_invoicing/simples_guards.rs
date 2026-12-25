@@ -245,6 +245,27 @@ async fn simples_blocking_thresholds_and_public_body_exemption(app: Application)
     assert_666_67_and_public_body_do_not_block(firm.id, admin.id, client.id, case.id, cat).await
 }
 
+/// TODO(legal) of #519: until somebody decides whether art. 27 of IN RFB 2.356/2026 counts before the new rules start,
+/// a client in Simples still gets the IRRF withheld, and the hint of the page says so.
+#[laravel::test]
+async fn a_client_in_simples_still_has_irrf_before_the_new_rules_start(_: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
+    let cat = category(firm.id, "honorarios_contratuais").await?;
+    query!("UPDATE firms SET tax_regime='lucro_presumido', iss_withheld=false WHERE id={firm.id}")
+        .update()
+        .await?;
+    query!("UPDATE contacts SET is_company=true, is_simples_nacional=true WHERE id={client.id}")
+        .update()
+        .await?;
+    for (month, day, irrf) in [("2027-02-01", "2027-02-28", 15_000), ("2027-03-01", "2027-03-01", 0)] {
+        let entry = approved_entry(firm.id, admin.id, case.id, 1_000_000).await?;
+        let draft = invoicing::create_draft(firm.id, client.id, &[entry], month, false, None, None, admin.id).await?;
+        invoicing::emit(firm.id, draft, cat, "2027-12-31", day, admin.id).await?;
+        assert_eq!(stored_taxes(draft).await?, (irrf, 0, 0, 1_000_000 - irrf), "{day}");
+    }
+    Ok(())
+}
+
 async fn assert_700_blocks_then_zeroes_irrf(
     firm_id: i64,
     admin_id: i64,

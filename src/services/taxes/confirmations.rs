@@ -265,7 +265,7 @@ fn push_tribute_csv_row(csv: &mut String, computation: &TaxComputation, line: &s
         "{},{},{},{},{},{},{},{},{},{},{},{}\r\n",
         cell(&computation.period),
         cell(&computation.regime),
-        cell(&computation.basis),
+        cell(computation.basis_of(line)),
         cell(label),
         line.base_cents,
         line.rate_ppm,

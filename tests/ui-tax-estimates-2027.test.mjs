@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { bundle } from './support/bundle.mjs';
 import { installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
+import { taxSettingsProps } from './support/tax-settings-props.mjs';
 
 installDom();
 const React = await import('react');
@@ -22,23 +23,6 @@ async function render(Page, props) {
     setPage({ url: '/erp/adm/impostos', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: [] } } });
     return mount(React.createElement(Page, { firm: { name: 'Escritório' }, ...props }));
 }
-
-const BASE_PROFILE = {
-    revision: 1,
-    simples_annex: 'IV',
-    rbt12_override_cents: null,
-    rbt12_override_month: null,
-    iss_fixed_per_professional_cents: '0',
-    iss_professionals_count: 1,
-    presumption_bps: 3200,
-    irpj_bps: 1500,
-    irpj_additional_bps: 1000,
-    irpj_additional_threshold_cents: '2000000',
-    csll_bps: 900,
-    das_due_day: 20,
-    darf_due_day: 25,
-    iss_due_day: 10,
-};
 
 const BASE_COMPUTATION = {
     period: '2027-06',
@@ -69,6 +53,7 @@ const indexProps = (extra) => ({
     can_manage: true,
     can_export: true,
     can_confirm: true,
+    can_open_settings: true,
     rules_start: '2027-03-01',
     disclaimer: 'Estimativa — confirme com seu contador.',
     ...extra,
@@ -264,27 +249,17 @@ await test('lucro presumido says what part of the month has a higher presumption
     await view.unmount();
 });
 
-await test('config displays the 30% CBS/IBS reduction status read-only with link to invoicing', async () => {
+await test('config displays the 30% CBS/IBS reduction status and leads to its place', async () => {
     for (const [status, expected] of [
         ['reduzida_30', 'redução de 30% confirmada (CST 200 / 200052)'],
         ['reduzida_pendente', 'redução de 30% pendente de confirmação dos cinco requisitos'],
         ['cheia', 'alíquota cheia (CST 000 / 000001)'],
         [null, 'não informado (obrigatório para estimar CBS e IBS)'],
     ]) {
-        const config = await render(ImpostosConfig, {
-            fiscal: {
-                regime: 'lucro_presumido',
-                tax_regime: 'lucro_presumido',
-                revenue_recognition: 'caixa',
-                iss_fixo: false,
-                iss_rate_bps: 500,
-                reg_ap_ibscbs_sn: null,
-                ibscbs_reduction: status,
-            },
-            profile: BASE_PROFILE,
-            disclaimer: 'Estimativa — confirme com seu contador.',
-        });
-        assert.ok(spaces(config.container.textContent).includes(expected), String(status));
+        const config = await render(ImpostosConfig, taxSettingsProps({ fiscal: { ibscbs_reduction: status } }));
+        const { container } = config;
+        assert.ok(spaces(container.querySelector('#perfil').textContent).includes(expected), String(status));
+        assert.ok(container.querySelector('#perfil a[href="#nfse-ibscbs"]'));
         await config.unmount();
     }
 });
@@ -348,20 +323,13 @@ await test('simples nacional handles all three regApIBSCBSSN options on report a
         assert.ok(spaces(report.container.textContent).includes(item.reportText), String(item.option));
         await report.unmount();
 
-        const config = await render(ImpostosConfig, {
-            fiscal: {
-                regime: 'simples_nacional',
-                tax_regime: 'simples_nacional',
-                revenue_recognition: 'competencia',
-                iss_fixo: false,
-                iss_rate_bps: 500,
-                reg_ap_ibscbs_sn: item.option,
-                ibscbs_reduction: null,
-            },
-            profile: BASE_PROFILE,
-            disclaimer: 'Estimativa — confirme com seu contador.',
-        });
-        const configText = spaces(config.container.textContent);
+        const fiscal = {
+            regime: 'simples_nacional',
+            tax_regime: 'simples_nacional',
+            reg_ap_ibscbs_sn: item.option,
+        };
+        const config = await render(ImpostosConfig, taxSettingsProps({ fiscal }));
+        const configText = spaces(config.container.querySelector('#perfil').textContent);
         assert.ok(configText.includes(item.configText), String(item.option));
         assert.doesNotMatch(configText, /PIS|COFINS|4,65%/);
         await config.unmount();
@@ -468,4 +436,84 @@ await test('a historical pre-2027 confirmed snapshot remains readable with PIS, 
     );
     assert.ok(spaces(unknown.container.textContent).includes('motivo_desconhecido'));
     await unknown.unmount();
+});
+
+await test('on the cash basis the page says which taxes follow the money and which the services', async () => {
+    const taxLine = (tribute) => ({
+        tribute,
+        base_cents: '100000',
+        rate_ppm: 50000,
+        estimated_cents: '5000',
+        credit_cents: '0',
+        net_due_cents: '5000',
+        excess_credit_cents: '0',
+        due_on: '2027-07-09',
+    });
+    const computation = { ...BASE_COMPUTATION, lines: ['irpj', 'csll', 'cbs', 'ibs', 'iss'].map(taxLine) };
+    const cash = await render(
+        ImpostosIndex,
+        indexProps({ computation: { ...computation, services_cents: '2500000' } }),
+    );
+    const text = spaces(cash.container.textContent);
+    assert.match(text, /Recebido no mêsR\$ 10\.000,00/);
+    assert.match(text, /Serviços do mêsR\$ 25\.000,00/);
+    assert.match(text, /IRPJ e CSLL são calculados sobre o que o escritório recebeu/);
+    const basis = [...cash.container.querySelectorAll('tbody th')].map((cell) => cell.textContent);
+    assert.deepEqual(basis, [
+        'IRPJsobre o recebido no mês',
+        'CSLLsobre o recebido no mês',
+        'CBSsobre os serviços do mês',
+        'IBSsobre os serviços do mês',
+        'ISSsobre os serviços do mês',
+    ]);
+    await cash.unmount();
+    const other = await render(ImpostosIndex, indexProps({ computation }));
+    assert.doesNotMatch(other.container.textContent, /sobre os serviços do mês|sobre o recebido no mês/);
+    await other.unmount();
+});
+
+await test('a notice about a missing answer leads to the field, for who may open the settings', async () => {
+    const places = {
+        sem_aliquota_iss: '#iss',
+        sem_resposta_reducao: '#nfse-ibscbs',
+        iss_fixo_sem_valor: '#iss_fixed_per_professional_brl',
+    };
+    const fixLink = (view) => view.container.querySelector('a[href*="/config#"]');
+    for (const [reason, place] of Object.entries(places)) {
+        const computation = { ...BASE_COMPUTATION, not_calculated: reason };
+        const view = await render(ImpostosIndex, indexProps({ computation }));
+        assert.equal(fixLink(view).getAttribute('href'), `/erp/adm/impostos/config${place}`);
+        await view.unmount();
+        const reader = await render(ImpostosIndex, indexProps({ computation, can_open_settings: false }));
+        assert.equal(Boolean(fixLink(reader)), false);
+        await reader.unmount();
+    }
+});
+
+await test('the settings open the part that the address names, and say who changes the rest', async () => {
+    const open = async (hash, props) => {
+        await (await render(ImpostosConfig, taxSettingsProps(props))).unmount();
+        window.location.hash = hash;
+        return mount(React.createElement(ImpostosConfig, taxSettingsProps(props)));
+    };
+    const presumido = { nfse_settings: { op_simp_nac: '1' } };
+    const field = await open('#nfse-ibscbs', presumido);
+    assert.equal(field.container.querySelector('details').open, true);
+    assert.equal(document.activeElement.id, 'nfse-ibscbs');
+    await field.unmount();
+    // That question is not asked yet: the link still leads to the part it is in.
+    const part = await open('#nfse-ibscbs', {});
+    assert.equal(document.activeElement.id, 'nfse');
+    await part.unmount();
+
+    const finance = await open('', { is_admin: false, can_manage_profile: false, profile: null, nfse: null });
+    const text = finance.container.textContent;
+    assert.match(text, /Só um administrador do escritório altera a emissão de NFS-e/);
+    assert.match(text, /vencimentos são alterados por quem pode gerir os impostos/);
+    assert.equal(
+        finance.container.querySelectorAll('#regime form, #iss form, #perfil form, #nfse form').length,
+        2,
+        'the regime and the ISS',
+    );
+    await finance.unmount();
 });

@@ -7,11 +7,13 @@ import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
 import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
 import { PREVIEW } from './support/nfse-preview.mjs';
+import { taxSettingsProps } from './support/tax-settings-props.mjs';
 
 installDom();
 const React = await import('react');
 const alias = { '@inertiajs/react': 'tests/support/inertia-stub.mjs' };
 const page = await bundle('resources/js/pages/Erp/Finance/Invoicing.tsx', 'ui-nfse-note-questions', alias);
+const settingsPage = await bundle('resources/js/pages/Erp/Adm/Impostos/Config.tsx', 'ui-nfse-partnership', alias);
 
 const CITY_SETTINGS = {
     enabled: true,
@@ -35,6 +37,13 @@ async function render(settings = {}, overrides = {}) {
         ...overrides,
     });
     return mount(React.createElement(page.default, { firm: { name: 'Escritório' }, ...props }));
+}
+
+/** The page with the tax settings. */
+async function renderSettings(settings) {
+    await (await render()).unmount();
+    const props = taxSettingsProps({ nfse_settings: { ...CITY_SETTINGS, ...settings } });
+    return mount(React.createElement(settingsPage.default, props));
 }
 
 /** Answers like the server: the preview carries back the answers it was asked for. */
@@ -170,11 +179,11 @@ await test('the settings of a partnership say which form the city accepted, and 
         ],
     ];
     for (const [settings, expected] of states) {
-        const view = await render(settings);
+        const view = await renderSettings(settings);
         assert.ok(view.container.textContent.includes(expected), expected);
         await view.unmount();
     }
-    const ordinary = await render({ reg_esp_trib: '0' });
+    const ordinary = await renderSettings({ reg_esp_trib: '0' });
     assert.doesNotMatch(ordinary.container.textContent, /nenhum teste foi aceito/);
     await ordinary.unmount();
 });

@@ -15,7 +15,7 @@ import {
     ViewingNotice,
 } from '../../../../components/adm/impostos/TaxReport';
 import { buttonClasses, EmptyState } from '../../../../components/ui';
-import { impostosPtBR as t, shortDate } from '../../../../i18n/impostos';
+import { impostosPtBR as t, shortDate, TAX_SETTINGS } from '../../../../i18n/impostos';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
 interface Props {
@@ -31,6 +31,7 @@ interface Props {
     can_manage: boolean;
     can_export: boolean;
     can_confirm: boolean;
+    can_open_settings: boolean;
     unreceived_2026?: Unreceived2026 | null;
     /** First day of the rules that ActaZ calculates. */
     rules_start: string;
@@ -40,17 +41,37 @@ interface Props {
 function HeaderActions({ props }: { props: Props }) {
     return (
         <>
-            {props.can_export && (
+            {props.can_export && props.fiscal.regime !== null && (
                 <a className={buttonClasses('secondary')} href={`${TAX_PAGE}/exportacao?month=${props.month}`}>
                     {t.exportCsv}
                 </a>
             )}
-            {props.can_manage && (
-                <Link className={buttonClasses('secondary')} href={`${TAX_PAGE}/config`}>
+            {props.can_open_settings && (
+                <Link className={buttonClasses('secondary')} href={TAX_SETTINGS}>
                     {t.configLink}
                 </Link>
             )}
         </>
+    );
+}
+
+/** Where on the settings page the person fixes what a notice of this name says. */
+const PLACES: Record<string, string> = {
+    sem_aliquota_iss: 'iss',
+    sem_resposta_reducao: 'nfse-ibscbs',
+    iss_fixo_sem_valor: 'iss_fixed_per_professional_brl',
+    simples_opcao_nao_informada: 'nfse-simples',
+    simples_regime_caixa: 'regime',
+    rbt12_historico_curto: 'rbt12_override_brl',
+};
+
+function FixLink({ of: name, props }: { of: string; props: Props }) {
+    const place = PLACES[name];
+    if (!place || !props.can_open_settings || props.selected) return null;
+    return (
+        <Link className="ax-focus-ring ml-1 rounded-control underline" href={`${TAX_SETTINGS}#${place}`}>
+            {t.fix}
+        </Link>
     );
 }
 
@@ -63,16 +84,22 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
             {shown.not_calculated && (
                 <Notice tone="warning">
                     {t.notCalculated[shown.not_calculated]?.(shortDate(props.rules_start)) ?? shown.not_calculated}
+                    <FixLink of={shown.not_calculated} props={props} />
                 </Notice>
             )}
             {!props.selected && <UnreceivedNotice unreceived={props.unreceived_2026} />}
             {shown.warnings.map((warning) => (
                 <Notice key={warning} tone="warning">
                     {t.warnings[warning] ?? warning}
+                    <FixLink of={warning} props={props} />
                 </Notice>
             ))}
             <TaxSummary shown={shown} />
-            <TaxLines lines={shown.lines} notCalculated={Boolean(shown.not_calculated)} />
+            <TaxLines
+                lines={shown.lines}
+                notCalculated={Boolean(shown.not_calculated)}
+                twoBases={Boolean(shown.services_cents)}
+            />
             <ConfirmSection
                 month={props.month}
                 confirmations={props.confirmations}
@@ -95,7 +122,7 @@ export default function ImpostosIndex(props: Props) {
             firmName={props.firm.name}
             title={t.pageTitle}
             description={t.intro}
-            actions={applicable && (props.can_export || props.can_manage) && <HeaderActions props={props} />}
+            actions={(props.can_export || props.can_open_settings) && <HeaderActions props={props} />}
         >
             <Head title={`${t.pageTitle} — ActaZ`} />
             <div className="space-y-6">

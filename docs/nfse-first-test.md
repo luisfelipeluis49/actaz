@@ -12,7 +12,7 @@ The city's **test method only checks the data**. It answers "valid" or gives err
 - **Certificate:** the firm's e-CNPJ **A1** (`.pfx` or `.p12`), valid, with the CNPJ of the settings.
 - **Authorisation:** the firm already issues NFS-e on the city's portal with this registration (CCM). Otherwise the city refuses the test (1207).
 
-## Settings (Financeiro > Faturamento, administrator)
+## Settings (Financeiro > Contabilidade > Configurações fiscais, administrator)
 
 1. In "Configuração de ISS": the firm's ISS rate (2% to 5%), or "O escritório possui ISS fixo".
 2. In "Emissão eletrônica de NFS-e": CNPJ, Inscrição Municipal (CCM), city code `3550308`, "Não optante", the service code of the firm's registration (03379 for most partnerships with fixed ISS), NBS code, "Tributado em São Paulo", and a series that no other system uses.
