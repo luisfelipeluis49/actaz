@@ -217,3 +217,30 @@ async fn calendar_proposal_notifies_assignee(_app: Application) -> laravel::Resu
     assert_eq!(count_by_kind(firm.id, lawyer.id, "calendar_proposal").await?, 1);
     Ok(())
 }
+
+/// Nobody is on the deadline, and the lawyer of the case left. Whoever can give it to somebody hears about it (#519).
+#[laravel::test(app = app::testing::create)]
+async fn a_deadline_without_a_person_does_not_run_out_in_silence(_app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let lawyer = seeded_user(LAWYER_EMAIL).await?;
+    let legal_case = create_unsealed_case(&firm, &lawyer, "Ação encerrada").await?;
+    create!(Deadline::factory() {
+        firm_id: firm.id,
+        legal_case_id: legal_case.id,
+        fatal_deadline: stagnation::sao_paulo_date(laravel::now().timestamp())? + 1.day(),
+    })
+    .await?;
+    db::query!(
+        "UPDATE firm_user SET active = false, status = 'removido', removed_at = now()
+         WHERE firm_id = {firm.id} AND user_id = {lawyer.id}"
+    )
+    .update()
+    .await?;
+    SweepDeadlineReminders.handle().await?;
+    SweepDeadlineReminders.handle().await?;
+    let kind = "deadline_fatal_reminder";
+    assert_eq!(count_by_kind(firm.id, admin.id, kind).await?, 1);
+    assert_eq!(count_by_kind(firm.id, lawyer.id, kind).await?, 0);
+    Ok(())
+}

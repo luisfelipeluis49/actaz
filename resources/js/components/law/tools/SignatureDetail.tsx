@@ -1,5 +1,6 @@
 import { router } from '@inertiajs/react';
 
+import { codeWords, signatureEventWords } from '../../../i18n/codes';
 import { shortDigest, signatureStatusLabel, signaturesPtBR as t } from '../../../i18n/signatures';
 import { Button, Card } from '../../ui';
 import { type EventRow, type RequestRow, SIGNATURES_PAGE as PAGE } from './signature-types';
@@ -83,7 +84,7 @@ function EventLog({ events }: { events: EventRow[] }) {
                     {events.map((event, index) => (
                         <li key={index}>
                             <span className="text-foreground-muted tabular-nums">{event.created_at}</span> ·{' '}
-                            {event.action}
+                            {codeWords(signatureEventWords, event.action, 'Outro evento')}
                             {event.actor ? ` · ${event.actor}` : ''}
                         </li>
                     ))}

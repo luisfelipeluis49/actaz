@@ -33,6 +33,8 @@ install -m 0755 "$node" "$root/bin/node"
 cp -R public "$root/public"
 cp -R bootstrap/ssr "$root/bootstrap/ssr"
 cp -R resources/views "$root/resources/views"
+# The messages of the framework in Portuguese are read from disk (#519).
+cp -R lang "$root/lang"
 cp -R deploy/server "$root/deploy/server"
 cp scripts/restore-drill.sh "$root/scripts/"
 printf 'version=%s\ncommit=%s\narch=%s\n' "$version" "$commit" "$(uname -m)" > "$root/RELEASE"

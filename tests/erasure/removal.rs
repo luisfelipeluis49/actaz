@@ -4,6 +4,7 @@ use app::models::{
     ActivityLog, CaseMember, Firm, FirmUser, MemberOabRegistration, SealedCaseView, User, record_activity,
 };
 use app::services::member_removal::PSEUDONYM_PREFIX;
+use app::support::pseudonym::readable_name;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -49,6 +50,11 @@ async fn seed_member_traces(f: &Fixture, real_email: &str) -> laravel::Result<Me
     })
 }
 
+/// The e-mail of a removed user keeps the pseudonym; the name is the readable form of it.
+fn pseudonym_of(user: &User) -> &str {
+    user.email.strip_suffix("@removido.invalid").expect("a pseudonym")
+}
+
 /// Soft delete: the membership and the user row stay, and the user is pseudonymized and signed out.
 async fn assert_member_soft_deleted(f: &Fixture) -> laravel::Result<User> {
     let membership = FirmUser::find_or_fail(f.member_membership.id).await?;
@@ -56,8 +62,10 @@ async fn assert_member_soft_deleted(f: &Fixture) -> laravel::Result<User> {
     assert!(membership.removed_at.is_some());
     let user = User::find_or_fail(f.member.id).await?;
     assert!(user.deleted_at.is_some());
-    assert!(user.name.starts_with(PSEUDONYM_PREFIX));
-    assert_eq!(user.email, format!("{}@removido.invalid", user.name));
+    let pseudonym = pseudonym_of(&user);
+    assert!(pseudonym.starts_with(PSEUDONYM_PREFIX));
+    assert_eq!(user.name, readable_name(pseudonym));
+    assert!(user.name.starts_with("Usuário removido ("));
     assert!(user.remember_token.is_none());
     Ok(user)
 }
@@ -72,7 +80,7 @@ async fn assert_views_and_login_pseudonymized(f: &Fixture, login_id: i64, user: 
         .await?;
     assert_eq!(views.len(), 2);
     assert_eq!(views[0].user_id, None);
-    assert_eq!(views[0].user_pseudonym.as_deref(), Some(user.name.as_str()));
+    assert_eq!(views[0].user_pseudonym.as_deref(), Some(pseudonym_of(user)));
     assert_eq!(views[1].user_id, Some(f.admin_a.id));
 
     // The activity log keeps the entry, with any legacy e-mail key stripped.
@@ -105,7 +113,7 @@ async fn assert_removal_logged_without_identity(f: &Fixture, real_name: &str, re
     Ok(())
 }
 
-/// The panel shows the pseudonym, the person can no longer sign in, and the admin page lists them as removed.
+/// The panel shows the readable pseudonym, the person can no longer sign in, and the admin page lists them as removed.
 async fn assert_panel_and_admin_page(
     app: &Application,
     f: &Fixture,

@@ -3,6 +3,7 @@
 use app::models::{Deadline, FirmUser, User};
 use app::services::deadline_assignees::recipients;
 use app::services::notifications::sweeps::{sweep_deadline_reminders, sweep_stranded_deadlines};
+use laravel::db;
 use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -157,5 +158,31 @@ async fn the_people_of_a_hearing_follow_one_rule(app: Application) -> laravel::R
             allowed
         );
     }
+    Ok(())
+}
+
+/// Nobody in the firm can take it: the managers of the team hear that somebody needs access, and not which case it is.
+#[laravel::test]
+async fn when_nobody_can_take_it_the_managers_hear_it_without_the_case(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    lawyer_of_the_case(&w, &w.lawyer).await?;
+    counted(&app, &w, None).await?;
+    let reader = member_with_permissions(&w.firm, &["law.cases.view"]).await?;
+    let profile_id = membership(&w, &reader).await?.profile_id;
+    db::query!("UPDATE firm_user SET profile_id = {profile_id} WHERE firm_id = {w.firm.id}")
+        .update()
+        .await?;
+    let manager = member_with_permissions(&w.firm, &["adm.users.manage"]).await?;
+    sweep_stranded_deadlines().await?;
+    sweep_stranded_deadlines().await?;
+    assert_eq!(notices(&w.lawyer, NEEDS_SOMEONE).await?, 1);
+    let heard = db::query!(
+        "SELECT body, link_url FROM in_app_notifications WHERE user_id = {manager.id} AND kind = {NEEDS_SOMEONE}"
+    )
+    .select_as::<(String, Option<String>)>()
+    .await?;
+    assert_eq!(heard.len(), 1);
+    assert!(heard[0].0.contains("acesso restrito"), "{}", heard[0].0);
+    assert_eq!(heard[0].1, None);
     Ok(())
 }

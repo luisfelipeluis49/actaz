@@ -196,7 +196,7 @@ async fn remove_member_and_verify(w: &World, staff_id: i64, wl_id: i64, hit_id: 
         .filter(FirmUser::firm_id.eq(w.firm_a.id) & FirmUser::user_id.eq(staff_id))
         .first_or_fail()
         .await?;
-    member_removal::remove(&membership).await?;
+    member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     assert!(
         PublicationWatchlist::find_or_fail(wl_id)
             .await?

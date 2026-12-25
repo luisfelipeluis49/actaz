@@ -58,7 +58,7 @@ function dueTone(title: FinanceTitle, today: string) {
 function Name({ title }: { title: FinanceTitle }) {
     const context = [title.contact_name, title.document_number && `Doc. ${title.document_number}`].filter(Boolean);
     return (
-        <NameCell>
+        <NameCell narrow>
             <p className="truncate font-medium" title={title.description}>
                 {title.description}
             </p>
@@ -67,6 +67,8 @@ function Name({ title }: { title: FinanceTitle }) {
                 {title.case_reference && context.length > 0 && ' · '}
                 <CaseReference text={title.case_reference} />
             </p>
+            {/* On a phone the category has no column of its own. */}
+            <p className="truncate text-xs text-foreground-muted sm:hidden">{title.category_name}</p>
         </NameCell>
     );
 }
@@ -168,7 +170,10 @@ function TitleRow(props: RowProps) {
                 <DateBlock date={title.due_on} tone={dueTone(title, today)} />
             </TableCell>
             <Name title={title} />
-            <TableCell className="max-w-36 truncate text-foreground-muted 2xl:max-w-52" title={title.category_name}>
+            <TableCell
+                className="max-w-36 truncate text-foreground-muted max-sm:hidden 2xl:max-w-52"
+                title={title.category_name}
+            >
                 {title.category_name}
             </TableCell>
             <Amount title={title} />
@@ -197,7 +202,7 @@ function TitleRow(props: RowProps) {
 const HEADERS = [
     ['Vence', 'pr-0'],
     ['Título', ''],
-    ['Categoria', ''],
+    ['Categoria', 'max-sm:hidden'],
     ['Valor', 'text-right'],
     ['Situação', ''],
 ];
@@ -251,7 +256,11 @@ export function TitlesTable({ titles, settlements, reminders, ...shared }: Title
     const toggle = (id: number, kind: 'settlements' | 'reminders') =>
         setOpened((cur) => (cur?.id === id && cur.kind === kind ? null : { id, kind }));
     return (
-        <Table caption="Títulos, com vencimento, valor e situação" captionHidden>
+        <Table
+            caption="Títulos, com vencimento, valor e situação"
+            captionHidden
+            className="max-sm:[&_td]:px-2 max-sm:[&_th]:px-2"
+        >
             <TableHead>
                 <tr>
                     {HEADERS.map(([label, look]) => (

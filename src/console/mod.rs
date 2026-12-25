@@ -3,6 +3,7 @@ mod firms;
 mod inspire;
 mod receipt_deletions;
 mod sealed_keys;
+mod two_factor;
 pub mod vault;
 mod whatsapp_phone_hashes;
 

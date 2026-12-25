@@ -65,13 +65,15 @@ date.
 | IP address and browser name of a website submission with an optional authorization (`contact_consents`, #510), Art. 7º IX | 6 months after the submission | Daily job `ApplyRetention`: both columns become `NULL`, in batches of 500, for every firm. The consent evidence (purpose, status, text version and hash, date, channel) does not change. See the exception below. |
 | Portal sessions (`portal_sessions`): encrypted IP address and browser name of clients, Art. 7º V and VI | 24h after expiry (8h) or revocation | Daily job `SweepPortal`; contact erasure clears the two values at once. |
 | Portal audit log (`portal_audit_logs`): encrypted IP address and browser name of clients, and of members who act on a client's access, Art. 7º V and VI | 5 years after each entry | Daily job `SweepPortal`; contact erasure deletes the rows or clears the two values. |
-| Request limits: IP address in the key of a cache counter, Art. 7º IX | The window of the limit, one hour at most, or a little longer | The cache expires the key. The store is set by `CACHE_STORE` (memory, Redis as [deploy.md](../deploy.md) says for production, or the database): in the `cache` table an expired row stays until the next prune, which runs hourly while the cache is in use. |
+| Request limits: IP address in the key of a cache counter, Art. 7º IX | The window of the limit, one hour at most, or a little longer | The cache expires the key. The store is set by `CACHE_STORE` (the database in production, as [deploy.md](../deploy.md) says; memory or Redis elsewhere): in the `cache` table an expired row stays until the next prune, which runs hourly while the cache is in use. |
 | Hourly counters of the capture channels (`channel_capture_hourly_caps`): SHA-256 of firm and IP address, Art. 7º IX | **No end date** (open, §6) | Nothing deletes them. |
-| Failed logins (`login_attempts`): SHA-256 of e-mail and IP address, Art. 46 | **No end date** unless the same pair later signs in (open, §6) | A successful login deletes the pair's row. |
+| Failed logins (`login_attempts`): SHA-256 of e-mail and IP address, and of the e-mail alone, Art. 46 | 24 to 48 hours after the last failure: the job runs once a day (a lock lasts 15 minutes) | A successful login deletes the pair's row, and a password reset deletes all rows of the account. Daily job `ApplyRetention` (`security_hardening::sweep_login_attempts`) deletes the rest. |
+| Password reset links ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md), #519): user id and a keyed hash of the token, Art. 7º V and Art. 46 | 60 minutes, or until used, replaced or ended (new password, sign-out from every device, end of the access) | The cache set by `CACHE_STORE` expires the key; in the `cache` table, until the hourly prune that follows. A removal changes the e-mail, so the link stops working at once. |
+| E-mails with a reset link (`mail_outbox`, category `password_reset`): encrypted address, name and link | 24 to 48 hours after the request, sent or not: the job runs once a day | Daily job `ApplyRetention` (`password_recovery::sweep_expired`). |
 | Firm member invitations (`firm_user.invite_token_hash`) | 7 days (expiry) or until accepted/cancelled | SHA-256 hash cleared on acceptance or cancellation ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Access reviews (`access_reviews`) | Append-only audit record | Trigger blocks `UPDATE`/`DELETE`/`TRUNCATE` ([ADR 0062](../adr/0062-user-lifecycle-revocation-sod.md)). |
 | Confidential access logs (`confidential_access_logs`, #74, ADR 0064) | 5 years after access or after the linked case's final archiving, whichever is later | Daily job `ApplyRetention` deletes expired rows under `actaz.erasure = 'on'`; member removal pseudonymizes `user_id` -> `NULL` and sets `user_pseudonym`. |
-| User 2FA secrets (`user_two_factor`, #74, ADR 0064) | Deleted on member removal when no active firm membership remains | `services::member_removal::remove` hard-deletes `user_two_factor` when `!still_active`. |
+| User 2FA secrets (`user_two_factor`, #74, ADR 0064) | Deleted on member removal when no active firm membership remains | `services::member_removal::remove` hard-deletes `user_two_factor` when `!still_active`. A reset by an administrator or `user:reset-2fa` deletes the row too (#519). |
 | GED document categories (`vault_retention_policies`, #65, ADR 0065) | Per-category firm policy (`petition`, `evidence`, `power_of_attorney`, `contract`, `receipt`: 5-year legal floor; `other`: 1-year floor / 5-year default; case-linked documents keep the 5-year case-closure rule from ADR 0019). *Floors & defaults to be validated by a lawyer before launch.* | Computed at archiving or case closure (`retention_ends_on`); blocked by manual or case legal hold and open #76 LGPD erasure requests. Past due documents enter the `/adm/eliminacao-documentos` queue for two-person disposal (`documentos.descartar`), writing an immutable `vault_disposal_terms` record (IDs & SHA-256 hashes only) and erasing Vault objects, wrapped keys, and all `vault_document_versions` while keeping `vault_document_lifecycle_logs` and the disposal term. |
 | ActaZ commercial marketing inquiries (`marketing_inquiries`, #210) | Platform-level controller (ActaZ, not tenant-owned); `TODO(legal)` retention window & Art. 18 VI erasure command follow-up before launch | Contact fields (`name_encrypted`, `email_encrypted`, `phone_encrypted`, `message_encrypted`) encrypted at rest with `APP_KEY` and rotated via `sealed:rotate-keys`; explicit consent text version (`marketing-demo-2026-12`) and timestamp recorded. |
 | Publication watchlist hits (`publication_watchlist_hits`, #217) | Unlinked/pending/dismissed/expired hits: 30 days (`expires_at`); linked hits: follow case/contact retention | Daily job `ApplyRetention` calls `watchlist::purge_expired_hits` to delete expired hits where `status IN ('pending_review', 'dismissed', 'expired')`. Contact erasure deletes the contact's watchlists and hits; contact merge re-points and deduplicates them; member removal clears `created_by_user_id` and `reviewed_by_user_id`. |
@@ -103,7 +105,7 @@ Obligation records for documents and contracts ([ADR 0067](../adr/0067-expiratio
 | Obligations of an erased Vault document | Until the document is erased | Erasure replaces the title and notes with `[removido]` and cuts the document link; the date and status remain. |
 
 Electronic signature records ([ADR 0068](../adr/0068-electronic-signatures.md), #67) follow the document: the signed version is a Vault version (ADR 0065); the request keeps its status and digest after the document is erased; signer names and e-mails are scrubbed when their contact is erased. The provider keeps its own copy, which ActaZ cannot delete yet. Signer PII is also scrubbed 5 years after the request closes (see the table in section 2). Automatic purges (the 5-year case job) skip Vault documents under a legal hold or with `retention_ends_on` in the future, and also scrub the template-generation values (`document_generations.values_encrypted`) of the erased documents.
-| Obligations of a removed member | Until the firm's own retention or erasure | The member leaves responsibility (admins are told to reassign), and history actors become pseudonyms. |
+| Obligations of a removed member | Until the firm's own retention or erasure | The administrator chose who takes over the open ones when the member was removed (or nobody), and history actors become pseudonyms. |
 | In-app notifications of obligations (`in_app_notifications`) | As for in-app notifications | They carry only the kind, date and days left, never the title, notes or document content. |
 
 ## 3. The retention job
@@ -124,7 +126,13 @@ ADM > Usuários & Perfis, "Remover" (`DELETE /adm/users/{member_id}`, `adm.users
 confirmation. Another firm's member is a 404; nobody removes themselves, and the firm's last holder of
 `adm.users.manage` can't be removed (the page shows a pt-BR error and nothing changes).
 
-In one transaction (`services::member_removal::remove`), with a fresh pseudonym `usuario_removido_<uuid>`:
+The dialog shows how much open work the person has (`GET /adm/users/{member_id}/trabalho`) and asks who takes over each
+kind. Everything except a deadline may stay "Sem responsável" (#519, ADR 0019). Closed work keeps the person it had,
+except won and lost opportunities, which the CRM empties when a membership ends (a known gap).
+Work in cases that the administrator may not see is not counted; it goes to somebody who may already see the case.
+
+First the open work changes hands (`services::member_handover`). Then, in the same
+transaction (`services::member_removal::remove`), with a fresh pseudonym `usuario_removido_<uuid>`:
 
 1. The membership: `active = false`, `removed_at` set (a soft delete; the row stays and the page shows "Removido").
 2. The court credentials they hold (`holder_user_id`) are hard-deleted.
@@ -137,12 +145,15 @@ In one transaction (`services::member_removal::remove`), with a fresh pseudonym 
    `user_pseudonym` → the pseudonym, so the record of the ciência stays for its retention period without the CPF.
 6. The activity log keeps every row and its `user_id`; new `auth.login` entries log `user_id` only, and any legacy
    `email` key in metadata is stripped on removal.
-7. If they have no active membership left in any firm, the `users` row is pseudonymized: name = the pseudonym, e-mail
-   = `<pseudonym>@removido.invalid`, password scrambled, remember token and sessions removed, `deleted_at` set. Every
+7. If they have no active membership left in any firm, the `users` row is pseudonymized: name = "Usuário removido (3f2a)"
+   (the first characters of the pseudonym's uuid), e-mail = `<pseudonym>@removido.invalid`, password scrambled, remember token and sessions removed, `deleted_at` set. Every
    log and workflow record (deadline assignments and double checks, filing proofs, publication and deadline reviews,
-   hearings, calendar entries…) refers to the person by id only, so all of them now show the pseudonym. If the person
+   hearings, calendar entries…) refers to the person by id only, so all of them now show that name. If the person
    still works for another firm, the row is left alone (that firm still needs it) and only this firm's view log and
    metadata are pseudonymized.
+
+A scheduled report about the work of the removed member is paused and keeps its filter: without it, the report would show
+the work of the whole firm. Of an obligation, only the references to the removed member are cleared.
 
 The removal is logged as `firm_user.removed` with counts only. The logs stay for their own periods.
 
@@ -170,7 +181,7 @@ never holds the requester's identity or case text.
 2. An erasure request after the period purges the data that has a period (publication texts, views). Whether the case
    dossier itself (title, parties, deadlines) must then be erased is not decided in #81; it is kept.
 3. Periods for data not covered by #81 F5 (the rest of the activity log, dossiers, contacts and leads).
-4. Periods and sweeps for `channel_capture_hourly_caps` and `login_attempts`, which hold a hash of an IP address.
+4. A period and a sweep for `channel_capture_hourly_caps`, which holds a hash of an IP address.
 
 ## CRM contacts and conflict records
 
@@ -187,7 +198,7 @@ The CRM sweep runs daily at 03:30 São Paulo time. It uses civil dates and acts 
 
 A contact is a client for retention if its type is `client` or it has a won opportunity. A client without a linked case or with a case outside the final statuses has no computable due date. Client erasure requests are refused under LGPD arts. 7º VI and 16 I. The five-year client rule uses [EOAB arts. 25 and 25-A](https://www.planalto.gov.br/ccivil_03/leis/l8906.htm) and [Civil Code art. 206 §5º II](https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm).
 
-Erasure removes interactions, consent records, follow-ups, intake checklists, proposals, opposing parties and clearances. The client contact ID survives with a generic name, cleared personal fields and an anonymization timestamp. Linked legal records and M1 retention remain governed by their own retention rules. Audit events retain IDs, the processing basis and a conflict-record flag.
+Erasure removes interactions, consent records, follow-ups, intake checklists, proposals, opposing parties and clearances. The client contact ID survives with a generic name, cleared personal fields and an anonymization timestamp. CPF or CNPJ, address, tax answers and the contact person of a company go too (`finance_contact_documents`, `contacts.contact_person`, and the old `contacts.tax_document_encrypted`, which the erasure left behind until [ADR 0096](../adr/0096-client-registration-and-document.md)). Linked legal records and M1 retention remain governed by their own retention rules. Audit events retain IDs, the processing basis and a conflict-record flag.
 
 When a lead disclosed an opposing party or had a proposal issued, CRM retains one conflict record with the encrypted subject and opposing-party names, encrypted document numbers and keyed indexes where available, normalized opposing-party name keys, triage date, erasure date and purge date. Administrators can open the record. Screening exposes the source and match type and withholds names. The record serves conflict screening under LGPD arts. 7º VI and 16 I and CED arts. 19–21. It carries no commercial contact details or follow-ups.
 

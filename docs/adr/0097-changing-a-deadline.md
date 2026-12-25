@@ -101,8 +101,10 @@ daily reminders go to them as well. A deadline the Domicílio makes without a pe
 
 The people who can act are chosen by what they can do, not by what they can see: the case's lawyer, else the
 administrators, else anyone else, each only if they could take the deadline themselves. A person who still sees the case but may no longer
-work on deadlines keeps hearing of it, but never alone. Only if nobody in the firm could take it, it goes to whoever sees the case. The
-words are "precisa de responsável", without the reason, because on a sealed case the reason would tell who has access.
+work on deadlines keeps hearing of it, but never alone. The words are
+"precisa de responsável", without the reason, because on a sealed case the reason would tell who has access. When nobody in the
+firm could take it, those who see the case hear it, and the managers of the team get a notice without the case: somebody has to be
+given access.
 
 ### 7. No case is presumed
 

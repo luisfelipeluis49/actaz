@@ -181,14 +181,18 @@ pub async fn recipients(deadline: &Deadline, legal_case: &LegalCase) -> laravel:
             people.push(assignee_id);
         }
     }
-    let others = who_can_decide(legal_case).await?;
+    let mut others = who_can_decide(legal_case).await?;
+    if others.is_empty() {
+        others = who_hears(None, legal_case).await?;
+    }
     people.extend(others.into_iter().filter(|id| deadline.assignee_id != Some(*id)));
     Ok(people)
 }
 
 /// The people who can take a deadline of this case or give it to someone, which needs the same rights: the lawyer of
-/// the case, else the administrators, else everybody who can. When nobody can, those who see the case hear it.
-async fn who_can_decide(legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
+/// the case, else the administrators, else everybody who can. Empty when nobody can: then the managers of the team have
+/// to give someone access (`notify_needs_assignee`).
+pub async fn who_can_decide(legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
     let (firm_id, case_id) = (legal_case.firm_id, legal_case.id);
     if let Some(lawyer_id) = legal_case.responsible_user_id
         && can_take(lawyer_id, firm_id, case_id).await?
@@ -206,7 +210,7 @@ async fn who_can_decide(legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
             return Ok(people);
         }
     }
-    who_hears(None, legal_case).await
+    Ok(Vec::new())
 }
 
 /// Who hears about a hearing or an examination: `person` while they see the case, else its lawyer, else the

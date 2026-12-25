@@ -1,8 +1,8 @@
-use laravel::crypt;
-use laravel::db::{self, Transaction};
+use laravel::db;
 use serde_json::json;
 
 use super::{audit, validation_error};
+use crate::services::client_documents::{self, ClientDocument, Writer};
 
 pub struct BoletoAttestations<'a> {
     pub provider_confirmed: bool,
@@ -58,6 +58,7 @@ pub async fn record_boleto_attestations(
     }).await
 }
 
+/// The document of a payer, as the forms of the finance pages send it: the kind and the number.
 pub async fn save_payer_document(
     firm_id: i64,
     contact_id: i64,
@@ -66,114 +67,9 @@ pub async fn save_payer_document(
     updated_by: i64,
     audit_user_id: i64,
 ) -> laravel::Result<()> {
-    let document = PayerDocument::parse(kind, document)?;
-    db::transaction(async |tx| {
-        save_payer_document_tx(tx, (firm_id, contact_id), &document, updated_by, audit_user_id).await
-    })
-    .await
-}
-
-/// A CPF or CNPJ that passed its check digits.
-pub(crate) struct PayerDocument<'a> {
-    kind: &'a str,
-    digits: String,
-}
-
-impl<'a> PayerDocument<'a> {
-    pub(crate) fn parse(kind: &'a str, document: &str) -> laravel::Result<Self> {
-        let digits: String = document
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .map(|character| character.to_ascii_uppercase())
-            .collect();
-        if !valid_brazilian_document(kind, &digits) {
-            return validation_error("document", "Informe um CPF ou CNPJ válido.");
-        }
-        Ok(Self { kind, digits })
-    }
-}
-
-pub(crate) async fn save_payer_document_tx(
-    tx: &mut Transaction<'_>,
-    (firm_id, contact_id): (i64, i64),
-    document: &PayerDocument<'_>,
-    updated_by: i64,
-    audit_user_id: i64,
-) -> laravel::Result<()> {
-    let kind = document.kind;
-    let encrypted = crypt::encrypt_string(&document.digits)?;
-    tx.query("SELECT id FROM contacts WHERE firm_id=$1 AND id=$2 FOR NO KEY UPDATE")
-        .bind(firm_id)
-        .bind(contact_id)
-        .select_as::<(i64,)>()
-        .await?
-        .first()
-        .ok_or_else(|| laravel::abort(404))?;
-    forget_answers_of_another_document(tx, firm_id, contact_id, &document.digits).await?;
-    // `updated_at` is also the revision that an open page answers for, so each save needs its own moment.
-    tx.query("INSERT INTO finance_contact_documents(firm_id,contact_id,document_kind,document_encrypted,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(firm_id,contact_id) DO UPDATE SET document_kind=EXCLUDED.document_kind,document_encrypted=EXCLUDED.document_encrypted,updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()")
-        .bind(firm_id).bind(contact_id).bind(kind).bind(encrypted).bind(updated_by).insert().await?;
-    crate::services::contact_match_keys::recompute_for_contact(tx, firm_id, contact_id).await?;
-    audit(
-        tx,
-        firm_id,
-        audit_user_id,
-        "finance.payer_document.updated",
-        "Contact",
-        contact_id,
-        json!({"kind": kind}),
-    )
-    .await
-}
-
-/// The tax answers and the address belong to the CPF or CNPJ they were given for. Another number starts without them,
-/// so no note goes out with the answers of somebody else (#459).
-async fn forget_answers_of_another_document(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    contact_id: i64,
-    document: &str,
-) -> laravel::Result<()> {
-    let stored = tx
-        .query("SELECT document_encrypted FROM finance_contact_documents WHERE firm_id=$1 AND contact_id=$2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(contact_id)
-        .scalar::<crypt::Encrypted<String>>()
-        .await?;
-    if stored.is_none_or(|stored| stored.as_str() == document) {
-        return Ok(());
-    }
-    tx.query(
-        "UPDATE finance_contact_documents SET address_encrypted=NULL, personal_use=NULL, public_body_level=NULL,
-            federal_state_company=NULL, csll_agreement=NULL
-         WHERE firm_id=$1 AND contact_id=$2",
-    )
-    .bind(firm_id)
-    .bind(contact_id)
-    .update()
-    .await?;
-    Ok(())
-}
-
-fn valid_brazilian_document(kind: &str, digits: &str) -> bool {
-    match kind {
-        "cpf" => valid_cpf(digits),
-        "cnpj" => crate::support::br_documents::valid_cnpj(digits),
-        _ => false,
-    }
-}
-
-fn valid_cpf(digits: &str) -> bool {
-    if digits.len() != 11 || !digits.bytes().all(|digit| digit.is_ascii_digit()) {
-        return false;
-    }
-    if digits.bytes().all(|digit| digit == digits.as_bytes()[0]) {
-        return false;
-    }
-    let numbers = digits.bytes().map(|digit| i32::from(digit - b'0')).collect::<Vec<_>>();
-    let first = (0..9).map(|index| numbers[index] * (10 - index as i32)).sum::<i32>() % 11;
-    let first = if first < 2 { 0 } else { 11 - first };
-    let second = (0..10).map(|index| numbers[index] * (11 - index as i32)).sum::<i32>() % 11;
-    let second = if second < 2 { 0 } else { 11 - second };
-    numbers[9] == first && numbers[10] == second
+    let writer = Writer {
+        member_id: Some(updated_by),
+        user_id: Some(audit_user_id),
+    };
+    client_documents::save(firm_id, contact_id, &ClientDocument::of_kind(kind, document)?, writer).await
 }

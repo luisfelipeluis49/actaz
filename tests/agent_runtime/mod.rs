@@ -14,6 +14,7 @@ use std::sync::Mutex;
 
 mod access;
 mod audit;
+mod availability;
 mod catalog;
 mod citations;
 mod civil_counts;

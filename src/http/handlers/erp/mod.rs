@@ -1,5 +1,6 @@
 use laravel::auth::Authenticated;
-use laravel::http::Query;
+use laravel::db;
+use laravel::http::{Query, Redirect};
 use laravel::inertia::{self, Page, props};
 
 pub mod publication_ops;
@@ -51,6 +52,7 @@ pub async fn dashboard(
             stagnation_alerts => board.stagnation_alerts,
             publication_ops => board.publication_ops,
             today => board.today,
+            first_steps => board.first_steps,
             kpis => board.kpis,
             deadlines => board.deadlines,
             deadlines_waiting => board.deadlines_waiting,
@@ -63,4 +65,14 @@ pub async fn dashboard(
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// "Ocultar" on the first steps of the start page: for this person only.
+pub async fn hide_first_steps(Authenticated(user): Authenticated<User>) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    let (firm_id, member_id) = (ctx.firm.id, ctx.membership.id);
+    db::query!("UPDATE firm_user SET first_steps_hidden_at = now() WHERE firm_id = {firm_id} AND id = {member_id}")
+        .update()
+        .await?;
+    Ok(Redirect::to("/erp"))
 }
