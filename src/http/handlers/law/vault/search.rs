@@ -1,11 +1,13 @@
 //! The documents that the Ctrl+K search offers (#519). Titles are ciphertext, so they are decrypted here and
-//! compared in memory. Who sees which document is the rule of the Vault's list. A hit is not logged as a view: opening it
-//! goes to the Vault page, and that is logged there (ADR 0095).
+//! compared in memory. Who sees which document is the rule of the Vault's list. A hit is not logged as a view of the
+//! document: opening it goes to the Vault page, and that is logged there. The titles shown from a sealed case are logged
+//! for that case, once for each search (ADR 0095).
 
 use laravel::db;
 
 use super::document_row_is_visible;
 use super::index::load_viewable_case;
+use crate::models::sealed_case_view::{SURFACE_SEARCH, SealedCaseView};
 use crate::models::{LegalCase, User, VaultDocument, VaultDocumentPolicy};
 use crate::services::vault;
 use crate::support::search::search_key;
@@ -35,6 +37,7 @@ pub(crate) async fn find_by_title(
     limit: usize,
 ) -> laravel::Result<Vec<DocumentHit>> {
     let mut hits = Vec::new();
+    let mut sealed_cases: Vec<LegalCase> = Vec::new();
     if words.is_empty() || !VaultDocumentPolicy::view(user, &firm_id).await {
         return Ok(hits);
     }
@@ -50,10 +53,25 @@ pub(crate) async fn find_by_title(
             if hits.len() == limit {
                 break;
             }
-            hits.extend(hit(user, firm_id, id, title).await?);
+            let Some((found, legal_case)) = hit(user, firm_id, id, title).await? else {
+                continue;
+            };
+            hits.push(found);
+            sealed_cases.extend(legal_case.filter(|legal_case| legal_case.is_sealed));
         }
     }
+    log_sealed_cases(user, sealed_cases).await?;
     Ok(hits)
+}
+
+/// One entry for each sealed case, however many of its titles were shown.
+async fn log_sealed_cases(user: &User, mut sealed_cases: Vec<LegalCase>) -> laravel::Result<()> {
+    sealed_cases.sort_unstable_by_key(|legal_case| legal_case.id);
+    sealed_cases.dedup_by_key(|legal_case| legal_case.id);
+    for legal_case in &sealed_cases {
+        SealedCaseView::record(user.id, legal_case, SURFACE_SEARCH).await?;
+    }
+    Ok(())
 }
 
 async fn titles_before(user: &User, firm_id: i64, before: i64) -> laravel::Result<Vec<TitleRow>> {
@@ -87,8 +105,13 @@ fn matching(firm_id: i64, rows: Vec<TitleRow>, keys: &[String]) -> laravel::Resu
     Ok(found)
 }
 
-/// The document as a result, if this person may see it.
-async fn hit(user: &User, firm_id: i64, id: i64, title: String) -> laravel::Result<Option<DocumentHit>> {
+/// The document as a result with its case, if this person may see it.
+async fn hit(
+    user: &User,
+    firm_id: i64,
+    id: i64,
+    title: String,
+) -> laravel::Result<Option<(DocumentHit, Option<LegalCase>)>> {
     let document = VaultDocument::query()
         .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(id))
         .first()
@@ -100,9 +123,9 @@ async fn hit(user: &User, firm_id: i64, id: i64, title: String) -> laravel::Resu
     if !document_row_is_visible(document.legal_case_id, legal_case.as_ref()) || !document.is_visible_to(user).await? {
         return Ok(None);
     }
-    let case_label = legal_case.map(|legal_case| {
+    let case_label = legal_case.as_ref().map(|legal_case| {
         let text = legal_case.text();
         text.case_number.unwrap_or(text.title)
     });
-    Ok(Some(DocumentHit { id, title, case_label }))
+    Ok(Some((DocumentHit { id, title, case_label }, legal_case)))
 }

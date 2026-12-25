@@ -1,4 +1,4 @@
-use app::models::sealed_case_view::SURFACE_VAULT;
+use app::models::sealed_case_view::{SURFACE_SEARCH, SURFACE_VAULT};
 
 use super::*;
 
@@ -76,13 +76,55 @@ async fn a_document_found_by_title_is_logged_as_viewed_only_when_it_is_opened(ap
         found(&app, &office.admin, "documentos", "procuracao").await,
         ["Procuração da Maria"]
     );
-    assert_eq!(views(id, sealed.id).await?, (0, 0));
+    assert_eq!(views(id, sealed.id).await?, (0, 0), "a title is not the document");
     app.get(format!("/erp/juridico/documentos?documento={id}"))
         .acting_as(&office.admin)
         .await
         .assert_ok()
         .assert_see("Procuração da Maria");
     assert_eq!(views(id, sealed.id).await?, (1, 1));
+    Ok(())
+}
+
+async fn searches(case_id: i64) -> laravel::Result<u64> {
+    SealedCaseView::query()
+        .filter(SealedCaseView::legal_case_id.eq(case_id) & SealedCaseView::surface.eq(SURFACE_SEARCH))
+        .count()
+        .await
+}
+
+#[laravel::test]
+async fn titles_shown_from_a_sealed_case_are_logged_once_for_each_search(app: Application) -> laravel::Result<()> {
+    let office = office().await?;
+    let mut sealed = case(&office.firm, "Inventário Prado", None, None).await?;
+    sealed.seal(office.admin.id).await?;
+    let ordinary = case(&office.firm, "Cobrança Lima", None, None).await?;
+    for (title, case_id) in [
+        ("Procuração da Maria", sealed.id),
+        ("Procuração do João", sealed.id),
+        ("Procuração do Lima", ordinary.id),
+    ] {
+        document(&office.firm, &office.admin, title, Some(case_id)).await?;
+    }
+
+    assert_eq!(found(&app, &office.admin, "documentos", "procuracao").await.len(), 3);
+    assert_eq!((searches(sealed.id).await?, searches(ordinary.id).await?), (1, 0));
+    assert_eq!(
+        found(&app, &office.admin, "documentos", "procuracao joao").await.len(),
+        1
+    );
+    assert_eq!(searches(sealed.id).await?, 2);
+    // Nothing of the sealed case is shown here, so nothing is logged.
+    assert_eq!(
+        found(&app, &office.admin, "documentos", "procuracao lima").await.len(),
+        1
+    );
+    assert!(
+        found(&app, &office.lawyer, "documentos", "procuracao maria")
+            .await
+            .is_empty()
+    );
+    assert_eq!(searches(sealed.id).await?, 2);
     Ok(())
 }
 

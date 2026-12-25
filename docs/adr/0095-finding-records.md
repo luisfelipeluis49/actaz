@@ -26,9 +26,12 @@ did not find "Ação" when "acao" was typed.
 - **A hit is not a view** (changed on 2026-12-25, #519). The search used to log every document it showed as viewed, and
   the sealed case of it too, as the Vault page does. The menu searches while the person types, so one search for
   "contrato" left many entries for documents nobody had opened, and the log no longer answered who had read what. Now
-  the search writes nothing. Opening a hit leads to the Vault page of that document, which logs the view and, for a
-  sealed case, the disclosure. The Vault's own list goes on logging what it shows
+  the search logs no document as viewed. Opening a hit leads to the Vault page of that document, which logs the view
+  and, for a sealed case, the disclosure. The Vault's own list goes on logging what it shows
   ([ADR 0047](0047-vault.md)): the person went there to read the documents. The case list never logged its rows.
+- **Titles from a sealed case leave a trace.** A title can say much about a case under secrecy. When the search shows
+  documents of a sealed case, the log of that case gets one entry (`search`) for each search, however many of its
+  documents are shown. Documents of other cases, and hits that are not shown, are not logged.
 - **The contact list searches the same way** as the menu (`contact::search_condition`): words in any order, without
   accents. So do its CSV export and the search for the target of a merge.
 

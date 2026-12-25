@@ -51,6 +51,8 @@ pub const SURFACE_TIMESHEET: &str = "timesheet";
 pub const SURFACE_CASE_EXPENSE_RECEIPT: &str = "case_expense_receipt";
 /// Vault documents, including filing proofs, linked to a visible sealed case.
 pub const SURFACE_VAULT: &str = "vault_document";
+/// Titles of Vault documents that the Ctrl+K search showed (ADR 0095).
+pub const SURFACE_SEARCH: &str = "search";
 
 /// How many of the latest views the confidentiality panel shows.
 pub const PANEL_LIMIT: u64 = 50;

@@ -219,6 +219,7 @@ relaxes it.
 | `case_edit` | `law::cases::edit` |
 | `deadline` | `law::deadline_details::show` (#29) |
 | `filing_proof` | `law::filing_proofs::show` (download, #29) |
+| `search` | `law::vault::search` (Ctrl+K): titles of documents of the case were shown; one entry for each search (ADR 0095) |
 | `publication` | `law::publications::show`, when the linked case is sealed |
 | `publication_review` | `law::publication_reviews::show` (#91) |
 
