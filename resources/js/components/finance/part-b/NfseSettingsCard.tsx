@@ -15,6 +15,8 @@ type Props = {
     route: ProviderRoute;
     certCustodyEnabled: boolean;
     certificates: FirmCertificateSummary[];
+    /** First day of the rules ActaZ issues notes under, as `yyyy-MM-dd`. */
+    rulesStart: string;
 };
 
 function LocationCoreFields({ form }: { form: SettingsForm }) {
@@ -200,7 +202,7 @@ function EmitterConfirmChecks({ form }: { form: SettingsForm }) {
 const savedRate = ({ iss_rate_bps: bps }: FirmNfseSettings) =>
     bps === null ? null : (bps / 100).toFixed(2).replace('.', ',');
 
-function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
+function EmitterSettingsForm({ settings, rulesStart }: Pick<Props, 'settings' | 'rulesStart'>) {
     const form = useNfseSettingsForm(settings);
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -229,7 +231,7 @@ function EmitterSettingsForm({ settings }: { settings: FirmNfseSettings }) {
                 <RegimeFields form={form} />
                 <ServiceCodeFields form={form} />
                 <SeriesFields form={form} />
-                <NfseTaxFields form={form} settings={settings} />
+                <NfseTaxFields form={form} settings={settings} rulesStart={rulesStart} />
             </div>
             <p className="text-sm text-foreground-muted">{t.issRateLine(savedRate(settings))}</p>
             <EmitterConfirmChecks form={form} />
@@ -251,7 +253,7 @@ function RouteBanner({ route }: { route: ProviderRoute }) {
     );
 }
 
-export function NfseSettingsCard({ settings, route, certCustodyEnabled, certificates }: Props) {
+export function NfseSettingsCard({ settings, route, certCustodyEnabled, certificates, rulesStart }: Props) {
     return (
         <Card as="section" className="grid gap-4 p-4 sm:p-6" aria-labelledby="nfse-settings-title">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -273,7 +275,7 @@ export function NfseSettingsCard({ settings, route, certCustodyEnabled, certific
             <details className="grid gap-4">
                 <summary className="cursor-pointer text-sm font-medium text-primary">{t.toggleSummary}</summary>
                 <div className="mt-4 grid gap-6">
-                    <EmitterSettingsForm settings={settings} />
+                    <EmitterSettingsForm settings={settings} rulesStart={rulesStart} />
                     <NfseCertCustodySection certCustodyEnabled={certCustodyEnabled} certificates={certificates} />
                 </div>
             </details>

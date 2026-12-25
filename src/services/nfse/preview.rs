@@ -11,10 +11,10 @@ use crate::support::br_documents::format_cnpj;
 use super::client_details::{ClientDetails, ClientRow};
 use super::contract::{ClientQuestions, EmissionCheck, PreviewLine, WithheldTaxes};
 use super::custody::{FirmCertificateSummary, active_certificate_summary};
-use super::fee_split::FeeSplit;
 use super::issuance::current_sao_paulo_iso;
 use super::issuance_history::second_note_risk;
 use super::issuance_queries::recover_stale_sending_for_invoice;
+use super::preview_amounts::{FeeSplitView, PreviewAmounts};
 pub use super::preview_docs::{
     NfseDocumentSummary, authorized_xml_for_invoice, latest_documents_by_invoice, latest_test_documents_by_invoice,
     nfse_status_label_pt_br, printable_document_for_invoice,
@@ -59,7 +59,7 @@ pub struct NfsePreview {
     pub taker_digest: String,
     #[serde(flatten)]
     pub amounts: PreviewAmounts,
-    /// The fee as service value, CBS and IBS, when the provider's note states them apart.
+    /// The fee as service value, CBS and IBS. `None` while an answer that decides them is missing.
     pub fee_split: Option<FeeSplitView>,
     /// Values the provider computes or sends on its own, shown before the human confirms.
     pub provider_lines: Vec<PreviewLine>,
@@ -70,65 +70,6 @@ pub struct NfsePreview {
     pub public_body_payer: bool,
     pub blocking_issues: Vec<String>,
     pub can_issue: bool,
-}
-
-/// What the invoice asks for and what the client withholds, in cents.
-#[derive(Clone, Debug, Serialize)]
-pub struct PreviewAmounts {
-    pub service_gross_cents: String,
-    pub expense_excluded_cents: String,
-    pub iss_cents: String,
-    /// Always present, because the confirmation sends it back.
-    pub irrf_cents: String,
-    /// `false` when `irrf_cents` is zero only because a typed amount replaces the IRRF.
-    pub irrf_calculated: bool,
-    pub csll_cents: String,
-    pub csrf_cents: String,
-    pub net_cents: String,
-    /// `false` when `csll_cents` is zero only because the invoice is older than the rules ActaZ knows.
-    pub contributions_calculated: bool,
-    /// Federal taxes that a person typed. The note cannot carry them, so the invoice is refused.
-    pub typed_withheld_cents: Option<String>,
-}
-
-impl From<&InvoiceForNfse> for PreviewAmounts {
-    fn from(inv: &InvoiceForNfse) -> Self {
-        Self {
-            service_gross_cents: inv.gross_cents.to_string(),
-            expense_excluded_cents: inv.expense_cents.to_string(),
-            iss_cents: inv.iss_cents.to_string(),
-            irrf_cents: inv.irrf_cents.to_string(),
-            irrf_calculated: inv.irrf_calculated,
-            csll_cents: inv.csll_cents.to_string(),
-            csrf_cents: inv.csrf_cents.to_string(),
-            net_cents: (inv.gross_cents - inv.withheld_cents()).to_string(),
-            contributions_calculated: inv.contributions_calculated,
-            typed_withheld_cents: inv.typed_withheld_cents.map(|cents| cents.to_string()),
-        }
-    }
-}
-
-/// `FeeSplit` for the screen, in cents.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct FeeSplitView {
-    pub service_cents: String,
-    pub cbs_cents: String,
-    pub ibs_cents: String,
-    pub total_cents: String,
-    /// Cents of the fee that no service value can reach; `0` for most amounts.
-    pub shortfall_cents: String,
-}
-
-impl From<FeeSplit> for FeeSplitView {
-    fn from(split: FeeSplit) -> Self {
-        Self {
-            service_cents: split.service_cents.to_string(),
-            cbs_cents: split.cbs_cents.to_string(),
-            ibs_cents: split.ibs_cents().to_string(),
-            total_cents: split.total_cents().to_string(),
-            shortfall_cents: split.shortfall_cents().to_string(),
-        }
-    }
 }
 
 #[derive(db::FromRow)]
@@ -217,7 +158,9 @@ fn add_provider_answers(preview: &mut NfsePreview, provider: &dyn NfseProvider, 
     if check.resends_stored_request {
         return;
     }
-    preview.fee_split = provider.fee_split(check).map(FeeSplitView::from);
+    preview.fee_split = provider
+        .fee_split(check)
+        .map(|split| FeeSplitView::new(split, provider.split_author()));
     let questions = provider.client_questions(check);
     preview.client_questions = questions;
     preview.client_details = check.taker.filter(|_| questions.about_client()).map(TakerData::details);

@@ -12,7 +12,7 @@ use crate::services::pdf::Document;
 
 use super::contract::{
     ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
-    StateText,
+    SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
@@ -266,9 +266,10 @@ pub trait NfseProvider: Send + Sync {
     /// Values the provider computes or sends on its own and a human must see before confirming.
     fn preview_lines(&self, check: &EmissionCheck<'_>) -> Vec<PreviewLine>;
 
-    /// The agreed fee as service value, CBS and IBS. `None` when an answer is missing, or when this authority's note
-    /// does not split it.
+    /// The agreed fee as service value, CBS and IBS. `None` when an answer is missing.
     fn fee_split(&self, check: &EmissionCheck<'_>) -> Option<FeeSplit>;
+    /// Who divides the fee on the note, which decides its total and what the preview may promise.
+    fn split_author(&self) -> SplitAuthor;
 
     /// What this authority needs to know about the client for this note, so the preview offers a form for it.
     fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions;
@@ -286,7 +287,7 @@ pub trait NfseProvider: Send + Sync {
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String>;
 
     /// Service value, CBS and IBS of an authorized note as the authority calculated them, to compare with the fee.
-    /// `None` when this authority's note does not split the fee.
+    /// `None` when `verify_authorized_note` already requires the fee itself as the total.
     fn note_total_cents(&self, xml: &str) -> Option<i64>;
 
     /// Printable document for the client, read from the stored note.

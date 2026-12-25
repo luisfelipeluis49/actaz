@@ -239,8 +239,6 @@ fn tax_values(settings: &FirmNfseSettings) -> Map<String, Value> {
         ("ibscbs_c_ind_op", json!(settings.ibscbs_c_ind_op)),
         ("ibscbs_cst", json!(settings.ibscbs_cst)),
         ("ibscbs_c_class_trib", json!(settings.ibscbs_c_class_trib)),
-        ("own_pis_rate_bps", json!(settings.own_pis_rate_bps)),
-        ("own_cofins_rate_bps", json!(settings.own_cofins_rate_bps)),
     ];
     values.extend(others.map(|(field, value)| (field.to_owned(), value)));
     values

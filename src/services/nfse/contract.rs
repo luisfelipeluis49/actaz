@@ -6,6 +6,7 @@
 
 use serde::Serialize;
 
+use super::fee_split::FeeSplit;
 use super::national_fields::GovernmentPurchase;
 use super::settings::FirmNfseSettings;
 use super::tax_start::TaxStart;
@@ -72,6 +73,25 @@ pub struct ClientQuestions {
 impl ClientQuestions {
     pub(super) const fn about_client(self) -> bool {
         self.address || self.personal_use || self.public_body
+    }
+}
+
+/// Who divides the fee into service value, CBS and IBS on the note itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitAuthor {
+    /// The request states the service value of ActaZ's split, so the note has the total of the split.
+    ActaZ,
+    /// The request states only the fee, and the authority divides it with its own method.
+    Authority,
+}
+
+impl SplitAuthor {
+    /// Total that the note will have.
+    pub(super) const fn note_total_cents(self, split: &FeeSplit) -> i64 {
+        match self {
+            Self::ActaZ => split.total_cents(),
+            Self::Authority => split.fee_cents,
+        }
     }
 }
 

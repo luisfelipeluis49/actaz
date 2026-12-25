@@ -10,12 +10,7 @@ const FULL_RATE = ['000', '000001'] as const;
 const PROPOSED_OPERATION = '100301';
 
 type Props = { form: SettingsForm; settings: FirmNfseSettings };
-type PercentKey =
-    | 'own_pis_rate_percent'
-    | 'own_cofins_rate_percent'
-    | 'approx_federal_percent'
-    | 'approx_state_percent'
-    | 'approx_city_percent';
+type PercentKey = 'approx_federal_percent' | 'approx_state_percent' | 'approx_city_percent';
 
 function GroupTitle({ title, note }: { title: string; note?: string }) {
     return (
@@ -122,18 +117,16 @@ function IbsCbsFields({ form, settings }: Props) {
     );
 }
 
-function SaoPauloTaxFields({ form }: { form: SettingsForm }) {
+function SaoPauloTaxFields({ form, rulesStart }: { form: SettingsForm; rulesStart: string }) {
     return (
         <>
-            <p className="text-xs text-foreground-muted sm:col-span-2">{t.cityTaxNote}</p>
+            <GroupTitle title={tax.saoPaulo.title} note={tax.saoPaulo.note(brDate(rulesStart))} />
             <FormField label={t.rpsTaxationLabel} error={form.errors.rps_taxation}>
                 <Select value={form.data.rps_taxation} onChange={(e) => form.setData('rps_taxation', e.target.value)}>
                     <option value="">{t.rpsTaxationUnset}</option>
                     <option value="T">{t.rpsTaxationInCity}</option>
                 </Select>
             </FormField>
-            <PercentField form={form} name="own_pis_rate_percent" label={t.ownPisLabel} max="9.99" />
-            <PercentField form={form} name="own_cofins_rate_percent" label={t.ownCofinsLabel} max="9.99" />
         </>
     );
 }
@@ -192,13 +185,17 @@ function SimplesFields({ form }: { form: SettingsForm }) {
 }
 
 /** Only the questions the firm's own regime and issuer need. */
-export function NfseTaxFields({ form, settings }: Props) {
+export function NfseTaxFields({ form, settings, rulesStart }: Props & { rulesStart: string }) {
     if (form.data.op_simp_nac === '3') return <SimplesFields form={form} />;
     if (form.data.op_simp_nac !== '1') return null;
     return (
         <>
             <IbsCbsFields form={form} settings={settings} />
-            {issuesThroughSaoPaulo(form.data) ? <SaoPauloTaxFields form={form} /> : <ApproximateFields form={form} />}
+            {issuesThroughSaoPaulo(form.data) ? (
+                <SaoPauloTaxFields form={form} rulesStart={rulesStart} />
+            ) : (
+                <ApproximateFields form={form} />
+            )}
         </>
     );
 }

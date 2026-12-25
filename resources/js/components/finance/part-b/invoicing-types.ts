@@ -113,8 +113,6 @@ export type FirmNfseSettings = {
     ibscbs_c_class_trib: string | null;
     iss_rate_bps: number | null;
     rps_taxation: string | null;
-    own_pis_rate_bps: number | null;
-    own_cofins_rate_bps: number | null;
     reg_ap_ibscbs_sn: string | null;
     ibscbs_reduction_confirmed_at: string | null;
     approx_federal_bps: number | null;
@@ -203,6 +201,8 @@ export type NfseFeeSplit = {
     total_cents: string;
     /** What no service value can reach; `0` for most fees. */
     shortfall_cents: string;
+    /** The note has the whole fee as its total, and the authority calculates the parts itself. */
+    divided_by_authority: boolean;
 };
 
 export type NfsePreview = {
@@ -243,7 +243,7 @@ export type NfsePreview = {
     contributions_calculated: boolean;
     /** Typed by a person. The server refuses the note. */
     typed_withheld_cents?: string | null;
-    /** Present when the issuer states CBS and IBS apart from the service. */
+    /** Missing while an answer that decides the taxes is missing. */
     fee_split: NfseFeeSplit | null;
     provider_lines: { label: string; value: string }[];
     /** Present only when the issuer asks something about the client. */

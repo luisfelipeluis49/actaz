@@ -6,16 +6,17 @@ use super::contract::EmissionCheck;
 use super::fee_rules::usable_iss_rate;
 use super::national_fields::fee_facts;
 use super::preview::InvoiceForNfse;
+use super::tax_rates::rates_on;
+use super::tax_rules::usable_reduction_bps;
 use super::tax_start::TaxStart;
-
-/// First date São Paulo refuses, until its own IBS/CBS rules are done. It closes the provider and does not follow
-/// `tax_start`: moving it would open months whose rules ActaZ does not have.
-pub(super) const FIRST_REFUSED_DATE: &str = "2027-01-01";
 
 /// The note has a field for each tax and its base, and a typed amount says neither. Sending it, or sending zero in its
 /// place, would state a calculation that ActaZ never made. This is the only reason to give: the invoice itself cannot
 /// become a note, whatever else is missing.
 const TYPED_WITHHOLDING: &str = "Esta fatura tem um valor de tributos federais retidos digitado à mão, e a NFS-e emitida pelo ActaZ só leva o que ele calculou. Emita a nota no portal da prefeitura ou da NFS-e, com os valores confirmados pelo seu contador, e registre a nota manualmente.";
+
+const UNUSABLE_CODES: &str = "Os códigos de IBS e CBS das configurações de NFS-e não podem ser usados. Escolha a alíquota cheia, ou a redução de 30% com a confirmação, por um administrador, dos requisitos do art. 127 da LC 214/2025.";
+const MISSING_ISS_RATE: &str = "Informe na \"Configuração de ISS\" do faturamento a alíquota de ISS da prefeitura, entre 0,01% e 5,00%. Sem ela o ActaZ não separa CBS e IBS do valor combinado.";
 
 /// Checks tax consistency between `firms` (invoicing source) and `firm_nfse_settings` (H6).
 pub(crate) fn collect_tax_consistency_issues(
@@ -105,6 +106,31 @@ fn check_contributions(inv: &InvoiceForNfse, start: TaxStart, issues: &mut Vec<S
             start.br()
         ));
     }
+}
+
+/// What every authority needs before a fee can be split, and contributions withheld under the old rule. `portal` is
+/// where the person issues the note instead.
+pub(super) fn split_issues(check: &EmissionCheck<'_>, portal: &str) -> Vec<String> {
+    let settings = check.settings;
+    let mut issues = Vec::new();
+    if settings.ibscbs_classification().is_some() && usable_reduction_bps(settings).is_none() {
+        issues.push(UNUSABLE_CODES.to_owned());
+    }
+    if rates_on(check.competence_date).is_none() {
+        let year = check.competence_date.get(..4).unwrap_or_default();
+        issues.push(format!(
+            "O ActaZ ainda não tem as alíquotas de CBS e IBS de {year}, e sem elas não calcula a nota. Emita no {portal} e registre a nota manualmente."
+        ));
+    }
+    if !check.fixed_iss && usable_iss_rate(settings).is_none() {
+        issues.push(MISSING_ISS_RATE.to_owned());
+    }
+    if check.withheld.csrf_cents > 0 {
+        issues.push(format!(
+            "Esta fatura reteve PIS, COFINS e CSLL juntos (4,65%), pela regra antiga, e a nota só pode levar a CSLL. Emita no {portal} com os valores confirmados pelo seu contador e registre a nota manualmente."
+        ));
+    }
+    issues
 }
 
 /// Refuses an invoice without a readable competence, for every provider.

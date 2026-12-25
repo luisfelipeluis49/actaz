@@ -41,7 +41,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
         invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_settings=>iss,iss_rate_options=>iss_options,
-        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,fee_tax_notice=>notice},
+        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,nfse_rules_start=>nfse_bundle.rules_start,fee_tax_notice=>notice},
     )
     .without_ssr()
     .encrypt_history(true)
@@ -55,6 +55,7 @@ struct NfsePageProps {
     certificates: Vec<nfse::FirmCertificateSummary>,
     documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
     test_documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
+    rules_start: &'static str,
 }
 
 async fn load_firm_fiscal(firm_id: i64) -> laravel::Result<(String, String)> {
@@ -77,6 +78,7 @@ async fn load_nfse_props(firm: &crate::models::Firm, legal_form: &str) -> larave
         certificates,
         documents,
         test_documents,
+        rules_start: nfse::tax_start().await?.date(),
     })
 }
 

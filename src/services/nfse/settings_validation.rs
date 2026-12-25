@@ -25,8 +25,6 @@ pub(super) struct ValidatedSettings {
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
     pub rps_taxation: Option<String>,
-    pub own_pis_rate_bps: Option<i32>,
-    pub own_cofins_rate_bps: Option<i32>,
     pub confirm_ibscbs_reduction: bool,
     pub tax_rules: TaxRules,
     pub dps_series: Option<String>,
@@ -56,8 +54,6 @@ impl ValidatedSettings {
             // Kept for the firm and not saved here.
             iss_rate_bps: None,
             rps_taxation: self.rps_taxation.clone(),
-            own_pis_rate_bps: self.own_pis_rate_bps,
-            own_cofins_rate_bps: self.own_cofins_rate_bps,
             tax_rules: self.tax_rules.clone(),
             dps_series: self.dps_series.clone(),
             ..FirmNfseSettings::empty_for(firm_id)
@@ -83,8 +79,6 @@ pub(super) fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel
     let (national_service_code, nbs_code, dps_series) = validate_codes(&input)?;
     let (ibscbs_c_ind_op, ibscbs_cst, ibscbs_c_class_trib) = validate_ibscbs(&input)?;
     validate_sequence(input.next_dps_number)?;
-    validate_own_rate("own_pis_rate_percent", input.own_pis_rate_bps)?;
-    validate_own_rate("own_cofins_rate_percent", input.own_cofins_rate_bps)?;
     let tax_rules = validate_tax_rules(&input.tax_rules)?;
     Ok(ValidatedSettings {
         enabled: input.enabled,
@@ -105,8 +99,6 @@ pub(super) fn validate_settings_input(input: UpdateNfseSettingsInput) -> laravel
         ibscbs_cst,
         ibscbs_c_class_trib,
         rps_taxation: clean_opt(input.rps_taxation.as_deref(), 1),
-        own_pis_rate_bps: input.own_pis_rate_bps,
-        own_cofins_rate_bps: input.own_cofins_rate_bps,
         confirm_ibscbs_reduction: input.tax_rules.confirm_ibscbs_reduction,
         tax_rules,
         dps_series,
@@ -122,13 +114,6 @@ fn validate_sequence(next_dps_number: Option<i64>) -> laravel::Result<()> {
             "next_dps_number",
             "O próximo número da DPS/RPS deve ser um inteiro positivo (>= 1).",
         ));
-    }
-    Ok(())
-}
-
-fn validate_own_rate(field: &str, bps: Option<i32>) -> laravel::Result<()> {
-    if bps.is_some_and(|bps| !(0..=999).contains(&bps)) {
-        return Err(invalid(field, "Informe uma alíquota entre 0,00% e 9,99%."));
     }
     Ok(())
 }
