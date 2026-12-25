@@ -50,7 +50,6 @@ pub enum Hold {
 /// The fixed fees of a book on a day, with what each has charged and what is left of it.
 pub struct FixedBook<'a> {
     book: &'a FeeBook,
-    today: Date,
     fees: FixedFees,
     /// See [`FixedBook::planned`].
     planned: Option<i32>,
@@ -72,13 +71,12 @@ impl FeeBook {
         let terms: Vec<Terms> = self.terms.iter().map(known).collect();
         let mut fixed = FixedBook {
             book: self,
-            today,
             fees: FixedFees::on(&terms, self.day(today)),
             planned: None,
         };
         let in_force = || fixed.all().iter().filter(|fee| fee.standing == Standing::InForce);
         let needs_plan = in_force().find(|fee| !fixed.is_planned(fee));
-        fixed.planned = needs_plan.or_else(|| in_force().last()).map(|fee| fee.version);
+        fixed.planned = needs_plan.or_else(|| in_force().next_back()).map(|fee| fee.version);
         fixed
     }
 

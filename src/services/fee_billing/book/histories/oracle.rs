@@ -10,7 +10,6 @@ pub struct Fee {
     pub total: i64,
     /// The first day without it; `None` while it is in force.
     pub ended: Option<Date>,
-    pub was_in_force: bool,
 }
 
 /// The last agreement until this day that took the place of the others, and what was added to it after.
@@ -110,7 +109,6 @@ pub fn fees(terms: &[Terms], today: Date) -> BTreeMap<i32, Fee> {
                     client,
                     total,
                     ended: None,
-                    was_in_force: true,
                 },
             );
         }
@@ -139,7 +137,7 @@ pub fn month(terms: &[Terms], month: Month) -> Option<(i64, &Terms)> {
     if state_then.is_empty() {
         state_then = state(terms, month.last_day());
     }
-    let monthly = state_then.iter().filter(|terms| terms.fee_kind == MONTHLY);
+    let mut monthly = state_then.iter().filter(|terms| terms.fee_kind == MONTHLY);
     let price = monthly.clone().map(|terms| terms.amount_cents).sum();
-    monthly.last().map(|terms| (price, *terms))
+    monthly.next_back().map(|terms| (price, *terms))
 }
