@@ -169,6 +169,10 @@ impl Name {
         let (Some(left), Some(right)) = (&self.trigrams, &other.trigrams) else {
             return false;
         };
+        // Most pairs end here: the shorter list cannot hold enough of the longer one.
+        if left.len().min(right.len()) * 5 < left.len().max(right.len()) * 3 {
+            return false;
+        }
         let shared = shared_count(left, right);
         shared * 5 >= (left.len() + right.len() - shared) * 3
     }

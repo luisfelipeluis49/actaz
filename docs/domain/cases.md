@@ -77,6 +77,10 @@ a check that did not end, stands as a warning above the dossier. **Conflitos de 
 the matches on demand and clears them with a justification. Cases from before this check say “Conflitos ainda não
 verificados.”, which is not “no conflict”.
 
+The opposing party may name several people (“Banco Aurora S.A.; João Lima e outros”): each one is compared. A clearance
+belongs to the client of the case, so another client needs a new one. When a stored record could not be read, or the
+opposing party is no name (“-”, “Ltda.”), the page says that something was left out and does not say “no conflict”.
+
 ### Type switch
 
 One form serves create and edit. Choosing **Judicial** shows the CNJ number and the court fields

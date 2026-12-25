@@ -49,8 +49,8 @@ async fn a_firm_with_thousands_of_cases_gets_a_complete_check(app: Application) 
         .assert_json_path("report.message", json!(null))
         .assert_json_path("report.hits.0.contact_id", known.id)
         .assert_json_count_at("report.hits", 1);
-    let limits = laravel::config().section::<CrmConflicts>();
-    assert!(limits.max_rows >= 10 * 10_000, "ten times the cases of a large firm");
+    let max_rows = laravel::config().section::<CrmConflicts>().max_rows;
+    assert!(max_rows >= 10 * 10_000, "ten times the cases of a large firm");
     Ok(())
 }
 

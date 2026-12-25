@@ -31,13 +31,21 @@ These never match: the contact with itself, the opportunities and cases of the s
 and any record of another firm. Sealed and confidential cases are compared like all others. A case without a client is
 nobody's own case, so it is always compared.
 
-The opposing party of a case is one free text. The scanner compares the whole text first, and then each person in it:
-it splits at `;`, `,`, parentheses, line breaks and the word “e”, and leaves out “outro” and “outros”. A part needs two
-words, and a text gives at most twelve parts.
+An opposing party is free text that may name several people, on a case, on an opportunity and in a minimal record. The
+scanner compares the whole text first, and then its parts, the stronger separator first: `;` and line breaks, then `,` and
+parentheses, then `/` and `&` that stand alone (“S/A” stays whole), then the word “e”. Each part is compared before it is
+split again, so “Comércio e Serviços Aurora Ltda; João Lima” compares the company under its full name. There is no limit
+on the number of parts: a dropped name would be a silent miss.
+
+- A part of one word (“Bradesco”) is compared too, but only with an equal name.
+- A part that names nobody is left out: “outros”, “réus”, and a word that many companies share, such as “Filhos” or
+  “Serviços”.
+- A text that names nobody at all, such as “-” or “Ltda.”, is no opposing party. The page says that only the client was
+  compared, and never “no conflict”.
 
 The stronger match wins per pair: equal document indexes, equal normalized names, then similar names. Names are Unicode-normalized, lowercased and stripped of accents and punctuation. Whitespace is collapsed and common trailing company suffixes are removed. Both names must have at least two tokens and eight characters to qualify for fuzzy matching. The scanner computes padded word trigrams once per normalized name and uses the [`pg_trgm`](https://www.postgresql.org/docs/current/pgtrgm.html) threshold of 0.6. If the extension is unavailable, the UI reports that the check supports only exact comparisons. Sealed opposing-party text is decrypted for screening in application memory and never becomes a SQL parameter.
 
-The scanner loads the actor's visible case IDs before matching. At disclosure it reads the current seal and access state of all matched cases together and holds shared case-row locks through serialization. If a case writer holds a conflicting lock, the check returns an incomplete result. A person with current access sees the matched party with the title, number and link of the case when the seal state is unchanged. The editor records one `sealed_case_views` entry per case disclosed under `crm_conflicts` ([ADR 0017](0017-strict-secrecy-and-sealed-case-view-log.md)). Hidden results form one “Possível conflito com processo restrito” entry without names, case IDs, match types, or actionable fingerprints. Conversion errors always redact sealed details.
+The scanner loads the actor's visible case IDs before matching. At disclosure it reads the current seal and access state of all matched cases together and holds shared case-row locks through serialization. If a case writer holds a conflicting lock, the check returns an incomplete result. A person with current access sees the matched party with the title, number and link of the case when the seal state is unchanged. The editor records one `sealed_case_views` entry per case disclosed under `crm_conflicts` ([ADR 0017](0017-strict-secrecy-and-sealed-case-view-log.md)). Hidden results form one “Possível conflito com processo restrito” entry without names, case IDs, match types, or actionable fingerprints. The refusal of a win always redacts sealed details. To a person who may see the sealed case it says “Possível conflito com processo sigiloso”, and that “Verificar conflitos” shows it.
 
 Since #519 the rule for a hidden case is the visibility of the case (`LegalCase::visible_to`), not only its seal: a
 `confidencial` case is hidden from who is not on its list, and before that the check told its opposing party's name. The
@@ -50,9 +58,20 @@ Each row says which side matched (`side`), where (`source`) and the case, contac
 of one person have the same `group`, and the screen shows the person once. A person is a contact, or, for opposing parties,
 an equal name. Two contacts with the same name stay two people, because they may be homonyms.
 
-Screening pages through candidates by ID. It stops after a two-second scan budget or when it exceeds a count limit for inputs, candidates, comparisons, documents or hits. An incomplete check returns no partial results or clearance token and blocks winning with “Verificação de conflitos não concluída.” The check audit records an incomplete outcome.
+Screening pages through candidates by ID. The guard of daily work is the time: two seconds
+(`CRM_CONFLICT_TIME_LIMIT_MS`), because other intakes of the firm wait for the lock. The other limits only stop a firm of a
+size that nobody planned for: 200,000 rows for each source (`CRM_CONFLICT_MAX_ROWS`), 20 million pairs of names, 200,000
+documents and 10,000 matches. Before, one limit of 10,000 rows was shared by all eight sources, so an ordinary firm never
+got an answer.
 
-Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. A number that no key opens is skipped with a warning in the log (IDs only) and the name still counts. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. A number that is only in the older column `contacts.tax_document_encrypted` is not compared until #525 moves it to `finance_contact_documents`. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
+An incomplete check returns no partial results or clearance token and blocks winning with “Verificação de conflitos não
+concluída.” Any error during the check has the same outcome, and the log gets the IDs and the error code of the database
+without values. So a check never stops the saving of a case.
+
+A stored name or number that no key opens is skipped, with a warning in the log (IDs only). Everybody else is compared,
+and the page says that one record could not be compared.
+
+Screening uses the CPF or CNPJ of a contact (`finance_contact_documents`, decrypted in memory) and every CNPJ Domicílio links to it, in both matching directions. The record of an erased contact keeps one number: the one in `finance_contact_documents`, or else a CNPJ of Domicílio. A number that is only in the older column `contacts.tax_document_encrypted` is not compared until #525 moves it to `finance_contact_documents`. Case opposing parties have no document field. Those records are screened by name where no identifier is available. The service does not infer CPF from lawyer-representative records or pull identifiers from free text. #113 will add screening of minimal retained conflict records after a lead is erased.
 
 ## Conversion and clearance
 
@@ -67,14 +86,17 @@ The `conflict_clearances` table stores the firm, opportunity, actor, timestamp, 
 ## Registered cases (#519)
 
 Registering a case runs the same check on its client and its opposing party, and so does an edit that changes one of the
-two. Merging two contacts does not check their cases again: it is one person. The case is always saved. The outcome is in `legal_cases.conflict_status`:
+two. The edit reads the case again under the lock, so two edits at once leave the status of the parties that stay. Merging
+two contacts does not check their cases again: it is one person. The case is always saved. The outcome is in
+`legal_cases.conflict_status`:
 
 | Value | Meaning | Dossier |
 | --- | --- | --- |
 | `NULL` | Nobody checked the case: it is older than the check, or it names neither a client nor an opposing party | “Conflitos ainda não verificados.” |
 | `clear` | No match in the last check | “Nenhum possível conflito na última verificação.” |
+| `partial` | No match, but a record could not be read or the opposing party is no name | “Nenhum possível conflito no que foi comparado, mas algo ficou de fora.” |
 | `possible` | At least one match without a clearance | Warning above the dossier |
-| `incomplete` | The check hit a limit, so it found nothing out | Warning above the dossier |
+| `incomplete` | The check hit a limit or failed, so it found nothing out | Warning above the dossier |
 | `released` | Every match has a clearance | “Possíveis conflitos liberados com justificativa.” |
 
 **Why the save does not wait for a reason.** The person who types a case often may not clear it, a deadline may be running,
@@ -84,10 +106,12 @@ The warning stands for everybody who opens the case until an authorized person c
 The status is a reminder of the last check, not a live result: a client registered later does not change it. The matches are
 never in the page. The person asks for them, and the check runs again. Whoever may edit the case may check it. An
 Administrator, or the AutonomousLawyer who is responsible for the case and may edit it, may clear it, with the same
-justification, snapshot and fingerprints as an opportunity. `conflict_clearances` holds an opportunity or a case, never
+justification, snapshot and fingerprints as an opportunity. The fingerprints of a case hold its client: a reason given for
+one client says nothing about the next, so a new client needs a new clearance. `conflict_clearances` holds an opportunity or a case, never
 both. Case writes take the firm lock first; a clearance locks firm, membership and case, in the order of ADR 0023.
 
-The log has `legal_case.conflict_checked` (counts) and `legal_case.conflict_cleared` (the ID of the clearance). They are
+The log has `legal_case.conflict_checked` (counts) and `legal_case.conflict_cleared` (the ID of the clearance). The page
+of the case gets neither, because the counts include cases that the reader may not know of. The entries are
 bookkeeping and no movement for the stagnation alerts. The erasure of a client deletes the clearances of their cases,
 because a reason may name them, and sets the status of these cases back to `NULL`.
 
