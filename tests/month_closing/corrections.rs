@@ -1,6 +1,6 @@
 use super::{assert_closed, office, status_of};
 use app::models::Firm;
-use app::services::{bank_reconciliation, finance};
+use app::services::{bank_reconciliation, finance, finance_books};
 use laravel::db::query;
 use laravel::testing::prelude::*;
 
@@ -40,7 +40,9 @@ async fn a_late_correction_counts_in_the_open_month_and_names_the_closed_one(app
     assert_eq!(corrected_by(firm, undone).await?, corrects_june());
 
     assert_eq!(office.books("2027-06").await?, june, "June stays as it was closed");
-    assert_eq!(office.books("2027-10").await?.1, (700 - 5_000 - 1_000).to_string());
+    // Money that comes back is "entrada" in the books, so the result says what the three corrections add up to.
+    let october = finance_books::month_result(firm, "2027-10").await?;
+    assert_eq!(october.result_cents, (5_000 + 1_000 - 700).to_string());
     let listed = finance::entries(firm).await?;
     let shown = listed.iter().find(|entry| entry.id == typed).expect("the entry");
     assert_eq!(shown.corrects_month.as_deref(), Some(JUNE));

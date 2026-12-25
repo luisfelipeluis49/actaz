@@ -1,7 +1,7 @@
 use super::{Office, assert_closed, emit, june_draft, office, open_account};
 use crate::common::finance::category;
 use app::services::{bank_reconciliation, finance, invoicing};
-use laravel::db::query;
+use laravel::db::{self, query};
 use laravel::testing::prelude::*;
 
 const DAY: &str = "2027-06-15";
@@ -153,10 +153,17 @@ async fn the_database_refuses_a_write_that_no_service_checked(app: Application) 
     let rent = category(firm, "aluguel").await?;
     let text = laravel::crypt::encrypt_string("Aluguel")?;
     for (day, month) in [(DAY, OCTOBER), (NOW, JUNE)] {
-        let written = query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
-            VALUES({firm},{bank},{rent},1,'saida',{day}::date,{month}::date,{text},{member})").insert().await;
+        // The competence is checked when the transaction ends, because a settlement comes after its entry.
+        let written = db::transaction(async |_| {
+            query!("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by)
+                VALUES({firm},{bank},{rent},1,'saida',{day}::date,{month}::date,{text},{member})").insert().await?;
+            Ok(())
+        })
+        .await;
         assert!(written.is_err(), "{day} {month}");
     }
+    let stored = query!("SELECT count(*) FROM finance_entries WHERE firm_id={firm} AND amount_cents=1");
+    assert_eq!(stored.scalar::<i64>().await?, Some(0));
     let bill = june.open_bill;
     let amount = query!("UPDATE finance_titles SET amount_cents=1 WHERE id={bill}");
     assert!(amount.update().await.is_err());
