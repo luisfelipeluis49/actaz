@@ -1,8 +1,12 @@
 // pt-BR strings for the taxes module ("Impostos", #72, ADR 0072). Estimates only.
 
+/** The one page with every tax setting. `#regime`, `#iss`, `#perfil`, `#nfse`, `#nfse-ibscbs` or `#perfil/<field>` leads to its place. */
+export const TAX_SETTINGS = '/erp/adm/impostos/config';
+
 export const impostosPtBR = {
     pageTitle: 'Impostos',
-    configTitle: 'Perfil tributário',
+    configTitle: 'Configurações fiscais',
+    configDescription: 'Tudo o que muda os impostos, as faturas e as notas do escritório.',
     disclaimer: 'Estimativa — confirme com seu contador.',
     intro: 'Estimativa mensal dos tributos sobre a receita do escritório, calculada com os dados do financeiro. Não substitui a apuração oficial, não emite guias e não transmite nada a órgãos públicos.',
     notApplicable:
@@ -20,6 +24,16 @@ export const impostosPtBR = {
     } as Record<string, string>,
     summary: {
         revenue: 'Receita bruta do mês',
+        /** On the cash basis the month that has not ended counts up to today. */
+        revenueUntilToday: 'Receita bruta do mês até hoje',
+        /** In a firm on the cash basis two amounts count: what came in and what was done. */
+        received: 'Recebido no mês, com os impostos retidos',
+        receivedUntilToday: 'Recebido no mês até hoje, com os impostos retidos',
+        services: 'Serviços do mês',
+        twoBases:
+            'No regime de caixa, IRPJ e CSLL são calculados sobre o que o escritório recebeu no mês. CBS, IBS e ISS são calculados sobre os serviços prestados no mês, mesmo que ainda não pagos.',
+        twoBasesFixedIss:
+            'No regime de caixa, IRPJ e CSLL são calculados sobre o que o escritório recebeu no mês. CBS e IBS são calculados sobre os serviços prestados no mês, mesmo que ainda não pagos. O ISS é um valor fixo por profissional.',
         estimated: 'Tributos estimados',
         credits: 'Retenções creditadas',
         net: 'Líquido a pagar',
@@ -27,7 +41,7 @@ export const impostosPtBR = {
         rbt12: 'RBT12 (receita de 12 meses, sem o mês anterior a este)',
         rbt12Source: {
             calculado: 'calculada',
-            informado: 'informada no perfil',
+            informado: 'informada nas configurações',
             proporcional: 'proporcional (sem histórico: receita do mês × 12)',
         } as Record<string, string>,
         notCalculated: 'Não calculado',
@@ -72,17 +86,23 @@ export const impostosPtBR = {
         cofins: 'COFINS',
         iss: 'ISS',
     } as Record<string, string>,
+    /** Which amount a tax follows, below its name. Only in a firm on the cash basis. */
+    lineBasis: {
+        received: 'sobre o recebido no mês',
+        services: 'sobre os serviços do mês',
+        fixed: 'valor fixo por profissional',
+    },
     /** Why a month has no estimate. */
     notCalculated: {
         antes_do_inicio: (start: string) =>
             `O ActaZ só calcula impostos de meses a partir de ${start}, quando começam a CBS e o IBS. Este mês não está calculado; confira os valores com seu contador.`,
         sem_aliquota_iss: () =>
-            'Falta a alíquota de ISS da prefeitura. Informe em Faturamento, na "Configuração de ISS".',
+            'Falta a alíquota de ISS da prefeitura. Informe em Configurações fiscais, na "Configuração de ISS".',
         sem_resposta_reducao: () =>
-            'Falta dizer se o escritório tem a redução de 30% de IBS e CBS. Informe em Faturamento, nas configurações de NFS-e.',
+            'Falta dizer se o escritório tem a redução de 30% de IBS e CBS. Informe em Configurações fiscais, na parte de NFS-e.',
         ano_sem_aliquotas: () => 'O ActaZ ainda não tem as alíquotas deste ano, então este mês não está calculado.',
         iss_fixo_sem_valor: () =>
-            'O escritório tem ISS fixo, mas falta o valor por profissional. Informe no perfil tributário.',
+            'O escritório tem ISS fixo, mas falta o valor por profissional. Informe em Configurações fiscais.',
         simples_ibs_fora_do_das: () =>
             'O escritório escolheu recolher o IBS fora do DAS (opção 2 — CBS no DAS, IBS no regime regular), e o ActaZ não calcula essa opção com créditos de IBS. Confira os valores com seu contador.',
         simples_ibscbs_fora_do_das: () =>
@@ -106,9 +126,9 @@ export const impostosPtBR = {
         acima_sublimite_simples:
             'A receita de 12 meses passa de R$ 3,6 milhões. Acima desse valor, ISS e IBS são pagos fora do DAS e não estão nesta estimativa.',
         simples_opcao_nao_informada:
-            'A estimativa considera CBS e IBS dentro do DAS. Se o escritório escolheu pagar fora, informe em Faturamento, nas configurações de NFS-e.',
+            'A estimativa considera CBS e IBS dentro do DAS. Se o escritório escolheu pagar fora, informe em Configurações fiscais, na parte de NFS-e.',
         simples_regime_caixa:
-            'A partir de 2027, o Simples Nacional não admite o regime de caixa (Resolução CGSN 190/2026). Esta estimativa usa o regime de competência, mesmo com o escritório ainda marcado como caixa. Altere o reconhecimento de receita em Finanças.',
+            'A partir de 2027, o Simples Nacional não admite o regime de caixa (Resolução CGSN 190/2026). Esta estimativa usa o regime de competência, mesmo com o escritório ainda marcado como caixa. Altere o reconhecimento da receita em Configurações fiscais.',
         cbs_ibs_sem_creditos:
             'CBS e IBS são calculados sobre os serviços do mês, mesmo que ainda não pagos. Os créditos das compras do escritório não são descontados, então o valor a pagar pode ser menor.',
         irpj_csll_base:
@@ -122,7 +142,7 @@ export const impostosPtBR = {
         retencao_digitada:
             'Há faturas com valor de tributos federais retidos digitado à mão. Ele conta na receita, mas não entra nas retenções abatidas, porque o ActaZ não sabe quanto é de cada tributo. Confira o abatimento com seu contador.',
         rbt12_historico_curto:
-            'Há menos de 12 meses de receita no sistema, então a RBT12 calculada pode estar abaixo da real. Informe a RBT12 no perfil tributário se necessário.',
+            'Há menos de 12 meses de receita no sistema, então a RBT12 calculada pode estar abaixo da real. Informe a RBT12 em Configurações fiscais se necessário.',
         cpp_fora_do_das:
             'No Anexo IV a contribuição patronal previdenciária (CPP) é paga à parte e não está nesta estimativa.',
         irpj_csll_trimestral:
@@ -147,13 +167,18 @@ export const impostosPtBR = {
         backToLive: 'Voltar à estimativa atual',
     },
     exportCsv: 'Exportar CSV',
-    configLink: 'Perfil tributário',
+    configLink: 'Configurações fiscais',
+    fix: 'Abrir a configuração',
     back: 'Voltar à apuração',
     profile: {
-        regimeTitle: 'Regime',
-        regimeNote:
-            'O regime tributário e o reconhecimento de receita são definidos em Finanças. Aqui ficam apenas alíquotas e vencimentos.',
-        financeLink: 'Alterar regime em Finanças',
+        title: 'Alíquotas e vencimentos da estimativa',
+        locked: {
+            finance: 'O regime e o ISS são alterados por quem pode gerir o financeiro.',
+            profile: 'As alíquotas e os vencimentos são alterados por quem pode gerir os impostos.',
+            nfse: 'Só um administrador do escritório altera a emissão de NFS-e, a tributação de IBS e CBS e o certificado.',
+        },
+        nfseLink: 'Ir para a NFS-e',
+        issLink: 'Ir para a configuração de ISS',
         simplesTitle: 'Simples Nacional',
         annex: 'Anexo',
         annexOptions: {
@@ -168,20 +193,20 @@ export const impostosPtBR = {
         simplesIbsCbs: (option: string | null) => {
             const label =
                 (option ? impostosPtBR.simplesRegime.options[option] : undefined) ?? impostosPtBR.simplesRegime.unset;
-            return `${impostosPtBR.simplesRegime.label}: ${label}. Altere em Faturamento, nas configurações de NFS-e.`;
+            return `${impostosPtBR.simplesRegime.label}: ${label}. Altere na parte de NFS-e.`;
         },
         presumidoTitle: 'Lucro Presumido',
         ibscbsReduction: (status: string | null) => {
             if (status === 'reduzida_30') {
-                return 'IBS e CBS (2027+): redução de 30% confirmada (CST 200 / 200052). Altere em Faturamento, nas configurações de NFS-e.';
+                return 'IBS e CBS (2027+): redução de 30% confirmada (CST 200 / 200052). Altere na parte de NFS-e.';
             }
             if (status === 'reduzida_pendente') {
-                return 'IBS e CBS (2027+): redução de 30% pendente de confirmação dos cinco requisitos. Confirme em Faturamento, nas configurações de NFS-e.';
+                return 'IBS e CBS (2027+): redução de 30% pendente de confirmação dos cinco requisitos. Confirme na parte de NFS-e.';
             }
             if (status === 'cheia') {
-                return 'IBS e CBS (2027+): alíquota cheia (CST 000 / 000001). Altere em Faturamento, nas configurações de NFS-e.';
+                return 'IBS e CBS (2027+): alíquota cheia (CST 000 / 000001). Altere na parte de NFS-e.';
             }
-            return 'IBS e CBS (2027+): não informado (obrigatório para estimar CBS e IBS). Informe em Faturamento, nas configurações de NFS-e.';
+            return 'IBS e CBS (2027+): não informado (obrigatório para estimar CBS e IBS). Informe na parte de NFS-e.';
         },
         presumption: 'Presunção de lucro (%)',
         irpj: 'IRPJ (%)',
@@ -190,9 +215,8 @@ export const impostosPtBR = {
         csll: 'CSLL (%)',
         issTitle: 'ISS',
         issRate: (rate: string | null) =>
-            `Alíquota de ISS: ${rate ? `${rate}%` : 'não informada'}. Altere em Faturamento, na "Configuração de ISS".`,
-        issIsFixed: 'O escritório tem ISS fixo. Altere em Faturamento, na "Configuração de ISS".',
-        invoicingLink: 'Abrir Faturamento',
+            `Alíquota de ISS: ${rate ? `${rate}%` : 'não informada'}. Altere na "Configuração de ISS".`,
+        issIsFixed: 'O escritório tem ISS fixo. Altere na "Configuração de ISS".',
         issFixed: 'ISS fixo por profissional (R$)',
         issProfessionals: 'Profissionais habilitados',
         dueTitle: 'Vencimentos (dia do mês seguinte)',
@@ -201,7 +225,7 @@ export const impostosPtBR = {
         issDay: 'ISS',
         dueNote:
             'Quando o dia cai em sábado ou domingo, o vencimento é antecipado para a sexta-feira. CBS e IBS vencem no último dia útil do mês seguinte. Feriados não são considerados.',
-        save: 'Salvar perfil',
+        save: 'Salvar alíquotas e vencimentos',
         revision: 'Revisão',
     },
 };

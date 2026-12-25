@@ -17,6 +17,7 @@ pub struct RequirementInput {
     pub label: String,
     pub expected_kind: String,
     pub max_age_days: Option<i32>,
+    #[validate(required.message("Selecione de quem é o documento."))]
     pub contact_id: i64,
 }
 

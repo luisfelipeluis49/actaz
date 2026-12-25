@@ -71,14 +71,14 @@ function Listings({ kind, hearings, examinations, onHearing, onExamination }: Li
     );
 }
 
-interface DialogsProps extends Pick<Props, 'cases' | 'members'> {
+interface DialogsProps extends Pick<Props, 'cases'> {
     hearing: HearingView | 'new' | null;
     examination: ExaminationView | 'new' | null;
     closeHearing: () => void;
     closeExamination: () => void;
 }
 
-function AgendaDialogs({ hearing, examination, cases, members, closeHearing, closeExamination }: DialogsProps) {
+function AgendaDialogs({ hearing, examination, cases, closeHearing, closeExamination }: DialogsProps) {
     return (
         <>
             {hearing !== null && (
@@ -86,7 +86,6 @@ function AgendaDialogs({ hearing, examination, cases, members, closeHearing, clo
                     hearing={hearing === 'new' ? null : hearing}
                     caseId={null}
                     cases={cases}
-                    members={members}
                     onClose={closeHearing}
                 />
             )}
@@ -95,7 +94,6 @@ function AgendaDialogs({ hearing, examination, cases, members, closeHearing, clo
                     examination={examination === 'new' ? null : examination}
                     caseId={null}
                     cases={cases}
-                    members={members}
                     onClose={closeExamination}
                 />
             )}
@@ -151,7 +149,6 @@ export default function Index({ firm, filters, period, hearings, examinations, c
                 hearing={editing.hearing}
                 examination={editing.examination}
                 cases={cases}
-                members={members}
                 closeHearing={() => editing.setHearing(null)}
                 closeExamination={() => editing.setExamination(null)}
             />

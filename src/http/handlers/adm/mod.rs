@@ -8,6 +8,7 @@ pub mod public_api;
 pub mod security;
 pub mod site_identity;
 pub mod site_theme;
+pub mod tax_settings;
 pub mod taxes;
 pub mod users;
 pub mod whatsapp;

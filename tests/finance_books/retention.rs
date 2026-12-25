@@ -1,5 +1,5 @@
 use super::{
-    account, approved_time_entry, entry, foreign_firm, grant_permission, issue_invoice, setup, stored_receipt,
+    account, approved_time_entry, entry, foreign_firm, grant_permission, issue_invoice, setup, setup_on, stored_receipt,
 };
 use crate::common::finance::{category, member_id};
 use app::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
@@ -455,8 +455,8 @@ async fn company_with_old_number(firm: &Firm, admin: &User) -> laravel::Result<i
 /// Such a number, kept until a person looks at it, does not take the client out of the books and is named on the
 /// retention page. Saving another number there leaves it, because the page cannot settle it (ADR 0096).
 #[laravel::test]
-async fn an_old_number_to_check_keeps_the_classification(_: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup().await?;
+async fn an_old_number_to_check_keeps_the_classification(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_on(&app, "2027-05-05").await?;
     let company = company_with_old_number(&firm, &admin).await?;
     let report = finance_books::books_report(firm.id, admin.id, "2027-04", "2027-04").await?;
     let listed: Vec<_> = report

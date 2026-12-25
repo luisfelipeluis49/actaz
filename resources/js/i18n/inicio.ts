@@ -96,6 +96,11 @@ export const inicioText = {
         empty: 'Nenhum prazo em aberto.',
         create: 'Novo prazo',
         sealed: 'Segredo de justiça',
+        needsAssignee: 'Precisa de responsável',
+        waiting: (count: number) =>
+            count === 1
+                ? '1 prazo em aberto precisa de responsável'
+                : `${count} prazos em aberto precisam de responsável`,
     },
     publications: {
         title: 'Intimações',

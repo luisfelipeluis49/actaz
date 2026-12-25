@@ -1,4 +1,4 @@
-use super::{account, entry, setup};
+use super::{account, entry, setup, setup_on};
 use crate::common::finance::{category, member_id};
 use app::models::{Firm, User};
 use app::services::{finance, finance_books};
@@ -92,8 +92,8 @@ async fn plain_entry(
 }
 
 #[laravel::test]
-async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(_: Application) -> laravel::Result<()> {
-    let (firm, admin, _) = setup().await?;
+async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_on(&app, "2028-02-01").await?;
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
     let bank = account(firm.id, &admin, "Orçamento reversões").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
@@ -293,9 +293,9 @@ async fn assert_personal_and_restore_cash(firm_id: i64) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn budget_actual_follows_recognition_and_excludes_personal_transfers_and_third_party_passives(
-    _: Application,
+    app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _) = setup().await?;
+    let (firm, admin, _) = setup_on(&app, "2028-02-01").await?;
     let bank = account(firm.id, &admin, "Books test").await?;
     let second_bank = account(firm.id, &admin, "Books transfer").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;

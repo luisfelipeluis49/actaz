@@ -4,8 +4,9 @@
 //! The regime (`firms.tax_regime`) and the revenue recognition (`firms.revenue_recognition`) stay on `firms`; the
 //! profile holds only rates and due days. Revenue comes from the finance module: received money (cash basis) or
 //! issued invoices and titles (accrual), always net of reimbursements, client funds, transfers and personal items.
-//! A Simples Nacional month from 2027 is always by accrual. Credits come from the withholdings stored on issued invoices, never from the profile. CBS, IBS and ISS
-//! follow the rules of the note (`services::nfse`).
+//! A Simples Nacional month from 2027 is always by accrual. Credits come from the withholdings stored on issued
+//! invoices, never from the profile. CBS, IBS and ISS follow the services of the month and the rules of the note
+//! (`services::nfse`).
 
 pub mod calc;
 
@@ -50,7 +51,7 @@ mod cents_str {
 }
 
 mod opt_cents_str {
-    use serde::Serializer;
+    use serde::{Deserialize, Deserializer, Serializer};
 
     #[allow(clippy::ref_option)]
     pub fn serialize<S: Serializer>(value: &Option<i64>, serializer: S) -> Result<S::Ok, S::Error> {
@@ -58,6 +59,12 @@ mod opt_cents_str {
             Some(value) => serializer.serialize_str(&value.to_string()),
             None => serializer.serialize_none(),
         }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+        Option::<String>::deserialize(deserializer)?
+            .map(|cents| cents.parse().map_err(serde::de::Error::custom))
+            .transpose()
     }
 }
 

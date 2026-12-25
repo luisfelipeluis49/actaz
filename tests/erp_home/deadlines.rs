@@ -61,6 +61,7 @@ async fn an_entry_carries_its_case_dates_and_links(app: Application) -> laravel:
             "internal_date": "2027-03-10",
             "days_left": 2,
             "state": "warning",
+            "needs_assignee": true,
             "href": format!("/erp/juridico/prazos/{}", first.id),
         })
     );

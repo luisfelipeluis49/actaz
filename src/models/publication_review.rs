@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use laravel::auth::policy;
-use laravel::db::Builder;
+use laravel::db::{self, Builder};
 use laravel::model::{model, update};
 use laravel::prelude::Enum;
 use laravel::time::{Timestamp, civil::Date};
@@ -18,9 +18,10 @@ use serde_json::json;
 
 use crate::models::court::choose_unit;
 use crate::models::deadline::{calculate_or_invalid, request_for};
-use crate::models::deadline_review::supersede_pending;
+use crate::models::deadline_change::{DeadlineChange, DeadlineChangeKind};
+use crate::models::deadline_review::{REVIEW_WAITS, supersede_pending};
 use crate::models::{Deadline, FirmUser, LegalCase, User, record_activity};
-use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, TriggerKind};
+use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, HandBasis, TriggerKind};
 
 /// The source cancelled the publication (`ativo = false`, `data_cancelamento` or `motivo_cancelamento`).
 pub const KIND_CANCELLED: &str = "cancelled";
@@ -70,6 +71,20 @@ pub enum ReviewDecision {
     Recalculate,
     /// Close the deadline as cancelled (`cancelled_at`, `cancelled_by_id`, `cancellation_reason`).
     Cancel,
+}
+
+/// The decision as the form sends it.
+pub struct ReviewAnswer {
+    pub decision: ReviewDecision,
+    /// Required to recalculate, like the fatal date the user saw in the preview.
+    pub trigger_date: Option<Date>,
+    pub confirmed_fatal_deadline: Option<Date>,
+    pub court_ref: Option<String>,
+    /// Required to cancel.
+    pub reason: Option<String>,
+    /// [`Deadline::revision`] when the page was opened: a recalculation or a cancellation decides about that deadline,
+    /// not about one that somebody changed meanwhile (#519).
+    pub seen_revision: Option<String>,
 }
 
 pub struct PublicationReviewPolicy;
@@ -150,48 +165,41 @@ impl PublicationReview {
             .ok_or_else(|| laravel::abort(404))
     }
 
-    /// Applies the decision and logs it. `trigger_date` and `confirmed_fatal_deadline` are required to recalculate
-    /// (the fatal date the user saw in the preview); `reason` is required to cancel.
-    pub async fn decide(
-        self,
-        actor: &User,
-        decision: ReviewDecision,
-        trigger_date: Option<Date>,
-        confirmed_fatal_deadline: Option<Date>,
-        court_ref: Option<String>,
-        reason: Option<String>,
-    ) -> laravel::Result<PublicationReview> {
+    /// Applies the decision and logs it.
+    pub async fn decide(self, actor: &User, answer: ReviewAnswer) -> laravel::Result<PublicationReview> {
         if !self.is_pending() {
             return Err(invalid("decision", "Esta revisão já foi decidida."));
         }
-        let reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        let reason = answer.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+        let seen = answer.seen_revision.as_deref();
 
-        match decision {
-            ReviewDecision::Keep => self.keep(actor, reason).await,
+        match answer.decision {
+            ReviewDecision::Keep => db::transaction(async |_| Box::pin(self.keep(actor, reason)).await).await,
             ReviewDecision::Recalculate => {
-                let Some(trigger_date) = trigger_date else {
+                let Some(trigger_date) = answer.trigger_date else {
                     return Err(invalid("trigger_date", "Informe a data do marco inicial."));
                 };
-                let Some(confirmed) = confirmed_fatal_deadline else {
+                let Some(confirmed) = answer.confirmed_fatal_deadline else {
                     return Err(invalid(
                         "trigger_date",
                         "Confira o novo prazo fatal calculado antes de salvar.",
                     ));
                 };
                 let confirmed = (trigger_date, confirmed);
-                self.recalculate(actor, confirmed, court_ref, reason).await
+                let recalculated = self.recalculate(actor, seen, confirmed, answer.court_ref, reason);
+                db::transaction(async |_| Box::pin(recalculated).await).await
             }
             ReviewDecision::Cancel => {
                 let Some(reason) = reason else {
                     return Err(invalid("reason", "Informe o motivo do cancelamento do prazo."));
                 };
-                self.cancel(actor, reason).await
+                db::transaction(async |_| Box::pin(self.cancel(actor, seen, reason)).await).await
             }
         }
     }
 
     async fn keep(mut self, actor: &User, reason: Option<String>) -> laravel::Result<PublicationReview> {
-        let deadline = self.deadline().await?;
+        let deadline = self.locked_deadline().await?;
         self.resolve(STATUS_KEPT, actor, reason, None, None).await?;
 
         record_activity(
@@ -215,17 +223,19 @@ impl PublicationReview {
     async fn recalculate(
         mut self,
         actor: &User,
+        seen: Option<&str>,
         (trigger_date, confirmed_fatal_deadline): (Date, Date),
         court_ref: Option<String>,
         reason: Option<String>,
     ) -> laravel::Result<PublicationReview> {
-        let mut deadline = self.open_deadline().await?;
+        let mut deadline = self.open_deadline(seen).await?;
         let changes = (trigger_date, court_ref.as_deref());
         let (request, calculation) =
             confirmed_recalculation(self.firm_id, &deadline, changes, confirmed_fatal_deadline).await?;
 
-        let previous_fatal = deadline.fatal_deadline;
+        let before = deadline.clone();
         update!(deadline {
+            hand_basis: None::<HandBasis>,
             trigger_date: Some(trigger_date),
             availability_date: (request.trigger_kind == TriggerKind::Availability)
                 .then_some(trigger_date)
@@ -237,17 +247,13 @@ impl PublicationReview {
             calculation: Some(serde_json::to_value(&calculation)?),
         })
         .await?;
+        let kind = DeadlineChangeKind::PublicationRecalculated;
+        DeadlineChange::record(kind, &before, &deadline, Some(actor.id), reason.as_deref()).await?;
         // A pending #25 proposal was computed from the old trigger date, so it no longer applies...
         supersede_pending(deadline.id).await?;
-        self.resolve(
-            STATUS_RECALCULATED,
-            actor,
-            reason,
-            Some(calculation.fatal_date),
-            Some(trigger_date),
-        )
-        .await?;
-        self.log_recalculation(actor, &deadline, previous_fatal, trigger_date, &calculation)
+        let (fatal, trigger) = (Some(calculation.fatal_date), Some(trigger_date));
+        self.resolve(STATUS_RECALCULATED, actor, reason, fatal, trigger).await?;
+        self.log_recalculation(actor, &deadline, before.fatal_deadline, trigger_date, &calculation)
             .await?;
 
         Ok(self)
@@ -283,8 +289,9 @@ impl PublicationReview {
         Ok(())
     }
 
-    async fn cancel(mut self, actor: &User, reason: String) -> laravel::Result<PublicationReview> {
-        let mut deadline = self.open_deadline().await?;
+    async fn cancel(mut self, actor: &User, seen: Option<&str>, reason: String) -> laravel::Result<PublicationReview> {
+        let mut deadline = self.open_deadline(seen).await?;
+        let before = deadline.clone();
 
         update!(deadline {
             cancelled_at: Some(laravel::now().timestamp()),
@@ -292,6 +299,8 @@ impl PublicationReview {
             cancellation_reason: Some(reason.clone()),
         })
         .await?;
+        let kind = DeadlineChangeKind::PublicationCancelled;
+        DeadlineChange::record(kind, &before, &deadline, Some(actor.id), Some(&reason)).await?;
         supersede_pending(deadline.id).await?;
         self.resolve(STATUS_CANCELLED, actor, Some(reason), None, None).await?;
 
@@ -315,16 +324,52 @@ impl PublicationReview {
         Ok(self)
     }
 
-    /// The deadline, if still open. Recalculating or cancelling a deadline closed in the meantime is refused.
-    async fn open_deadline(&self) -> laravel::Result<Deadline> {
-        let deadline = self.deadline().await?;
+    /// The deadline, locked, while this review still waits for a decision. A filed deadline waits for its double check
+    /// first: if the filing is returned, the review matters again (#519).
+    async fn locked_deadline(&self) -> laravel::Result<Deadline> {
+        let deadline = Deadline::locked(self.firm_id, self.deadline_id).await?;
+        let still_pending = PublicationReview::query()
+            .filter(PublicationReview::id.eq(self.id) & PublicationReview::status.eq(STATUS_PENDING))
+            .exists()
+            .await?;
+        if !still_pending {
+            return Err(invalid("decision", "Esta revisão já foi decidida."));
+        }
+        if deadline.awaits_double_check() {
+            return Err(invalid("decision", REVIEW_WAITS));
+        }
+        Ok(deadline)
+    }
+
+    /// [`Self::locked_deadline`], if it may still change and is the one the person saw: one closed in the meantime can
+    /// only stay as it is, and a date set meanwhile is not replaced by an old page.
+    async fn open_deadline(&self, seen: Option<&str>) -> laravel::Result<Deadline> {
+        let deadline = self.locked_deadline().await?;
         if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() {
             return Err(invalid(
                 "decision",
                 "O prazo já foi encerrado; só é possível mantê-lo como está.",
             ));
         }
+        deadline.ensure_seen(seen, "decision")?;
         Ok(deadline)
+    }
+
+    /// Closes the pending review of a deadline someone cancelled on its own page (#519): nothing is left to decide.
+    /// The reason stays, encrypted, in the deadline's history.
+    pub async fn close_for_cancelled(deadline: &Deadline, actor: &User) -> laravel::Result<()> {
+        let pending = PublicationReview::query()
+            .filter(
+                PublicationReview::firm_id.eq(deadline.firm_id)
+                    & PublicationReview::deadline_id.eq(deadline.id)
+                    & PublicationReview::status.eq(STATUS_PENDING),
+            )
+            .first()
+            .await?;
+        if let Some(mut review) = pending {
+            review.resolve(STATUS_CANCELLED, actor, None, None, None).await?;
+        }
+        Ok(())
     }
 
     async fn resolve(

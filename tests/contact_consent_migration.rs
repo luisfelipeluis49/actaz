@@ -11,6 +11,7 @@ mod contact_interactions;
 
 /// The test harness starts on the latest schema; these statements restore the legacy shape.
 const LEGACY_SHAPE_SQL: &[&str] = &[
+    "DROP TABLE IF EXISTS deadline_changes",
     "DROP TABLE IF EXISTS firm_certificate_usage_logs",
     "DROP FUNCTION IF EXISTS reject_firm_certificate_usage_log_mutation()",
     "DROP TABLE IF EXISTS nfse_documents",
@@ -120,6 +121,7 @@ const LEGACY_SHAPE_SQL: &[&str] = &[
     "ALTER TABLE time_entries DROP CONSTRAINT time_entries_invoice_fk",
     "ALTER TABLE time_entries DROP COLUMN invoice_id",
     "ALTER TABLE case_expenses DROP CONSTRAINT case_expenses_invoice_fk, DROP COLUMN invoice_id",
+    "DROP VIEW finance_accrual_movements",
     "DROP TABLE invoices",
     // The collection outbox has a firm-scoped contact foreign key and references mail_outbox.
     "DROP TABLE collection_outbox",

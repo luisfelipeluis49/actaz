@@ -20,6 +20,9 @@ struct EntryInput {
     description: String,
     contact_id: Option<i64>,
     legal_case_id: Option<i64>,
+    /// Money out on an income category: the person confirms that it gives income back.
+    #[serde(default)]
+    income_refund: bool,
 }
 
 #[laravel::input]
@@ -87,7 +90,7 @@ pub(super) async fn create_entry(
     if let Some(legal_case) = visible_case {
         SealedCaseView::record(user.id, &legal_case, "finance_entry_link").await?;
     }
-    finance::create_entry(
+    finance::create_manual_entry(
         firm_id,
         finance::NewEntry {
             account_id: input.account_id,
@@ -102,6 +105,7 @@ pub(super) async fn create_entry(
             created_by: ctx.membership.id,
             audit_user_id: user.id,
         },
+        input.income_refund,
     )
     .await?;
     Ok(Redirect::to(PATH))

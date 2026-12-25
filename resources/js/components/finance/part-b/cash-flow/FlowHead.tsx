@@ -12,10 +12,13 @@ export const CASH_FLOW_URL = '/erp/financeiro/fluxo-de-caixa';
 const TITLES_URL = '/erp/financeiro/titulos';
 
 /** "R$ 89.337,00 em caixa hoje, R$ 189.382,00 previstos para 22/03/2027". */
-export function flowSummary({ balanceToday, periods }: Flow, { accounts, filters }: FlowPage, now: string): string {
-    if (balanceToday === null) return 'Sem movimentos no período';
+export function flowSummary(flow: Flow, { accounts, filters }: FlowPage, now: string): string {
+    const { startingBalance, startsLater, periods } = flow;
+    if (startingBalance === null) return 'Sem movimentos no período';
     const account = accounts.find(({ id }) => id === filters.account_id);
-    const held = `${money(balanceToday)} ${account ? `em ${account.name}` : 'em caixa'} hoje`;
+    const place = account ? `em ${account.name}` : 'em caixa';
+    const day = startsLater ? `previstos ${place} no início de ${shortDate(filters.from)}` : `${place} hoje`;
+    const held = `${money(startingBalance)} ${day}`;
     const last = periods[periods.length - 1]?.balance;
     return last && filters.until > now ? `${held}, ${money(last)} previstos para ${shortDate(filters.until)}` : held;
 }
@@ -73,6 +76,17 @@ export function FlowFilterBar({ accounts, filters, problem, limits, size, resize
 }
 
 const LINK = 'ax-focus-ring rounded-control underline underline-offset-4';
+
+/** The period starts after today, so even its first balance is only expected. */
+export function StartsLater({ flow, from }: { flow: Flow; from: string }) {
+    if (!flow.startsLater || flow.startingBalance === null) return null;
+    return (
+        <Notice tone="info" role="status">
+            O saldo no início de {shortDate(from)} é uma previsão: o que há em caixa hoje, mais o que deve entrar e
+            menos o que deve sair até lá. Títulos já vencidos não entram.
+        </Notice>
+    );
+}
 
 /** When the money is expected to run out. */
 export function LowBalance({ flow, grouping }: { flow: Flow; grouping: Grouping }) {

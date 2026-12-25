@@ -103,7 +103,27 @@ async fn purge_alert_records(s: &Scope) -> laravel::Result<u64> {
     )
     .delete()
     .await?;
-    // Assisted court-filing packages (#212, ADR 0079): packages, attachments and attempts (cascade) go with the case.
+    scrub_deadline_reasons(s).await?;
+    purge_filing_packages(s).await
+}
+
+/// Why the dates of a deadline changed (#519, ADR 0097): the free text goes, the dates and who changed them stay.
+async fn scrub_deadline_reasons(s: &Scope) -> laravel::Result<u64> {
+    let (_, cutoff, case_id, firm_id, finals) = s.parts();
+    db::query!(
+        "UPDATE deadline_changes ch SET reason_encrypted = NULL FROM deadlines d, legal_cases c \
+             WHERE ch.deadline_id = d.id AND ch.firm_id = d.firm_id AND d.legal_case_id = c.id AND d.firm_id = c.firm_id \
+             AND ch.reason_encrypted IS NOT NULL \
+             AND c.status IN ({...finals}) AND c.closed_on IS NOT NULL AND c.closed_on < {cutoff} \
+             AND ({case_id}::bigint IS NULL OR (c.id = {case_id} AND c.firm_id = {firm_id}))"
+    )
+    .update()
+    .await
+}
+
+/// Assisted court-filing packages (#212, ADR 0079): packages, attachments and attempts (cascade) go with the case.
+async fn purge_filing_packages(s: &Scope) -> laravel::Result<u64> {
+    let (_, cutoff, case_id, firm_id, finals) = s.parts();
     db::query!(
         "DELETE FROM filing_packages fp USING legal_cases c \
              WHERE fp.legal_case_id = c.id AND fp.firm_id = c.firm_id \

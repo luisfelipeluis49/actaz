@@ -38,8 +38,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let categories = finance::categories(ctx.firm.id).await?;
     let fiscal = load_firm_fiscal(ctx.firm.id).await?;
     let iss = invoicing::iss_settings(ctx.firm.id).await?;
-    let iss_options = invoicing::iss_rate_options(ctx.firm.id).await?;
-    let nfse_bundle = load_nfse_props(&ctx.firm, &fiscal.0).await?;
+    let nfse_bundle = load_nfse_props(ctx.firm.id).await?;
     let notice = nfse::fee_tax_notice(ctx.firm.id).await?;
     let now = laravel::now().in_tz("America/Sao_Paulo")?.date().to_string();
     let month = format!("{}-01", &now[..7]);
@@ -48,8 +47,8 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
         blocked=>blocked.visible,restricted_blocked=>blocked.restricted,can_make_client=>can_make_client,
         invoices=>invoice_page.rows,pages=>pages,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
-        today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_settings=>iss,iss_rate_options=>iss_options,
-        nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,nfse_rules_start=>nfse_bundle.rules_start,nfse_production_notice=>nfse_bundle.production_notice,fee_tax_notice=>notice},
+        today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_settings=>iss,
+        nfse_settings=>nfse_bundle.settings,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,nfse_rules_start=>nfse_bundle.rules_start,fee_tax_notice=>notice},
     )
     .without_ssr()
     .encrypt_history(true)
@@ -58,14 +57,9 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
 
 struct NfsePageProps {
     settings: nfse::FirmNfseSettings,
-    route: nfse::ProviderRoute,
-    cert_custody_enabled: bool,
-    certificates: Vec<nfse::FirmCertificateSummary>,
     documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
     test_documents: BTreeMap<i64, nfse::NfseDocumentSummary>,
     rules_start: &'static str,
-    /// Why no real note can be issued yet, from the server's own switch.
-    production_notice: Option<&'static str>,
 }
 
 async fn load_firm_fiscal(firm_id: i64) -> laravel::Result<(String, String)> {
@@ -75,21 +69,12 @@ async fn load_firm_fiscal(firm_id: i64) -> laravel::Result<(String, String)> {
         .ok_or_else(|| laravel::abort(404))
 }
 
-async fn load_nfse_props(firm: &crate::models::Firm, legal_form: &str) -> laravel::Result<NfsePageProps> {
-    let settings = nfse::get_settings(firm.id).await?;
-    let route = settings.resolve_route(legal_form, nfse::SAO_PAULO_PROVIDER_AVAILABLE);
-    let certificates = nfse::list_firm_certificates(firm.id).await?;
-    let documents = nfse::latest_documents_by_invoice(firm.id).await?;
-    let test_documents = nfse::latest_test_documents_by_invoice(firm.id).await?;
+async fn load_nfse_props(firm_id: i64) -> laravel::Result<NfsePageProps> {
     Ok(NfsePageProps {
-        settings,
-        route,
-        cert_custody_enabled: firm.nfse_cert_custody_enabled,
-        certificates,
-        documents,
-        test_documents,
+        settings: nfse::get_settings(firm_id).await?,
+        documents: nfse::latest_documents_by_invoice(firm_id).await?,
+        test_documents: nfse::latest_test_documents_by_invoice(firm_id).await?,
         rules_start: nfse::tax_start().await?.date(),
-        production_notice: (!nfse::production_released(firm.id)).then_some(nfse::PRODUCTION_NOT_RELEASED_MESSAGE),
     })
 }
 

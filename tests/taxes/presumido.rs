@@ -72,21 +72,37 @@ fn assert_june_2027_lines_and_totals(june: &TaxComputation) {
     );
 }
 
-/// LC 214/2025, art. 10: the supply counts, not the payment.
+/// LC 214/2025, art. 10, and LC 116/2003, art. 1: the service counts, not the payment. The ISS that the client withheld
+/// belongs to the same month as the ISS itself.
 #[laravel::test]
-async fn cbs_and_ibs_follow_the_service_even_when_income_follows_the_cash(app: Application) -> laravel::Result<()> {
+async fn cbs_ibs_and_iss_follow_the_service_even_when_income_follows_the_cash(app: Application) -> laravel::Result<()> {
     let f = fixture(&app).await?;
     set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    query!("UPDATE firms SET iss_withheld = TRUE WHERE id = {f.firm.id}")
+        .update()
+        .await?;
     let (_, title) = issue_invoice(&f, 1_000_000, "2027-06-01").await?;
     let bank = account(&f).await?;
-    settle(&f, bank, title, 975_000, "2027-07-15").await?;
+    settle(&f, bank, title, 928_263, "2027-07-15").await?;
     let june = taxes::compute(f.firm.id, date(2027, 6, 1)).await?;
     let july = taxes::compute(f.firm.id, date(2027, 7, 1)).await?;
-    for (month, cbs, irpj, iss) in [(&june, 64_646, 0, 0), (&july, 0, 48_000, 46_737)] {
+    for (month, cbs, irpj, iss) in [(&june, 64_646, 0, 46_737), (&july, 0, 48_000, 0)] {
         assert_eq!(amounts(month, "cbs").0, cbs, "{}", month.period);
         assert_eq!(amounts(month, "irpj").0, irpj, "{}", month.period);
-        assert_eq!(amounts(month, "iss").0, iss, "{}", month.period);
+        assert_eq!(amounts(month, "iss"), (iss, iss, 0), "{}", month.period);
+        assert_eq!(line(month, "iss").excess_credit_cents, 0, "{}", month.period);
     }
+    // The page says which amount each tax follows.
+    assert_eq!((june.gross_revenue_cents, june.services_cents), (0, Some(1_000_000)));
+    assert_eq!((july.gross_revenue_cents, july.services_cents), (1_000_000, Some(0)));
+    let basis = |tribute| june.basis_of(line(&june, tribute));
+    assert_eq!(
+        [basis("irpj"), basis("cbs"), basis("iss")],
+        ["caixa", "competencia", "competencia"]
+    );
+    set_regime(f.firm.id, "lucro_presumido", "competencia").await?;
+    let accrual = taxes::compute(f.firm.id, date(2027, 6, 1)).await?;
+    assert_eq!(accrual.services_cents, None, "one basis for every tax");
     Ok(())
 }
 
@@ -113,6 +129,14 @@ async fn a_fixed_iss_leaves_the_fee_to_the_service_cbs_and_ibs(app: Application)
     assert_eq!((iss.base_cents, iss.rate_ppm, iss.estimated_cents), (0, 0, 54_000));
     let (cbs, ibs) = (line(&june, "cbs"), line(&june, "ibs"));
     assert_eq!(cbs.base_cents + cbs.estimated_cents + ibs.estimated_cents, 1_000_000);
+
+    set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    let cash = taxes::compute(f.firm.id, month).await?;
+    let basis = |tribute| cash.basis_of(line(&cash, tribute));
+    assert_eq!(
+        [basis("irpj"), basis("cbs"), basis("iss")],
+        ["caixa", "competencia", "valor_fixo"]
+    );
     Ok(())
 }
 

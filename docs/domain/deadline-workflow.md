@@ -42,8 +42,9 @@ Rules worth spelling out:
 
 - **Reassignment** keeps the status, except `triage`, which moves to `assigned`. A `filed` deadline can't be
   reassigned: return it first.
-- **The assignee** must be an active member of the firm, hold `law.cases.manage` (otherwise they could never start or
-  file), and be able to see the case: for a sealed case, be on its allow-list or hold `law.cases.sealed.manage`.
+- **The assignee** must be an active member of the firm, hold `law.cases.view` and `law.cases.manage` (otherwise they
+  could never start or file), and be able to see the case. One rule for creation and reassignment
+  (`services::deadline_assignees`, #519), see section 8.
 - **Only the assignee starts.** Anyone with `law.cases.manage` may file (e.g. a colleague who files on the assignee's
   behalf); the filer is recorded on the proof.
 - **Segregation of duties.** The reviewer (approve *or* return) must not be the user who uploaded the current proof.
@@ -55,9 +56,12 @@ Rules worth spelling out:
 - **Older rows** (before the migration) were backfilled: `completed` when `completed_at` was set, `assigned` with an
   assignee, `triage` otherwise. Rows created by factories or other code with a NULL column are read the same way by
   `Deadline::workflow()` and by the list filter (`deadline_workflow::status_condition`).
+- **Two people at once (#519).** Every action reads the deadline again, locked, and checks the table above on that row.
+  A page opened before a cancellation or a filing changes nothing. "Late" is judged by the fatal date in force. The proof
+  file is uploaded first and deleted when the filing is refused, so no proof stays without its filing. Approving and
+  returning send the proof that was on the screen (`proof_id`); a newer one needs a look of its own.
 - **Cancelled deadlines (#91)** are closed: a deadline is open when `completed_at IS NULL AND cancelled_at IS NULL`.
-  `TODO(#91)`: once `deadlines.cancelled_at` exists, `services::deadline_workflow::transition` must refuse every action on a
-  cancelled deadline.
+  Every action on a cancelled deadline is refused.
 
 ## 2. Filing: mandatory proof
 
@@ -106,6 +110,10 @@ The reviewer opens the deadline, downloads the proof, and either:
 - **returns** it with a required reason (5–1000 characters), e.g. wrong document: the proof is marked `returned` with
   the reason, and the deadline goes back to `in_progress`. A new filing adds a new proof; old ones are kept.
 
+While a decision about the date is open, the page and this dialog say so (`services::deadline_pending`, #519): a publication review,
+a calendar proposal, or a portal date that counts to an earlier day. After the check the date can't change any more, so the reviewer returns the
+filing if the date is wrong. The reviewers get the notices about these questions too.
+
 `POST /erp/juridico/prazos/{id}/conclusao` is the route #24 used for one-click completion. It keeps its path and now
 means "approve the filing" (the spec of #29 mentioned `/cumprimento`, but the code always used `/conclusao`).
 
@@ -127,6 +135,9 @@ means "approve the filing" (the spec of #29 mentioned `/cumprimento`, but the co
   `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`.
 
 ## 5. Audit log
+
+Changes of the dates (#519) add `deadline.corrected`, `deadline.date_set` and `deadline.cancelled`, with the old and the
+new dates and the id of the history row, never the reason.
 
 Actions: `deadline.assigned`, `deadline.started`, `deadline.filed`, `deadline.double_checked`, `deadline.returned`,
 `deadline.completed`. Metadata holds ids and states only: `legal_case_id`, `from`, `to`, plus `assignee_id` /
@@ -152,3 +163,28 @@ deadline over (#519, ADR 0019). The state does not change. A trigger refuses a r
 | `law.cases.view` | all profiles | the deadline page and proof downloads |
 | `law.cases.manage` | Administrator, Autônomo, Supervisionado | assign, start, file |
 | `law.deadlines.double_check` (new) | Administrator, Autônomo | approve or return a filing |
+
+## 8. Changing a deadline, and who answers for it (#519)
+
+Decisions and reasons: [ADR 0097](../adr/0097-changing-a-deadline.md).
+
+| Change | Status it needs | Who | What stays |
+| --- | --- | --- | --- |
+| Correct the facts and count again | `triage`, `assigned`, `in_progress` | `law.cases.manage`, sees the case | old dates and the old count, in `deadline_changes` |
+| Set the date of a decision | same | same | the count, in the trail; the date never moves by itself |
+| Cancel | same | same | the row, its proofs and its history |
+
+- The status and the responsible person do not change with the date.
+- Each change needs a reason (5 to 1000 characters), encrypted at rest and shown to whoever sees the deadline.
+- The double check shows the changes of the dates beside the proof, so the second person knows that the date is not the
+  first one.
+- The responsible person gets a notice, unless they made the change.
+- Each form carries the revision of the deadline it was opened on (`seen_revision`). If the dates or any fact changed meanwhile,
+  it is refused until the page is reloaded.
+- **Nobody responsible, or lost access:** a deadline without a responsible person, or whose person can no longer see the case (an emergency access does
+  not count) or work on deadlines, asks for someone on Prazos, on the start page and on its own page. An hourly check sends one notice to the
+  people who can take it or give it to someone. A filed deadline waits for the double check and does not ask.
+- **Reviews of a filed deadline** (calendar or publication) wait for the double check. They can be decided after it was
+  returned.
+- **A cancelled deadline** sends its publication back to the inbox when no other live deadline came from it.
+- **From the Domicílio:** the lawyer of the case is responsible if they can do the work. If not, the deadline is made in triage and the people who can take it get a notice at once.

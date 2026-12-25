@@ -9,6 +9,7 @@ use laravel::db;
 use laravel::http::Download;
 use laravel::prelude::*;
 
+use crate::http::handlers::adm::tax_settings;
 use crate::http::handlers::law::secure_upload::{self, SecureMultipartRequest};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, User};
@@ -145,7 +146,7 @@ pub(super) async fn update_nfse_settings(
     let payload = into_settings_input(input)?;
     ensure_production_released(ctx.firm.id, &payload.environment, "environment")?;
     nfse::save_settings(&ctx.firm, &user, payload).await?;
-    Ok(Redirect::back().with("status", "Configurações de emissão de NFS-e salvas."))
+    Ok(Redirect::to(tax_settings::PATH).with("status", "Configurações de emissão de NFS-e salvas."))
 }
 
 pub(super) async fn update_firm_cert_opt_in(
@@ -159,7 +160,7 @@ pub(super) async fn update_firm_cert_opt_in(
     } else {
         "Custódia do certificado e-CNPJ A1 desabilitada para o escritório."
     };
-    Ok(Redirect::back().with("status", msg))
+    Ok(Redirect::to(tax_settings::PATH).with("status", msg))
 }
 
 pub(super) async fn enroll_firm_certificate(
@@ -189,7 +190,7 @@ pub(super) async fn enroll_firm_certificate(
         },
     )
     .await?;
-    Ok(Redirect::back().with("status", "Certificado e-CNPJ A1 cadastrado em custódia criptografada."))
+    Ok(Redirect::to(tax_settings::PATH).with("status", "Certificado e-CNPJ A1 cadastrado em custódia criptografada."))
 }
 
 pub(super) async fn revoke_firm_certificate(
@@ -198,7 +199,7 @@ pub(super) async fn revoke_firm_certificate(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     nfse::revoke_firm_certificate(&ctx.firm, cert_id, &user).await?;
-    Ok(Redirect::back().with(
+    Ok(Redirect::to(tax_settings::PATH).with(
         "status",
         "Certificado e-CNPJ A1 revogado e material criptográfico removido.",
     ))

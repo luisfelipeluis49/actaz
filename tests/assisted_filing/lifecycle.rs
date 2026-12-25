@@ -1,6 +1,7 @@
 use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{ActivityLog, Deadline, FilingPackage, FilingProof, VaultDocument};
 use app::services::court_filing::{AttachDocumentInput, attach_document, run_preflight};
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use serde_json::json;
 
@@ -147,6 +148,47 @@ async fn assert_pages_render(app: &Application, actor: &app::models::User, case_
         .acting_as(actor)
         .await
         .assert_ok();
+}
+
+/// A cancelled deadline is closed: no new package may promise to fulfil it (#519).
+#[laravel::test]
+async fn a_package_is_not_opened_for_a_cancelled_deadline(app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(VALID_TJSP_CNJ, false).await?;
+    let mut deadline = create_in_progress_deadline(fx.firm.id, fx.legal_case.id, fx.admin.id).await?;
+    update!(deadline {
+        cancelled_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+    let package = json!({ "title": "Contestação", "petition_kind": "contestacao", "deadline_id": deadline.id });
+    app.post(format!("/erp/juridico/cases/{}/peticionamento", fx.legal_case.id))
+        .acting_as(&fx.admin)
+        .json(package)
+        .await
+        .assert_invalid(&["deadline_id"]);
+    assert_eq!(FilingPackage::query().count().await?, 0);
+    Ok(())
+}
+
+/// Cancelled after the package was opened: the report no longer promises a receipt for it (#519).
+#[laravel::test]
+async fn the_check_of_a_package_says_nothing_of_a_cancelled_deadline(_app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(VALID_TJSP_CNJ, false).await?;
+    let mut deadline = create_in_progress_deadline(fx.firm.id, fx.legal_case.id, fx.admin.id).await?;
+    let mut package = prepare_ready_package(&fx, "Contestação", "contestacao", false).await?;
+    update!(package {
+        deadline_id: Some(deadline.id)
+    })
+    .await?;
+    let promises = |package: &FilingPackage| package.preflight_report.to_string().contains("deadline_linked");
+    assert!(promises(&run_preflight(&package, &fx.admin).await?));
+
+    update!(deadline {
+        cancelled_at: Some(laravel::now().timestamp())
+    })
+    .await?;
+    let checked = run_preflight(&package, &fx.admin).await?;
+    assert!(checked.preflight_passed && !promises(&checked));
+    Ok(())
 }
 
 #[laravel::test]
