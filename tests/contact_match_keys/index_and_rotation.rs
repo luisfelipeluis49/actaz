@@ -89,10 +89,14 @@ async fn explain_confirms_index_scan_on_contact_match_keys(_: Application) -> la
     })
     .await?;
 
-    assert!(
-        plan.contains("contact_match_keys_lookup_idx") && plan.contains("Index"),
-        "expected index scan on contact_match_keys_lookup_idx, got:\n{plan}"
-    );
+    // In a nearly empty table both indexes cost the same, so which one PostgreSQL takes is chance.
+    let indexes = ["contact_match_keys_lookup_idx", "contact_match_keys_pkey"];
+    assert!(indexes.iter().any(|name| plan.contains(name)), "{plan}");
+    assert!(!plan.contains("Seq Scan"), "{plan}");
+    let condition = plan.lines().find(|line| line.contains("Index Cond"));
+    for column in ["firm_id", "kind", "key_index"] {
+        assert!(condition.is_some_and(|line| line.contains(column)), "{column}: {plan}");
+    }
     Ok(())
 }
 
