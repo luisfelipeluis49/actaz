@@ -46,7 +46,7 @@ async fn a_rotation_with_values_left_out_is_recorded_as_incomplete(app: Applicat
     let (ok, detail) = rotation_check(&app).await?;
     assert!(!ok && detail.contains("incompleta: 1 valor(es)"), "{detail}");
 
-    app.command(format!("sealed:rotate-keys --accept-lost contacts:{contact_id}"))
+    app.command(&format!("sealed:rotate-keys --accept-lost contacts:{contact_id}"))
         .await
         .assert_exit_code(0);
     let (ok, detail) = rotation_check(&app).await?;
@@ -61,7 +61,7 @@ async fn an_accepted_loss_is_logged_and_counts_no_more(app: Application) -> lara
     let second = contact_with_lost_subject(firm_id).await?;
 
     let run = app
-        .command(format!("sealed:rotate-keys --accept-lost contacts:{first}"))
+        .command(&format!("sealed:rotate-keys --accept-lost contacts:{first}"))
         .await;
     run.assert_exit_code(1);
     run.assert_output_contains(&format!("contacts: 1 ilegíveis, registros {second}"));
@@ -71,7 +71,7 @@ async fn an_accepted_loss_is_logged_and_counts_no_more(app: Application) -> lara
     )
     .await;
 
-    app.command(format!("sealed:rotate-keys --accept-lost contacts:{second}"))
+    app.command(&format!("sealed:rotate-keys --accept-lost contacts:{second}"))
         .await
         .assert_exit_code(0);
     let again = app.command("sealed:rotate-keys").await;
@@ -96,7 +96,7 @@ async fn only_a_listed_record_can_be_accepted(app: Application) -> laravel::Resu
         format!("legal_cases:{contact_id}"),
     ];
     for name in unknown {
-        let run = app.command(format!("sealed:rotate-keys --accept-lost {name}")).await;
+        let run = app.command(&format!("sealed:rotate-keys --accept-lost {name}")).await;
         run.assert_exit_code(1);
         run.assert_error_output_contains("não listou esse registro");
     }
