@@ -125,23 +125,24 @@ function DeletionForm({ request, choice }: { request: LgpdRequestDetail; choice:
     );
 }
 
-/** Erasure decision matrix (what is deleted, anonymised or retained by law) and the decision form. */
+/** Erasure decision matrix (what is deleted, anonymised or retained by law) and, until the decision, its form. */
 export function DeletionSection({
     request,
     preview,
     choice,
+    decided,
 }: {
     request: LgpdRequestDetail;
     preview: DeletionPreview | null;
     choice: Choice;
+    decided: boolean;
 }) {
     return (
         <SectionCard title="Matriz de decisão de eliminação">
             <div className="space-y-4">
                 {preview && <DeletionMatrix preview={preview} />}
-                {request.can_decide_deletion ? (
-                    <DeletionForm request={request} choice={choice} />
-                ) : (
+                {!decided && request.can_decide_deletion && <DeletionForm request={request} choice={choice} />}
+                {!decided && !request.can_decide_deletion && (
                     <Notice tone="warning">
                         Segregação de funções: outro membro com permissão lgpd.gerir deve decidir esta eliminação.
                     </Notice>

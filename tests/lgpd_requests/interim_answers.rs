@@ -125,8 +125,9 @@ async fn the_person_reads_the_interim_answer_in_the_portal(app: Application) -> 
         .await
         .assert_redirect();
 
-    portal_login(&app, &f, &contact, "titular@exemplo.com.br").await?;
+    let login = portal_login(&app, &f, &contact, "titular@exemplo.com.br").await?;
     app.get("/portal/meus-dados")
+        .with_cookies_from(&login)
         .await
         .assert_ok()
         .assert_see("Seu pedido está em análise.");

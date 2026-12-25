@@ -133,6 +133,7 @@ await test('a decided request without an answer says that the person has heard n
     const waiting = { status: 'negada', response_templates: null, awaits_answer: true, interim_template: null };
     const { container } = await open(waiting);
     assert.match(container.textContent, /O titular ainda não recebeu a resposta/);
+    assert.doesNotMatch(container.textContent, /Executar decisão de eliminação/, 'a decision is final');
     const answered = await open({ ...waiting, awaits_answer: false });
     assert.doesNotMatch(answered.container.textContent, /ainda não recebeu a resposta/);
 });

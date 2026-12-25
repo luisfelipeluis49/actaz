@@ -9,12 +9,12 @@ use laravel::testing::prelude::*;
 use super::{app_with_previous_key, member, previous};
 
 /// A case number, because the Domicílio table computes its index from the text.
-const TEXT: &str = "0000001-45.2024.8.26.0100";
+const TEXT: &str = "1000123-35.2024.8.26.0100";
 
 /// Rows that the tables point to. `$1` is the firm.
 const PARENTS: [&str; 4] = [
-    "INSERT INTO contacts (firm_id, name, contact_type, created_at, updated_at)
-     VALUES ($1, 'Empresa Teste', 'client', now(), now())",
+    "INSERT INTO contacts (firm_id, name, contact_type, status, source, created_at, updated_at)
+     VALUES ($1, 'Empresa Teste', 'client', 'active', 'manual', now(), now())",
     "INSERT INTO legal_cases (firm_id, title, status, created_at, updated_at)
      VALUES ($1, 'Processo de teste', 'active', now(), now())",
     "INSERT INTO domicilio_clients (firm_id, contact_id, cnpj, legal_name)
@@ -35,7 +35,7 @@ const TABLES: [Table; 10] = [
     Table {
         name: "domicilio_representatives",
         insert: "INSERT INTO domicilio_representatives (firm_id, domicilio_client_id, user_id, cpf, cpf_hint)
-                 SELECT $1, max(c.id), (SELECT min(user_id) FROM firm_user WHERE firm_id = $1), $2, '***'
+                 SELECT $1, max(c.id), (SELECT min(user_id) FROM firm_user WHERE firm_id = $1), $2, '25'
                  FROM domicilio_clients c WHERE c.firm_id = $1",
         read: "SELECT cpf FROM domicilio_representatives WHERE firm_id = $1",
         values: 1,

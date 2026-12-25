@@ -102,11 +102,12 @@ const OPEN = ['recebida', 'em_analise'];
 function DeletionActions({ request, preview }: Pick<Actions, 'request' | 'preview'>) {
     const [decision, setDecision] = useState(preview?.can_erase_completely ? 'atendida' : 'negada_parcial');
     const answer = useAnswer(request, decision);
+    const open = OPEN.includes(request.status);
     const choice = { decision, onDecision: setDecision, typedAnswer: answer.typed };
     return (
         <>
-            <DeletionSection request={request} preview={preview} choice={choice} />
-            {OPEN.includes(request.status) ? (
+            <DeletionSection request={request} preview={preview} choice={choice} decided={!open} />
+            {open ? (
                 <>
                     <AnswerAfterDecision request={request} answer={answer} />
                     <InterimSection request={request} />
