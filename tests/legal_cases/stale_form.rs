@@ -4,6 +4,7 @@ use laravel::db;
 use laravel::testing::TestResponse;
 
 use super::*;
+use crate::common::second_connection::{commit, own_pid, second, until_it_waits};
 
 async fn opened_with(app: &Application, f: &Fixture, legal_case: &LegalCase) -> String {
     let page = app
@@ -75,5 +76,33 @@ async fn a_change_outside_the_form_counts_too(app: Application) -> laravel::Resu
         (stored.title.as_str(), stored.court.as_deref()),
         ("Original", Some("TJRJ"))
     );
+    Ok(())
+}
+
+/// Both saves pass the first look at the case. The one that gets the row second compares again, with the row it locked.
+#[laravel::test]
+async fn a_save_that_waited_for_another_one_does_not_overwrite_it(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let legal_case = create!(LegalCase::factory() { firm_id: f.firm_a.id, title: "Original" }).await?;
+    let seen = opened_with(&app, &f, &legal_case).await;
+    let pid = own_pid().await?;
+    commit(db::default_connection()?).await?;
+
+    second()?
+        .query(
+            "UPDATE legal_cases SET title = 'Da outra aba', updated_at = updated_at + interval '1 second' WHERE id = $1",
+        )
+        .bind(legal_case.id)
+        .update()
+        .await?;
+    let other_tab = async {
+        until_it_waits(pid).await?;
+        commit(second()?).await
+    };
+    let (answer, other_tab) = tokio::join!(save(&app, &f, &legal_case, "Aba antiga", &seen), other_tab);
+
+    other_tab?;
+    answer.assert_invalid_messages(&[("updated_at", "abra a versão atual em outra aba")]);
+    assert_eq!(LegalCase::find_or_fail(legal_case.id).await?.title, "Da outra aba");
     Ok(())
 }
