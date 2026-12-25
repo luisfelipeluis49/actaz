@@ -5,7 +5,7 @@
 - **Architecture:** [ADR 0020](../adr/0020-domicilio-integration.md). Processing activity: [ropa.md](ropa.md) row 13.
   Periods: [retention.md](retention.md).
 - **Code:** `src/models/domicilio.rs`, `src/services/domicilio/` (`mod.rs` parser and trait, `client.rs` the real API,
-  `fake.rs`, `sync.rs` the listing, `evaluation.rs` J4/J5, `outcomes.rs` deadlines and alerts, `opening.rs` J3,
+  `fake.rs`, `sync.rs` the listing, `evaluation.rs` J4/J5, `counting.rs` court, term and kind of count, `outcomes.rs` deadlines and alerts, `opening.rs` J3,
   `keys.rs` key rotation), `src/jobs/sync_domicilio.rs`, `src/http/handlers/law/domicilio/`,
   `resources/js/pages/Erp/Law/Domicilio/`, migration `2026_12_04_000400`.
 - **Tests:** `tests/domicilio.rs` (HTTP flows, firm isolation, sealed cases, hand-derived dates, the append-only log,
@@ -149,6 +149,9 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
 | Private company's citation confirmed in the portal **after** the J4 alert (or opened in ActaZ, or HTTP 422) | Deadline from the ciência date (`ElectronicCitationConfirmed`); the J4 alert and its task stay |
 | Cancelled by the court | Nothing |
 | Ciência happened but no case is linked | Critical alert; the deadline is created when a lawyer links the case |
+| The case is criminal (#519) | The criminal count (CPP art. 798), with the earlier date until someone answers about art. 798-A. Without a term in days: 2 days, provisional (CPP arts. 382 and 619), in place of the 5 business days |
+| Which holidays count (#519) | The ones of the superior court that `tribunalOrigem` names, else of the tribunal of the CNJ number. The comarca of the case only when `varaJudicial` is an organ of the first instance that names no other known comarca: a câmara, a turma recursal, a vara of another comarca (carta precatória) or an unknown organ gets no city holidays |
+| A citation confirmed in a criminal case (#519) | The day of the ciência is the day of the notice (`manual`, CPP art. 798 §5º): criminal procedure has no electronic citation with its 5 business days (Lei 11.419/2006 art. 6º). Next to a publication it is the second date, and the earlier fatal date is adopted |
 | The engine refuses the calculation | Critical alert: create the deadline by hand |
 | ActaZ registered the ciência, but then failed to create the deadline (#519) | The same alert, and the lawyer reads it at once. The communication stays pending, so the next listing tries again; when it succeeds, the alert goes away |
 

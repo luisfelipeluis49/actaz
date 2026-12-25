@@ -26,13 +26,15 @@ interface Props {
     current: CurrentDates;
     /** Why it can't be corrected (filed, completed or cancelled), or `null`. */
     refusal: string | null;
+    /** Opened from the list of civil counts in criminal cases: the criminal count is already chosen. */
+    criminal_count: boolean;
     facts: StoredFacts;
     courts: CourtOption[];
     legal_case: CaseOption;
 }
 
-function useCorrection({ current, facts, legal_case }: Props) {
-    const f = useDeadlineFacts([legal_case], correctionData(legal_case.id, facts));
+function useCorrection({ current, facts, criminal_count, legal_case }: Props) {
+    const f = useDeadlineFacts([legal_case], correctionData(legal_case.id, facts, criminal_count), current.id);
     // The revision this form was opened on. A refusal brings fresh props but keeps what was typed for the old deadline.
     const [opened] = useState(current.revision);
     // The date on the screen is the date that is saved: an old preview confirms nothing.

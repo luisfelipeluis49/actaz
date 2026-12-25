@@ -12,12 +12,14 @@ use serde_json::json;
 
 use super::court_events::{explicit_court_ref, field_error, find_visible_case, may_manage};
 use super::expert_examinations::find_for_user;
+use super::hearing_deadlines::refuse_criminal_case;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline::{NewDeadline, court_for};
+use crate::models::case_court::court_for;
+use crate::models::deadline::NewDeadline;
 use crate::models::expert_examination::DerivedDeadlineRule;
 use crate::models::{DeadlinePolicy, ExpertExamination, ExpertExaminationPolicy, LegalCase, User, record_activity};
 use crate::services::deadline_creation::create_assigned;
-use crate::support::deadlines::{DeadlineRequest, DoubledReason, TriggerKind};
+use crate::support::deadlines::{CourtRef, DeadlineRequest, DoubledReason, TriggerKind};
 
 #[laravel::input]
 pub struct DerivedDeadlineForm {
@@ -61,16 +63,14 @@ pub async fn store(
     Valid(form): Valid<DerivedDeadlineForm>,
 ) -> laravel::Result<Redirect> {
     let (firm_id, examination, legal_case) = authorized_examination(&user, examination_id).await?;
+    refuse_criminal_case(&legal_case)?;
     let rule =
         DerivedDeadlineRule::parse(&form.rule).ok_or_else(|| field_error("rule", "Selecione um prazo válido."))?;
     let explicit_court = explicit_court_ref(form.court_ref.as_deref())?;
 
-    let request = deadline_request(&form, rule, &legal_case, explicit_court);
-    let new_deadline = NewDeadline {
-        title: cited_title(&form.title, rule),
-        assignee_id: form.assignee_id,
-        request,
-    };
+    let court = court_for(explicit_court, &legal_case).await?;
+    let request = deadline_request(&form, rule, court);
+    let new_deadline = NewDeadline::typed(cited_title(&form.title, rule), form.assignee_id, request);
     let deadline = create_assigned(&legal_case, &user, new_deadline, form.add_to_team).await?;
 
     let details = json!({
@@ -107,12 +107,7 @@ async fn authorized_examination(
     Ok((ctx.firm.id, examination, legal_case))
 }
 
-fn deadline_request(
-    form: &DerivedDeadlineForm,
-    rule: DerivedDeadlineRule,
-    legal_case: &LegalCase,
-    explicit_court: Option<&str>,
-) -> DeadlineRequest {
+fn deadline_request(form: &DerivedDeadlineForm, rule: DerivedDeadlineRule, court: CourtRef) -> DeadlineRequest {
     DeadlineRequest {
         kind: rule.kind(),
         trigger_kind: form.trigger_kind,
@@ -121,9 +116,10 @@ fn deadline_request(
         unit: rule.unit(),
         doubled_reason: form.doubled_reason,
         substantive_nature: None,
-        court: court_for(explicit_court, legal_case),
+        court,
         soft_offset_days: form.soft_offset_days,
         alternate_trigger: None,
+        recess: None,
     }
 }
 

@@ -10,6 +10,7 @@ use crate::models::calendar_entry::{CalendarEntry, CalendarEntryStatus, Calendar
 use crate::models::court::Court;
 use crate::models::deadline::{Deadline, request_for};
 use crate::models::deadline_change::{DeadlineChange, DeadlineChangeKind};
+use crate::models::deadline_kind_check::warn_counted_again;
 use crate::models::publication_review::visible_deadline_ids;
 use crate::models::{FirmUser, User, record_activity};
 use crate::support::deadlines::{Calculation, CourtRef, format_date_br};
@@ -327,7 +328,11 @@ async fn engine_calculation(deadline: &Deadline) -> laravel::Result<Option<Calcu
         return Ok(None);
     };
     let calendar = crate::models::deadline::calendar_for(deadline.firm_id, &request).await?;
-    Ok(calendar.calculate(&request).ok())
+    let Ok(mut calculation) = calendar.calculate(&request) else {
+        return Ok(None);
+    };
+    warn_counted_again(&mut calculation, &request, deadline).await?;
+    Ok(Some(calculation))
 }
 
 /// Stores the pending proposal, logs its creation and announces it.

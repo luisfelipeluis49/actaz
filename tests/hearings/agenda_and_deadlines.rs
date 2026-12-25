@@ -92,6 +92,42 @@ async fn a_derived_deadline_refuses_who_cannot_do_its_work(app: Application) -> 
     assert_collaborator_is_refused(&app, &fx, &format!("pericias/{}", examination.id), from_examination).await
 }
 
+/// These rules are the ones of the CPC: in a criminal case nothing is created, and the page says where to go (#519).
+#[laravel::test]
+async fn a_criminal_case_gets_no_civil_deadline_from_a_hearing(app: Application) -> laravel::Result<()> {
+    let fx = seed().await?;
+    let mut case = fx.case_a.clone();
+    laravel::model::update!(case {
+        practice_area: Some("direito-penal".to_string())
+    })
+    .await?;
+    let hearing = create!(Hearing::factory() { firm_id: fx.firm_a.id, legal_case_id: case.id }).await?;
+    let examination = create!(ExpertExamination::factory() { firm_id: fx.firm_a.id, legal_case_id: case.id }).await?;
+    for (path, form) in [
+        (
+            format!("audiencias/{}", hearing.id),
+            derived_deadline_form("art_334_5", "2026-12-10"),
+        ),
+        (
+            format!("pericias/{}", examination.id),
+            derived_deadline_form("art_465_1", "2026-09-04"),
+        ),
+    ] {
+        app.post(format!("/erp/juridico/{path}/prazos"))
+            .acting_as(&fx.admin_a)
+            .form(form)
+            .await
+            .assert_invalid_messages(&[("rule", "área penal")]);
+    }
+    assert_eq!(Deadline::query().count().await?, 0);
+    app.get(format!("/erp/juridico/cases/{}", case.id))
+        .acting_as(&fx.admin_a)
+        .await
+        .assert_inertia()
+        .equals("court_events.criminal", true);
+    Ok(())
+}
+
 async fn assert_collaborator_is_refused(
     app: &Application,
     fx: &Fixture,

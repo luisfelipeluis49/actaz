@@ -154,11 +154,11 @@ async fn attach_case_records(firm_id: i64, admin_id: i64, sealed_case: &LegalCas
     Box::pin(create_deadline_for_case_by(
         sealed_case,
         Some(admin_id),
-        NewDeadline {
-            title: "PRAZO_SIGILOSO_SECRETO".to_string(),
-            assignee_id: Some(admin_id),
-            request: procedural_deadline_request(),
-        },
+        NewDeadline::typed(
+            "PRAZO_SIGILOSO_SECRETO".to_string(),
+            Some(admin_id),
+            procedural_deadline_request(),
+        ),
     ))
     .await?;
     Ok(())

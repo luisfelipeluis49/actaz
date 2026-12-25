@@ -87,6 +87,11 @@ impl CourtRef {
         })
     }
 
+    /// The same `J.TR`, whatever the unit.
+    pub fn same_tribunal(&self, other: &Self) -> bool {
+        self.segment.is_some() && self.segment == other.segment && self.tribunal == other.tribunal
+    }
+
     /// CNJ segment `J = 5` (Justiça do Trabalho, Res. CNJ 65/2008), where the CLT rules the deadlines (#429).
     pub fn is_labour_justice(&self) -> bool {
         self.segment == Some(LABOUR_JUSTICE_SEGMENT)

@@ -1,5 +1,6 @@
 use super::same_number::UnconfirmedNumber;
 use super::*;
+use crate::models::case_court::place_facts;
 use crate::services::member_handover::RESPONSIBLE_CHANGED;
 
 pub async fn create(
@@ -224,6 +225,7 @@ async fn save_update(
     number.check(user, firm_id, Some(&legal_case)).await?;
     let before = legal_case.clone();
     apply_attributes(&mut legal_case, attrs, sealed).await?;
+    forget_place_if_moved(&before, &mut legal_case).await?;
     reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;
     ensure_somebody_sees(&before, &legal_case).await?;
     record_seal_changes(firm_id, user_id, &before, &legal_case).await?;
@@ -352,6 +354,16 @@ async fn apply_attributes(legal_case: &mut LegalCase, attrs: CaseAttributes, sea
     })
     .await?;
     legal_case.write_text(attrs.text, sealed).await
+}
+
+/// The answer to "where does this case run?" was given for the place the case had then (#519). In another one the
+/// comarca written on the case decides again, or the next deadline asks. An appeal takes the case out of its comarca also
+/// when only the phase or the organ says so.
+async fn forget_place_if_moved(before: &LegalCase, legal_case: &mut LegalCase) -> laravel::Result<()> {
+    if legal_case.calendar_ref.is_some() && place_facts(before) != place_facts(legal_case) {
+        update!(legal_case { calendar_ref: None }).await?;
+    }
+    Ok(())
 }
 
 /// A new client invalidates the portal setup: it is switched off until the lawyer re-enables it, and nothing published
