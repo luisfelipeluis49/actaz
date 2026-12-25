@@ -109,28 +109,34 @@ async fn a_fixed_fee_that_was_never_planned_is_not_forgotten(app: Application) -
     Ok(())
 }
 
-/// A agreed R$ 6.000,00, half of it billed. The case passes to B, who adds R$ 4.000,00.
-#[laravel::test]
-async fn what_the_firm_gives_up_is_asked_of_nobody(app: Application) -> laravel::Result<()> {
-    let mut s = scene(&app).await?;
+/// A agreed R$ 6.000,00, half of it billed. The case passes to B, who adds R$ 4.000,00, and the firm gives up what A
+/// owes when it plans the new fee. Answers the instalment that was given up.
+async fn given_up(app: &Application, s: &mut Scene) -> laravel::Result<i64> {
     s.fixed(&[("2027-03-20", 300_000), ("2027-03-25", 300_000)]).await?;
-    bill(&s, 1).await?;
-    let first = pass_on(&mut s).await?;
+    bill(s, 1).await?;
+    let first = pass_on(s).await?;
     s.agree_as("contratual_fixo", 400_000, "2027-03-01", Some(true)).await?;
-    let shown = page(&app, &s).await?;
+    let shown = page(app, s).await?;
     assert_eq!(shown["left_cents"], "400000", "of B only");
     let owed = shown["instalments"][1].clone();
     assert_eq!(
         (&owed["hold"], &owed["client"]),
         (&json!("anterior"), &json!(first.name))
     );
-    let given_up = [owed["id"].as_i64().expect("id")];
-    let new = PlanInput {
-        given_up: &given_up,
+    let id = owed["id"].as_i64().expect("id");
+    s.save(PlanInput {
+        given_up: &[id],
         instalments: planned(&[("2027-03-30", 400_000)]),
         ..s.plan(1)
-    };
-    s.save(new).await?;
+    })
+    .await?;
+    Ok(id)
+}
+
+#[laravel::test]
+async fn what_the_firm_gives_up_is_asked_of_nobody(app: Application) -> laravel::Result<()> {
+    let mut s = scene(&app).await?;
+    let gone = given_up(&app, &mut s).await?;
     assert_eq!(s.missing().await?, vec![]);
 
     // It still counts as done when somebody saves the plan again.
@@ -145,7 +151,6 @@ async fn what_the_firm_gives_up_is_asked_of_nobody(app: Application) -> laravel:
     s.save(again).await?;
     let due: Vec<String> = s.due().await?.into_iter().map(|due| due.1).collect();
     assert_eq!((due, s.missing().await?), (vec!["400000".to_owned()], vec![]));
-    let [gone] = given_up;
     let changed = query!("UPDATE case_fee_instalments SET given_up=false WHERE id={gone}")
         .update()
         .await;
