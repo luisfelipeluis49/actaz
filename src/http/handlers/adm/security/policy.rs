@@ -19,9 +19,9 @@ use crate::services::security_hardening::ensure_policy_row;
 pub struct UpdateSecurityPolicyInput {
     #[validate(required)]
     pub expected_revision: i64,
-    #[validate(required, one_of("normal", "confidencial"))]
+    #[validate(required, one_of(["normal", "confidencial"]))]
     pub default_case_confidentiality_level: String,
-    #[validate(required, one_of("normal", "confidencial"))]
+    #[validate(required, one_of(["normal", "confidencial"]))]
     pub default_vault_confidentiality_level: String,
     #[validate(min_value(5), max_value(1440))]
     pub idle_timeout_minutes: Option<i32>,

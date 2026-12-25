@@ -84,7 +84,7 @@ pub use views::*;
 #[laravel::query]
 #[derive(Serialize)]
 pub struct CourtEventFilters {
-    #[validate(one_of("all", "hearing", "expert_examination"))]
+    #[validate(one_of(["all", "hearing", "expert_examination"]))]
     pub kind: Option<String>,
     #[validate(max_length(20))]
     pub status: Option<String>,

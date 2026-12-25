@@ -28,7 +28,7 @@ pub struct OutcomeInput {
     pub revision: Option<i64>,
     /// Blank clears the outcome (and its date and amount).
     #[validate(
-        one_of(
+        one_of([
             "procedente",
             "parcialmente_procedente",
             "improcedente",
@@ -36,7 +36,7 @@ pub struct OutcomeInput {
             "desistencia",
             "extinto_sem_merito",
             "outro"
-        )
+        ])
         .message("Escolha um desfecho válido.")
     )]
     pub outcome: Option<String>,

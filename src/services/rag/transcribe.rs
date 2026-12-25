@@ -97,6 +97,22 @@ async fn dispatch_transcribe_vault_document(firm_id: i64, document_id: i64) {
     let _ = laravel::queue::dispatch(super::jobs::TranscribeVaultDocument { firm_id, document_id }).await;
 }
 
+/// Longer than the minute after which a job is stopped, so the lock never ends before its work.
+pub const TRANSCRIPTION_LOCK: Duration = Duration::from_secs(120);
+
+/// `transcribe_vault_document` for one worker at a time: a document can have two jobs, and each call to the model costs
+/// money. `None` means that another worker is on it (ADR 0092).
+pub async fn transcribe_vault_document_once(
+    firm_id: i64,
+    document_id: i64,
+    provider: &dyn LlmProvider,
+) -> laravel::Result<Option<bool>> {
+    let name = format!("rag.transcribe_vault_document:{firm_id}:{document_id}");
+    laravel::cache::lock(&name, TRANSCRIPTION_LOCK)?
+        .get(async || Box::pin(transcribe_vault_document(firm_id, document_id, provider)).await)
+        .await
+}
+
 /// Transcribes or OCRs an active, unsealed Vault document via `LlmProvider` when the AI gate is on (#57).
 /// Sealed-case files are never decrypted or sent to the provider.
 #[inline(never)]

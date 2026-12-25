@@ -22,7 +22,7 @@ use crate::support::deadlines::{DeadlineRequest, DoubledReason, TriggerKind};
 pub struct DerivedDeadlineForm {
     #[validate(
         required.message("Selecione o prazo a criar."),
-        one_of("art_465_1", "art_477_1").message("Selecione um prazo válido.")
+        one_of(["art_465_1", "art_477_1"]).message("Selecione um prazo válido.")
     )]
     pub rule: String,
     #[validate(

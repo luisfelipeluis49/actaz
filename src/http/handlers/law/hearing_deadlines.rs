@@ -22,7 +22,7 @@ use crate::support::deadlines::{DeadlineKind, DeadlineRequest, LengthUnit, Trigg
 pub struct HearingDeadlineForm {
     #[validate(
         required.message("Selecione o prazo a criar."),
-        one_of("art_334_5", "art_477_caput", "art_477_4", "art_455_1").message("Selecione um prazo válido.")
+        one_of(["art_334_5", "art_477_caput", "art_477_4", "art_455_1"]).message("Selecione um prazo válido.")
     )]
     pub rule: String,
     #[validate(

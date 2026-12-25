@@ -8,7 +8,10 @@ use app::models::{
     VaultDocument,
 };
 use app::services::agent_runtime::{RuntimeBudgets, execute_run_with_budgets};
-use app::services::agents::{ContentPart, DEFAULT_EMBEDDING_DIMENSIONS};
+use app::services::agents::{
+    AgentCompletion, BoxFuture, CompletionRequest, ContentPart, DEFAULT_EMBEDDING_DIMENSIONS, Embedding,
+    EmbeddingRequest, LlmError, LlmProvider,
+};
 use app::services::rag::{self, SearchFilters};
 use app::services::retention;
 use app::services::vault::{self, NewDocument};
@@ -17,6 +20,7 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
 use laravel::{db, storage};
+use std::time::Duration;
 
 async fn store_attachment(
     firm_id: i64,
@@ -154,6 +158,40 @@ async fn multimodal_run_sends_inline_parts_and_records_id_mime_size_audit(_: App
     assert!(download_log.is_some());
 
     Ok(())
+}
+
+/// The queue can hold two jobs for one document (ADR 0092), and each call to the model costs money.
+#[laravel::test(app = app_with_gemini)]
+async fn two_workers_make_one_transcription(_: Application) -> laravel::Result<()> {
+    let (firm, admin) = setup_firm_and_admin().await?;
+    let _disk = storage::fake(VAULT_DISK)?;
+    let image = store_attachment(firm.id, &admin, "Digitalização", "evidence", None, PNG, "image/png").await?;
+    let provider = SlowProvider(RecordingProvider::with_transcript("Texto lido uma vez."));
+
+    let work = || Box::pin(rag::transcribe_vault_document_once(firm.id, image.id, &provider));
+    let (first, second) = tokio::join!(work(), work());
+    let mut results = [first?, second?];
+    results.sort();
+    assert_eq!(results, [None, Some(true)], "one works, the other waits");
+    assert_eq!(work().await?, Some(true), "the second try finds the transcript");
+    assert_eq!(provider.0.captured().len(), 1);
+    Ok(())
+}
+
+/// Answers late, so that a second worker starts before the first has its answer.
+struct SlowProvider(RecordingProvider);
+
+impl LlmProvider for SlowProvider {
+    fn complete<'a>(&'a self, request: &'a CompletionRequest) -> BoxFuture<'a, Result<AgentCompletion, LlmError>> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            self.0.complete(request).await
+        })
+    }
+
+    fn embed<'a>(&'a self, request: &'a EmbeddingRequest) -> BoxFuture<'a, Result<Embedding, LlmError>> {
+        self.0.embed(request)
+    }
 }
 
 #[laravel::test(app = app_with_ai_disabled)]

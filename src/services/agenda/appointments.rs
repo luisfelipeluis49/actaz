@@ -23,7 +23,7 @@ pub struct AppointmentForm {
     pub title: String,
     #[validate(
         required.message("Selecione uma área válida."),
-        one_of("crm", "law", "adm").message("Selecione uma área válida.")
+        one_of(["crm", "law", "adm"]).message("Selecione uma área válida.")
     )]
     pub area: String,
     #[validate(

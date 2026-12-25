@@ -1,6 +1,6 @@
 //! The queued work of the index. The services that change a source dispatch it.
 
-use laravel::queue::{Queueable, job};
+use laravel::queue::{Attempt, Queueable, job};
 
 use crate::config::services::Gemini;
 use crate::models::rag_chunk::{SOURCE_FIRM_MEMORY, SOURCE_LEGAL_CASE, SOURCE_PUBLICATION, SOURCE_VAULT_DOCUMENT};
@@ -55,9 +55,10 @@ pub struct TranscribeVaultDocument {
     pub document_id: i64,
 }
 
-#[job(name = "app::jobs::transcribe_vault_document::TranscribeVaultDocument")]
+// One error ends the job, as without these options. Only waiting for another worker is repeated.
+#[job(name = "app::jobs::transcribe_vault_document::TranscribeVaultDocument", retry_for = 15.minutes(), max_errors = 1)]
 impl TranscribeVaultDocument {
-    pub async fn handle(self) -> laravel::Result<()> {
+    pub async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
         let config = laravel::config();
         let gemini = config.section::<Gemini>();
         if !rag::is_ai_enabled(gemini, self.firm_id).await {
@@ -67,13 +68,18 @@ impl TranscribeVaultDocument {
             return Ok(());
         };
 
-        if Box::pin(rag::transcribe_vault_document(
+        let transcribed = Box::pin(rag::transcribe_vault_document_once(
             self.firm_id,
             self.document_id,
             provider.as_ref(),
         ))
-        .await?
-        {
+        .await?;
+        let Some(has_transcript) = transcribed else {
+            // The next try finds the transcript, or makes it if the other worker failed.
+            attempt.release(rag::TRANSCRIPTION_LOCK);
+            return Ok(());
+        };
+        if has_transcript {
             Box::pin(rag::index_vault_document(
                 self.firm_id,
                 self.document_id,
