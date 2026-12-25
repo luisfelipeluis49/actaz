@@ -172,11 +172,8 @@ async fn a_merge_of_the_client_takes_the_result_of_the_check_away(app: Applicati
     let (firm, admin, _, _) = seeded().await?;
     let source = client(firm.id, "Noêmia Valverde").await?;
     let target = client(firm.id, "Noêmia Valverde Rocha").await?;
-    let mut own = form("Zuleica Wanderley Xisto");
-    own["contact_id"] = json!(source.id);
-    let moved = register(&app, &admin, own.clone()).await?;
-    own["contact_id"] = json!(target.id);
-    let kept = register(&app, &admin, own).await?;
+    let moved = register(&app, &admin, with_client(NOBODY, source.id)).await?;
+    let kept = register(&app, &admin, with_client(NOBODY, target.id)).await?;
     assert_eq!(status(&moved).await?.as_deref(), Some("clear"));
     let before = status(&kept).await?;
 
@@ -186,27 +183,23 @@ async fn a_merge_of_the_client_takes_the_result_of_the_check_away(app: Applicati
         .await
         .assert_redirect();
 
-    assert_eq!(status(&moved).await?, None);
-    assert_eq!(status(&kept).await?, before);
-    let page = |id: i64| app.get(format!("/erp/juridico/cases/{id}")).acting_as(&admin);
-    page(moved.id)
-        .await
-        .assert_inertia()
-        .equals("conflict_client_merged", true);
-    page(kept.id)
-        .await
-        .assert_inertia()
-        .equals("conflict_client_merged", false);
+    assert_eq!((status(&moved).await?, status(&kept).await?), (None, before));
+    assert_asks_again(&app, &admin, &moved, true).await;
+    assert_asks_again(&app, &admin, &kept, false).await;
     app.assert_database_has(
         "activity_log",
         json!({"firm_id": firm.id, "action": "legal_case.conflict_reset", "subject_id": moved.id, "metadata": {}}),
     )
     .await;
-
     check(&app, &admin, &moved).await.assert_ok();
-    page(moved.id)
+    assert_asks_again(&app, &admin, &moved, false).await;
+    Ok(())
+}
+
+async fn assert_asks_again(app: &Application, actor: &User, case: &LegalCase, expected: bool) {
+    app.get(format!("/erp/juridico/cases/{}", case.id))
+        .acting_as(actor)
         .await
         .assert_inertia()
-        .equals("conflict_client_merged", false);
-    Ok(())
+        .equals("conflict_client_merged", expected);
 }
