@@ -35,7 +35,7 @@ Every table below is tenant-owned (`firm_id`) unless its row says otherwise, so 
 | 1 | Requested service intake (website and staff) | Prospects: name, e-mail, phone, intake text, website privacy acknowledgment; funnel opportunities (generic title, practice area, stage, structured loss reason); internal follow-up reminders (dates and status only) | `contacts`, `opportunities`, `follow_ups` | Art. 7º V | See [CRM legal decisions](crm-legal-rules.md), rule 4 |
 | 1a | Optional sensitive information in triage | Prospects: sensitive content supplied for the request, consent evidence | Encrypted intake text in `contacts`; grant and revocation events in `contact_consents` | Art. 11 I | Revocation removes the intake text and preserves the authorization evidence. The IP address and browser name of a website grant: row 34 |
 | 1b | Newsletter opt-in | Subscribers: e-mail and consent evidence | `contacts`, `contact_consents` | Art. 7º I | Revocation ends permission to send and preserves the authorization evidence. The IP address and browser name of a website grant: row 34 |
-| 2 | Clients and the engagement (CRM) | Clients: identification and contact data | `contacts` | Art. 7º V | Not set by #81. TODO(legal) |
+| 2 | Clients and the engagement (CRM, #519, [ADR 0096](../adr/0096-client-registration-and-document.md)) | Clients: identification and contact data, CPF or CNPJ and postal address (both encrypted). Contact person of a company: name | `contacts` (`contact_person`), `finance_contact_documents` | Art. 7º V. Contact person: Art. 7º IX, TODO(legal): confirm | An old number that a person must check stays encrypted in `contacts.tax_document_encrypted` until the client form is saved with a valid document; the LGPD export has it. Erased with the contact ([retention.md](retention.md)). Period of the rest: not set by #81. TODO(legal) |
 | 3 | Case dossiers | Clients, opposing parties, third parties: names, CNJ number, subject, description; sensitive data in family, health or criminal matters | `legal_cases` (encrypted when sealed) | Art. 7º VI; Art. 11 II d | Kept; erasure requests refused during the period ([retention.md](retention.md) §5) |
 | 4 | Court publications linked to a case (DJEN, #27) | Parties and lawyers named in the court's text | `publications`, `publication_revisions` | Art. 7º VI | Text: 5 years after the case's final archiving |
 | 4a | Court publications matched by a member's OAB, not yet linked to a case (`unmatched`, kept for triage) | Same | `publications` | Art. 7º VI | Once linked, as row 4; never linked: kept (period open, see [retention.md](retention.md) §2) |
@@ -75,9 +75,10 @@ Every table below is tenant-owned (`firm_id`) unless its row says otherwise, so 
 
 - **Erasure of case data** (rows 3, 4, 6, 7): refused while the retention period runs, with the refusal and its reason
   logged (`lgpd.erasure_refused`); fulfilled once it has ended ([retention.md](retention.md) §5).
-- **Access and portability export:** also carries the client's CPF or CNPJ and its tax answers (row 32), bank details
-  for money held for them, follow-up dates and status (row 1), the list of their own requests (row 17), and the petitions
-  filed in their open-access cases with the reason of a discarded doubtful send (row 28, #457). Built only by the export job of a request whose identity is verified ([ADR 0063](../adr/0063-lgpd-data-subject-requests.md)).
+- **Access and portability export:** also carries the client's CPF or CNPJ, address and tax answers (rows 2 and 32), the
+  contact person, bank details for money held for them, follow-up dates and status (row 1), the list of their own requests
+  (row 17), and the petitions filed in their open-access cases with the reason of a discarded doubtful send (row 28, #457).
+  Built only by the export job of a request whose identity is verified ([ADR 0063](../adr/0063-lgpd-data-subject-requests.md)).
 - **Members** (rows 8–12): removal from the firm pseudonymizes them in the logs and deletes their personal court logins.
 - **Data-subject rights workflow** (Art. 18 LGPD, #76, [ADR 0063](../adr/0063-lgpd-data-subject-requests.md)): staff register (`/adm/lgpd`, `lgpd.gerir`) and Client Portal intake (`/portal/meus-dados`), identity verification, background ZIP export (excluding sealed cases, credentials, other clients, and privileged notes), retention-aware deletion/partial anonymization with SoD, correction tasks, and cross-channel consent revocation.
 

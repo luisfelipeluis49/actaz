@@ -12,6 +12,7 @@ use crate::common::parse::instant;
 
 const CASES: &str = "/erp/opcoes/processos";
 const CONTACTS: &str = "/erp/opcoes/contatos";
+const CITIES: &str = "/erp/opcoes/municipios";
 const CNJ: &str = "1000123-35.2024.8.26.0100";
 const CNJ_DIGITS: &str = "10001233520248260100";
 
@@ -293,5 +294,19 @@ async fn a_guest_gets_a_status_and_not_the_login_page(app: Application) -> larav
             .await
             .assert_unauthorized();
     }
+    Ok(())
+}
+
+#[laravel::test]
+async fn cities_are_found_without_accents_and_with_their_state(app: Application) -> laravel::Result<()> {
+    let f = office().await?;
+    let found = options(&app, &f.lawyer, CITIES, "sao paulo").await;
+    assert_eq!(
+        found[0],
+        serde_json::json!({ "id": 3_550_308, "label": "São Paulo/SP", "detail": null })
+    );
+    let found = options(&app, &f.lawyer, CITIES, "bom jesus/pi").await;
+    assert_eq!(found[0]["label"], "Bom Jesus/PI");
+    assert_eq!(options(&app, &f.lawyer, CITIES, "").await, serde_json::json!([]));
     Ok(())
 }
