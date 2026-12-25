@@ -21,6 +21,12 @@ async fn every_person_in_a_list_is_compared(app: Application) -> laravel::Result
         ("Bradesco S.A. e outros", vec![known[0]]),
         ("Tomé Brandão / Ana Reis Quevedo", vec![known[1]]),
         ("Tomé Brandão & Ana Reis Quevedo", vec![known[1]]),
+        ("Ana Reis Quevedo, brasileira, CPF nº 123.456.789-00", vec![known[1]]),
+        (
+            "Bradesco S.A. CNPJ 12.345.678/0001-90 e Ana Reis Quevedo",
+            vec![known[0], known[1]],
+        ),
+        ("Tomé Brandão contra Ana Reis Quevedo", vec![known[1]]),
         (
             "Comércio e Serviços Aurora Ltda; Bradesco S/A",
             vec![known[0], known[2]],

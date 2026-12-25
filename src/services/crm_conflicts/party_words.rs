@@ -25,6 +25,8 @@ static NOBODY: Words = LazyLock::new(|| {
     denunciado devedor devedora embargada embargado executada executado exequente impetrado inscrita inscrito interessada
     interessado interessados litisconsorte litisconsortes oab polo passivo passiva re recorrida recorrido reclamada
     reclamado reclamante requerente requerida requerido requeridos res reu reus rg
+    aposentada aposentado autonoma autonomo comerciante empresaria empresario motorista portador portadora professor
+    professora
     brasileira brasileiro brasileiros capaz casada casado casados companheira companheiro conjuge divorciada divorciado esposa esposo falecida
     falecido genitor genitora maior marido menor mulher residente separada separado solteira solteiro viuva viuvo"
         .split_whitespace()
@@ -100,6 +102,16 @@ pub(super) fn is_somebody(text: &str, name: &str) -> bool {
         return false;
     }
     let says_nothing = name.split(' ').all(|word| is_filler(word) || is_article(word));
+    // "CPF 123.456.789-00" is a number and no name. "123 Milhas" and "99 e outros" are names.
+    let is_number = |word: &str| word.bytes().all(|byte| byte.is_ascii_digit());
+    let digits = name.bytes().filter(u8::is_ascii_digit).count();
+    let is_only_number = digits > 6
+        && name
+            .split(' ')
+            .all(|word| is_number(word) || is_filler(word) || is_article(word));
+    if is_only_number {
+        return false;
+    }
     // "A & O" has only articles, and is a name.
     !says_nothing || !name.split(' ').any(is_filler)
 }
@@ -165,6 +177,9 @@ mod tests {
         "Parte contrária: não informada",
         "Nenhuma",
         "Polo passivo",
+        "CPF 123.456.789-00",
+        "CNPJ nº 12.345.678/0001-90",
+        "12.345.678/0001-90",
         "Nada no momento",
     ];
 
@@ -184,6 +199,8 @@ mod tests {
         "Definir Consultoria",
         "Polo Ltda.",
         "Polo",
+        "123 Milhas",
+        "99 e outros",
         "Pendente S.A.",
         "Outros Ltda.",
     ];

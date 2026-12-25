@@ -32,16 +32,30 @@ and any record of another firm. Sealed and confidential cases are compared like 
 nobody's own case, so it is always compared.
 
 An opposing party is free text that may name several people, on a case, on an opportunity and in a minimal record. The
-scanner compares the whole text first, and then its parts (`party_names.rs`), the stronger separator first. Each part is
+scanner compares the whole text first, and then its parts (`party_names.rs`, `party_names/scanner.rs`), the stronger separator first. Each part is
 compared before it is split again, so “Comércio e Serviços Aurora Ltda; João Lima” compares the company under its full
 name. There is no limit on the number of parts: a dropped name would be a silent miss.
 
 1. `;`, `|`, `•` and line breaks.
 2. Marks of a list: “1)”, “1.”, “1 -”, “a)”, “II)”.
-3. `,`, `:`, brackets, `/`, “e/ou”, “vs”, “versus”, “c/”, “s/m”, “representado por” and “assistido por” (also with “seu
-   sócio” or “sua mãe”), “na pessoa de”, “sua esposa”, “e esposa”.
+3. What stands in no name:
+   - `,`, `:`, brackets, `/`, `\`, a tab, and `·`, `*`, `_` or `>` between spaces;
+   - “e/ou”, “vs”, “versus”, a small “v.”, “c/”, “c/c”, “s/m”, “em face de”, “bem como”, “assim como”, “junto com”,
+     “juntamente com”;
+   - “representado por” and “assistido por” (also with “seu sócio” or “sua mãe”), “na pessoa de”, “sua esposa”, “e esposa”,
+     “esposa de”, “viúva de”, “filho de”;
+   - “sucessor de”, “sucedida por”, “incorporada por”, “atual”, “antiga” or “nova denominação de”, “nome fantasia”,
+     “também conhecido como”;
+   - a document and its number, as in a petition: “CPF nº 123.456.789-00”, “CNPJ”, “RG”, “CNH”, “OAB/SP 123.456”,
+     “inscrito no CPF”, “portador do RG”, or the number of a CPF or CNPJ alone. The number is dropped. “RG Transportes”
+     has no number and stays a name. “Residente”, “domiciliado” and “com sede” separate too.
 4. “e”, “ou”, `&`, `+`, “x” and “ - ”. They also stand inside names, so up to three neighbours are compared together too:
    “Reis & Lima” in a longer list stays one of the names.
+5. “contra”, a nationality or a civil status (“brasileiro”, “casado”), and a full stop after a word of four letters or
+   more. Up to three neighbours are compared together here too, so “Café Brasileiro”, “Regina Casado” and “Ação Contra a
+   Fome” are still found.
+
+A relation word before “de”, “do” or “da” belongs to the name: “representado por Filhos de Gandhi”.
 
 A `/`, `&` or `+` without spaces separates when both sides have two or more letters: “João Lima/Ana Reis” is two people,
 and “S/A”, “C&A” and “0001/2026” stay whole. A hyphen without spaces never separates (“Maria-José”).
@@ -50,13 +64,20 @@ and “S/A”, “C&A” and “0001/2026” stay whole. A hyphen without spaces
 - A part that names nobody is left out: “outros”, “réu”, “casado”, the number of a list. Next to a separator of the
   fourth group, half of a company name is left out too: “Serviços” in “Aurora Comércio e Serviços”, “Cia” in “Souza &
   Cia”. Without this rule two companies of that kind would always match each other.
-- A text that names nobody at all, such as “-”, “Ltda.”, “N/A”, “Não informado” or “Em apuração”, is no opposing party.
+- A text that names nobody at all, such as “-”, “Ltda.”, “N/A”, “Não informado”, “Em apuração” or only the number of a
+  document, is no opposing party.
   The page says that this party was not compared, and never “no conflict”. With a CPF or CNPJ it is compared by that
   number. A text that ends in “Ltda.”, “S.A.” or the like is a company, whatever its words say (“Polo Ltda.”).
 
-These lists are **not** split, and only their whole text is compared: names one after the other without a separator, “com”,
-“contra”, “v.”, “esposa” without “e”, “sua” or a comma before it, a full stop between two names, and marks above 50. A
-company with one common word (“Transportes”) beside an “e” is not found either.
+These lists are **not** split, and only their whole text is compared:
+
+- names one after the other without a separator, “com”, “esposa” without “e”, “sua”, “de” or a comma beside it, and marks
+  above 50;
+- a capital “V.”, which is an initial (“João V. Lima”);
+- a full stop after a short word or a short form, because “Dr. João”, “Av. Brasil”, “Cia. Aurora” and “Ltda. Aurora” are
+  one name. So “Aurora Peças Ltda. João Lima” is not split either.
+
+A company with one common word (“Transportes”) beside an “e” is not found either.
 
 The stronger match wins per pair: equal document indexes, equal normalized names, then similar names. Names are Unicode-normalized, lowercased and stripped of accents and punctuation. Whitespace is collapsed and common trailing company suffixes are removed. Both names must have at least two tokens and eight characters to qualify for fuzzy matching. The scanner computes padded word trigrams once per normalized name and uses the [`pg_trgm`](https://www.postgresql.org/docs/current/pgtrgm.html) threshold of 0.6. If the extension is unavailable, the UI reports that the check supports only exact comparisons. Sealed opposing-party text is decrypted for screening in application memory and never becomes a SQL parameter.
 
