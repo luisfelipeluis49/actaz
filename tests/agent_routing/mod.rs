@@ -137,6 +137,7 @@ async fn post_agent_session(app: &Application, user: &User, body: serde_json::Va
             .acting_as(user)
             .json(body)
             .header("x-inertia", "true")
+            .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
             .into_future(),
     )
     .await

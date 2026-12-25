@@ -47,6 +47,7 @@ async fn post_plan_action(
     ))
     .json(json!({ "plan_revision": plan_revision }))
     .header("x-inertia", "true")
+    .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
     .acting_as(actor)
     .await
 }
@@ -76,6 +77,7 @@ async fn start_paused_run(
     app.post("/erp/juridico/agentes")
         .json(json!({ "prompt": "Analise o caso completo" }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -122,6 +124,7 @@ async fn edit_plan(app: &Application, admin: &User, session: &AgentSession, run:
             ]
         }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -170,6 +173,7 @@ async fn assert_cancel_flow(app: &Application, admin: &User, session: &AgentSess
     app.post(format!("/erp/juridico/agentes/{}/runs", session.id))
         .json(json!({ "prompt": "Segunda consulta para cancelar" }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -370,6 +374,7 @@ async fn run_auto_prompt(app: &Application, admin: &User, session_id: i64) -> la
         app.post(format!("/erp/juridico/agentes/{session_id}/runs"))
             .json(json!({ "prompt": "Execução automática" }))
             .header("x-inertia", "true")
+            .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
             .acting_as(admin)
             .into_future(),
     )

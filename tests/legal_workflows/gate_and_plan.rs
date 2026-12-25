@@ -105,6 +105,7 @@ async fn submit_workflow_run(
     app.post("/erp/juridico/agentes")
         .json(payload)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .acting_as(admin)
         .await
         .assert_redirect();
@@ -186,6 +187,7 @@ async fn start_normal_run(app: &Application, admin: &app::models::User, prompt: 
     app.post("/erp/juridico/agentes")
         .json(json!({ "prompt": prompt }))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .acting_as(admin)
         .await
         .assert_redirect();

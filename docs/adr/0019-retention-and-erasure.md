@@ -107,3 +107,15 @@ activities: [ropa.md](../domain/ropa.md).
   holder on personal logins.
 - `unmatched` publications (an OAB match without a case) are still stored until #107 discards them at import (F1).
 - Per-document secrecy waits for documents (GED #65, Vault #59). LGPD export is #76.
+
+## Amendment (2026-12-25, #510): two columns of the consent evidence end after six months
+
+`contact_consents` stays append-only. Its guard now lets one more `UPDATE` through: with `actaz.erasure = 'on'`,
+`ip_address` and `user_agent` both become `NULL` and no other column changes. The period is not repeated in the trigger;
+`services::retention` decides which rows are past it, because an exception for an investigation or a contract is a
+decision of the firm that the database cannot see.
+
+The guard was one statement trigger, where `OLD` and `NEW` are empty, so it could not check columns (this also made the
+contact-merge branch accept any `UPDATE`). `UPDATE` now has a row trigger, with the name that `sealed:rotate-keys`
+disables; `DELETE` and `TRUNCATE` keep a statement trigger. Migration `2026_12_25_005040`.
+
