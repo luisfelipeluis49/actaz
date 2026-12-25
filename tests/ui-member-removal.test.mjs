@@ -67,6 +67,18 @@ await test('only work that may have nobody offers "Sem responsável"', async () 
     assert.equal(document.getElementById('hand-over-cases'), null, 'nothing is asked about work that does not exist');
 });
 
+await test('the dialog says that confidential cases open for whoever takes the cases', async () => {
+    const warning = 'A pessoa escolhida passa a ver os processos confidenciais que receber.';
+    const successors = [{ user_id: 5, name: 'Caio Reis', kinds: ['cases'] }];
+    await render([{ ...work, counts: { cases: 1 }, successors }]);
+    await openRemoval();
+    const hint = document.getElementById(document.getElementById('hand-over-cases').getAttribute('aria-describedby'));
+    assert.equal(hint.textContent, warning);
+    await render([work]);
+    await openRemoval();
+    assert.ok(!dialog().textContent.includes(warning), 'other work gives no access');
+});
+
 await test('the answers go with the removal', async () => {
     await render([work]);
     await openRemoval();
@@ -101,6 +113,20 @@ await test('an administrator who does not see every case is told so', async () =
     await render([{ ...work, sees_all_cases: false }]);
     await openRemoval();
     assert.ok(dialog().textContent.includes('Os números contam só o que você pode ver.'));
+});
+
+await test('work of somebody who left is handed over without a removal', async () => {
+    const { LeftWork } = await bundle('resources/js/components/adm/users/LeftWork.tsx', 'ui-left-work', alias);
+    await render([work]);
+    await mount(React.createElement(LeftWork, { member: { ...member, removed: true, left_work: true } }));
+    await press('Transferir trabalho de Bia Lima');
+    assert.ok(dialog().textContent.includes('Esta pessoa já saiu do escritório'));
+    assert.ok(!dialog().textContent.includes('Também terminam'), 'nothing else ends now');
+    await choose('deadlines', '5');
+    await choose('tasks', '6');
+    await submit();
+    const [[method, url]] = globalThis.__INERTIA_CALLS__;
+    assert.deepEqual([method, url], ['post', '/adm/users/4/trabalho']);
 });
 
 await test('the reset of a second factor asks for the code only from who uses one', async () => {

@@ -115,11 +115,15 @@ async fn erase_member(
 
 /// Holds the firm and the membership until the commit. A trigger makes a new assignee wait for the second lock, so no
 /// deadline reaches the person after their work was read.
+///
+/// `FOR NO KEY UPDATE`, not `FOR UPDATE`: every foreign key check takes `KEY SHARE` on the firm. A colleague who has
+/// changed a deadline and then writes a row of the firm would wait for this lock, while the hand-over waits for the
+/// deadline (ADR 0019).
 async fn hand_work_over(actor_id: i64, membership: &FirmUser, answers: &Answers) -> laravel::Result<Moved> {
-    db::query!("SELECT id FROM firms WHERE id = {membership.firm_id} FOR UPDATE")
+    db::query!("SELECT id FROM firms WHERE id = {membership.firm_id} FOR NO KEY UPDATE")
         .scalar::<i64>()
         .await?;
-    db::query!("SELECT id FROM firm_user WHERE id = {membership.id} FOR UPDATE")
+    db::query!("SELECT id FROM firm_user WHERE id = {membership.id} FOR NO KEY UPDATE")
         .scalar::<i64>()
         .await?;
     let current = FirmUser::find_or_fail(membership.id).await?;

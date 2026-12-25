@@ -1,5 +1,6 @@
 import { Badge, Select, Table, TableBody, TableCell, TableHead, TableHeaderCell, TableRow } from '../../ui';
 import OabRegistrations from '../OabRegistrations';
+import { LeftWork } from './LeftWork';
 import { MemberActions, type Suspension, useSuspension } from './MemberActions';
 import {
     changeProfile,
@@ -75,6 +76,7 @@ function MemberTableRow({ member, ctx, suspension }: { member: MemberRow; ctx: T
                 />
             </TableCell>
             <TableCell className="text-right">
+                {member.left_work && <LeftWork member={member} />}
                 {!member.removed && member.user_id !== ctx.currentUserId && (
                     <MemberActions member={member} suspension={suspension} askCode={ctx.askCode} />
                 )}

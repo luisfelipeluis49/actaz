@@ -20,6 +20,8 @@ export interface MemberRow {
     active: boolean;
     status: 'convidado' | 'ativo' | 'suspenso' | 'removido';
     removed: boolean;
+    /** Removed, and still responsible for open work. */
+    left_work: boolean;
     last_accessed_at: string | null;
     invited_at: string | null;
     invite_expires_at: string | null;
