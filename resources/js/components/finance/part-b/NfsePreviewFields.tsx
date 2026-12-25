@@ -42,7 +42,11 @@ export function PreviewAmounts({ preview }: { preview: NfsePreview }) {
 
 /** Always in sight, because the owner of the fee must see what the taxes take from it. */
 export function PreviewFeeSplit({ split, invoiceNet }: { split: NfseFeeSplit; invoiceNet: string }) {
-    const { title, service, cbs, ibs, total, included, shortfall } = nfseTaxText.split;
+    const { service, cbs, ibs, total, included, estimate, estimateTitle, estimateShortfall, shortfall } =
+        nfseTaxText.split;
+    const estimated = split.divided_by_authority;
+    const title = estimated ? estimateTitle : nfseTaxText.split.title;
+    const missing = money(split.shortfall_cents);
     return (
         <section aria-label={title} data-nfse="split" className="grid gap-2 border-t border-border pt-4 text-sm">
             <h3 className="font-semibold text-foreground">{title}</h3>
@@ -53,7 +57,10 @@ export function PreviewFeeSplit({ split, invoiceNet }: { split: NfseFeeSplit; in
                 <AmountRow label={total} cents={split.total_cents} total />
             </dl>
             <p className="text-foreground-muted">{included}</p>
-            {split.shortfall_cents !== '0' && <p>{shortfall(money(split.shortfall_cents), money(invoiceNet))}</p>}
+            {estimated && <p>{estimate}</p>}
+            {split.shortfall_cents !== '0' && (
+                <p>{estimated ? estimateShortfall(missing) : shortfall(missing, money(invoiceNet))}</p>
+            )}
         </section>
     );
 }

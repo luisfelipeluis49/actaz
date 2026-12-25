@@ -242,13 +242,9 @@ export const invoicingText = {
         issRateLine: (rate: string | null) =>
             `Alíquota de ISS: ${rate ? `${rate}%` : 'não informada'}. Altere em "Configuração de ISS".`,
         dpsSeriesLabel: 'Série da DPS / RPS (até 5 dígitos, usada só pelo ActaZ)',
-        cityTaxNote:
-            'Prefeitura de São Paulo (sem valor padrão; confirme com seu contador). Informe o PIS e a COFINS do próprio escritório, não os retidos pelo cliente. Se não houver, informe 0.',
         rpsTaxationLabel: 'Tributação do serviço',
         rpsTaxationUnset: 'Selecione a tributação',
         rpsTaxationInCity: 'Tributado em São Paulo',
-        ownPisLabel: 'PIS do escritório (%)',
-        ownCofinsLabel: 'COFINS do escritório (%)',
         nextDpsNumberLabel: 'Próximo número da DPS / RPS (ajuste apenas para cima)',
         saveSettings: 'Salvar configurações de NFS-e',
         routeLabel: 'Emissor usado por este escritório',

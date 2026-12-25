@@ -11,12 +11,10 @@ use app::services::nfse::{
 };
 use laravel::db;
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 
 use crate::common::certs::GeneratedPfx;
-use crate::common::finance::as_old_invoice;
 
-use super::fixtures::{national_fixture, national_settings, set_iss};
+use super::fixtures::{COMPETENCE, TODAY, national_fixture, national_settings, set_iss, start_rules_on, travel};
 use super::hardening::insert_stale_doc;
 use super::lifecycle_and_http::{NfseFixture, current_confirmation, enroll_test_certificate, seeded_firm_and_admin};
 use super::recheck_high::emit_company_invoice_for_iss_test;
@@ -35,10 +33,10 @@ pub(super) fn sao_paulo_city_settings(environment: &str) -> UpdateNfseSettingsIn
     settings.national_service_code = None;
     settings.municipal_service_code = Some("03220".to_owned());
     settings.nbs_code = Some("113011000".to_owned());
-    settings.ibscbs_c_ind_op = Some("030101".to_owned());
+    settings.ibscbs_cst = Some("200".to_owned());
+    settings.ibscbs_c_class_trib = Some("200052".to_owned());
+    settings.tax_rules.confirm_ibscbs_reduction = true;
     settings.rps_taxation = Some("T".to_owned());
-    settings.own_pis_rate_bps = Some(65);
-    settings.own_cofins_rate_bps = Some(300);
     settings
 }
 
@@ -51,18 +49,19 @@ pub(super) async fn client_of(fx: &NfseFixture) -> laravel::Result<i64> {
     )
 }
 
-/// A firm outside Simples on 22 December 2026, with an invoice to a company from before ActaZ stopped calculating
-/// PIS, COFINS and CSLL for services of 2026.
+/// A firm outside Simples in the first month of the rules, with an invoice of R$ 1.000,00 to a company, which withholds
+/// ISS and IRRF.
 pub(super) async fn city_firm(app: &Application, environment: &str) -> laravel::Result<NfseFixture> {
-    app.travel_to("2026-12-22T15:00:00Z".parse::<Timestamp>()?);
+    travel(app, TODAY)?;
+    start_rules_on(app, COMPETENCE).await;
     let (firm, admin) = seeded_firm_and_admin().await?;
     db::query!("UPDATE firms SET tax_regime = 'lucro_presumido', iss_fixo = FALSE WHERE id = {firm.id}")
         .update()
         .await?;
-    set_iss(firm.id, Some(200), true).await?;
-    let invoice_id = emit_company_invoice_for_iss_test(firm.id, admin.id, "2026-12-01").await?;
-    as_old_invoice(firm.id, invoice_id).await?;
+    set_iss(firm.id, Some(500), true).await?;
+    // The reduction decides the ISS that the invoice withholds.
     nfse::save_settings(&firm, &admin, sao_paulo_city_settings(environment)).await?;
+    let invoice_id = emit_company_invoice_for_iss_test(firm.id, admin.id, COMPETENCE).await?;
     let cert_id = enroll_test_certificate(&firm, &admin).await?;
     let fx = NfseFixture {
         firm,
@@ -127,7 +126,7 @@ async fn a_note_is_issued_and_cancelled_through_the_shared_states(app: Applicati
         (doc.status.as_str(), doc.nfse_number.as_deref()),
         ("autorizada", Some("321"))
     );
-    let mirror = (Some("321".to_owned()), Some("2026-12-22".to_owned()));
+    let mirror = (Some("321".to_owned()), Some("2027-03-05".to_owned()));
     assert_eq!(invoice_mirror(&fx).await?, mirror);
     assert_printable(&app, &fx).await;
 
@@ -149,8 +148,13 @@ async fn assert_printable(app: &Application, fx: &NfseFixture) {
     for text in [
         "NFS-e da Prefeitura de São Paulo nº 321",
         "ABCD1234",
-        "22/12/2026",
+        "05/03/2027",
         "Empresa Tomadora Ltda",
+        // The taxes of the city's own note, not the ones of the preview.
+        "<th>ISS</th><td>R$ 50,00</td>",
+        "<th>CBS</th><td>R$ 64,42</td>",
+        "<th>IBS</th><td>R$ 0,62</td>",
+        "<th>CSLL retida</th><td>R$ 10,00</td>",
     ] {
         assert!(html.contains(text), "{text}");
     }
@@ -174,7 +178,7 @@ async fn a_note_that_is_not_ours_becomes_a_conflict_and_nothing_is_sent(app: App
             ..Note::default()
         },
         Note {
-            rps_date: "2026-12-01",
+            rps_date: "2027-03-01",
             ..Note::default()
         },
         Note {

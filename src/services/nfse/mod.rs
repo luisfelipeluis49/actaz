@@ -32,6 +32,7 @@ mod national_lines;
 mod national_rules;
 pub mod note_verify;
 pub mod preview;
+mod preview_amounts;
 mod preview_docs;
 pub mod provider;
 pub mod routing;
@@ -58,7 +59,7 @@ pub use client_details::{ClientAddress, ClientDetails, export_client_details, sa
 pub(crate) use client_details::{record_client_update, update_client_details_tx};
 pub use contract::{
     ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
-    StateText, WithheldTaxes,
+    SplitAuthor, StateText, WithheldTaxes,
 };
 pub use custody::{
     EnrollFirmCertInput, FirmCertificateSummary, MAX_FIRM_PFX_BYTES, active_certificate_summary, enroll_firm_ecnpj,

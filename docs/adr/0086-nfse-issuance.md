@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-22
-- **Issue:** [#439](https://github.com/luisfelipeluis49/actaz/issues/439); national tax rules and layout 1.02: [#459](https://github.com/luisfelipeluis49/actaz/issues/459) (2026-12-23); start date and one split for invoice and note: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23)
+- **Issue:** [#439](https://github.com/luisfelipeluis49/actaz/issues/439); national tax rules and layout 1.02: [#459](https://github.com/luisfelipeluis49/actaz/issues/459) (2026-12-23); start date and one split for invoice and note: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); São Paulo under the new taxes: #459 (2026-12-25)
 - **Amends:** [ADR 0039 (Consolidated invoicing)](0039-consolidated-invoicing.md)
 - **Related:** [ADR 0008 (Money integer cents)](0008-money-integer-cents.md), [ADR 0079 (Court filing automation — certificate custody)](0079-court-filing-automation.md), [#45](https://github.com/luisfelipeluis49/actaz/issues/45), [#436](https://github.com/luisfelipeluis49/actaz/issues/436), [#440](https://github.com/luisfelipeluis49/actaz/issues/440)
 
@@ -126,12 +126,28 @@ Page numbers refer to the manual v3.4.2 of 2026-12-18. The provider was built fr
 - **Cancellation.** A cancellation counts only when the note itself has status `C`. The layout has no field for the reason, which stays in ActaZ.
 - **Document id.** `RPS` + CCM (12) + series (5) + number (12). Lookups and cancellations read the CCM from it, never from settings that may have changed.
 - **SHA-1** exists only in `src/services/nfse/sao_paulo/sha1_signer.rs`, because the city accepts nothing else. The shared certificate module offers RSA-SHA256 and takes other algorithms from the caller.
-- **Amounts.** `ValorPIS` and `ValorCOFINS` are the firm's own taxes; the PIS, COFINS and CSLL withheld by the client go together in `ValorCSLL` with `RetencaoPisCofins = 3` (city notice of 2026-05-14; p. 36). The price is sent as `ValorFinalCobrado` (refusals 272 and 640; p. 55).
+- **Only the new taxes (2026-12-25).** A service month or an issue date before the start date (`RULES_START`, see "The start date" below) is refused, as in the national provider. The firm's own PIS and COFINS end with the old rules, so those settings and their two columns are gone; the two mandatory fields go as zero.
+- **Amounts.** The request carries the agreed fee as `ValorFinalCobrado`, "all taxes included" (p. 38), never as `ValorInicialCobrado` (refusals 272 and 640), and no amount of ISS, CBS or IBS: the city calculates them from the rate, `cClassTrib` and the client. The split that ActaZ shows and records comes from the same code, tables and confirmed reduction as the national note, so one invoice has one split. `split_author()` in `contract.rs` says who divides the fee. For São Paulo the screen calls the split an estimate, and the total of the note is always the fee.
+- **Withheld taxes.** From the start date only CSLL (1%) and IRRF are withheld. CSLL alone goes in `ValorCSLL` with `RetencaoPisCofins = 8`, "only CSLL withheld" (p. 23); without it both fields are 0. An invoice that withheld PIS, COFINS and CSLL as one amount is refused. IRRF goes in `ValorIR`.
+- **Public bodies.** `tpOper`, `gRefNFSe` and `tpEnteGov` have the meanings and the questions of the national note, and the reducer is the shared one. An unknown answer about the client is refused, because it changes CBS and IBS.
 - **Client data.** The city asks for a personal-use answer for every client and an address for every CNPJ (refusals 317 and 318, p. 89). Both are kept beside the client's CPF/CNPJ in `finance_contact_documents`; the address is encrypted, rotated, merged, erased and exported with it.
-- **Refused for now, with a message in Portuguese and `TODO(legal)`:** fixed-ISS partnerships (the manual does not say how to fill taxation, rate and ISS: 225, 1614, alert 208), public bodies (240, 642), a taxation other than "taxed in the city", an RPS outside the current month, and every RPS dated 2027-01-01 or later.
-- **Schemas.** The city publishes its XSD files without a licence, so they are not in the repository. `scripts/nfse-sao-paulo-schemas.py` downloads them and checks their SHA-256; the tests validate the three request messages against them when `SP_NFSE_SCHEMAS_DIR` is set. CI does not run that check.
+- **Refused, with a message in Portuguese:**
+  - *Fixed-ISS partnerships* (`TODO(legal)`). The taxpayer manual v6.4 (p. 37) describes the regime, but no official text says how to fill taxation and rate in layout v2. The rate must be between 2% and 5% (225), and the city replaces a different one by its own (208).
+  - *A service month other than the month of issue* (`TODO(legal)`). The city takes the RPS date as the day of the service. It accepts an earlier day, with a fine when the RPS is converted after the 10th day (taxpayer manual, pp. 50 and 64). An invoice knows only the month, so ActaZ would have to invent the day.
+  - *A taxation other than "taxed in the city"*, and a year without rates in the table.
+- **Schemas.** The city publishes its XSD files without a licence, so they are not in the repository. `scripts/nfse-sao-paulo-schemas.py` downloads them and checks their SHA-256; the tests validate the request messages against them when `SP_NFSE_SCHEMAS_DIR` is set (last run 2026-12-25; the city's files had not changed). CI does not run that check.
 
-**Not proven until a firm uses the real service:** the SOAP version (the manual names 1.2 but is not consistent), the wrapper name of the test operation (`TesteEnvioLoteRPSRequest`), whether an unknown RPS is answered with 1106 or with an empty success (ActaZ would then stop at `incerta` before sending), whether the city returns the series exactly as sent, whether `ValorCSLL` 0 passes rule 644, and whether real issuing already accepts layout v2 (p. 18 names only the test service; the FAQ and alert 1651 point to both).
+**The ISS base is open (`TODO(legal)`).** ActaZ keeps CBS and IBS out of the ISS base in every city. The city calculates the ISS of the note by itself, and its published texts do not settle how it will do so:
+
+| Source | ISS base | ISS for a fee of R$ 1.000,00 at 5% |
+| --- | --- | --- |
+| ActaZ, as in the national note (30% reduction) | the service value without CBS and IBS, R$ 934,73 | R$ 46,74 |
+| Taxpayer manual v6.4 (pp. 90-92) and the official example of 2026 | the whole fee; "the calculation will be different from 2027" | R$ 50,00 |
+| City notice of 2026-11-04 | a formula with CBS and IBS inside the base | not calculated here |
+
+The notice is known only from other sites. Its [official address](https://notadomilhao.sf.prefeitura.sp.gov.br/noticias/novas-formulas-para-a-determinacao-das-bases-de-calculo-na-nfs-e-a-partir-de-01-01-27/) answered 404 on 2026-12-25, and no replacement or withdrawal was found. ActaZ therefore implements neither formula. The preview shows its own ISS, the ISS on the whole fee, and a warning when the invoice withheld ISS. The printed note shows the values that the city returned. A different ISS, CBS or IBS in the reply is never treated as "another note". Secondary sources: [CTB](https://comitetributariobrasileiro.org/blog/iss-ibs-cbs-base-calculo-nfse-sao-paulo-2027), [Atvi](https://atvi.com.br/blog/calculo-da-nfs-e-paulista/), [TaxUp](https://taxup.com.br/iss-sao-paulo-ibs-cbs-base-de-calculo-2027/).
+
+**Not proven until a firm uses the real service:** the SOAP version (the manual names 1.2 but is not consistent), the wrapper name of the test operation (`TesteEnvioLoteRPSRequest`), whether an unknown RPS is answered with 1106 or with an empty success (ActaZ would then stop at `incerta` before sending), whether the city returns the series exactly as sent, whether `ValorCSLL` 0 passes rule 644, which kinds of purchase refusals 297 and 298 mean (ActaZ asks for the earlier note in kinds 2 and 3, as the national rules do), from which day the city applies the new taxes after the start moved to 2027-03-01, and whether real issuing already accepts layout v2 (p. 18 names only the test service; the FAQ and alert 1651 point to both).
 
 ### National provider: layout 1.02 and tax rules (#459)
 
@@ -150,7 +166,7 @@ Checked on 2026-12-23 against the official files listed at the end of this secti
 | Outside Simples Nacional | **refused**: issue the note in the system used until then and record it by hand | issued, for service months whose rates are in the table (2027) |
 | Simples Nacional | **refused**, the same | **refused**: the published schema has no `cAtvSN` and no `regApIBSCBSSN`; they come with release 4 of NT 009 |
 
-The dates are inputs of the rules, in São Paulo time. The gate stops new requests only; a stored signed request can be resent. São Paulo keeps its own refusals.
+The dates are inputs of the rules, in São Paulo time. The gate stops new requests only; a stored signed request can be resent. São Paulo follows the same date and table, except that Simples Nacional never goes there.
 
 **Splitting the fee** (`fee_split.rs`). CBS and IBS are stated outside `vServ`: from 2027 `vTotNF = vLiq + vCBS + vIBSTot` (`E1555`). ActaZ therefore looks for the `vServ` for which `vServ + vCBS + vIBSTot` is the fee of the invoice, before withheld taxes and without reimbursed expenses.
 

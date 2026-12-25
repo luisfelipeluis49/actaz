@@ -29,10 +29,11 @@ use crate::services::pdf::Document;
 
 use super::contract::{
     ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
-    StateText,
+    SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
+use super::national_fields::{national_split, public_body_questions};
 use super::provider::{
     AuthorizedNote, BoxFuture, CancelNfseOutcome, CancelNfseRequest, EmitDpsOutcome, EmitDpsRequest,
     NfseEmissionPayload, NfseEnvironment, NfseProvider, NfseTransportError, QueryCancellationOutcome,
@@ -279,15 +280,20 @@ impl NfseProvider for SaoPauloNfseProvider {
         rules::preview_lines(check)
     }
 
-    fn fee_split(&self, _check: &EmissionCheck<'_>) -> Option<FeeSplit> {
-        None
+    /// The same split as in a national note. The request does not carry it.
+    fn fee_split(&self, check: &EmissionCheck<'_>) -> Option<FeeSplit> {
+        national_split(check)
+    }
+
+    fn split_author(&self) -> SplitAuthor {
+        SplitAuthor::Authority
     }
 
     fn client_questions(&self, check: &EmissionCheck<'_>) -> ClientQuestions {
         ClientQuestions {
             address: check.taker.is_some_and(|taker| taker.document_kind == "cnpj"),
             personal_use: true,
-            ..ClientQuestions::default()
+            ..public_body_questions(check)
         }
     }
 
@@ -308,6 +314,7 @@ impl NfseProvider for SaoPauloNfseProvider {
         note::issued_on_date(xml)
     }
 
+    /// `verify` accepts only a note whose total is the fee.
     fn note_total_cents(&self, _xml: &str) -> Option<i64> {
         None
     }

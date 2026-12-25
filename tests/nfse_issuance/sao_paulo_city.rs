@@ -9,14 +9,16 @@ use app::services::nfse::provider::{NfseEmissionPayload, NfseEnvironment, NfsePr
 use app::services::nfse::routing::IBGE_SAO_PAULO;
 use app::services::nfse::sao_paulo::SaoPauloNfseProvider;
 use app::services::nfse::settings::MunicipalTaxSettings;
+use app::services::nfse::tax_rates::rates_on;
 use app::services::nfse::xml::{IbsCbsClassification, TakerData};
-use app::services::nfse::{ClientAddress, ClientDetails};
+use app::services::nfse::{ClientAddress, ClientDetails, FeeSplit, NationalFields, SplitRules, split_fee};
 use laravel::time::Timestamp;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use crate::common::certs::{GeneratedPfx, generate_ecnpj_pfx};
 
+use super::fixtures::COMPETENCE;
 use super::lifecycle_and_http::{TAKER_CNPJ, TEST_CNPJ};
 use super::sefin_wire::{build_tls_acceptor, read_http_request};
 
@@ -24,7 +26,7 @@ pub(super) const TEST_SEND: &str = "testeenvio";
 pub(super) const SEND: &str = "envioLoteRPS";
 pub(super) const LOOKUP: &str = "consultaNFe";
 pub(super) const CANCEL: &str = "cancelamentoNFe";
-pub(super) const RPS_DATE: &str = "2026-12-22";
+pub(super) const RPS_DATE: &str = "2027-03-05";
 
 /// What the played city does with one request.
 #[derive(Clone)]
@@ -120,7 +122,7 @@ fn read_call(request: &str) -> CityCall {
     }
 }
 
-async fn answer<S: tokio::io::AsyncWrite + Unpin>(mut stream: S, reply: Reply) {
+async fn answer<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S, reply: Reply) {
     let (status, body, extra) = match reply {
         Reply::Message(message) => (200, soap(&message), 0),
         Reply::Http(status) => (status, "<html/>".to_owned(), 0),
@@ -137,6 +139,10 @@ async fn answer<S: tokio::io::AsyncWrite + Unpin>(mut stream: S, reply: Reply) {
     );
     let _ = stream.write_all(format!("{head}{body}").as_bytes()).await;
     let _ = stream.shutdown().await;
+    // Closing first can reset the connection before the client has read the whole answer.
+    let mut rest = [0u8; 64];
+    let client_closes = async { while matches!(stream.read(&mut rest).await, Ok(n) if n > 0) {} };
+    let _ = tokio::time::timeout(Duration::from_secs(2), client_closes).await;
 }
 
 fn soap(message: &str) -> String {
@@ -240,7 +246,7 @@ impl Default for Note {
             number: 321,
             rps_number: 1,
             status: "N",
-            issued_at: "2026-12-22T16:12:34",
+            issued_at: "2027-03-05T16:12:34",
             rps_date: RPS_DATE,
             issuer: TEST_CNPJ,
             taker: TAKER_CNPJ,
@@ -262,7 +268,7 @@ impl Note {
             ..
         } = self;
         format!(
-            "<NFe xmlns=\"\"><Assinatura>AAAA</Assinatura><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>{number}</NumeroNFe><CodigoVerificacao>ABCD1234</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>{issued_at}</DataEmissaoNFe>{}<TipoRPS>RPS</TipoRPS><DataEmissaoRPS>{rps_date}</DataEmissaoRPS><CPFCNPJPrestador><CNPJ>{issuer}</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>Sociedade Inventada</RazaoSocialPrestador><StatusNFe>{status}</StatusNFe><TributacaoNFe>T</TributacaoNFe><OpcaoSimples>0</OpcaoSimples><ValorServicos>{amount}</ValorServicos><CodigoServico>3220</CodigoServico><AliquotaServicos>0.02</AliquotaServicos><ValorISS>20</ValorISS><ISSRetido>true</ISSRetido><CPFCNPJTomador><CNPJ>{taker}</CNPJ><NIF /></CPFCNPJTomador><RazaoSocialTomador>Empresa Tomadora Ltda</RazaoSocialTomador><Discriminacao>Servicos advocaticios|fatura inventada</Discriminacao></NFe>",
+            "<NFe xmlns=\"\"><Assinatura>AAAA</Assinatura><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>{number}</NumeroNFe><CodigoVerificacao>ABCD1234</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>{issued_at}</DataEmissaoNFe>{}<TipoRPS>RPS</TipoRPS><DataEmissaoRPS>{rps_date}</DataEmissaoRPS><CPFCNPJPrestador><CNPJ>{issuer}</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>Sociedade Inventada</RazaoSocialPrestador><StatusNFe>{status}</StatusNFe><TributacaoNFe>T</TributacaoNFe><OpcaoSimples>0</OpcaoSimples><ValorServicos>{amount}</ValorServicos><CodigoServico>3220</CodigoServico><ValorCSLL>10</ValorCSLL><AliquotaServicos>0.05</AliquotaServicos><ValorISS>50</ValorISS><ISSRetido>true</ISSRetido><CPFCNPJTomador><CNPJ>{taker}</CNPJ><NIF /></CPFCNPJTomador><RazaoSocialTomador>Empresa Tomadora Ltda</RazaoSocialTomador><Discriminacao>Servicos advocaticios|fatura inventada</Discriminacao><RetornoComplementarIBSCBS><ValorIBS>0.62</ValorIBS><ValorCBS>64.42</ValorCBS></RetornoComplementarIBSCBS></NFe>",
             rps_key(self.rps_number)
         )
     }
@@ -280,11 +286,12 @@ pub(super) fn client_address() -> ClientAddress {
     }
 }
 
-/// The answers a company client has given.
+/// The answers a company client has given: it is no public body.
 pub(super) fn city_client() -> ClientDetails {
     ClientDetails {
         address: Some(client_address()),
         personal_use: Some(false),
+        public_body_level: Some("0".to_owned()),
         ..ClientDetails::default()
     }
 }
@@ -297,18 +304,18 @@ fn client() -> TakerData {
         email: Some("financeiro@cliente.test".to_owned()),
         address: Some(client_address()),
         personal_use: Some(false),
-        public_body_level: None,
+        public_body_level: Some("0".to_owned()),
         federal_state_company: None,
         csll_agreement: None,
     }
 }
 
-/// An RPS with every value São Paulo asks for: ISS, IRRF, and PIS/COFINS/CSLL withheld by the client.
+/// An RPS with every value São Paulo asks for: ISS, IRRF and CSLL withheld by the client, and the 30% reduction.
 pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayload {
     NfseEmissionPayload {
         environment,
         issued_at_iso: format!("{RPS_DATE}T14:30:00-03:00"),
-        competence_date: "2026-12-01".to_owned(),
+        competence_date: COMPETENCE.to_owned(),
         document_series: "00001".to_owned(),
         document_number: 1,
         municipality_ibge: IBGE_SAO_PAULO.to_owned(),
@@ -321,25 +328,37 @@ pub(super) fn emission_payload(environment: NfseEnvironment) -> NfseEmissionPayl
         municipal_service_code: Some("03220".to_owned()),
         nbs_code: Some("113011000".to_owned()),
         ibscbs: Some(IbsCbsClassification {
-            c_ind_op: "030101".to_owned(),
-            cst: "000".to_owned(),
-            c_class_trib: "000001".to_owned(),
+            c_ind_op: "100301".to_owned(),
+            cst: "200".to_owned(),
+            c_class_trib: "200052".to_owned(),
         }),
         public_body_payer: false,
-        service_description: "Honorários advocatícios\nFatura 2026-0001 – dezembro".to_owned(),
+        service_description: "Honorários advocatícios\nFatura 2027-0001 – março".to_owned(),
         service_gross_cents: 100_000,
         iss_retained: true,
-        iss_rate_bps: Some(200),
+        iss_rate_bps: Some(500),
         irrf_cents: 1_500,
-        csll_cents: 0,
-        csrf_cents: 4_650,
+        csll_cents: 1_000,
+        csrf_cents: 0,
         municipal_tax: MunicipalTaxSettings {
             rps_taxation: Some("T".to_owned()),
-            own_pis_rate_bps: Some(65),
-            own_cofins_rate_bps: Some(300),
         },
-        national: Default::default(),
+        national: NationalFields {
+            split: Some(split_of(Some(500), None)),
+            ..NationalFields::default()
+        },
     }
+}
+
+/// R$ 1.000,00 with the reduction, as the payload carries it.
+pub(super) fn split_of(iss_rate_bps: Option<i32>, public_level: Option<&str>) -> FeeSplit {
+    let rules = SplitRules {
+        rates: rates_on(RPS_DATE).expect("rates"),
+        iss_rate_bps,
+        reduction_bps: 3_000,
+        public_level,
+    };
+    split_fee(100_000, &rules)
 }
 
 pub(super) async fn test_certificate() -> (GeneratedPfx, LoadedA1Certificate) {

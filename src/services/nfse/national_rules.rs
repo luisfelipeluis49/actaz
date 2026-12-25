@@ -2,13 +2,10 @@
 //! (#439, ADR 0086). Used by `SefinNacionalProvider` and by the offline fake.
 
 use super::contract::{EmissionCheck, ProviderTexts, SettingsIssue, StateText};
-use super::fee_rules::usable_iss_rate;
-use super::national_fields::{is_outside_simples, is_simples, national_fields, needs_address, sends_ibscbs};
+use super::national_fields::{is_outside_simples, is_simples, national_fields, needs_address, public_body_unknown};
 use super::settings::FirmNfseSettings;
-use super::tax_rates::rates_on;
-use super::tax_rules::usable_reduction_bps;
+use super::tax_checks::split_issues;
 use super::tax_start::TaxStart;
-use super::xml::TakerData;
 
 /// `TSNumeroEndereco` and `TSBairro` of the official schema.
 const MAX_SHORT_ADDRESS: usize = 60;
@@ -67,7 +64,7 @@ pub(super) fn national_emission_issues(check: &EmissionCheck<'_>) -> Vec<String>
     }
     let mut issues = Vec::new();
     settings_answers(check, &mut issues);
-    fee_split_answers(check, &mut issues);
+    issues.extend(split_issues(check, "portal da NFS-e"));
     client_answers(check, &mut issues);
     address_issues(check, &mut issues);
     issues
@@ -86,10 +83,6 @@ fn settings_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
             "Informe cIndOp, CST e cClassTrib de IBS/CBS nas configurações de NFS-e. Confirme com seu contador.",
         ),
         (
-            settings.ibscbs_classification().is_some() && usable_reduction_bps(settings).is_none(),
-            "Os códigos de IBS e CBS das configurações de NFS-e não podem ser usados. Escolha a alíquota cheia, ou a redução de 30% com a confirmação, por um administrador, dos requisitos do art. 127 da LC 214/2025.",
-        ),
-        (
             national_fields(check).approximate.is_none(),
             "Informe nas configurações de NFS-e os percentuais aproximados de tributos federais, estaduais e municipais, com a fonte e a data (Lei 12.741/2012). Peça os valores ao seu contador.",
         ),
@@ -97,32 +90,9 @@ fn settings_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
     push_missing(&required, issues);
 }
 
-/// What the split of the fee needs, and withheld contributions under the old rule.
-fn fee_split_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    let settings = check.settings;
-    if rates_on(check.competence_date).is_none() {
-        let year = check.competence_date.get(..4).unwrap_or_default();
-        issues.push(format!(
-            "O ActaZ ainda não tem as alíquotas de CBS e IBS de {year}, e sem elas não calcula a nota. Emita no portal da NFS-e e registre a nota manualmente."
-        ));
-    }
-    let required = [
-        (
-            !check.fixed_iss && usable_iss_rate(settings).is_none(),
-            "Informe na \"Configuração de ISS\" do faturamento a alíquota de ISS da prefeitura, entre 0,01% e 5,00%. Sem ela o ActaZ não separa CBS e IBS do valor combinado.",
-        ),
-        (
-            check.withheld.csrf_cents > 0,
-            "Esta fatura reteve PIS, COFINS e CSLL juntos (4,65%), pela regra antiga, e a nota só pode levar a CSLL. Emita no portal da NFS-e com os valores confirmados pelo seu contador e registre a nota manualmente.",
-        ),
-    ];
-    push_missing(&required, issues);
-}
-
 /// An unknown answer never goes out as "not a public body": the reducer and the buyer's government depend on it.
 fn client_answers(check: &EmissionCheck<'_>, issues: &mut Vec<String>) {
-    let unknown = |taker: &TakerData| taker.is_company() && taker.public_body_level.is_none();
-    if sends_ibscbs(check) && check.taker.is_some_and(unknown) {
+    if public_body_unknown(check) {
         issues.push(
             "Informe nos dados do cliente se ele é um órgão público e de qual ente (regra E0903). A resposta muda o IBS e a CBS da nota."
                 .to_owned(),

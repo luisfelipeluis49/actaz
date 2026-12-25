@@ -50,7 +50,8 @@ impl<'a> FeeFacts<'a> {
     /// ISS the client withholds from `fee_cents`. The national note calculates ISS on the service value (E1289), so
     /// from the start of CBS and IBS those two are no longer in its base.
     // TODO(legal): the Constitution (arts. 156-A §1 IX and 195 §17) takes CBS and IBS out of the base of other taxes
-    // but does not name ISS, and some cities want them inside it.
+    // but does not name ISS, and some cities want them inside it. São Paulo calculates the ISS of the note by itself and
+    // may arrive at another amount than the one withheld here (ADR 0086, "The ISS base is open").
     pub(crate) fn withheld_iss(&self, fee_cents: i64) -> Result<i64, MissingAnswer> {
         let rate = usable_iss_rate(self.settings).ok_or(MissingAnswer::IssRate)?;
         if !self.start.covers(self.competence_date) {

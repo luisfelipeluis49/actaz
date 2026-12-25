@@ -36,7 +36,7 @@ pub(super) fn build(source: &PrintableSource<'_>) -> Result<Document, String> {
     append_identification(&mut body, note, key);
     append_parties(&mut body, note, source);
     append_service(&mut body, note)?;
-    body.markup("<p class=\"foot\">Resumo gerado pelo ActaZ a partir do XML da nota. Para conferir a nota, use o número e o código de verificação no portal da Prefeitura de São Paulo.</p>");
+    body.markup("<p class=\"foot\">Resumo gerado pelo ActaZ a partir do XML da nota. O valor cobrado já inclui ISS, CBS e IBS. Para conferir a nota, use o número e o código de verificação no portal da Prefeitura de São Paulo.</p>");
     Ok(Document {
         title: format!("NFS-e nº {number}"),
         style: STYLE,
@@ -109,10 +109,15 @@ fn append_service(body: &mut Html, note: Node<'_, '_>) -> Result<(), String> {
     row(body, "Código do serviço", child_text(note, "CodigoServico"));
     row(body, "Valor cobrado", Some(&Money::brl(total).format_pt_br()));
     row(body, "ISS", money(note, "ValorISS").as_deref());
+    // The amounts of the city, which may differ from the ones of the preview.
+    if let Some(taxes) = children(note, "RetornoComplementarIBSCBS").next() {
+        row(body, "CBS", money(taxes, "ValorCBS").as_deref());
+        row(body, "IBS", money(taxes, "ValorIBS").as_deref());
+    }
     let retained = child_text(note, "ISSRetido").map(|raw| if raw == "true" { "Sim" } else { "Não" });
     row(body, "ISS retido pelo tomador", retained);
     row(body, "IRRF retido", money(note, "ValorIR").as_deref());
-    row(body, "PIS, COFINS e CSLL retidos", money(note, "ValorCSLL").as_deref());
+    row(body, "CSLL retida", money(note, "ValorCSLL").as_deref());
     body.markup("</table>");
     Ok(())
 }

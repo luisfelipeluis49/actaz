@@ -72,7 +72,7 @@ async fn cancel(
             issuer_im: None,
             reason_code: "1",
             reason_text: "Erro de preenchimento identificado",
-            event_at_iso: "2026-12-22T15:00:00-03:00",
+            event_at_iso: "2027-03-05T15:00:00-03:00",
             cert,
         })
         .await

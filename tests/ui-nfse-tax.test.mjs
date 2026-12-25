@@ -16,14 +16,14 @@ const Invoicing = (await bundle('resources/js/pages/Erp/Finance/Invoicing.tsx', 
 const LABELS = {
     ibscbs: 'IBS e CBS dos honorários',
     operation: 'Código da operação (cIndOp)',
-    pis: 'PIS do escritório (%)',
+    taxation: 'Tributação do serviço',
     federal: 'Tributos federais (%)',
     from2027: 'IBS e CBS a partir de 2027',
     fixedIss: 'Regime especial municipal (ISS)',
 };
 const ASKED = {
     national: ['ibscbs', 'operation', 'federal', 'fixedIss'],
-    city: ['ibscbs', 'operation', 'pis', 'fixedIss'],
+    city: ['ibscbs', 'operation', 'taxation', 'fixedIss'],
     simples: ['from2027'],
 };
 
@@ -157,6 +157,7 @@ await test('the preview always shows how the fee is split, and a cent that canno
         ibs_cents: '62',
         total_cents: '100000',
         shortfall_cents: '0',
+        divided_by_authority: false,
     };
     const view = await render();
     const dialog = await openPreview(view, { fee_split: split });
@@ -175,7 +176,7 @@ await test('the preview always shows how the fee is split, and a cent that canno
     assert.match(spaces(missing.textContent), /Faltam R\$ 0,01 para o valor combinado/);
     await short.unmount();
 
-    // São Paulo and refused notes have no split.
+    // Refused notes have no split.
     const none = await render();
     const plain = await openPreview(none, {});
     assert.equal(Boolean(plain.querySelector('[data-nfse="split"]')), false);

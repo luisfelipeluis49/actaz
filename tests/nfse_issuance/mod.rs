@@ -24,6 +24,7 @@ mod sao_paulo_city;
 mod sao_paulo_client;
 mod sao_paulo_flow;
 mod sao_paulo_settings;
+mod sao_paulo_tax;
 mod sao_paulo_wire;
 mod sao_paulo_xml;
 mod sefin_events;

@@ -40,8 +40,6 @@ pub struct FirmNfseSettings {
     /// The rate of the city, kept once for the firm (`invoicing::save_iss_settings`).
     pub iss_rate_bps: Option<i32>,
     pub rps_taxation: Option<String>,
-    pub own_pis_rate_bps: Option<i32>,
-    pub own_cofins_rate_bps: Option<i32>,
     #[db(json)]
     #[serde(flatten)]
     pub tax_rules: TaxRules,
@@ -73,8 +71,6 @@ impl FirmNfseSettings {
             ibscbs_c_class_trib: None,
             iss_rate_bps: None,
             rps_taxation: None,
-            own_pis_rate_bps: None,
-            own_cofins_rate_bps: None,
             tax_rules: TaxRules::default(),
             dps_series: None,
             next_dps_number: 1,
@@ -96,8 +92,6 @@ impl FirmNfseSettings {
     pub fn municipal_tax(&self) -> MunicipalTaxSettings {
         MunicipalTaxSettings {
             rps_taxation: self.rps_taxation.clone(),
-            own_pis_rate_bps: self.own_pis_rate_bps,
-            own_cofins_rate_bps: self.own_cofins_rate_bps,
         }
     }
 
@@ -119,9 +113,6 @@ impl FirmNfseSettings {
 pub struct MunicipalTaxSettings {
     /// Taxation letter of the RPS (`T` = taxed in the city).
     pub rps_taxation: Option<String>,
-    /// The firm's own PIS and COFINS on its revenue, never the tax withheld by the client.
-    pub own_pis_rate_bps: Option<i32>,
-    pub own_cofins_rate_bps: Option<i32>,
 }
 
 pub struct UpdateNfseSettingsInput {
@@ -143,8 +134,6 @@ pub struct UpdateNfseSettingsInput {
     pub ibscbs_cst: Option<String>,
     pub ibscbs_c_class_trib: Option<String>,
     pub rps_taxation: Option<String>,
-    pub own_pis_rate_bps: Option<i32>,
-    pub own_cofins_rate_bps: Option<i32>,
     pub tax_rules: TaxRulesInput,
     pub dps_series: Option<String>,
     pub next_dps_number: Option<i64>,

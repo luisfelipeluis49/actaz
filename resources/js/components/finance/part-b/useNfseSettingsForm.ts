@@ -26,8 +26,6 @@ export function useNfseSettingsForm(settings: FirmNfseSettings) {
         ibscbs_cst: settings.ibscbs_cst ?? '',
         ibscbs_c_class_trib: settings.ibscbs_c_class_trib ?? '',
         rps_taxation: settings.rps_taxation ?? '',
-        own_pis_rate_percent: percent(settings.own_pis_rate_bps),
-        own_cofins_rate_percent: percent(settings.own_cofins_rate_bps),
         reg_ap_ibscbs_sn: settings.reg_ap_ibscbs_sn ?? '',
         // The five requirements are confirmed again for each new choice, never pre-ticked.
         confirm_ibscbs_reduction: false,

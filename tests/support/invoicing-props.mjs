@@ -35,8 +35,6 @@ export function invoicingProps(overrides = {}) {
             ibscbs_c_class_trib: null,
             iss_rate_bps: null,
             rps_taxation: null,
-            own_pis_rate_bps: null,
-            own_cofins_rate_bps: null,
             reg_ap_ibscbs_sn: null,
             ibscbs_reduction_confirmed_at: null,
             approx_federal_bps: null,
@@ -55,6 +53,8 @@ export function invoicingProps(overrides = {}) {
         nfse_cert_custody_enabled: false,
         firm_certificates: [],
         nfse_documents: {},
+        nfse_rules_start: '2027-03-01',
+        nfse_production_notice: null,
         ...overrides,
     };
 }

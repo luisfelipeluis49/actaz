@@ -26,7 +26,8 @@ pub(super) fn national_preview_lines(check: &EmissionCheck<'_>) -> Vec<PreviewLi
     lines
 }
 
-fn ibscbs_lines(check: &EmissionCheck<'_>, lines: &mut Vec<PreviewLine>) {
+/// The codes of IBS and CBS, and the government of a public-law body.
+pub(super) fn ibscbs_lines(check: &EmissionCheck<'_>, lines: &mut Vec<PreviewLine>) {
     let Some(codes) = check.settings.ibscbs_classification() else {
         return;
     };
@@ -97,17 +98,17 @@ pub(super) const fn level_label(level: &str) -> &'static str {
     }
 }
 
-fn line(label: &str, value: String) -> PreviewLine {
+pub(super) fn line(label: &str, value: String) -> PreviewLine {
     PreviewLine {
         label: label.to_owned(),
         value,
     }
 }
 
-fn percent(bps: i32) -> String {
+pub(super) fn percent(bps: i32) -> String {
     format!("{},{:02}%", bps / 100, bps % 100)
 }
 
-fn br_date(iso: &str) -> String {
+pub(super) fn br_date(iso: &str) -> String {
     iso.split('-').rev().collect::<Vec<_>>().join("/")
 }

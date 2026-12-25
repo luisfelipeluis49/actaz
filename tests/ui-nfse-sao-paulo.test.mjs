@@ -19,11 +19,9 @@ const CITY_SETTINGS = {
     municipality_ibge: '3550308',
     op_simp_nac: '1',
     iss_rate_bps: 200,
-    own_pis_rate_bps: 65,
-    own_cofins_rate_bps: 300,
 };
 
-async function render(settings = {}) {
+async function render(settings = {}, overrides = {}) {
     installDom();
     setPage({ url: '/erp', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: ['finance.manage'] } } });
     globalThis.__INERTIA_ERRORS__ = undefined;
@@ -32,6 +30,7 @@ async function render(settings = {}) {
     const props = invoicingProps({
         invoices: [EMITTED_INVOICE],
         nfse_settings: { ...base.nfse_settings, ...CITY_SETTINGS, ...settings },
+        ...overrides,
     });
     return mount(React.createElement(Invoicing, { firm: { name: 'Escritório' }, ...props }));
 }
@@ -61,27 +60,38 @@ async function change(element, value) {
 const submit = (form) => act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
 
 await test('each firm outside Simples sees only the tax fields its authority needs', async () => {
-    const LABELS = ['Tributação do serviço', 'PIS do escritório (%)', 'COFINS do escritório (%)'];
+    const TAXATION = 'Tributação do serviço';
     const city = await render();
-    const form = field(city.container, LABELS[0]).closest('form');
+    const form = field(city.container, TAXATION).closest('form');
     // No default: the firm has to choose.
-    assert.equal(field(form, LABELS[0]).value, '');
-    assert.equal(field(form, LABELS[1]).value, '0.65');
-    assert.equal(field(form, LABELS[2]).value, '3.00');
-    await change(field(form, LABELS[0]), 'T');
+    assert.equal(field(form, TAXATION).value, '');
+    // What the city service can and cannot do, with the start date of the server.
+    for (const part of ['a partir de 01/03/2027', 'ISS fixo', 'mês anterior', 'nenhuma nota é criada']) {
+        assert.ok(form.textContent.includes(part), part);
+    }
+    assert.doesNotMatch(form.textContent, /COFINS/);
+    await change(field(form, TAXATION), 'T');
     await submit(form);
     const [method, url, sent] = globalThis.__INERTIA_CALLS__.at(-1);
     assert.deepEqual([method, url], ['patch', '/erp/financeiro/faturamento/nfse/configuracoes']);
-    const { rps_taxation, own_pis_rate_percent, own_cofins_rate_percent } = sent;
-    assert.deepEqual([rps_taxation, own_pis_rate_percent, own_cofins_rate_percent], ['T', '0.65', '3.00']);
+    assert.equal(sent.rps_taxation, 'T');
     await city.unmount();
 
-    // Only the city asks for its taxation and for the PIS and COFINS of the firm.
+    // Only the city asks for its taxation.
     const others = [{ op_simp_nac: '3' }, { municipality_ibge: '4106902' }, { formerly_simples_migrated: true }];
     for (const settings of others) {
         const view = await render(settings);
-        const shown = LABELS.filter((label) => field(view.container, label));
-        assert.deepEqual(shown, [], JSON.stringify(settings));
+        assert.equal(Boolean(field(view.container, TAXATION)), false, JSON.stringify(settings));
+        assert.doesNotMatch(view.container.textContent, /Prefeitura de São Paulo/);
+        await view.unmount();
+    }
+});
+
+await test('the settings say that no real note can be issued while the server refuses it', async () => {
+    const notice = 'A emissão em Produção ainda não está liberada';
+    for (const nfse_production_notice of [notice, null]) {
+        const view = await render({}, { nfse_production_notice });
+        assert.equal(view.container.textContent.includes(notice), nfse_production_notice !== null);
         await view.unmount();
     }
 });
@@ -92,14 +102,14 @@ await test('the preview shows what the city receives and asks for missing client
     const dialog = await openPreview(view, {
         taker_document_kind: 'cnpj',
         municipal_service_code: '03220',
-        provider_lines: [{ label: 'PIS do escritório', value: 'R$ 6,50 (0,65%)' }],
+        provider_lines: [{ label: 'ISS pela conta do ActaZ', value: 'R$ 46,74 (5,00% sobre R$ 934,73)' }],
         client_details: { address: null, personal_use: null, public_body_level: null },
         client_questions: { ...PREVIEW.client_questions, address: true, personal_use: true },
         blocking_issues: ['Informe o endereço do cliente.'],
         can_issue: false,
     });
     assert.match(dialog.textContent, /Código de serviço municipal/);
-    assert.match(dialog.textContent, /PIS do escritórioR\$ 6,50 \(0,65%\)/);
+    assert.match(dialog.textContent, /ISS pela conta do ActaZR\$ 46,74 \(5,00% sobre R\$ 934,73\)/);
     const values = {
         CEP: '01310-000',
         Logradouro: 'Rua Inventada',
@@ -126,6 +136,33 @@ await test('the preview shows what the city receives and asks for missing client
         address_state: 'SP',
         address_postal_code: '01310-000',
     });
+    globalThis.fetch = realFetch;
+    await view.unmount();
+});
+
+await test('the city divides the fee itself, so the preview promises only the total', async () => {
+    const realFetch = globalThis.fetch;
+    const view = await render();
+    const dialog = await openPreview(view, {
+        fee_split: {
+            service_cents: '90756',
+            cbs_cents: '9155',
+            ibs_cents: '88',
+            total_cents: '100000',
+            shortfall_cents: '1',
+            divided_by_authority: true,
+        },
+    });
+    const text = dialog.querySelector('[data-nfse="split"]').textContent.replaceAll('\u00a0', ' ');
+    for (const part of [
+        'Conta do ActaZ',
+        'Total da notaR$ 1.000,00',
+        'A prefeitura calcula os impostos da nota',
+        'somam R$ 0,01 a menos por arredondamento. A nota sai com o valor combinado',
+    ]) {
+        assert.ok(text.includes(part), `${part}: ${text}`);
+    }
+    assert.doesNotMatch(text, /Faltam/);
     globalThis.fetch = realFetch;
     await view.unmount();
 });

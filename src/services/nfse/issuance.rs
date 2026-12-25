@@ -107,7 +107,12 @@ async fn prepare_signed_xml_for_send(
     let built = provider
         .build_and_sign_emission(&claimed.payload, &claimed.dps_id, loaded_cert)
         .map_err(|err| invalid("nfse", &format!("Falha ao montar/assinar o XML da NFS-e: {err}")))?;
-    let announced = claimed.payload.national.split.map(|split| split.total_cents());
+    let author = provider.split_author();
+    let announced = claimed
+        .payload
+        .national
+        .split
+        .map(|split| author.note_total_cents(&split));
     let rev = store_signed_dps_and_mark_sending(firm_id, claimed.doc_id, claimed.revision, (&built, announced)).await?;
     Ok((built, rev))
 }

@@ -154,11 +154,24 @@ pub(super) fn public_body_level<'a>(check: &EmissionCheck<'a>) -> Option<&'a str
     check.taker.and_then(TakerData::public_level)
 }
 
+/// A company whose answer decides the taxes of the note and is missing.
+pub(super) fn public_body_unknown(check: &EmissionCheck<'_>) -> bool {
+    let unknown = |taker: &TakerData| taker.is_company() && taker.public_body_level.is_none();
+    sends_ibscbs(check) && check.taker.is_some_and(unknown)
+}
+
+/// Whether the client is a public-law body and, if it is, how payment and service relate.
+pub(super) fn public_body_questions(check: &EmissionCheck<'_>) -> ClientQuestions {
+    ClientQuestions {
+        public_body: sends_ibscbs(check) && check.taker.is_some_and(TakerData::is_company),
+        purchase: sends_ibscbs(check) && public_body_level(check).is_some(),
+        ..ClientQuestions::default()
+    }
+}
+
 pub(super) fn national_questions(check: &EmissionCheck<'_>) -> ClientQuestions {
     ClientQuestions {
         address: needs_address(check),
-        personal_use: false,
-        public_body: sends_ibscbs(check) && check.taker.is_some_and(TakerData::is_company),
-        purchase: sends_ibscbs(check) && public_body_level(check).is_some(),
+        ..public_body_questions(check)
     }
 }
