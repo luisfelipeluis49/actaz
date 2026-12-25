@@ -7,9 +7,6 @@ export const CREDENTIALS_BASE = '/erp/juridico/certificados';
 /** Version of the consent term the lawyer accepts on enrollment (sent as `consent_version`). */
 export const CONSENT_VERSION = '2026-12-19.v1';
 
-/** Largest `.pfx`/`.p12` the server accepts (`services::certificates::MAX_PFX_BYTES`, 64 KB). */
-export const MAX_PFX_BYTES = 64 * 1024;
-
 export const CLOUD_A3_PROVIDERS = [
     { value: 'birdid', label: 'BirdID' },
     { value: 'vidaas', label: 'VIDaaS' },
@@ -115,7 +112,6 @@ const enroll = {
     refRequired: 'Informe a referência da credencial Cloud A3.',
     pinRequired: 'Informe a senha/PIN do certificado.',
     pfxRequired: 'Selecione o arquivo .pfx ou .p12.',
-    pfxTooLarge: 'O arquivo excede 64 KB.',
     inspectAction: 'Ler dados do certificado',
     inspectLoading: 'Lendo certificado…',
     inspectRequired: 'Leia e confira os dados do certificado antes de confirmar o cadastro.',

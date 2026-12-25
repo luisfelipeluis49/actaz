@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="color-scheme" content="light dark">
+        <title>Erro {{ status }} · ActaZ</title>
+        <style>
+            body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 32rem; margin: 15vh auto; padding: 0 1.5rem; }
+        </style>
+    </head>
+    <body>
+        <main>
+            <p>Erro {{ status }}</p>
+            {% if status == 503 %}
+            <h1>Serviço indisponível</h1>
+            <p>Tente de novo em alguns minutos.</p>
+            {% else %}
+            <h1>Algo deu errado</h1>
+            <p>O erro foi registrado. Tente de novo em alguns minutos.</p>
+            {% endif %}
+            <p><a href="javascript:history.back()">Voltar</a> · <a href="/">Ir para a página inicial</a></p>
+        </main>
+    </body>
+</html>
