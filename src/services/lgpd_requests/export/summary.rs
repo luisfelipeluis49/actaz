@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use super::filings::write_court_filings;
 use super::personal::write_personal_records;
 use super::types::ExportPackage;
 use crate::services::lgpd_requests::zip;
@@ -41,6 +42,7 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     write_watchlist_hits(&mut out, pkg);
     write_tax_notes(&mut out, pkg);
     write_personal_records(&mut out, &pkg.personal);
+    write_court_filings(&mut out, &pkg.court_filings);
     let _ = writeln!(out);
     let _ = writeln!(
         out,

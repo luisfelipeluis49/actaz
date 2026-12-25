@@ -136,6 +136,7 @@ fn certificate_vault_routes(route: &mut Router) {
         "/erp/juridico/certificados/a1-opt-in",
         law::filing_credentials::update_a1_opt_in,
     );
+    route.post("/erp/juridico/certificados/cpf", law::filing_member_cpfs::store);
     route.post(
         "/erp/juridico/certificados/cloud-a3",
         law::filing_credentials::enroll_cloud_a3,

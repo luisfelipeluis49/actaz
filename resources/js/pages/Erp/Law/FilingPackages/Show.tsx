@@ -71,7 +71,7 @@ function PackageIdentity({ pkg }: { pkg: PackageDetail }) {
 function Panels(props: Props & { access: FilingAccess; editable: boolean }) {
     const { package: pkg, access, editable } = props;
     return (
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="space-y-6">
                 <CourtPreflightPanel
                     pkg={pkg}
