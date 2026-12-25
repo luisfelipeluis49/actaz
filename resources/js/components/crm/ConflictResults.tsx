@@ -45,7 +45,7 @@ function headline(report: Report, subject: ConflictSubject, alert: string | null
 }
 
 /** A check is never silent about a party that it did not warn about. */
-function FrequentParties({ parties }: { parties: NonNullable<Report['frequent']> }) {
+export function FrequentParties({ parties }: { parties: NonNullable<Report['frequent']> }) {
     if (parties.length === 0) return null;
     return (
         <Notice tone="info" role="status">

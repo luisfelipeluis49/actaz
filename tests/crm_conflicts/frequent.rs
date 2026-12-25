@@ -6,6 +6,7 @@ use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
+use super::cases::{form, register, status};
 use super::matrix::{case_of, opposing_party, report};
 use super::{JUSTIFICATION, opportunity, path, seeded, stage};
 
@@ -189,5 +190,30 @@ async fn a_clearance_stays_valid_when_a_party_is_marked_and_unmarked(app: Applic
         .await?;
     let unmarked = report(&app, &admin, id).await;
     assert_eq!(unmarked["hits"][0]["cleared"], true, "{unmarked}");
+    Ok(())
+}
+
+async fn named_in_dossier(app: &Application, actor: &User, case_id: i64, names: Value) {
+    app.get(format!("/erp/juridico/cases/{case_id}"))
+        .acting_as(actor)
+        .await
+        .assert_inertia()
+        .equals("conflict_frequent_parties", names);
+}
+
+/// A new case saves only the status of its check. The dossier it lands on names the frequent party all the same, and never
+/// for a similar name.
+#[laravel::test]
+async fn the_dossier_of_a_new_case_names_its_frequent_party(app: Application) -> laravel::Result<()> {
+    let (firm, admin, _, _) = seeded().await?;
+    mark(firm.id, &admin, BANK).await?;
+    case_of(firm.id, None, BANK_SUIT).await?;
+
+    let case = register(&app, &admin, form(BANK_SUIT)).await?;
+    assert_eq!(status(&case).await?.as_deref(), Some("clear"));
+    named_in_dossier(&app, &admin, case.id, json!([BANK])).await;
+
+    let similar = register(&app, &admin, form("Banco Aurora Austral Leasing")).await?;
+    named_in_dossier(&app, &admin, similar.id, json!([])).await;
     Ok(())
 }

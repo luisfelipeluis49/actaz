@@ -138,6 +138,8 @@ case. The party as a contact, lead, client, former client or client of a case wa
 - A CNPJ identifies a party of the subject only when its text names one party. Case opposing parties have no document.
 - The result says “Banco Aurora é parte contrária frequente: 12 processos não geram aviso”, without numbers or titles.
   Only cases that the reader may see are counted, and a sealed one is logged as viewed.
+- A case saves only the status of its check, without counts. Its dossier names the frequent parties among its own opposing
+  parties (“processos contra essa parte não geram aviso”), so that a new case is not silent about them either.
 - A mark is made from a row with an equal name, by who may clear the conflicts of that opportunity or case. A name that
   only a sealed or confidential record holds cannot be marked, because the whole firm sees the list. The list, **Partes
   frequentes**, is for Administrators and AutonomousLawyers with `crm.contacts.manage`, who may also undo a mark.

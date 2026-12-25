@@ -85,7 +85,8 @@ opposing party is no name (“-”, “Ltda.”, “Não informado”), the page
 
 A bank or the INSS may be marked as a **frequent opposing party** (**Não avisar mais sobre esta parte**, at the row of a
 match; undone under **Clientes → Gestão do CRM → Partes frequentes**). It then gives no warning against the opposing party
-of another case. As a client, contact or lead of the firm it warns as before.
+of another case, and the dossier says so beside the saved result. As a client, contact or lead of the firm it warns as
+before.
 
 ### Type switch
 

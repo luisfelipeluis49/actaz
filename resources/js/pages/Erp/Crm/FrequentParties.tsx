@@ -31,7 +31,7 @@ interface Props {
     parties: FrequentParty[];
 }
 
-const headings = [text.party, text.reason, text.markedBy, text.markedOn, text.actions];
+const headings = [text.party, text.reason, text.markedBy, text.markedOn];
 
 function Undo({ party }: { party: FrequentParty }) {
     const confirm = useConfirm();
@@ -73,11 +73,15 @@ function PartyRow({ party }: { party: FrequentParty }) {
                         <Badge>{text.cnpjSaved}</Badge>
                     </span>
                 )}
+                {/* On a phone the last column is off the screen, and this is the only action of the page. */}
+                <span className="mt-2 block sm:hidden">
+                    <Undo party={party} />
+                </span>
             </TableCell>
             <TableCell className="min-w-56 [overflow-wrap:anywhere]">{party.reason || '—'}</TableCell>
             <TableCell>{party.marked_by}</TableCell>
             <TableCell className="tabular-nums">{formatIsoDateBR(party.marked_on)}</TableCell>
-            <TableCell>
+            <TableCell className="hidden sm:table-cell">
                 <Undo party={party} />
             </TableCell>
         </TableRow>
@@ -97,6 +101,7 @@ export default function FrequentParties({ firm, parties }: Props) {
                             {headings.map((heading) => (
                                 <TableHeaderCell key={heading}>{heading}</TableHeaderCell>
                             ))}
+                            <TableHeaderCell className="hidden sm:table-cell">{text.actions}</TableHeaderCell>
                         </tr>
                     </TableHead>
                     <TableBody>

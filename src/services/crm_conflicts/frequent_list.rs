@@ -1,14 +1,15 @@
 //! The list of the frequent opposing parties of a firm: who marked each one, when and why (ADR 0025). The log gets the
 //! mark's id and never the name.
 
-use laravel::crypt;
+use laravel::crypt::{self, Encrypter};
 use laravel::db::{self, query};
 use laravel::time::civil::Date;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::models::{User, record_activity};
+use crate::models::{LegalCase, User, record_activity};
 
+use super::frequent::Marks;
 use super::{Offer, document_index};
 
 const SUBJECT_TYPE: &str = "FrequentOpposingParty";
@@ -110,4 +111,19 @@ async fn log(firm_id: i64, actor: &User, action: &str, id: i64) -> laravel::Resu
     )
     .await?;
     Ok(())
+}
+
+/// The marked parties among the opposing parties of a case. The dossier shows the saved status of the last check without
+/// running one, and no result is silent about them. It reads the text of this case only, so it says nothing of others.
+pub async fn marked_in_case(legal_case: &LegalCase) -> laravel::Result<Vec<String>> {
+    let Some(text) = legal_case.text().opposing_party else {
+        return Ok(Vec::new());
+    };
+    let encrypter = Encrypter::from_config(&laravel::config().app)?;
+    let marks = Marks::load(&encrypter, legal_case.firm_id).await?;
+    let found = marks.read(&text, None).marks;
+    Ok(found
+        .into_iter()
+        .filter_map(|id| marks.name(id).map(str::to_owned))
+        .collect())
 }

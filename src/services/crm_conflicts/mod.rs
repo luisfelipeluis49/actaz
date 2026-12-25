@@ -33,7 +33,7 @@ pub use cases::{CONFLICT_RESET, asks_again, check_case, forget_client_checks, sa
 pub use disclose::disclose_hits;
 pub use documents::contact_document;
 pub use frequent::{FrequentNote, Offer};
-pub use frequent_list::{FrequentParty, frequent_parties, mark_frequent, unmark_frequent};
+pub use frequent_list::{FrequentParty, frequent_parties, mark_frequent, marked_in_case, unmark_frequent};
 #[doc(hidden)]
 pub use matching::MatchKind;
 pub use matching::normalize_name;
