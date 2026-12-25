@@ -182,7 +182,7 @@ async fn a_period_that_starts_later_starts_from_the_forecast_of_that_day(app: Ap
     entry(firm_id, admin, office.bank, fees, 1, "entrada", "2027-04-01").await?;
     let balance = async |from: &str| {
         let rows = finance_collection::cash_flow(firm_id, from, "2027-04-30", "day", bank).await?;
-        laravel::Result::Ok(rows.first().expect("a row").running_balance_cents.clone())
+        Ok::<_, laravel::Error>(rows.first().expect("a row").running_balance_cents.clone())
     };
     assert_eq!(balance("2027-04-01").await?, "700001", "the rent of 20/03 is counted");
     assert_eq!(balance("2027-03-21").await?, "700001");
@@ -201,7 +201,8 @@ async fn a_period_that_starts_later_starts_from_the_forecast_of_that_day(app: Ap
         "/erp/financeiro/fluxo-de-caixa.csv?from=2027-04-01&until=2027-04-30&grouping=day&account_id={}",
         office.bank
     );
-    let csv = app.acting_as(admin).get(path).await.assert_ok().text();
-    assert!(csv.contains(",669994\r\n"), "{csv}");
+    let csv = app.get(path).acting_as(admin).await;
+    csv.assert_ok();
+    assert!(csv.text().contains(",669994\r\n"), "{}", csv.text());
     Ok(())
 }
