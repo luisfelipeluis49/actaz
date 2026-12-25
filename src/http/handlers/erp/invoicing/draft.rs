@@ -1,5 +1,6 @@
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
+use crate::services::invoicing::FeeKey;
 use crate::services::{case_expenses, invoicing};
 use laravel::auth::Authenticated;
 use laravel::db;
@@ -20,21 +21,21 @@ pub(super) async fn store_draft(
         user.authorize(FinancePolicy::administer_accounts, ctx.firm.id).await?;
     }
     let client_id = resolve_client(&ctx, &input).await?;
-    let (client_id, parsed, parsed_expenses) = selected_items(&user, &ctx, client_id, &input).await?;
+    let items = selected_items(&user, &ctx, client_id, &input).await?;
     let fields = draft_fields(&input)?;
-    let _ = invoicing::create_draft_with_fiscal(
-        ctx.firm.id,
-        client_id,
-        &parsed,
-        &parsed_expenses,
-        &fields.month,
-        fields.public_body_payer,
-        fields.client_is_company,
-        fields.client_is_simples_nacional,
-        fields.free_text.filter(|text| !text.trim().is_empty()),
-        user.id,
-    )
-    .await?;
+    let draft = invoicing::NewDraft {
+        client_id: items.client_id,
+        time_entry_ids: &items.time,
+        case_expense_ids: &items.expenses,
+        fees: &items.fees,
+        competence_month: &fields.month,
+        public_body_payer: fields.public_body_payer,
+        client_is_company: fields.client_is_company,
+        client_is_simples_nacional: fields.client_is_simples_nacional,
+        free_text: fields.free_text.filter(|text| !text.trim().is_empty()),
+        created_by: user.id,
+    };
+    invoicing::create_draft_from(ctx.firm.id, draft).await?;
     Ok(Redirect::to(PATH))
 }
 
@@ -109,41 +110,59 @@ pub(super) async fn update_typed_withholding(
     Ok(Redirect::back())
 }
 
-/// Resolves the selected time entries and expenses; a client and at least one item are required.
+struct SelectedItems {
+    client_id: i64,
+    time: Vec<i64>,
+    expenses: Vec<i64>,
+    fees: Vec<FeeKey>,
+}
+
+/// Resolves the selected time entries, expenses and agreed fees; a client and at least one item are required.
 async fn selected_items(
     user: &User,
     ctx: &FirmContext,
     client_id: Option<i64>,
     input: &Value,
-) -> laravel::Result<(i64, Vec<i64>, Vec<i64>)> {
+) -> laravel::Result<SelectedItems> {
     let raw_ids = input.get("time_entry_ids").and_then(Value::as_array).map(Vec::as_slice);
     let raw_expense_ids = input.get("expense_ids").and_then(Value::as_array).map(Vec::as_slice);
     let resolved = resolve_time_entries(user, ctx, client_id, raw_ids).await?;
     let resolved_expenses = resolve_expenses(user, ctx, client_id, raw_expense_ids).await?;
     let client_id = client_id.ok_or_else(|| field_error("client_id", "Selecione o cliente."))?;
-    let parsed = check_queued_ids(
-        user,
-        ctx,
-        raw_ids,
-        &resolved,
-        ("time_entry_ids", "Identificador de atividade inválido."),
-    )
-    .await?;
-    let parsed_expenses = check_queued_ids(
-        user,
-        ctx,
-        raw_expense_ids,
-        &resolved_expenses,
-        ("expense_ids", "Identificador de despesa inválido."),
-    )
-    .await?;
-    if parsed.is_empty() && parsed_expenses.is_empty() {
+    let bad_time = ("time_entry_ids", "Identificador de atividade inválido.");
+    let time = check_queued_ids(user, ctx, raw_ids, &resolved, bad_time).await?;
+    let bad_expense = ("expense_ids", "Identificador de despesa inválido.");
+    let expenses = check_queued_ids(user, ctx, raw_expense_ids, &resolved_expenses, bad_expense).await?;
+    let fees = selected_fees(user, ctx, input).await?;
+    if time.is_empty() && expenses.is_empty() && fees.is_empty() {
         return Err(field_error(
             "time_entry_ids",
-            "Selecione atividades ou despesas para faturar.",
+            "Selecione honorários, atividades ou despesas para faturar.",
         ));
     }
-    Ok((client_id, parsed, parsed_expenses))
+    Ok(SelectedItems {
+        client_id,
+        time,
+        expenses,
+        fees,
+    })
+}
+
+/// The chosen months and instalments, each of a case that the person may see. The service checks the client.
+async fn selected_fees(user: &User, ctx: &FirmContext, input: &Value) -> laravel::Result<Vec<FeeKey>> {
+    let raw = input.get("fees").and_then(Value::as_array).map(Vec::as_slice);
+    let mut fees = Vec::new();
+    for code in raw.unwrap_or_default() {
+        let fee = code.as_str().and_then(FeeKey::parse);
+        let fee = fee.ok_or_else(|| field_error("fees", "Identificador de honorário inválido."))?;
+        let case_id = invoicing::fee_case(ctx.firm.id, fee).await?;
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+        }
+        fees.push(fee);
+    }
+    Ok(fees)
 }
 
 /// Returns the requested client id, checking that the contact is a client of this firm.

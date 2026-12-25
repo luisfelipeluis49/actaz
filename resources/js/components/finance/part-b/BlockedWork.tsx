@@ -12,15 +12,19 @@ export type BlockedWorkProps = {
     canMakeClient: boolean;
 };
 
+const listFormat = new Intl.ListFormat('pt-BR');
+
 /** "3 atividades (4:30) e 1 despesa · R$ 1.200,00". */
 function summaryOf(rows: BlockedItem[]): string {
     const time = rows.filter(({ kind }) => kind === 'tempo');
     const minutes = time.reduce((total, row) => total + (row.minutes ?? 0), 0);
+    const count = (kind: BlockedItem['kind']) => rows.filter((row) => row.kind === kind).length;
     const parts = [
         time.length > 0 && text.activities(time.length, hours(minutes)),
-        rows.length > time.length && text.expenses(rows.length - time.length),
-    ].filter(Boolean);
-    return `${parts.join(' e ')} · ${money(sumCents(rows).toString())}`;
+        count('despesa') > 0 && text.expenses(count('despesa')),
+        count('honorario') > 0 && text.fees(count('honorario')),
+    ].filter((part) => part !== false);
+    return `${listFormat.format(parts)} · ${money(sumCents(rows).toString())}`;
 }
 
 function MakeClient({ id, name }: { id: number; name: string }) {
@@ -55,6 +59,14 @@ function MakeClient({ id, name }: { id: number; name: string }) {
 
 type GroupProps = { rows: BlockedItem[]; canMakeClient: boolean };
 
+/** The page of the case that solves each thing that can be missing. */
+const casePages = {
+    sem_contato: { said: text.noContact, page: 'editar', open: text.openCase },
+    sem_comprovante: { said: text.noReceipt, page: 'despesas', open: text.openExpenses },
+    sem_cobranca: { said: text.noPlan, page: 'honorarios', open: text.openFees },
+    cobranca_diferente: { said: text.differentPlan, page: 'honorarios', open: text.openFees },
+};
+
 /** What the group lacks, and the way to solve it. */
 function solutionOf({ rows, canMakeClient }: GroupProps) {
     const [{ missing, client_id: id, client_name: name, case_label: label, legal_case_id: caseId }] = rows;
@@ -65,14 +77,13 @@ function solutionOf({ rows, canMakeClient }: GroupProps) {
             action: canMakeClient && <MakeClient id={id} name={name} />,
         };
     }
-    const noContact = missing === 'sem_contato';
-    const address = `/erp/juridico/cases/${caseId}/${noContact ? 'editar' : 'despesas'}`;
+    const { said, page, open } = casePages[missing === 'contato_lead' ? 'sem_contato' : missing];
     return {
         title: name === null ? label : `${name} · ${label}`,
-        missing: noContact ? text.noContact : text.noReceipt,
+        missing: said,
         action: (
-            <Link className={buttonClasses('secondary')} href={address}>
-                {noContact ? text.openCase : text.openExpenses}
+            <Link className={buttonClasses('secondary')} href={`/erp/juridico/cases/${caseId}/${page}`}>
+                {open}
             </Link>
         ),
     };

@@ -1,8 +1,9 @@
 import { Head } from '@inertiajs/react';
 
-import { buttonClasses } from '../../../components/ui';
+import { buttonClasses, cn } from '../../../components/ui';
 import type { TypedKind } from '../../../components/finance/part-b/invoicing-types';
 import { formatFinanceCents } from '../../../i18n/finance-money';
+import { invoiceDocumentText } from '../../../i18n/invoice-document';
 import { invoicingText as text } from '../../../i18n/invoicing';
 
 type Invoice = {
@@ -28,17 +29,13 @@ type Invoice = {
     net_cents: string;
     nsfe_number: string | null;
     nsfe_issued_on: string | null;
-    public_body_payer: boolean;
     /** The rule of a public payer. Empty when the amounts were not calculated by one. */
     withholding_basis?: string | null;
-    /** What a public payer must check when they were not. */
-    payer_notice?: string | null;
     /** Nobody withholds IRRF or CSLL from the firm. */
     is_exempt?: boolean;
     irrf_rate_bps?: number;
     legacy_tax_rules?: boolean;
     autonomous: boolean;
-    simples_nacional: boolean;
     total_minutes: number;
 };
 type Item = {
@@ -51,8 +48,19 @@ type Item = {
     masked: boolean;
     band: string | null;
     rate_cents: string | null;
-    member_name?: string | null;
 };
+
+type Party = { name: string; document: string | null; contact: string[] };
+type Parties = { firm: Party; client: Party };
+/** Where the client pays. Each half is whole or `null`. */
+type Payment = {
+    bank_code: string | null;
+    branch: string | null;
+    account_number: string | null;
+    pix_key: string | null;
+    pix_key_kind: string | null;
+};
+type ClientPageProps = { invoice: Invoice; items: Item[]; parties: Parties; payment: Payment | null };
 
 const money = (value: string) => formatFinanceCents(value);
 const date = (value: string | null) => (value ? value.split('-').reverse().join('/') : '—');
@@ -64,10 +72,26 @@ const td = 'border-b border-border p-2 print:border-black/20';
 const noticeClass =
     'my-3 rounded-control bg-warning-subtle p-3 text-warning-emphasis print:border print:border-black print:bg-white print:text-black';
 
-function InvoiceHeader({ invoice, documentLabel }: { invoice: Invoice; documentLabel: string }) {
+function Letterhead({ firm }: { firm: Party }) {
+    const lines = [firm.document, ...firm.contact].filter((line) => line !== null);
+    return (
+        <div className="mb-5">
+            <p className="font-serif text-xl font-semibold break-words">{firm.name}</p>
+            {lines.map((line) => (
+                <p key={line} className="text-sm break-words">
+                    {line}
+                </p>
+            ))}
+        </div>
+    );
+}
+
+type HeaderProps = { invoice: Invoice; documentLabel: string; parties: Parties };
+
+function InvoiceHeader({ invoice, documentLabel, parties }: HeaderProps) {
     return (
         <header className="mb-6 border-b-2 border-foreground pb-5 print:border-black">
-            <p>{text.clientDocument}</p>
+            <Letterhead firm={parties.firm} />
             <h1 className="my-2 font-serif text-3xl">
                 {documentLabel} {invoice.number}
             </h1>
@@ -76,6 +100,10 @@ function InvoiceHeader({ invoice, documentLabel }: { invoice: Invoice; documentL
                     {text.invoiceCanceled}
                 </p>
             )}
+            <p className="my-3 break-words">
+                {invoiceDocumentText.client}: <strong>{parties.client.name}</strong>
+                {parties.client.document && <span className="block">{parties.client.document}</span>}
+            </p>
             <p>{invoice.description}</p>
             <p className="tabular-nums">
                 {text.issue}: {date(invoice.issued_on)} · {text.due}: {date(invoice.due_on)}
@@ -84,115 +112,100 @@ function InvoiceHeader({ invoice, documentLabel }: { invoice: Invoice; documentL
     );
 }
 
-/** Where the federal withholding came from, when ActaZ did not calculate it. */
-function federalNotice(invoice: Invoice): string | null {
-    const { contributions, publicBody, receipt } = text.typedWithholding;
-    if (invoice.typed_withheld_kind)
-        return { contribuicoes: contributions, orgao_publico: publicBody, recibo: receipt }[
-            invoice.typed_withheld_kind
-        ];
-    return invoice.csll_cents === null ? text.contributionsNotCalculated : null;
-}
-
+/** Facts about the amounts that the client needs. Reminders for the firm stay on its own pages. */
 function InvoiceNotices({ invoice }: { invoice: Invoice }) {
-    const federal = federalNotice(invoice);
-    const aboutPayer = invoice.withholding_basis ?? invoice.payer_notice ?? null;
-    return (
-        <>
-            {aboutPayer !== null && (
-                <p role="status" className={noticeClass}>
-                    {aboutPayer}
-                </p>
-            )}
-            {federal !== null && (
-                <p role="status" className={noticeClass}>
-                    {federal}
-                </p>
-            )}
-            {invoice.autonomous && (
-                <p role="status" className={noticeClass}>
-                    {text.rpaLabel}
-                </p>
-            )}
-            {invoice.simples_nacional && (
-                <p role="status" className={noticeClass}>
-                    {text.simpleDeclarationNotice}
-                </p>
-            )}
-            {!invoice.autonomous && !invoice.nsfe_number && (
-                <p role="status" className={noticeClass}>
-                    {text.cityTaxNotice}
-                </p>
-            )}
-        </>
-    );
+    const notDeducted = !invoice.typed_withheld_kind && invoice.csll_cents === null;
+    const notices = [
+        invoice.withholding_basis,
+        notDeducted && invoiceDocumentText.contributionsNotDeducted,
+        invoice.autonomous && invoiceDocumentText.receipt,
+    ];
+    return notices.filter(Boolean).map((notice) => (
+        <p key={String(notice)} role="status" className={noticeClass}>
+            {notice}
+        </p>
+    ));
 }
 
-function itemLabel(item: Item): string {
-    if (item.kind === 'subtotal') return text.subtotalByBand;
-    if (item.kind === 'tempo') return text.legalServices;
-    return item.description;
-}
+type Column = { name: string; className?: string; read: (item: Item) => string };
 
-function ItemRow({ item }: { item: Item }) {
-    return (
-        <tr>
-            <td className={`${td} tabular-nums`}>{date(item.worked_on)}</td>
-            <td className={td}>{itemLabel(item)}</td>
-            <td className={td}>{item.case_label ?? '—'}</td>
-            <td className={`${td} print-hide`}>{item.masked ? '—' : (item.member_name ?? '—')}</td>
-            <td className={`${td} tabular-nums`}>
-                {item.band ?? '—'}
-                {item.rate_cents ? ` · ${money(item.rate_cents)}/h` : ''}
-            </td>
-            <td className={`${td} text-right tabular-nums`}>
-                {item.minutes === null
-                    ? '—'
-                    : `${Math.floor(item.minutes / 60)}:${String(item.minutes % 60).padStart(2, '0')}`}
-            </td>
-            <td className={`${td} text-right tabular-nums`}>
-                {item.amount_cents === null ? '—' : money(item.amount_cents)}
-            </td>
-        </tr>
-    );
-}
+const DATE: Column = { name: text.workedOn, className: 'tabular-nums', read: (item) => date(item.worked_on) };
+const TEXTS: Column[] = [
+    { name: text.description, className: 'break-words', read: (item) => item.description },
+    { name: text.case, read: (item) => item.case_label ?? '—' },
+];
+const TIME: Column[] = [
+    {
+        name: text.bandRate,
+        className: 'tabular-nums',
+        read: ({ band, rate_cents: rate }) => [band ?? '—', rate && `${money(rate)}/h`].filter(Boolean).join(' · '),
+    },
+    {
+        name: text.hours,
+        className: 'text-right tabular-nums',
+        read: ({ minutes }) => (minutes === null ? '—' : hours(minutes)),
+    },
+];
+const AMOUNT: Column = {
+    name: text.amount,
+    className: 'text-right whitespace-nowrap tabular-nums',
+    read: ({ amount_cents: cents }) => (cents === null ? '—' : money(cents)),
+};
+
+/** Dates, rates and hours have columns only when a line has them. */
+const columnsOf = (items: Item[]) =>
+    items.some(({ minutes }) => minutes !== null) ? [DATE, ...TEXTS, ...TIME, AMOUNT] : [...TEXTS, AMOUNT];
 
 function ServicesTable({ items }: { items: Item[] }) {
+    const columns = columnsOf(items);
     return (
         <div className="overflow-x-auto" role="region" aria-label={text.services} tabIndex={0}>
             <table className="w-full border-collapse text-sm">
                 <thead>
                     <tr>
-                        <th scope="col" className={th}>
-                            {text.workedOn}
-                        </th>
-                        <th scope="col" className={th}>
-                            {text.description}
-                        </th>
-                        <th scope="col" className={th}>
-                            {text.case}
-                        </th>
-                        <th scope="col" className={`${th} print-hide`}>
-                            {text.member}
-                        </th>
-                        <th scope="col" className={th}>
-                            {text.bandRate}
-                        </th>
-                        <th scope="col" className={`${th} text-right`}>
-                            {text.hours}
-                        </th>
-                        <th scope="col" className={`${th} text-right`}>
-                            {text.amount}
-                        </th>
+                        {columns.map(({ name, className }) => (
+                            <th key={name} scope="col" className={cn(th, className)}>
+                                {name}
+                            </th>
+                        ))}
                     </tr>
                 </thead>
                 <tbody>
                     {items.map((item, index) => (
-                        <ItemRow key={index} item={item} />
+                        <tr key={index}>
+                            {columns.map(({ name, className, read }) => (
+                                <td key={name} className={cn(td, className)}>
+                                    {read(item)}
+                                </td>
+                            ))}
+                        </tr>
                     ))}
                 </tbody>
             </table>
         </div>
+    );
+}
+
+function HowToPay({ payment, firm }: { payment: Payment; firm: Party }) {
+    const { bank_code: bank, branch, account_number: account, pix_key: key, pix_key_kind: kind } = payment;
+    return (
+        <section
+            aria-labelledby="payment-title"
+            className="mt-6 break-inside-avoid rounded-control border border-border-strong p-4 print:border-black"
+        >
+            <h2 id="payment-title" className="font-serif text-xl">
+                {invoiceDocumentText.howToPay}
+            </h2>
+            {key && (
+                <p className="break-all">
+                    {invoiceDocumentText.pix(kind ?? '')}: <strong>{key}</strong>
+                </p>
+            )}
+            {bank && branch && account && <p>{invoiceDocumentText.bank(bank, branch, account)}</p>}
+            <p>
+                {invoiceDocumentText.holder}: {firm.name}
+            </p>
+        </section>
     );
 }
 
@@ -219,7 +232,12 @@ function TaxSummary({ invoice }: { invoice: Invoice }) {
                     />
                 )}
                 <ContributionRow invoice={invoice} />
-                {typed !== null && <Row label={text.typedWithholding.row} value={`− ${money(typed)}`} />}
+                {typed !== null && (
+                    <Row
+                        label={invoiceDocumentText.typed[invoice.typed_withheld_kind ?? 'unknown']}
+                        value={`− ${money(typed)}`}
+                    />
+                )}
                 <Row label={text.issWithheld} value={`− ${money(invoice.iss_cents)}`} />
                 <Row label={text.reimbursementSubtotalAmount} value={money(invoice.expense_cents)} />
                 {invoice.status === 'cancelada' ? (
@@ -233,7 +251,7 @@ function TaxSummary({ invoice }: { invoice: Invoice }) {
 }
 
 /** Client-facing invoice: semantic tokens on screen, a plain black-on-white page on paper in either theme. */
-export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice; items: Item[] }) {
+export default function InvoiceClientPage({ invoice, items, parties, payment }: ClientPageProps) {
     const documentLabel = invoice.autonomous ? text.receipt : text.invoice;
     return (
         <main className="invoice-print mx-auto my-8 max-w-[860px] bg-surface p-6 font-sans text-foreground print:bg-white print:text-black">
@@ -252,16 +270,17 @@ export default function InvoiceClientPage({ invoice, items }: { invoice: Invoice
                     {text.downloadPdf}
                 </a>
             </p>
-            <InvoiceHeader invoice={invoice} documentLabel={documentLabel} />
+            <InvoiceHeader invoice={invoice} documentLabel={documentLabel} parties={parties} />
             <InvoiceNotices invoice={invoice} />
             <section aria-labelledby="services-title">
                 <h2 id="services-title" className="font-serif text-xl">
                     {text.services}
                 </h2>
-                <p>{text.totalHours(hours(invoice.total_minutes))}</p>
+                {invoice.total_minutes > 0 && <p>{text.totalHours(hours(invoice.total_minutes))}</p>}
                 <ServicesTable items={items} />
             </section>
             <TaxSummary invoice={invoice} />
+            {payment && <HowToPay payment={payment} firm={parties.firm} />}
             {invoice.nsfe_number && (
                 <p className="mt-4">
                     {text.nsfeNumberPrint(invoice.nsfe_number)} · {date(invoice.nsfe_issued_on)}

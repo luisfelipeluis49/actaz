@@ -8,7 +8,7 @@ use crate::common::pdf::fake_renderer;
 async fn the_client_reads_which_contributions_were_calculated(app: Application) -> laravel::Result<()> {
     let (firm, admin, client, case) = setup().await?;
     let [new, early, old] = three_invoices(&firm, &admin, &client, &case).await?;
-    let not_calculated = "não está calculada nesta fatura";
+    let not_calculated = "PIS, COFINS e CSLL não foram descontados";
     for (invoice, csll, shown, absent) in [
         (new, json!("10000"), ["CSLL retida (1%)", "9.750,00"], not_calculated),
         (early, json!(null), [not_calculated, "9.850,00"], "CSLL retida"),
@@ -290,7 +290,8 @@ async fn public_body_level_sets_the_rule_across_draft_client_and_pdf(app: Applic
     invoicing::emit(firm.id, draft, cat, "2027-06-30", "2027-06-02", admin.id).await?;
     let path = format!("/erp/financeiro/faturamento/{draft}/cliente");
     let page = app.get(&path).acting_as(&admin).await.assert_ok().assert_inertia();
-    assert_eq!(page.prop("invoice.public_body_payer").unwrap(), true);
+    let basis = page.prop("invoice.withholding_basis").unwrap().to_string();
+    assert!(basis.contains("Órgão público federal"), "{basis}");
     let renderer = fake_renderer(&app);
     app.get(format!("{path}.pdf")).acting_as(&admin).await.assert_ok();
     let html = &renderer.pages()[0].html;

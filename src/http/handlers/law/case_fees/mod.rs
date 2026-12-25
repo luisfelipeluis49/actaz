@@ -13,6 +13,7 @@ use serde_json::Value;
 mod agreements;
 mod obligations;
 mod pages;
+mod plan;
 mod split;
 
 use agreements::*;
@@ -23,6 +24,7 @@ use split::*;
 pub fn routes(route: &mut Router) {
     route.get("/erp/juridico/cases/{id}/honorarios", index);
     route.post("/erp/juridico/cases/{id}/honorarios/acordos", create_agreement);
+    route.put("/erp/juridico/cases/{id}/honorarios/cobranca", plan::save_plan);
     route.get(
         "/erp/juridico/cases/{id}/honorarios/acordos/{agreement_id}/historico",
         agreement_history,

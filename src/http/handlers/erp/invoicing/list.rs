@@ -9,6 +9,7 @@ use laravel::prelude::*;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
+use super::draft_items::draft_details;
 use super::field_error;
 
 #[laravel::query]
@@ -24,14 +25,17 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
-    let (queue_visible, restricted) = time_queue_rows(&user, &ctx, can_manage).await?;
+    let fees = agreed_fees(&ctx, can_manage).await?;
+    let (queue_visible, restricted) = time_queue_rows(&user, &ctx, can_manage, &fees.covered_cases).await?;
+    let (fee_queue, restricted_fees) = fee_queue_rows(&user, &ctx, fees.due).await?;
     let (expense_queue, restricted_expenses) = expense_queue_rows(&user, &ctx, can_manage).await?;
-    let blocked = blocked_rows(&user, &ctx, can_manage).await?;
+    let blocked = blocked_rows(&user, &ctx, can_manage, fees.blocked).await?;
     let can_make_client = ContactPolicy::create(&user, ctx.firm.id).await;
     let (filters, page) = invoice_filters(ctx.firm.id, &request).await?;
     let invoice_page = invoicing::invoice_page(ctx.firm.id, &filters, page).await?;
-    let (drafts, withholding_previews) = draft_details(&ctx, &invoice_page.rows).await?;
+    let (drafts, withholding_previews) = draft_details(&user, &ctx, &invoice_page.rows).await?;
     let pages = json!({"page":invoice_page.page,"per_page":invoice_page.per_page,"total":invoice_page.total});
+    let has_receiving_account = finance::has_receiving_account(ctx.firm.id).await?;
     let can_add_manual = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let is_admin = FirmPolicy::manage_site_identity(&user, &ctx.firm).await;
     let categories = finance::categories(ctx.firm.id).await?;
@@ -44,15 +48,23 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let month = format!("{}-01", &now[..7]);
     Ok(inertia::render(
         "Erp/Finance/Invoicing",
-        props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
+        props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,fee_queue=>fee_queue,restricted_fees=>restricted_fees,
         blocked=>blocked.visible,restricted_blocked=>blocked.restricted,can_make_client=>can_make_client,
-        invoices=>invoice_page.rows,pages=>pages,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
+        invoices=>invoice_page.rows,pages=>pages,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,has_receiving_account=>has_receiving_account,is_admin=>is_admin,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_settings=>iss,iss_rate_options=>iss_options,
         nfse_settings=>nfse_bundle.settings,nfse_route=>nfse_bundle.route,nfse_cert_custody_enabled=>nfse_bundle.cert_custody_enabled,firm_certificates=>nfse_bundle.certificates,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,nfse_rules_start=>nfse_bundle.rules_start,nfse_production_notice=>nfse_bundle.production_notice,fee_tax_notice=>notice},
     )
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// Nothing for who may only look, as in the other queues.
+async fn agreed_fees(ctx: &FirmContext, can_manage: bool) -> laravel::Result<invoicing::AgreedFees> {
+    if !can_manage {
+        return Ok(invoicing::AgreedFees::default());
+    }
+    invoicing::agreed_fees(ctx.firm.id).await
 }
 
 struct NfsePageProps {
@@ -97,6 +109,7 @@ async fn time_queue_rows(
     user: &User,
     ctx: &FirmContext,
     can_manage: bool,
+    covered_cases: &[i64],
 ) -> laravel::Result<(Vec<Value>, Vec<Value>)> {
     let queue = if can_manage {
         invoicing::queue(ctx.firm.id).await?
@@ -114,7 +127,7 @@ async fn time_queue_rows(
             queue_visible.push(
                 json!({"time_entry_id":row.time_entry_id,"client_id":row.client_id,"client_name":row.client_name,
                 "case_label":row.case_label,"minutes":row.minutes,"band_code":row.band_code,
-                "amount_cents":row.amount_cents}),
+                "amount_cents":row.amount_cents,"covered_by_fee":covered_cases.contains(&row.legal_case_id)}),
             );
         } else {
             let amount = row.amount_cents.parse::<i128>().unwrap_or_default();
@@ -123,15 +136,7 @@ async fn time_queue_rows(
             entry.2 += amount;
         }
     }
-    let restricted = restricted
-        .into_iter()
-        .map(|(client_id, (client_name, count, amount))| {
-            json!({
-                "client_id":client_id,"client_name":client_name,"case_label":"Processo restrito","count":count,"amount_cents":amount.to_string()
-            })
-        })
-        .collect::<Vec<_>>();
-    Ok((queue_visible, restricted))
+    Ok((queue_visible, restricted_json(restricted)))
 }
 
 /// Expenses waiting to be invoiced, for managers only; restricted ones are summarised per client.
@@ -169,7 +174,38 @@ async fn expense_queue_rows(
             );
         }
     }
-    Ok((expense_queue, restricted_expense_json(restricted_expenses)))
+    Ok((expense_queue, restricted_json(restricted_expenses)))
+}
+
+/// Agreed fees that are due; restricted ones are summarised per client.
+async fn fee_queue_rows(
+    user: &User,
+    ctx: &FirmContext,
+    due: Vec<invoicing::FeeQueueRow>,
+) -> laravel::Result<(Vec<invoicing::FeeQueueRow>, Vec<Value>)> {
+    let mut visible = Vec::new();
+    let mut restricted = BTreeMap::<i64, (String, usize, i128)>::new();
+    for row in due {
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.legal_case_id)).await? {
+            let group = restricted.entry(row.client_id).or_insert((row.client_name, 0, 0));
+            group.1 += 1;
+            group.2 += row.amount_cents.parse::<i128>().unwrap_or_default();
+            continue;
+        }
+        let case_label = shown_case_label(user, ctx, row.legal_case_id).await?;
+        visible.push(invoicing::FeeQueueRow { case_label, ..row });
+    }
+    Ok((visible, restricted_json(restricted)))
+}
+
+/// The number or the title of a case that the person may see. Seeing a sealed one is recorded.
+async fn shown_case_label(user: &User, ctx: &FirmContext, case_id: i64) -> laravel::Result<String> {
+    let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
+    if case.is_sealed {
+        SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+    }
+    let text = case.text();
+    Ok(text.case_number.unwrap_or(text.title))
 }
 
 /// Approved work that cannot be billed yet; what sits on restricted cases is only counted and summed.
@@ -178,12 +214,18 @@ struct Blocked {
     restricted: Option<Value>,
 }
 
-async fn blocked_rows(user: &User, ctx: &FirmContext, can_manage: bool) -> laravel::Result<Blocked> {
-    let rows = if can_manage {
+async fn blocked_rows(
+    user: &User,
+    ctx: &FirmContext,
+    can_manage: bool,
+    fees: Vec<invoicing::BlockedRow>,
+) -> laravel::Result<Blocked> {
+    let mut rows = if can_manage {
         invoicing::blocked(ctx.firm.id).await?
     } else {
         vec![]
     };
+    rows.extend(fees);
     let mut visible = Vec::new();
     let (mut count, mut cents) = (0_usize, 0_i128);
     for row in rows {
@@ -192,48 +234,22 @@ async fn blocked_rows(user: &User, ctx: &FirmContext, can_manage: bool) -> larav
             cents += row.amount_cents.parse::<i128>().unwrap_or_default();
             continue;
         }
-        let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
-        let text = case.text();
-        let case_label = text.case_number.unwrap_or(text.title);
-        if case.is_sealed {
-            SealedCaseView::record(user.id, &case, "invoice_queue").await?;
-        }
+        let case_label = shown_case_label(user, ctx, row.legal_case_id).await?;
         visible.push(invoicing::BlockedRow { case_label, ..row });
     }
     let restricted = (count > 0).then(|| json!({"count":count,"amount_cents":cents.to_string()}));
     Ok(Blocked { visible, restricted })
 }
 
-fn restricted_expense_json(groups: BTreeMap<i64, (String, usize, i128)>) -> Vec<Value> {
+fn restricted_json(groups: BTreeMap<i64, (String, usize, i128)>) -> Vec<Value> {
     groups
         .into_iter()
         .map(|(client_id, (client_name, count, amount))| {
             json!({
-                "client_id":client_id,"client_name":client_name,"count":count,"amount_cents":amount.to_string()
+                "client_id":client_id,"client_name":client_name,"case_label":"Processo restrito","count":count,"amount_cents":amount.to_string()
             })
         })
         .collect()
-}
-
-/// Items and withholding preview of every draft invoice in the list.
-async fn draft_details(
-    ctx: &FirmContext,
-    invoices: &[invoicing::ListedInvoice],
-) -> laravel::Result<(
-    BTreeMap<i64, Vec<invoicing::InvoiceItemRow>>,
-    BTreeMap<i64, invoicing::WithholdingPreview>,
-)> {
-    let mut drafts = BTreeMap::<i64, Vec<invoicing::InvoiceItemRow>>::new();
-    // Read-only withholding preview of each draft (#72): the same rules and inputs emission applies.
-    let mut withholding_previews = BTreeMap::<i64, invoicing::WithholdingPreview>::new();
-    let rows = invoices.iter().map(|listed| &listed.invoice);
-    for invoice in rows.filter(|invoice| invoice.status == "rascunho") {
-        drafts.insert(invoice.id, invoicing::draft_items(ctx.firm.id, invoice.id).await?);
-        if let Some(preview) = invoicing::preview_withholding(ctx.firm.id, invoice.id).await? {
-            withholding_previews.insert(invoice.id, preview);
-        }
-    }
-    Ok((drafts, withholding_previews))
 }
 
 /// Empty for a draft: its amounts are not final, and its net amount does not have the typed one yet.

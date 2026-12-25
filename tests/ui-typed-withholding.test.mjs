@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { bundle } from './support/bundle.mjs';
 import { act, installDom, mount } from './support/dom.mjs';
 import { setPage } from './support/inertia-stub.mjs';
-import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
+import { EMITTED_INVOICE, invoicingProps, PARTIES } from './support/invoicing-props.mjs';
 
 installDom();
 const React = await import('react');
@@ -39,7 +39,7 @@ const BEFORE = {
     typed_withheld_cents: null,
 };
 const TYPED = { ...BEFORE, net_cents: '938500', typed_withheld_cents: '46500' };
-const PUBLIC = { ...TYPED, irrf_cents: null, public_body_payer: true, typed_field: 'orgao_publico' };
+const PUBLIC = { ...TYPED, irrf_cents: null, typed_field: 'orgao_publico' };
 
 const draftProps = (preview) => ({
     firm: { name: 'Escritório' },
@@ -207,22 +207,22 @@ await test('the invoice list and the client page say that the amount was typed',
     assert.doesNotMatch(list.container.textContent, /PIS\/COFINS\/CSLL não calculados/);
     await list.unmount();
 
-    const client = { ...EMITTED_INVOICE, description: 'Honorários', autonomous: false, simples_nacional: false };
+    const client = { ...EMITTED_INVOICE, description: 'Honorários', autonomous: false };
     const cases = [
         {
             fields: { irrf_cents: '15000', typed_withheld_kind: 'contribuicoes' },
-            shown: /PIS, COFINS e CSLL foi digitado/,
-            absent: /não está calculada/,
+            shown: /PIS, COFINS e CSLL retidos/,
+            absent: /não foram descontados/,
         },
         {
-            fields: { irrf_cents: null, public_body_payer: true, typed_withheld_kind: 'orgao_publico' },
-            shown: /no lugar do IRRF e da CSLL/,
+            fields: { irrf_cents: null, typed_withheld_kind: 'orgao_publico' },
+            shown: /Retido pelo órgão público/,
             absent: /IRRF retido|CSLL retida/,
         },
         {
             // The lawyer opened a firm after this receipt.
             fields: { irrf_cents: null, autonomous: false, typed_withheld_kind: 'recibo' },
-            shown: /IRPF e INSS foi digitado/,
+            shown: /IRPF e INSS retidos/,
             absent: /IRRF retido|órgão público/,
         },
     ];
@@ -230,9 +230,11 @@ await test('the invoice list and the client page say that the amount was typed',
         const view = await show(InvoiceClient, {
             invoice: { ...client, ...typed, total_minutes: 60, ...fields },
             items: [],
+            parties: PARTIES,
+            payment: null,
         });
         assert.match(view.container.textContent, shown);
-        assert.match(view.container.textContent, /\(valor digitado\)− R\$\s465,00/);
+        assert.match(view.container.textContent, /\(valor informado\)− R\$\s465,00/);
         assert.doesNotMatch(view.container.textContent, absent);
         await view.unmount();
     }

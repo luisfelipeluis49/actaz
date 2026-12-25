@@ -246,7 +246,7 @@ async fn a_receipt_keeps_its_amount_and_its_words(app: Application) -> laravel::
     let renderer = fake_renderer(&app);
     app.get(format!("{path}.pdf")).acting_as(&s.admin).await.assert_ok();
     let html = &renderer.pages()[0].html;
-    assert!(html.contains("O valor retido de IRPF e INSS foi digitado"), "{html}");
+    assert!(html.contains("IRPF e INSS retidos (valor informado)"), "{html}");
     assert!(!html.contains("órgão público"), "{html}");
     Ok(())
 }

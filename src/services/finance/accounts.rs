@@ -30,7 +30,7 @@ pub async fn accounts(firm_id: i64) -> laravel::Result<Vec<Account>> {
     db::query!(
         "SELECT a.id, a.kind, a.name, a.bank_code, a.branch, a.account_number_last4,
         a.account_number_encrypted IS NOT NULL AS account_number_present,
-        a.active, a.opening_balance_cents::text AS opening_balance_cents,
+        a.active, a.shown_on_invoices, a.opening_balance_cents::text AS opening_balance_cents,
         a.opened_on::text AS opened_on, b.balance_cents::text AS balance_cents
         FROM finance_accounts a JOIN finance_account_balances b ON b.firm_id = a.firm_id AND b.account_id = a.id
         WHERE a.firm_id = {firm_id} ORDER BY a.active DESC, a.name, a.id"
@@ -109,7 +109,7 @@ pub async fn create_account(firm_id: i64, input: NewAccount<'_>) -> laravel::Res
 }
 
 /// The last four characters of an account number, when it has at least six.
-fn account_last4(number: Option<&str>) -> Option<String> {
+pub(super) fn account_last4(number: Option<&str>) -> Option<String> {
     number.and_then(|number| {
         (number.len() >= 6).then(|| {
             number
@@ -193,12 +193,15 @@ async fn set_account_active(firm_id: i64, id: i64, active: bool, audit_user_id: 
             .await?
             .first()
             .ok_or_else(|| laravel::abort(404))?;
-        tx.query("UPDATE finance_accounts SET active = $1, updated_at = now() WHERE firm_id = $2 AND id = $3")
-            .bind(active)
-            .bind(firm_id)
-            .bind(id)
-            .update()
-            .await?;
+        tx.query(
+            "UPDATE finance_accounts SET active = $1, shown_on_invoices = shown_on_invoices AND $1, updated_at = now()
+             WHERE firm_id = $2 AND id = $3",
+        )
+        .bind(active)
+        .bind(firm_id)
+        .bind(id)
+        .update()
+        .await?;
         audit_tx(
             tx,
             AuditEvent {

@@ -62,6 +62,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
     let firm_id = ctx.firm.id;
     user.authorize(FinancePolicy::view, firm_id).await?;
     let accounts = finance::accounts(firm_id).await?;
+    let pix_keys = receiving::pix_keys_for(&user, firm_id).await?;
     let categories = finance::categories(firm_id).await?;
     let mut entries = finance::entries(firm_id).await?;
     for entry in &mut entries {
@@ -79,6 +80,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
         props! {
             firm => ctx.firm,
             accounts => accounts,
+            pix_keys => pix_keys,
             categories => categories,
             entries => entries,
             fiscal => fiscal,

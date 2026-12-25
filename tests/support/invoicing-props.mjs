@@ -1,6 +1,7 @@
 // Invented props of the invoicing page.
 export function invoicingProps(overrides = {}) {
-    const lists = ['blocked', 'queue', 'expense_queue', 'restricted', 'restricted_expenses', 'invoices', 'categories'];
+    const lists = ['blocked', 'queue', 'expense_queue', 'fee_queue', 'restricted', 'restricted_expenses'];
+    lists.push('restricted_fees', 'invoices', 'categories');
     return {
         ...Object.fromEntries(lists.map((name) => [name, []])),
         drafts: {},
@@ -9,6 +10,7 @@ export function invoicingProps(overrides = {}) {
         can_make_client: true,
         can_manage: true,
         can_add_manual: true,
+        has_receiving_account: true,
         is_admin: true,
         month: '2026-12-01',
         today: '2026-12-22',
@@ -90,4 +92,17 @@ export const EMITTED_INVOICE = {
     expense_receivable_title_id: null,
     receivable_status: 'aberto',
     expense_receivable_status: null,
+};
+
+/** The names, the document and the account on a client's invoice: all invented. */
+export const PARTIES = {
+    firm: { name: 'Souza Advogados', document: 'CNPJ 11.222.333/0001-81', contact: ['OAB/SP 0000', 'Rua Modelo, 1'] },
+    client: { name: 'Cliente Modelo', document: 'CPF 529.982.247-25', contact: [] },
+};
+export const PAYMENT = {
+    bank_code: '001',
+    branch: '1234-5',
+    account_number: '998877',
+    pix_key: 'financeiro@exemplo.adv.br',
+    pix_key_kind: 'e-mail',
 };

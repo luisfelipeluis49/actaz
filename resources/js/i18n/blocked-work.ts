@@ -1,9 +1,11 @@
 /** Approved work that cannot be billed yet (#519). */
 export const blockedWorkText = {
     title: 'Falta algo para faturar',
-    description: 'Trabalho aprovado que ainda não pode ir para uma fatura. Resolva o que falta e ele entra na fila.',
+    description:
+        'Trabalho aprovado e honorários combinados que ainda não podem ir para uma fatura. Resolva o que falta e eles entram na fila.',
     activities: (count: number, time: string) => `${count === 1 ? '1 atividade' : `${count} atividades`} (${time})`,
     expenses: (count: number) => (count === 1 ? '1 despesa' : `${count} despesas`),
+    fees: (count: number) => (count === 1 ? '1 honorário combinado' : `${count} honorários combinados`),
     notClient: 'Este contato ainda não é cliente.',
     askForClient: 'Peça a quem cuida dos contatos para torná-lo cliente.',
     makeClient: 'Tornar cliente',
@@ -16,6 +18,9 @@ export const blockedWorkText = {
     openCase: 'Abrir cadastro do processo',
     noReceipt: 'Falta o comprovante da despesa.',
     openExpenses: 'Abrir despesas do processo',
+    noPlan: 'Ninguém disse ainda quando cobrar este honorário.',
+    differentPlan: 'As parcelas não somam o que falta cobrar deste honorário.',
+    openFees: 'Abrir honorários do processo',
     restricted: (count: number, amount: string) =>
         `Processo restrito · ${count === 1 ? '1 item' : `${count} itens`} · ${amount}. Quem tem acesso ao processo resolve o que falta.`,
 };

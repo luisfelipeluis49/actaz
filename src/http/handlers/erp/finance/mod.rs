@@ -7,6 +7,7 @@ mod accounts;
 mod book;
 mod collection;
 mod entries;
+mod receiving;
 mod reconciliation;
 mod title_duties;
 mod title_filters;
@@ -28,6 +29,7 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/contas", create_account);
     route.patch("/erp/financeiro/contas/{id}", deactivate_account);
     route.post("/erp/financeiro/contas/{id}/reativar", reactivate_account);
+    route.put("/erp/financeiro/contas/{id}/recebimento", receiving::set_receiving);
     route.post("/erp/financeiro/categorias", create_category);
     route.patch("/erp/financeiro/categorias/{id}", update_category);
     route.post("/erp/financeiro/lancamentos", create_entry);

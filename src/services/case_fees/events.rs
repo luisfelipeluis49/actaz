@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::fee_billing::ensure_event_is_new_tx;
 
 pub async fn events(firm_id: i64, case_id: i64) -> laravel::Result<Vec<FeeEvent>> {
     let rows = db::query!(
@@ -307,7 +308,10 @@ async fn run_transition_tx(tx: &mut Transaction<'_>, req: TransitionRequest<'_>)
         ensure_not_realized(tx, req.firm_id, req.event_id).await?;
     }
     let primary_title = match (ev.from.as_str(), req.to_stage) {
-        ("previsao_condicional", "a_receber") => Some(open_receivables(tx, &req, &ev).await?),
+        ("previsao_condicional", "a_receber") => {
+            ensure_event_is_new_tx(tx, (req.firm_id, req.event_id)).await?;
+            Some(open_receivables(tx, &req, &ev).await?)
+        }
         ("previsao_condicional", "cancelado") | ("a_receber", "cancelado") => {
             cancel_event(tx, &req, &ev.from).await?;
             None

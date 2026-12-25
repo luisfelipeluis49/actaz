@@ -55,7 +55,7 @@ pub async fn receivable_shares(firm_id: i64) -> laravel::Result<Vec<Share>> {
             SELECT i.receivable_title_id, ii.legal_case_id_snapshot, 0::bigint, ii.amount_cents
             FROM invoices i JOIN invoice_items ii ON ii.firm_id=i.firm_id AND ii.invoice_id=i.id
             WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.receivable_title_id IS NOT NULL
-              AND ii.kind IN ('tempo','manual')
+              AND ii.kind<>'despesa'
          )
          SELECT r.id AS title_id, r.amount_cents, r.paid_cents, r.contact_id, r.linked_case_id,
             p.case_id AS part_case_id, p.paid_weight, p.open_weight
@@ -82,7 +82,7 @@ pub async fn titles_touching(firm_id: i64, case_id: i64) -> laravel::Result<Vec<
             SELECT i.receivable_title_id, ii.legal_case_id_snapshot FROM invoices i
             JOIN invoice_items ii ON ii.firm_id=i.firm_id AND ii.invoice_id=i.id
             WHERE i.firm_id={firm_id} AND i.status='emitida' AND i.receivable_title_id IS NOT NULL
-              AND ii.kind IN ('tempo','manual') AND ii.legal_case_id_snapshot IS NOT NULL
+              AND ii.kind<>'despesa' AND ii.legal_case_id_snapshot IS NOT NULL
          )
          SELECT title_id, case_id FROM touches
          WHERE title_id IN (SELECT title_id FROM touches WHERE case_id={case_id})"

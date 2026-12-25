@@ -1,10 +1,9 @@
 use crate::services::case_expenses;
 use laravel::db;
 
-use super::{ExpenseQueueRow, InvoiceItemRow, InvoiceRow, QueueRow, StoredInvoiceItem};
+use super::{ExpenseQueueRow, GENERIC_SERVICE, InvoiceItemRow, InvoiceRow, QueueRow, StoredInvoiceItem};
 
 pub async fn queue(firm_id: i64) -> laravel::Result<Vec<QueueRow>> {
-    // TODO(#42): add case-fee milestones after their approval workflow is available.
     let rows = db::query!(
         "SELECT te.id AS time_entry_id, c.id AS client_id, c.name AS client_name, lc.id AS legal_case_id,
            COALESCE(lc.case_number, lc.title) AS case_label,
@@ -120,22 +119,41 @@ pub(super) async fn invoices_of(firm_id: i64, only: Option<Vec<i64>>) -> laravel
     .await
 }
 
-pub async fn draft_items(firm_id: i64, invoice_id: i64) -> laravel::Result<Vec<InvoiceItemRow>> {
+/// The items of a draft. `reader_id` reads the notes of the work done by themselves or in cases they are responsible
+/// for, and every note with `all_notes`, as on the page that approves hours.
+pub async fn draft_items(
+    firm_id: i64,
+    invoice_id: i64,
+    (reader_id, all_notes): (i64, bool),
+) -> laravel::Result<Vec<InvoiceItemRow>> {
     let rows = db::query!(
-        "SELECT id,invoice_id,kind,description,quantity_minutes,amount_cents
-        FROM invoice_items WHERE firm_id={firm_id} AND invoice_id={invoice_id} ORDER BY id"
+        "SELECT ii.id,ii.invoice_id,ii.kind,ii.description,ii.quantity_minutes,ii.amount_cents,
+           te.worked_on::text AS worked_on,
+           CASE WHEN {all_notes} OR fu.user_id={reader_id} OR lc.responsible_user_id={reader_id} THEN te.description END AS work_note,
+           COALESCE(te.legal_case_id,ii.fee_case_id,e.legal_case_id) AS legal_case_id
+         FROM invoice_items ii
+         LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+         LEFT JOIN firm_user fu ON fu.firm_id=te.firm_id AND fu.id=te.membership_id
+         LEFT JOIN legal_cases lc ON lc.firm_id=te.firm_id AND lc.id=te.legal_case_id
+         LEFT JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
+         WHERE ii.firm_id={firm_id} AND ii.invoice_id={invoice_id} ORDER BY ii.id"
     )
     .select_as::<StoredInvoiceItem>()
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| InvoiceItemRow {
-            id: row.id,
-            invoice_id: row.invoice_id,
-            kind: row.kind,
-            description: row.description.as_str().to_owned(),
-            quantity_minutes: row.quantity_minutes,
-            amount_cents: row.amount_cents.to_string(),
-        })
-        .collect())
+    Ok(rows.into_iter().map(draft_item).collect())
+}
+
+fn draft_item(row: StoredInvoiceItem) -> InvoiceItemRow {
+    InvoiceItemRow {
+        id: row.id,
+        invoice_id: row.invoice_id,
+        kind: row.kind,
+        has_own_text: row.description.as_str() != GENERIC_SERVICE,
+        description: row.description.as_str().to_owned(),
+        quantity_minutes: row.quantity_minutes,
+        amount_cents: row.amount_cents.to_string(),
+        worked_on: row.worked_on,
+        work_note: row.work_note.map(|note| note.as_str().to_owned()),
+        legal_case_id: row.legal_case_id,
+    }
 }

@@ -21,7 +21,7 @@ pub async fn add_time_entry(
             .bind(firm_id).bind(time_entry_id).select_one_as::<(i64,Option<i64>,i32,Option<i64>)>().await?.ok_or_else(||laravel::abort(404))?;
         if entry.1!=Some(client_id){return Err(laravel::abort(404));}
         let amount=crate::services::timesheets::amount_cents(entry.3.ok_or_else(||laravel::abort(422))?,entry.2).ok_or_else(||laravel::abort(422))?;
-        let description=crypt::encrypt_string("Serviços advocatícios")?;
+        let description=crypt::encrypt_string(GENERIC_SERVICE)?;
         let item_id = tx.query("INSERT INTO invoice_items(firm_id,invoice_id,kind,time_entry_id,description,quantity_minutes,amount_cents,reservation_active)
             VALUES($1,$2,'tempo',$3,$4,$5,$6,true) RETURNING id").bind(firm_id).bind(invoice_id).bind(time_entry_id).bind(description).bind(entry.2).bind(amount)
             .scalar::<i64>().await?.ok_or_else(||laravel::abort(500))?;
@@ -208,7 +208,7 @@ pub(super) async fn refresh_draft_total(
     firm_id: i64,
     invoice_id: i64,
 ) -> laravel::Result<()> {
-    tx.query("UPDATE invoices SET gross_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind IN ('tempo','manual')),
+    tx.query("UPDATE invoices SET gross_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind<>'despesa'),
         expense_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2 AND kind='despesa'),
         net_cents=(SELECT COALESCE(sum(amount_cents),0) FROM invoice_items WHERE firm_id=$1 AND invoice_id=$2)
         WHERE firm_id=$1 AND id=$2 AND status='rascunho'")

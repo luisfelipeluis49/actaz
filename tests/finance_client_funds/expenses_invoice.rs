@@ -84,7 +84,7 @@ async fn invoice_after_reversal(
         admin.id,
     )
     .await?;
-    let line = invoicing::draft_items(firm_id, invoice_id)
+    let line = invoicing::draft_items(firm_id, invoice_id, (0, false))
         .await?
         .into_iter()
         .find(|item| item.kind == "despesa")

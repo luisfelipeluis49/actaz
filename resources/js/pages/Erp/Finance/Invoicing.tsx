@@ -3,12 +3,20 @@ import { useState } from 'react';
 import { BlockedWork } from '../../../components/finance/part-b/BlockedWork';
 import { IssSettingsForm } from '../../../components/finance/part-b/InvoicingForms';
 import { InvoiceListSection } from '../../../components/finance/part-b/InvoicingList';
-import { type DraftCreateData, QueueSection, type Selection } from '../../../components/finance/part-b/InvoicingQueue';
+import {
+    chosenOf,
+    type ClientWork,
+    type DraftCreateData,
+    QueueSection,
+    type Selection,
+} from '../../../components/finance/part-b/InvoicingQueue';
+import { NoReceivingAccount } from '../../../components/finance/part-b/NoReceivingAccount';
 import { NfseSettingsCard } from '../../../components/finance/part-b/NfseSettingsCard';
 import type {
     BlockedItem,
     DraftItem,
     ExpenseQueueItem,
+    FeeQueueItem,
     FirmCertificateSummary,
     FirmNfseSettings,
     Invoice,
@@ -33,6 +41,8 @@ type Props = {
     expense_queue: ExpenseQueueItem[];
     restricted: RestrictedRow[];
     restricted_expenses: RestrictedExpenseRow[];
+    fee_queue: FeeQueueItem[];
+    restricted_fees: RestrictedExpenseRow[];
     blocked: BlockedItem[];
     restricted_blocked: RestrictedBlocked | null;
     can_make_client: boolean;
@@ -43,6 +53,8 @@ type Props = {
     categories: InvoicingCategory[];
     can_manage: boolean;
     can_add_manual: boolean;
+    /** Invoices already tell the client where to pay. */
+    has_receiving_account: boolean;
     is_admin: boolean;
     month: string;
     today: string;
@@ -61,39 +73,55 @@ type Props = {
     nfse_production_notice: string | null;
 };
 
-const toggle = (id: number, checked: boolean) => (current: number[]) =>
-    checked ? [...current, id] : current.filter((value) => value !== id);
+const toggle =
+    <T,>(id: T, checked: boolean) =>
+    (current: T[]) =>
+        checked ? [...current, id] : current.filter((value) => value !== id);
 
-function useDraftQueue(props: Props) {
-    const [selected, setSelected] = useState<number[]>(props.queue.map((item) => item.time_entry_id));
+function useSelection(props: Props): Selection {
+    // Hours that a monthly or fixed fee may already pay for are billed only when a person ticks them.
+    const [selected, setSelected] = useState<number[]>(
+        props.queue.filter((item) => !item.covered_by_fee).map((item) => item.time_entry_id),
+    );
+    const [selectedFees, setSelectedFees] = useState<string[]>(props.fee_queue.map((item) => item.fee));
     const [selectedExpenses, setSelectedExpenses] = useState<number[]>(
         props.expense_queue.map((item) => item.expense_id),
     );
+    return {
+        selected,
+        selectedExpenses,
+        selectedFees,
+        toggleTime: (id, checked) => setSelected(toggle(id, checked)),
+        toggleExpense: (id, checked) => setSelectedExpenses(toggle(id, checked)),
+        toggleFee: (fee, checked) => setSelectedFees(toggle(fee, checked)),
+    };
+}
+
+function useDraftQueue(props: Props) {
+    const selection = useSelection(props);
     const [creating, setCreating] = useState(false);
     const create = useForm<DraftCreateData>({
         client_id: 0,
         time_entry_ids: [],
         expense_ids: [],
+        fees: [],
         competence_month: props.month,
         public_body_payer: false,
         client_is_company: null,
         client_is_simples_nacional: null,
         free_text: '',
     });
-    const selection: Selection = {
-        selected,
-        selectedExpenses,
-        toggleTime: (id, checked) => setSelected(toggle(id, checked)),
-        toggleExpense: (id, checked) => setSelectedExpenses(toggle(id, checked)),
-    };
-    const submitDraft = (clientId: number, rows: QueueItem[], expenseRows: ExpenseQueueItem[]) => {
-        const timeEntryIds = rows.filter((row) => selected.includes(row.time_entry_id)).map((row) => row.time_entry_id);
-        const expenseIds = expenseRows
-            .filter((row) => selectedExpenses.includes(row.expense_id))
-            .map((row) => row.expense_id);
+    const submitDraft = (clientId: number, work: ClientWork) => {
+        const chosen = chosenOf(work, selection);
         router.post(
             '/erp/financeiro/faturamento',
-            { ...create.data, client_id: clientId, time_entry_ids: timeEntryIds, expense_ids: expenseIds },
+            {
+                ...create.data,
+                client_id: clientId,
+                time_entry_ids: chosen.rows.map((row) => row.time_entry_id),
+                expense_ids: chosen.expenseRows.map((row) => row.expense_id),
+                fees: chosen.feeRows.map((row) => row.fee),
+            },
             {
                 preserveScroll: true,
                 preserveState: 'errors',
@@ -186,6 +214,7 @@ export default function InvoicingPage(props: Props) {
             <Head title={text.title} />
             <div className="grid gap-6">
                 <PageErrorsBanner />
+                {props.can_manage && !props.has_receiving_account && <NoReceivingAccount isAdmin={props.is_admin} />}
                 <TaxSettings {...props} />
                 <BlockedWork
                     rows={props.blocked}
@@ -198,6 +227,8 @@ export default function InvoicingPage(props: Props) {
                         expenseQueue={props.expense_queue}
                         restricted={props.restricted}
                         restrictedExpenses={props.restricted_expenses}
+                        feeQueue={props.fee_queue}
+                        restrictedFees={props.restricted_fees}
                         legalForm={props.legal_form}
                         taxRegime={props.tax_regime}
                         issFixo={props.iss_settings.iss_fixo}

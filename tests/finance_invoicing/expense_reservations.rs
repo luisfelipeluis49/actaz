@@ -89,7 +89,7 @@ async fn reserve_concurrently(firm_id: i64, admin_id: i64, client_id: i64, expen
 
 async fn assert_draft_has_expense_item(firm_id: i64, draft: i64) -> laravel::Result<()> {
     assert!(
-        invoicing::draft_items(firm_id, draft)
+        invoicing::draft_items(firm_id, draft, (0, false))
             .await?
             .iter()
             .any(|item| item.kind == "despesa"

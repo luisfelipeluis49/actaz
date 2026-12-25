@@ -3,6 +3,8 @@ import { Head } from '@inertiajs/react';
 import { LeadLink } from '../../../../components/deadlines/surface';
 import CaseTabs from '../../../../components/law/cases/CaseTabs';
 import AgreementsSection from '../../../../components/law/cases/fees/AgreementsSection';
+import type { BillingPlan } from '../../../../components/law/cases/fees/billing-plan';
+import BillingPlanSection from '../../../../components/law/cases/fees/BillingPlanSection';
 import DestaqueSection from '../../../../components/law/cases/fees/DestaqueSection';
 import EventsSection from '../../../../components/law/cases/fees/EventsSection';
 import ReciprocalSection from '../../../../components/law/cases/fees/ReciprocalSection';
@@ -21,6 +23,8 @@ type Props = {
         contact_id: number | null;
     };
     agreements: Agreement[];
+    /** `null` when no agreement of the case is monthly or fixed. */
+    billing_plan: BillingPlan | null;
     events: FeeEvent[];
     reciprocal: Reciprocal[];
     destaque_requests: Destaque[];
@@ -35,6 +39,9 @@ function FeeSections({ legal_case, agreements, events, members, can_manage, ...p
     return (
         <div className="space-y-6">
             <AgreementsSection caseId={caseId} agreements={agreements} canManage={can_manage} />
+            {props.billing_plan && (
+                <BillingPlanSection caseId={caseId} plan={props.billing_plan} canManage={can_manage} />
+            )}
             <EventsSection
                 caseId={caseId}
                 events={events}

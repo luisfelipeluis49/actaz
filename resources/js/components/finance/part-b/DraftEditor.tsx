@@ -1,10 +1,12 @@
 import { router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { agreedFeesText } from '../../../i18n/agreed-fees';
 import { invoicingText as text } from '../../../i18n/invoicing';
 import { useSingleFlight } from '../../../lib/useSingleFlight';
 import { Button, FormField, Input, Select } from '../../ui';
 import { AgreedFeeInfo } from '../AgreedFeeInfo';
+import { DraftItemText } from './DraftItemText';
 import {
     brDate,
     type DraftItem,
@@ -23,15 +25,30 @@ type RefreshForm = ReturnType<typeof useRefreshForm>;
 const useRefreshForm = () => useForm({ expense_ids: [] as number[] });
 
 function itemLabel(item: DraftItem): string {
-    if (item.kind === 'manual') return item.description;
+    if (item.kind === 'manual' || item.kind === 'honorario') return item.description;
     if (item.kind === 'despesa') return text.reimbursementLine;
-    return `${text.legalServices} · ${hours(item.quantity_minutes ?? 0)}`;
+    const day = item.worked_on ? `${brDate(item.worked_on)} · ` : '';
+    return `${day}${item.description} · ${hours(item.quantity_minutes ?? 0)}`;
 }
 
 function removeLabel(item: DraftItem): string {
     if (item.kind === 'manual') return text.removeManualItem(item.description);
     if (item.kind === 'despesa') return text.removeExpense;
+    if (item.kind === 'honorario') return agreedFeesText.removeItem(item.description);
     return text.removeTimeItem;
+}
+
+function ItemSummary({ item }: { item: DraftItem }) {
+    return (
+        <span>
+            {itemLabel(item)} — <span className="tabular-nums">{money(item.amount_cents)}</span>
+            {item.kind === 'manual' && (
+                <span role="status" className="mt-1 block text-xs text-warning-emphasis">
+                    {text.manualFreeTextWarning}
+                </span>
+            )}
+        </span>
+    );
 }
 
 function DraftItemRow({ item, invoiceId, refresh }: { item: DraftItem; invoiceId: number; refresh: RefreshForm }) {
@@ -42,14 +59,7 @@ function DraftItemRow({ item, invoiceId, refresh }: { item: DraftItem; invoiceId
     const remove = () => void run((done) => router.delete(url, { ...SAVE, onFinish: done }));
     return (
         <li className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-border bg-surface p-2 text-sm">
-            <span>
-                {itemLabel(item)} — <span className="tabular-nums">{money(item.amount_cents)}</span>
-                {item.kind === 'manual' && (
-                    <span role="status" className="mt-1 block text-xs text-warning-emphasis">
-                        {text.manualFreeTextWarning}
-                    </span>
-                )}
-            </span>
+            <ItemSummary item={item} />
             <div className="flex flex-wrap gap-2">
                 {item.kind === 'despesa' && (
                     <Button variant="secondary" size="sm" disabled={refresh.processing} onClick={refreshAmount}>
@@ -66,6 +76,7 @@ function DraftItemRow({ item, invoiceId, refresh }: { item: DraftItem; invoiceId
                     {text.remove}
                 </Button>
             </div>
+            <DraftItemText item={item} invoiceId={invoiceId} />
             {refresh.errors.expense_ids && item.kind === 'despesa' && (
                 <p role="alert" className="w-full text-sm text-danger">
                     {refresh.errors.expense_ids}

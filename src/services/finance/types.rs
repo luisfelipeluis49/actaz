@@ -11,6 +11,8 @@ pub struct Account {
     pub account_number_last4: Option<String>,
     pub account_number_present: bool,
     pub active: bool,
+    /// Invoices tell the client to pay into it.
+    pub shown_on_invoices: bool,
     pub opening_balance_cents: String,
     pub opened_on: String,
     pub balance_cents: String,

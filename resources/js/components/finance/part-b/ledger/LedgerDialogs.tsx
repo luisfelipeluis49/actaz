@@ -4,6 +4,7 @@ import { EditCategoryDialog, NewCategoryDialog } from './CategoryDialogs';
 import { FiscalDialog } from './FiscalDialog';
 import { NewAccountDialog } from './NewAccountDialog';
 import { NewEntryDialog } from './NewEntryDialog';
+import { ReceivingDialog } from './ReceivingDialog';
 import { ReverseDialog } from './ReverseDialog';
 import { TransferDialog } from './TransferDialog';
 
@@ -16,7 +17,9 @@ export type LedgerTask =
     | 'fiscal'
     | 'book'
     | { edit: number }
-    | { reverse: number };
+    | { reverse: number }
+    /** Where clients pay into an account. */
+    | { receive: number };
 
 /** The tab where the result of a dialog shows. */
 export type LedgerTab = 'entries' | 'accounts' | 'categories';
@@ -57,6 +60,11 @@ function RecordDialog({ task, page, onClose }: { task: RecordTask; page: LedgerP
     if ('edit' in task) {
         const category = page.categories.find(({ id }) => id === task.edit);
         return category ? <EditCategoryDialog category={category} onClose={onClose} onSaved={onClose} /> : null;
+    }
+    if ('receive' in task) {
+        const account = page.accounts.find(({ id }) => id === task.receive);
+        const pixKey = page.pix_keys[task.receive];
+        return account ? <ReceivingDialog account={account} pixKey={pixKey} onClose={onClose} /> : null;
     }
     const entry = page.entries.find(({ id }) => id === task.reverse);
     return entry ? <ReverseDialog entry={entry} onClose={onClose} /> : null;

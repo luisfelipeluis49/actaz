@@ -38,11 +38,6 @@ export const invoicingText = {
         previewNote: 'O valor retido foi digitado por uma pessoa. O ActaZ não o calculou.',
         previewReplaces: 'Ele está no lugar do IRRF e da CSLL que o ActaZ calcularia.',
         shortAmount: (amount: string) => `Retenção federal digitada à mão: ${amount}`,
-        contributions:
-            'O valor retido de PIS, COFINS e CSLL foi digitado pelo escritório. Ele não foi calculado pelo sistema.',
-        publicBody:
-            'O valor retido pelo órgão público foi digitado pelo escritório e está no lugar do IRRF e da CSLL. Ele não foi calculado pelo sistema.',
-        receipt: 'O valor retido de IRPF e INSS foi digitado pelo escritório. Ele não foi calculado pelo sistema.',
     },
     finance: 'Financeiro',
     subtitle: 'Fila de horas e despesas reembolsáveis, rascunhos e faturas emitidas.',
@@ -176,7 +171,6 @@ export const invoicingText = {
     recordNsfe: 'Registrar NFS-e',
     cancellationReason: 'Motivo do cancelamento',
     cancelInvoice: 'Cancelar fatura',
-    clientDocument: 'Documento de cobrança',
     invoice: 'Fatura',
     receipt: 'Recibo/RPA',
     issue: 'Emissão',
@@ -195,8 +189,6 @@ export const invoicingText = {
     irrfWithheld: (rateBps: number) => `IRRF retido (${String(rateBps / 100).replace('.', ',')}%)`,
     csllWithheld: 'CSLL retida (1%)',
     csrfWithheld: 'PIS, COFINS e CSLL retidos (4,65%)',
-    contributionsNotCalculated:
-        'A retenção de PIS, COFINS e CSLL não está calculada nesta fatura. Se ela se aplicar ao pagamento, o valor líquido será menor.',
     issWithheld: 'ISS retido',
     netAmount: 'Valor líquido',
     totalHours: (value: string) => `Total de horas: ${value}`,
@@ -209,10 +201,6 @@ export const invoicingText = {
     nsfeImmutable: 'Dados da NFS-e já registrados não podem ser alterados.',
     workedOn: 'Data',
     nsfeNumberPrint: (number: string) => `NFS-e nº ${number}`,
-    cityTaxNotice: 'Aviso: registrar a NFS-e conforme obrigação municipal. A ausência não bloqueia esta cobrança.',
-    rpaLabel: 'Emitir recibo/RPA; retenções de IRPF/INSS calculadas pelo tomador.',
-    simpleDeclarationNotice: 'Anexar declaração do Simples Nacional.',
-    subtotalByBand: 'Subtotal por faixa',
     legalServices: 'Serviços advocatícios',
     downloadPdf: 'Baixar PDF',
     nfse: {

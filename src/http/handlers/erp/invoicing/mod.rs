@@ -2,8 +2,10 @@
 use laravel::prelude::*;
 
 mod client;
+mod client_lines;
 mod client_pdf;
 mod draft;
+mod draft_items;
 mod helpers;
 mod items;
 mod lifecycle;
@@ -40,6 +42,10 @@ pub fn routes(route: &mut Router) {
     route.post("/erp/financeiro/faturamento/{id}/itens/despesas", add_expense_item);
     route.post("/erp/financeiro/faturamento/{id}/itens/manuais", add_manual_item);
     route.delete("/erp/financeiro/faturamento/{id}/itens/{item_id}", remove_draft_item);
+    route.patch(
+        "/erp/financeiro/faturamento/{id}/itens/{item_id}/texto",
+        update_item_text,
+    );
     route.patch(
         "/erp/financeiro/faturamento/{id}/itens/{item_id}/despesa",
         refresh_expense_item,

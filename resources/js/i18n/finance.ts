@@ -24,7 +24,7 @@ export const financeText = {
     book: 'Livro-Caixa',
     reconciliation: 'Conciliação bancária',
     accountNumberNotice:
-        'O número da conta é armazenado criptografado. Exibimos somente •••• e, quando houver ao menos seis dígitos, os quatro últimos.',
+        'O número da conta é armazenado criptografado. Exibimos somente •••• e, quando houver ao menos seis dígitos, os quatro últimos. O número inteiro só aparece na fatura, se um administrador escolher esta conta para receber.',
     descriptionNotice: 'A descrição poderá ser vista pelo contador. Registre apenas informações necessárias.',
     personalExpenseWarning:
         'Somente despesas indispensáveis à atividade podem ser dedutíveis. Este lançamento fica na visão de gestão e não entra no Livro-Caixa.',

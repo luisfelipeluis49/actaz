@@ -1,6 +1,7 @@
 import { router } from '@inertiajs/react';
 
 import { financeText as text } from '../../../../i18n/finance';
+import { invoiceDocumentText } from '../../../../i18n/invoice-document';
 import {
     Badge,
     Button,
@@ -25,6 +26,7 @@ type AccountsProps = {
     isAdministrator: boolean;
     onEntries: (id: number) => void;
     onCreate?: () => void;
+    onReceive: (id: number) => void;
 };
 
 /** The number is stored encrypted; only its last four digits ever reach the screen. */
@@ -50,13 +52,26 @@ function useAccountState() {
     return { deactivate, activate };
 }
 
-function AccountRow({
-    account,
-    canManage,
-    isAdministrator,
-    onEntries,
-}: Omit<AccountsProps, 'accounts'> & { account: LedgerAccount }) {
+type RowProps = Omit<AccountsProps, 'accounts' | 'onCreate'> & { account: LedgerAccount };
+
+function AccountMenu({ account, canManage, isAdministrator, onEntries, onReceive }: RowProps) {
     const { deactivate, activate } = useAccountState();
+    const { id, active, kind } = account;
+    const receiving = { label: invoiceDocumentText.receivingAction, onSelect: () => onReceive(id) };
+    return (
+        <Menu
+            label={`Ações de ${account.name}`}
+            items={[
+                { label: 'Ver lançamentos', onSelect: () => onEntries(id) },
+                isAdministrator && active && kind === 'banco' && receiving,
+                canManage && active && { label: 'Desativar', onSelect: () => void deactivate(account) },
+                isAdministrator && !active && { label: 'Reativar', onSelect: () => activate(account) },
+            ]}
+        />
+    );
+}
+
+function AccountRow({ account, ...actions }: RowProps) {
     return (
         <TableRow>
             <th scope="row" className="px-4 py-3 text-left align-middle font-normal">
@@ -69,19 +84,15 @@ function AccountRow({
             <TableCell className="text-foreground-muted tabular-nums">{shortDate(account.opened_on)}</TableCell>
             <TableCell>
                 <Badge tone={account.active ? 'success' : 'neutral'}>{account.active ? 'Ativa' : 'Inativa'}</Badge>
+                {account.shown_on_invoices && (
+                    <p className="mt-1 text-xs text-foreground-muted">{invoiceDocumentText.onInvoices}</p>
+                )}
             </TableCell>
             <TableCell className="text-right font-medium whitespace-nowrap tabular-nums">
                 {money(account.balance_cents)}
             </TableCell>
             <TableCell className="py-2 text-right">
-                <Menu
-                    label={`Ações de ${account.name}`}
-                    items={[
-                        { label: 'Ver lançamentos', onSelect: () => onEntries(account.id) },
-                        canManage && account.active && { label: 'Desativar', onSelect: () => void deactivate(account) },
-                        isAdministrator && !account.active && { label: 'Reativar', onSelect: () => activate(account) },
-                    ]}
-                />
+                <AccountMenu account={account} {...actions} />
             </TableCell>
         </TableRow>
     );

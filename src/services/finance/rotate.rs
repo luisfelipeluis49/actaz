@@ -1,7 +1,7 @@
 use laravel::crypt::{self, Encrypted};
 use laravel::db::{self, Transaction};
 
-/// Re-wrap account numbers and encrypted descriptions under the current key (rule 20; `sealed:rotate-keys`).
+/// Re-wrap account numbers, PIX keys and encrypted descriptions under the current key (rule 20; `sealed:rotate-keys`).
 pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64, u64)> {
     let account_count = rotate_account_numbers().await?;
     let description_count = rotate_descriptions().await?;
@@ -11,12 +11,19 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<(u64, u64, u64)> {
 
 async fn rotate_account_numbers() -> laravel::Result<u64> {
     db::transaction(async |tx| {
-        rotate_rows_tx(
+        let keys = rotate_rows_tx(
+            tx,
+            "SELECT id, firm_id, pix_key_encrypted FROM finance_accounts WHERE pix_key_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
+            "UPDATE finance_accounts SET pix_key_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await?;
+        let numbers = rotate_rows_tx(
             tx,
             "SELECT id, firm_id, account_number_encrypted FROM finance_accounts WHERE account_number_encrypted IS NOT NULL ORDER BY id FOR UPDATE",
             "UPDATE finance_accounts SET account_number_encrypted = $1 WHERE firm_id = $2 AND id = $3",
         )
-        .await
+        .await?;
+        Ok(keys + numbers)
     })
     .await
 }

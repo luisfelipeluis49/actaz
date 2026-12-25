@@ -56,7 +56,7 @@ pub(super) async fn assert_time_items_can_be_added_and_removed(f: &Flow, draft: 
             .scalar::<serde_json::Value>().await?.unwrap(),
         json!({"kind":"tempo","item_id":additional_item})
     );
-    assert_eq!(invoicing::draft_items(firm_id, draft).await?.len(), 2);
+    assert_eq!(invoicing::draft_items(firm_id, draft, (0, false)).await?.len(), 2);
     invoicing::remove_draft_item(firm_id, draft, additional_item, admin_id).await?;
     assert_eq!(
         query!("SELECT invoice_id FROM time_entries WHERE firm_id={firm_id} AND id={additional_entry}")
@@ -88,7 +88,7 @@ pub(super) async fn assert_manual_item_is_encrypted_and_removable(f: &Flow, draf
         .expect("manual item encryption");
     assert_eq!(manual_cipher.as_str(), "Custas judiciais");
     assert_eq!(
-        invoicing::draft_items(firm_id, draft).await?[0].description,
+        invoicing::draft_items(firm_id, draft, (0, false)).await?[0].description,
         "Serviços advocatícios"
     );
     invoicing::remove_draft_item(firm_id, draft, manual_item, admin_id).await?;

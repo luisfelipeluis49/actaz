@@ -10,6 +10,7 @@ pub mod local_time;
 pub mod model_tier;
 pub mod money;
 pub mod oab;
+pub mod pix_key;
 pub mod practice_areas;
 pub mod search;
 pub mod tribunals;

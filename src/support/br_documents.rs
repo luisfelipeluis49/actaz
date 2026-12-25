@@ -66,6 +66,14 @@ pub fn format_cnpj(digits: &str) -> String {
     )
 }
 
+/// `000.000.000-00`.
+pub fn format_cpf(digits: &str) -> String {
+    if digits.len() != 11 {
+        return digits.to_string();
+    }
+    format!("{}.{}.{}-{}", &digits[..3], &digits[3..6], &digits[6..9], &digits[9..])
+}
+
 /// A CPF shown with only its last two digits: `***.***.***-12`.
 pub fn mask_cpf(hint: &str) -> String {
     format!("***.***.***-{hint}")

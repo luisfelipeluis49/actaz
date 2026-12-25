@@ -68,6 +68,7 @@ function Panels({ page, ledger }: { page: LedgerPage; ledger: ReturnType<typeof 
                     {...access}
                     onEntries={showEntriesOf}
                     onCreate={create('account')}
+                    onReceive={(id) => setTask({ receive: id })}
                 />
             </TabPanel>
             <TabPanel value="categories">
