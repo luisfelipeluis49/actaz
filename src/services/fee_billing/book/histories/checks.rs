@@ -39,6 +39,12 @@ impl Shown {
     }
 }
 
+/// The lines of a price that is used up. One can have zero cents.
+fn used_up(shown: &Shown) -> usize {
+    let lines = shown.missing.iter().filter(|(said, _)| *said == "fixo_ja_cobrado");
+    lines.count()
+}
+
 type Check = Result<(), String>;
 
 fn ensure(holds: bool, fault: impl Fn() -> String) -> Check {
@@ -175,6 +181,8 @@ impl History {
                 *lines.entry(code).or_default() += cents;
             }
         }
+        let above = |account: &Account| account.done + account.given_up - account.fee.total;
+        lines.insert("fixo_ja_cobrado", self.used_up(accounts).map(above).sum());
         self.add_strays(accounts, &mut lines);
         self.add_months(&mut lines);
         let waits = self.book.unanswered(self.today).is_some();
@@ -185,7 +193,28 @@ impl History {
             let said: i64 = said.map(|(_, cents)| cents).sum();
             ensure(said == cents, || format!("{code}: {said} said, {cents} expected"))?;
         }
-        Ok(())
+        ensure(waits || self.used_up(accounts).count() == used_up(shown), || {
+            format!("{} fees are used up", self.used_up(accounts).count())
+        })
+    }
+
+    /// The fees with a price that nobody saved a plan with, and of which nothing is left.
+    fn used_up<'a>(&'a self, accounts: &'a BTreeMap<i32, Account>) -> impl Iterator<Item = &'a Account> {
+        let done = |account: &Account| account.done + account.given_up;
+        let accounts = accounts
+            .values()
+            .filter(move |account| done(account) > 0 && account.owed() == 0);
+        accounts.filter(|account| {
+            let newest = &self.book.terms[account.fee.newest as usize - 1];
+            !self.knew(newest)
+        })
+    }
+
+    /// Somebody saved the plan when this version was in force.
+    fn knew(&self, terms: &Terms) -> bool {
+        let first_day = |day| oracle::first_day(&self.book.terms, day);
+        let begun = |day| terms.effective_on <= first_day(day);
+        terms.version <= self.book.planned_version && self.book.planned_on.is_some_and(begun)
     }
 
     fn lines_of(&self, account: &Account, shown: &Shown) -> [(&'static str, i64); 3] {
@@ -303,11 +332,7 @@ impl History {
             }
             let before = book.first_month.is_some_and(|first| month < first);
             let outside = before || book.last_month.is_some_and(|last| month > last);
-            let known = newest.version <= book.planned_version
-                && book
-                    .planned_on
-                    .is_some_and(|day| newest.effective_on <= oracle::first_day(&book.terms, day));
-            let left_out = outside && (known || shown.says("fora_do_periodo"));
+            let left_out = outside && (self.knew(newest) || shown.says("fora_do_periodo"));
             let unplanned = book.first_month.is_none() && shown.says("sem_cobranca");
             let told = left_out || unplanned || self.is_billed(source) && shown.says("abatimento_desfeito");
             let excused = self.is_paused(month) || self.is_over(month);

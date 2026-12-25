@@ -59,6 +59,42 @@ async fn a_corrected_fixed_fee_is_not_billed_again(app: Application) -> laravel:
     Ok(())
 }
 
+/// R$ 10.000,00 for the first instance, all billed. The fee of R$ 5.000,00 for the appeal is typed as if it took its
+/// place. The case and the billing page say so, and the way that they name brings the R$ 5.000,00 back.
+#[laravel::test]
+async fn a_further_fee_typed_as_a_replacement_does_not_disappear(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    s.fixed(&[("2027-03-20", 1_000_000)]).await?;
+    bill(&s, 1).await?;
+    travel(&app, "2027-04-05")?;
+    let above = async || -> laravel::Result<Value> { Ok(page(&app, &s).await?["above_price"].clone()) };
+    assert_eq!((s.missing().await?, above().await?), (vec![], json!([])));
+    s.agree("contratual_fixo", 500_000, "2027-04-01").await?;
+    let shown = json!([{"version":1,"amount_cents":"500000","client":null}]);
+    assert_eq!(
+        (s.missing().await?, above().await?),
+        (missing("fixo_ja_cobrado", 500_000), shown.clone())
+    );
+
+    // Somebody saves the plan as it is: it leaves the list, and the case still says it.
+    s.save(s.plan(1)).await?;
+    assert_eq!((s.missing().await?, above().await?), (vec![], shown));
+
+    s.agree("contratual_fixo", 1_500_000, "2027-04-01").await?;
+    assert_eq!(
+        (s.missing().await?, above().await?),
+        (missing("sem_cobranca", 500_000), json!([]))
+    );
+    s.save(PlanInput {
+        instalments: planned(&[("2027-04-10", 500_000)]),
+        ..s.plan(2)
+    })
+    .await?;
+    let due: Vec<String> = s.due().await?.into_iter().map(|due| due.1).collect();
+    assert_eq!((due, s.missing().await?), (vec!["500000".to_owned()], vec![]));
+    Ok(())
+}
+
 /// Hours take the place of the fixed fee from its first day.
 #[laravel::test]
 async fn a_fixed_fee_replaced_from_its_first_day_is_listed_until_it_is_given_up(

@@ -93,6 +93,7 @@ fn fixed(parts: Vec<Instalment>) -> FeeBook {
         instalments: parts,
         revision: 1,
         planned_version: 1,
+        planned_on: Some(day("2027-01-01")),
         ..FeeBook::default()
     }
 }
@@ -248,6 +249,8 @@ fn a_fixed_fee_is_never_billed_above_what_was_agreed() {
     book.billed_instalments.insert(7, 90_000);
     book.terms[0].amount_cents = 10_000;
     assert_eq!((book.left_to_plan(today), book.missing(today)), (0, Vec::new()));
+    let fixed = book.fixed(today);
+    assert_eq!(fixed.above_price(&fixed.all()[0]), Some(90_000));
 }
 
 /// R$ 6.000 are billed when the parties agree R$ 4.000.
@@ -264,7 +267,8 @@ fn a_second_fixed_fee_is_never_swallowed() {
     book.terms[1].adds = Some(true);
     assert_eq!(book.missing(today), [("sem_cobranca", 400_000)]);
     book.terms[1].adds = Some(false);
-    assert_eq!((book.missing(today), book.left_to_plan(today)), (Vec::new(), 0));
+    let missing = [("fixo_ja_cobrado", 200_000)];
+    assert_eq!((&book.missing(today)[..], book.left_to_plan(today)), (&missing[..], 0));
 }
 
 #[test]

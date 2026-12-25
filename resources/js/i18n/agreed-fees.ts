@@ -24,11 +24,22 @@ export const agreedFeesText = {
     neverPlanned:
         'Um valor fixo foi substituído, e parte dele nunca entrou em uma cobrança. Em “Alterar cobrança”, marque o que o escritório não vai mais cobrar. Para cobrar essa parte, acrescente um item manual à fatura e depois marque-a.',
     undone: 'Um mês ou parcela já faturado ainda tem uma diferença a cobrar: outra cobrança foi cancelada depois da fatura, ou um valor maior foi combinado para esse mês. Registre um evento de honorários para a diferença, ou cancele a fatura e faça outra.',
+    abovePrice: (above: string, client: string | null) =>
+        `O que já foi cobrado passa em ${above} do valor fixo combinado${client ? ` com ${client}` : ''}. Nada mais dele entra na fila.`,
+    usedUp: (client: string | null) =>
+        `Não falta cobrar nada do novo valor fixo combinado${client ? ` com ${client}` : ''}, porque o que já foi cobrado do anterior conta para ele.`,
+    furtherFee:
+        'Se o novo valor é um honorário a mais, como o de um recurso, registre outra versão do acordo com o total dos dois valores e a resposta “Substitui o valor anterior”: a diferença entra na cobrança. Se alguma cobrança está errada, cancele ou corrija a fatura.',
+    leaveAsIs: 'Se está tudo certo, abra “Alterar cobrança” e salve como está.',
     otherKind: 'O acordo em vigor não é mensal nem fixo. Aqui aparece só o que ficou de um acordo anterior.',
     closedIn: (month: string) => `O processo foi encerrado em ${month}. Este é o último mês cobrado.`,
 
     previousFee: 'E o valor combinado antes?',
-    previousFeeHint: 'Já há outro honorário combinado neste processo. A resposta decide o que ainda falta cobrar.',
+    previousFeeHint:
+        'Já há outro honorário combinado neste processo. “Substitui” encerra o anterior quando o novo começa a valer. “Soma” mantém os dois.',
+    /** Fixed after fixed. `charged`: of the fee before, if any. */
+    previousFixedHint: (charged: string | null) =>
+        `“Substitui” corrige ou troca o valor fixo: o que já foi cobrado deste cliente pelo anterior conta como parte do novo${charged ? ` (já cobrado: ${charged})` : ''}. Para um honorário a mais, como o de um recurso, escolha “Soma ao anterior”.`,
     previousFeeRequired: 'Escolha uma opção',
     replaces: 'Substitui o valor anterior',
     adds: 'Soma ao anterior',

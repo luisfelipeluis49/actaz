@@ -288,7 +288,7 @@ impl FeeBook {
     }
 
     /// Agreed and in force when somebody last saved the plan.
-    fn was_known(&self, version: i32) -> bool {
+    pub(super) fn was_known(&self, version: i32) -> bool {
         let own = self.terms.iter().find(|terms| terms.version == version);
         let begun = own.is_some_and(|own| self.planned_on.is_some_and(|day| own.effective_on <= self.day(day)));
         begun && version <= self.planned_version

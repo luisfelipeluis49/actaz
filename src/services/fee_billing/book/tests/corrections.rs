@@ -54,6 +54,43 @@ fn a_fixed_fee_replaced_from_its_beginning_offers_nothing() {
     }
 }
 
+/// R$ 10.000 for the first instance, all billed. The fee for the appeal is typed as if it took its place.
+#[test]
+fn a_further_fee_that_replaces_a_billed_one_is_not_silent() {
+    let today = day("2027-04-05");
+    let mut billed = fixed(vec![part(7, 1, "2027-02-10", 1_000_000)]);
+    billed.terms[0].amount_cents = 1_000_000;
+    billed.billed_instalments.insert(7, 1_000_000);
+    // As much as the first one, or less.
+    for (price, above) in [(500_000, 500_000), (1_000_000, 0)] {
+        let mut book = billed.clone();
+        book.terms.push(terms(2, FIXED, price, "2027-04-01"));
+        let said = |book: &FeeBook| {
+            let fixed = book.fixed(today);
+            (book.missing(today), fixed.above_price(&fixed.all()[0]))
+        };
+        assert_eq!(said(&book), (vec![("fixo_ja_cobrado", above)], Some(above)));
+        // The whole of both is what the notice asks for. The same fee once more, on top, is used up again.
+        for (adds, cents, left) in [(false, 1_000_000 + price, price), (true, price, price - above)] {
+            let mut book = book.clone();
+            let third = terms(3, FIXED, cents, "2027-04-01");
+            book.terms.push(Terms {
+                adds: Some(adds),
+                ..third
+            });
+            let expected = if left > 0 {
+                ("sem_cobranca", left)
+            } else {
+                ("fixo_ja_cobrado", 0)
+            };
+            assert_eq!(book.missing(today), [expected], "{price}, adds: {adds}");
+        }
+        // Somebody saw it and saved the plan. What was charged above the price stays on the page of the case.
+        (book.planned_version, book.planned_on) = (2, Some(today));
+        assert_eq!(said(&book), (vec![], (above > 0).then_some(above)));
+    }
+}
+
 /// A agreed R$ 6.000, half of it billed. B adds R$ 4.000, and the firm gives up what A owes.
 #[test]
 fn what_is_given_up_is_owed_by_nobody() {

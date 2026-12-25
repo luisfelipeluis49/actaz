@@ -217,10 +217,28 @@ impl FixedBook<'_> {
             .sum()
     }
 
+    fn done_cents(&self, fee: &FixedFee) -> i64 {
+        self.charged_before(fee) + self.billed_cents(fee) + self.given_up_cents(fee)
+    }
+
     /// Cents of the fee that somebody still owes.
     pub fn left_cents(&self, fee: &FixedFee) -> i64 {
-        let done = self.charged_before(fee) + self.billed_cents(fee) + self.given_up_cents(fee);
-        (fee.total_cents - done).max(0)
+        (fee.total_cents - self.done_cents(fee)).max(0)
+    }
+
+    /// A new price of which nothing is left, because all that was charged before counts for it, and nobody saved the
+    /// plan since. It may have been meant as a further fee.
+    fn is_used_up(&self, fee: &FixedFee) -> bool {
+        let done = self.done_cents(fee);
+        fee.was_in_force && done > 0 && done >= fee.total_cents && !self.book.was_known(fee.newest_version)
+    }
+
+    /// The cents charged above the price, for the page of the case: while the fee is in force, and until somebody
+    /// saves the plan with a price that is used up, which can be by zero cents.
+    pub fn above_price(&self, fee: &FixedFee) -> Option<i64> {
+        let above = (self.done_cents(fee) - fee.total_cents).max(0);
+        let shown = above > 0 && fee.standing == Standing::InForce || self.is_used_up(fee);
+        shown.then_some(above)
     }
 
     fn invoiced_rest(&self, fee: &FixedFee) -> i64 {
@@ -307,9 +325,11 @@ impl FixedBook<'_> {
             }
             Standing::Waiting => vec![],
         };
+        let used_up = self.above_price(fee).filter(|_| self.is_used_up(fee));
         missing
             .into_iter()
             .filter(|(code, cents)| *cents > 0 || *code == "cobranca_diferente")
+            .chain(used_up.map(|above| ("fixo_ja_cobrado", above)))
             .collect()
     }
 }

@@ -119,6 +119,7 @@ const PLAN = {
     kept_cents: '0',
     fixed_client: null,
     unplanned: [],
+    above_price: [],
     missing: ['sem_cobranca'],
     unanswered_version: null,
     open_sources: [],
@@ -268,6 +269,40 @@ await test('what is given up is not planned again, and the rest of a replaced fe
     await act(() => container.querySelector('input[type=checkbox]').click());
     await send(container);
     assert.deepEqual(takeCalls().at(-1)[2].given_up_rests, [2]);
+});
+
+await test('a new price that is used up says what to do, also after the plan was saved', async () => {
+    const said = async (cents, client, missing) => {
+        const above = [{ version: 1, amount_cents: cents, client }];
+        return plain(await open(Fees, casePage({ above_price: above, missing })));
+    };
+    const listed = await said('500000', null, ['fixo_ja_cobrado']);
+    assert.match(listed, /O que já foi cobrado passa em R\$ 5\.000,00 do valor fixo combinado\. /);
+    assert.match(listed, /registre outra versão do acordo com o total dos dois valores/);
+    assert.match(listed, /salve como está/);
+    const known = await said('500000', 'Clara Sato', []);
+    assert.match(known, /passa em R\$ 5\.000,00 do valor fixo combinado com Clara Sato/);
+    assert.doesNotMatch(known, /salve como está/);
+    assert.match(await said('0', null, ['fixo_ja_cobrado']), /Não falta cobrar nada do novo valor fixo/);
+});
+
+await test('the choice between a new price and a further fee says what was charged', async () => {
+    const before = [
+        { id: 1, version: 1, fee_kind: 'contratual_fixo', amount_cents: '1000000', effective_on: '2027-01-01' },
+    ];
+    const hint = async (plan, agreements = before) => {
+        const container = await open(Fees, { ...casePage(plan), agreements });
+        await press('Nova versão do acordo', container);
+        return plain(container);
+    };
+    const charged = await hint({ billed_cents: '900000', charged_before_cents: '100000', missing: [] });
+    assert.match(charged, /conta como parte do novo \(já cobrado: R\$ 10\.000,00\)/);
+    assert.match(charged, /Para um honorário a mais, como o de um recurso, escolha “Soma ao anterior”/);
+    assert.doesNotMatch(await hint({ missing: [] }), /já cobrado:/);
+    // What another client was charged does not count for this one.
+    assert.doesNotMatch(await hint({ billed_cents: '900000', fixed_client: 'Clara Sato' }), /já cobrado:/);
+    const monthly = await hint({ billed_cents: '900000' }, [{ ...before[0], fee_kind: 'contratual_mensal' }]);
+    assert.match(monthly, /“Substitui” encerra o anterior/);
 });
 
 await test('the text for a fee after the last month leads to the pause', async () => {

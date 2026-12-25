@@ -8,6 +8,8 @@ use laravel::time::civil::Date;
 pub struct Fee {
     pub client: Option<i64>,
     pub total: i64,
+    /// The last version of its price.
+    pub newest: i32,
     /// The first day without it; `None` while it is in force.
     pub ended: Option<Date>,
 }
@@ -86,10 +88,12 @@ pub fn fees(terms: &[Terms], today: Date) -> BTreeMap<i32, Fee> {
     let mut fees = BTreeMap::new();
     let past = days(terms).into_iter().filter(|day| *day < today);
     for day in past.chain([today]) {
-        let mut prices = BTreeMap::<i32, i64>::new();
+        let mut prices = BTreeMap::<i32, (i64, i32)>::new();
         for terms in state(terms, day) {
             if let Some(own) = owners.get(&terms.version) {
-                *prices.entry(*own).or_default() += terms.amount_cents;
+                let (total, newest) = prices.entry(*own).or_default();
+                *total += terms.amount_cents;
+                *newest = terms.version;
             }
         }
         for (own, fee) in &mut fees {
@@ -98,7 +102,7 @@ pub fn fees(terms: &[Terms], today: Date) -> BTreeMap<i32, Fee> {
                 fee.ended = Some(day);
             }
         }
-        for (own, total) in prices {
+        for (own, (total, newest)) in prices {
             let client = terms
                 .iter()
                 .find(|terms| terms.version == own)
@@ -108,6 +112,7 @@ pub fn fees(terms: &[Terms], today: Date) -> BTreeMap<i32, Fee> {
                 Fee {
                     client,
                     total,
+                    newest,
                     ended: None,
                 },
             );

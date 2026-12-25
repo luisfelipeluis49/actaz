@@ -25,6 +25,8 @@ export const blockedWorkText = {
     outOfPeriod: 'O honorário mensal combinado vale para meses que ficam fora da cobrança.',
     replaced: 'Outro honorário tomou o lugar do valor fixo, e ainda há parcelas dele em aberto.',
     neverPlanned: 'Outro honorário tomou o lugar do valor fixo, e parte dele nunca entrou em uma cobrança.',
+    usedUp: 'O novo valor fixo já está coberto pelo que foi cobrado do anterior. Confira se ele era um honorário a mais.',
+    abovePrice: (above: string) => `cobrado ${above} acima do combinado`,
     undone: 'Um mês ou parcela já faturado ainda tem uma diferença a cobrar.',
     openFees: 'Abrir honorários do processo',
     restricted: (count: number, amount: string) =>

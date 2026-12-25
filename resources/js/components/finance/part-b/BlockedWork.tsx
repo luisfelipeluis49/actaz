@@ -24,7 +24,11 @@ function summaryOf(rows: BlockedItem[]): string {
         count('despesa') > 0 && text.expenses(count('despesa')),
         count('honorario') > 0 && text.fees(count('honorario')),
     ].filter((part) => part !== false);
-    return `${listFormat.format(parts)} · ${money(sumCents(rows).toString())}`;
+    const total = sumCents(rows);
+    const amount = money(total.toString());
+    if (rows[0].missing !== 'fixo_ja_cobrado') return `${listFormat.format(parts)} · ${amount}`;
+    // Nothing of it waits for an invoice: the cents are what was charged above the price.
+    return total > 0n ? `${listFormat.format(parts)} · ${text.abovePrice(amount)}` : listFormat.format(parts);
 }
 
 function MakeClient({ id, name }: { id: number; name: string }) {
@@ -80,6 +84,7 @@ const casePages = {
     fora_do_periodo: { said: text.outOfPeriod, page: 'honorarios', open: text.openFees },
     parcelas_substituidas: { said: text.replaced, page: 'honorarios', open: text.openFees },
     fixo_sem_cobranca: { said: text.neverPlanned, page: 'honorarios', open: text.openFees },
+    fixo_ja_cobrado: { said: text.usedUp, page: 'honorarios', open: text.openFees },
     abatimento_desfeito: { said: text.undone, page: 'honorarios', open: text.openFees },
     cobranca_diferente: { said: text.differentPlan, page: 'honorarios', open: text.openFees },
 };

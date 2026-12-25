@@ -45,6 +45,11 @@ export type BillingPlan = {
     kept_cents: string;
     /** What replaced fixed fees left without an instalment, by their version. */
     unplanned: { version: number; amount_cents: string; client: string | null }[];
+    /**
+     * The fixed fees for which more was charged than their price, with the cents above it. One with a new price that
+     * is used up exactly has 0 until somebody saves the plan.
+     */
+    above_price: { version: number; amount_cents: string; client: string | null }[];
     missing: MissingFee[];
     /** The version that does not say whether it replaces the fee before it. */
     unanswered_version: number | null;
@@ -59,6 +64,7 @@ export type MissingFee =
     | 'fora_do_periodo'
     | 'parcelas_substituidas'
     | 'fixo_sem_cobranca'
+    | 'fixo_ja_cobrado'
     | 'abatimento_desfeito';
 
 export type FeeSource = { target: string; description: string; due_on: string | null; amount_cents: string };
@@ -107,6 +113,13 @@ export function leftCents(plan: BillingPlan, chargedBefore: string): bigint {
     const parts = [parseBrlCents(chargedBefore) ?? '0', plan.billed_cents, plan.given_up_cents, plan.kept_cents];
     const left = parts.reduce((rest, cents) => rest - BigInt(cents), BigInt(plan.fixed_cents ?? '0'));
     return left > 0n ? left : 0n;
+}
+
+/** What the client of the case was charged of the fixed fee in force; `null` when that is nothing. */
+export function chargedOfFixed(plan: BillingPlan | null): string | null {
+    if (!plan || plan.fixed_cents === null || plan.fixed_client !== null) return null;
+    const charged = BigInt(plan.billed_cents) + BigInt(plan.charged_before_cents);
+    return charged > 0n ? charged.toString() : null;
 }
 
 export const typedCents = (parts: InstalmentInput[]) =>

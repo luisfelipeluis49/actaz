@@ -155,6 +155,11 @@ fn fixed_fee(fixed: &FixedBook<'_>, names: &Names) -> Fields {
     let cents = |of: &dyn Fn(&FixedFee) -> i64| planned.map_or(0, of).to_string();
     let rest = |fee: &FixedFee| json!({"version":fee.version,"amount_cents":fixed.unplanned_cents(fee).to_string(),"client":fee.client_id.and_then(|id| names.get(&id))});
     let rests = fixed.all().iter().filter(|fee| fixed.unplanned_cents(fee) > 0);
+    let above = |fee: &FixedFee| {
+        let client = fee.client_id.and_then(|id| names.get(&id));
+        let cents = fixed.above_price(fee)?.to_string();
+        Some(json!({"version":fee.version,"amount_cents":cents,"client":client}))
+    };
     fields(json!({
         "fixed_cents":planned.map(|fee| fee.total_cents.to_string()),
         "fixed_client":planned.and_then(|fee| names.get(&fee.client_id?)),
@@ -164,6 +169,7 @@ fn fixed_fee(fixed: &FixedBook<'_>, names: &Names) -> Fields {
         "given_up_cents":cents(&|fee| fixed.given_up_cents(fee)),
         "kept_cents":cents(&|fee| fixed.kept_cents(fee)),
         "unplanned":rests.map(rest).collect::<Vec<_>>(),
+        "above_price":fixed.all().iter().filter_map(above).collect::<Vec<_>>(),
     }))
 }
 

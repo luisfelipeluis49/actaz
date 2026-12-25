@@ -14,6 +14,8 @@ pub struct FixedFee {
     /// Who agreed it; `None` for the client of the case.
     pub client_id: Option<i64>,
     pub total_cents: i64,
+    /// The last version that its price comes from.
+    pub newest_version: i32,
     /// False for one that was replaced from its beginning: a mistake, or an agreement that never came to be.
     pub was_in_force: bool,
     pub standing: Standing,
@@ -81,6 +83,7 @@ impl FixedFees {
                 version,
                 client_id: track.client_id,
                 total_cents: price,
+                newest_version: found.newest(terms, day, version),
                 was_in_force: had_force.contains(&version),
                 standing,
             });
@@ -177,6 +180,13 @@ impl FixedFees {
                 ended.insert(fee, (on, self.whole_price(terms, fee)));
             }
         }
+    }
+
+    /// The last version of the fee that had begun on the day.
+    fn newest(&self, terms: &[Terms], day: Date, fee: i32) -> i32 {
+        let own = begun(terms, day).map(|terms| terms.version);
+        let own = own.filter(|version| self.fee_of.get(version) == Some(&fee));
+        own.max().unwrap_or(fee)
     }
 
     /// Of all versions of the fee, whatever their day.
