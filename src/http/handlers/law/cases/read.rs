@@ -229,11 +229,13 @@ async fn activity_rows(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Activi
         .limit(ACTIVITY_LIMIT)
         .get()
         .await?;
-    let mentioned = logs.iter().flat_map(|log| {
+    // Collected before the query: a borrowing iterator held over it makes the handler's future too general to check.
+    let mut mentioned: Vec<i64> = Vec::new();
+    for log in &logs {
         let (person, previous) = people_in(log);
-        [log.user_id, person, previous]
-    });
-    let names = user_names(mentioned.flatten()).await?;
+        mentioned.extend([log.user_id, person, previous].into_iter().flatten());
+    }
+    let names = user_names(mentioned.into_iter()).await?;
     let name = |id: Option<i64>| id.and_then(|id| names.get(&id).cloned());
     Ok(logs
         .into_iter()
