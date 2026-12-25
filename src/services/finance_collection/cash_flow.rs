@@ -92,15 +92,19 @@ pub async fn cash_flow(
         .scalar::<bool>()
         .await?
         .unwrap_or(false);
+    let today = finance::today()?;
     let entries = load_flow_entries(firm_id, from, until, account_id, personal_allowed).await?;
+    let booked_ahead = load_entries_ahead(firm_id, today, from, until, account_id).await?;
     let titles = load_flow_titles(firm_id, from, until, account_id).await?;
-    let current = current_account_balance(firm_id, account_id).await?;
+    let current = current_account_balance(firm_id, account_id, today).await?;
     let mut grouped = GroupedFlows::new();
     add_realized_entries(&mut grouped, entries, personal_allowed, grouping)?;
+    add_entries_ahead(&mut grouped, booked_ahead, grouping)?;
     add_projected_titles(&mut grouped, titles, personal_allowed, grouping)?;
     Ok(cash_flow_rows(grouped, current))
 }
 
+/// Entries that have happened, up to today.
 async fn load_flow_entries(
     firm_id: i64,
     from: &str,
@@ -109,13 +113,39 @@ async fn load_flow_entries(
     personal_allowed: bool,
 ) -> laravel::Result<Vec<FlowEntry>> {
     let outside = finance::OUTSIDE_FORECAST.to_vec();
+    let today = finance::today()?;
     db::query!(
         "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
         FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
         WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
-          AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
+          AND e.occurred_on<={today}::date AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
           AND c.nature NOT IN ({...outside})
           AND (c.nature <> 'despesa_pessoal' OR {personal_allowed})"
+    )
+    .select_as::<FlowEntry>()
+    .await
+}
+
+/// Entries dated after today: they are part of the forecast, not of today's balance. They follow the same rule as
+/// [`current_account_balance`], so the forecast loses nothing: personal expenses count, money held for clients does not,
+/// and a transfer only counts for one account alone or when it goes to an account of clients' money.
+async fn load_entries_ahead(
+    firm_id: i64,
+    today: Date,
+    from: &str,
+    until: &str,
+    account_id: Option<i64>,
+) -> laravel::Result<Vec<FlowEntry>> {
+    db::query!(
+        "SELECT e.amount_cents, e.direction, e.occurred_on::text AS occurred_on,c.nature
+        FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
+        JOIN finance_accounts a ON a.firm_id=e.firm_id AND a.id=e.account_id
+        WHERE e.firm_id={firm_id} AND e.occurred_on BETWEEN {from}::date AND {until}::date
+          AND e.occurred_on>{today}::date AND ({account_id}::bigint IS NULL OR e.account_id={account_id})
+          AND a.kind<>'transitoria_terceiros' AND c.nature<>'passivo_terceiros'
+          AND ({account_id}::bigint IS NOT NULL OR c.nature<>'transferencia' OR EXISTS (
+              SELECT 1 FROM finance_entries o JOIN finance_accounts oa ON oa.firm_id=o.firm_id AND oa.id=o.account_id
+              WHERE o.firm_id=e.firm_id AND o.transfer_group_id=e.transfer_group_id AND oa.kind='transitoria_terceiros'))"
     )
     .select_as::<FlowEntry>()
     .await
@@ -139,23 +169,38 @@ async fn load_flow_titles(
         .select_as::<FlowTitle>().await
 }
 
-/// Current balance of the selected accounts, excluding money held for third parties.
-pub async fn current_account_balance(firm_id: i64, account_id: Option<i64>) -> laravel::Result<i128> {
+/// What the selected accounts hold at the end of `today`, excluding money held for third parties. An entry dated later
+/// has not happened yet.
+pub async fn current_account_balance(firm_id: i64, account_id: Option<i64>, today: Date) -> laravel::Result<i128> {
     let balance = db::query!(
         "SELECT COALESCE(sum(CASE WHEN a.kind='transitoria_terceiros' THEN 0
-                ELSE b.balance_cents-COALESCE(held.balance_cents,0) END),0)::text
-        FROM finance_account_balances b
-        JOIN finance_accounts a ON a.firm_id=b.firm_id AND a.id=b.account_id
+                ELSE a.opening_balance_cents+COALESCE(own.balance_cents,0) END),0)::text
+        FROM finance_accounts a
         LEFT JOIN LATERAL (
-            SELECT sum(CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END)::bigint AS balance_cents
+            SELECT sum(CASE WHEN e.direction='entrada' THEN e.amount_cents ELSE -e.amount_cents END) AS balance_cents
             FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
-            WHERE e.firm_id=b.firm_id AND e.account_id=b.account_id AND c.nature='passivo_terceiros'
-        ) held ON TRUE
-        WHERE b.firm_id={firm_id} AND ({account_id}::bigint IS NULL OR b.account_id={account_id})"
+            WHERE e.firm_id=a.firm_id AND e.account_id=a.id AND e.occurred_on<={today}::date AND c.nature<>'passivo_terceiros'
+        ) own ON TRUE
+        WHERE a.firm_id={firm_id} AND ({account_id}::bigint IS NULL OR a.id={account_id})"
     )
     .scalar::<String>()
     .await?;
     Ok(balance.unwrap_or_else(|| "0".into()).parse::<i128>().unwrap_or(0))
+}
+
+fn add_entries_ahead(grouped: &mut GroupedFlows, entries: Vec<FlowEntry>, grouping: &str) -> laravel::Result<()> {
+    for entry in entries {
+        let date = Date::from_str(&entry.occurred_on).map_err(|_| laravel::abort(500))?;
+        let slot = grouped
+            .entry((period_key(date, grouping), "Projetado".into()))
+            .or_default();
+        if entry.direction == "entrada" {
+            slot.projected_in += i128::from(entry.amount_cents);
+        } else {
+            slot.projected_out += i128::from(entry.amount_cents);
+        }
+    }
+    Ok(())
 }
 
 fn add_realized_entries(
@@ -189,7 +234,7 @@ fn add_projected_titles(
     personal_allowed: bool,
     grouping: &str,
 ) -> laravel::Result<()> {
-    let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
+    let today = finance::today()?;
     for title in titles {
         if !matches!(title.status.as_str(), "aberto" | "parcial") {
             continue;
