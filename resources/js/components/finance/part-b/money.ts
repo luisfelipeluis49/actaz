@@ -11,13 +11,25 @@ export const centsInput = (value: string) => {
     return `${sign}${absolute / 100n},${(absolute % 100n).toString().padStart(2, '0')}`;
 };
 
-/** `1.234,56` → `"123456"` cents, or null when the text is not a BRL amount. */
+/** i64 cents (string) → `1.234,56` for a BRL text input: the dots make an amount that is too high stand out. */
+export const groupedCentsInput = (value: string) => formatFinanceCents(value).replace(/R\$\s/, '');
+
+/**
+ * `1.234,56` → `"123456"` cents, or null when the text is not a BRL amount. As on the server, a dot only groups
+ * thousands: `500.00` is refused, not read as R$ 50.000,00, and so is a comma without cents.
+ */
 export const parseBrlCents = (value: string): string | null => {
-    const clean = value.replaceAll('.', '').trim();
-    if (!/^\d+(,\d{0,2})?$/.test(clean)) return null;
-    const [reais, centavos = ''] = clean.split(',');
+    const clean = value.trim();
+    if (!/^(\d+|\d{1,3}(\.\d{3})+)(,\d{1,2})?$/.test(clean)) return null;
+    const [reais, centavos = ''] = clean.replaceAll('.', '').split(',');
     return (BigInt(reais) * 100n + BigInt(centavos.padEnd(2, '0') || '0')).toString();
 };
+
+/** The answer to text that is no amount, with the same words as the server. */
+export const UNCLEAR_AMOUNT = 'Informe um valor em reais, como 1.500,00.';
+
+/** Cents of an amount that may stay empty: nothing typed is zero, unreadable text is null and must not be sent. */
+export const optionalCents = (value: string) => (value.trim() === '' ? '0' : parseBrlCents(value));
 
 export const sumCents = (values: string[]) => values.reduce((total, cents) => total + BigInt(cents), 0n).toString();
 export const isZero = (cents: string) => BigInt(cents) === 0n;

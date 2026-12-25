@@ -356,7 +356,7 @@ async fn assert_cross_firm_ids_return_404(
         .assert_status(404);
     app.post("/erp/horas/tarifas/membros")
         .acting_as(&f.admin)
-        .json(json!({"membership_id":other_member,"hourly_rate_cents":"bad"}))
+        .json(json!({"membership_id":other_member,"hourly_rate_brl":"bad"}))
         .await
         .assert_status(404);
 }

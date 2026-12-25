@@ -174,6 +174,8 @@ async function fundsForm(kind, heading) {
     const section = view.container.querySelector(`section[aria-labelledby="${heading}"]`);
     const account = [...section.querySelectorAll('select')].find((select) => select.querySelector('option[value="3"]'));
     await change(account, '3');
+    const received = section.querySelector('input[placeholder="0,00"]');
+    if (received) await change(received, '100,00');
     return section.querySelector('form');
 }
 

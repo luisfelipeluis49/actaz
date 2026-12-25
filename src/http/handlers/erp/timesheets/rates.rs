@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use laravel::auth::Authenticated;
 use laravel::db::query;
 use laravel::inertia::{Page, props};
@@ -5,7 +7,7 @@ use laravel::prelude::*;
 use laravel::{db, inertia};
 
 use super::report::report_warning;
-use super::support::{clean_required, parse_cents, require_admin};
+use super::support::{clean_required, parse_rate_brl, require_admin};
 use super::{BillingConfigProps, CaseOption, MemberRate, RateBand, RateOverrideProp};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_TIMESHEET;
@@ -108,12 +110,16 @@ async fn insert_rate_band(firm_id: i64, payload: &RateBandPayload) -> laravel::R
     Ok(())
 }
 
+/// Unknown fields are refused: a page opened before the rates were typed in reais sends them in cents under other names,
+/// and ignoring those would erase the stored rate.
 #[laravel::input]
+#[serde(deny_unknown_fields)]
 #[validate(authenticated)]
 struct MemberRatePayload {
     membership_id: Option<i64>,
     rate_band_id: Option<i64>,
-    hourly_rate_cents: Option<String>,
+    /// In reais, as typed: `1.500,00`.
+    hourly_rate_brl: Option<String>,
 }
 
 pub async fn update_member_rate(
@@ -144,7 +150,7 @@ pub async fn update_member_rate(
     if !band_exists {
         return Err(laravel::abort(404));
     }
-    let rate = parse_cents(payload.hourly_rate_cents.as_deref())?;
+    let rate = parse_rate_brl(payload.hourly_rate_brl.as_deref(), "hourly_rate_brl")?;
     query!("UPDATE firm_user SET rate_band_id = {band}, default_hourly_rate_cents = {rate}, updated_at = now() WHERE firm_id = {ctx.firm.id} AND id = {member}")
         .update().await?;
     Ok(Redirect::to("/erp/horas/tarifas"))
@@ -171,13 +177,16 @@ pub async fn billing_config(
         .without_ssr().encrypt_history(true).with_header("cache-control", "private, no-store"))
 }
 
+/// Unknown fields are refused for the same reason as in `MemberRatePayload`.
 #[laravel::input]
+#[serde(deny_unknown_fields)]
 #[validate(authenticated)]
 struct BillingPayload {
     billing_mode: Option<String>,
-    blended_rate_cents: Option<String>,
+    /// Rates in reais, as typed: `1.500,00`. An empty one arrives as `null`.
+    blended_rate_brl: Option<String>,
     mask_rates: Option<bool>,
-    overrides: Option<std::collections::BTreeMap<String, String>>,
+    overrides_brl: Option<BTreeMap<String, Option<String>>>,
 }
 
 pub async fn save_billing_config(
@@ -191,27 +200,27 @@ pub async fn save_billing_config(
     SealedCaseView::record(user.id, &case, SURFACE_TIMESHEET).await?;
     let payload: BillingPayload = request.parse()?;
     let firm_id = ctx.firm.id;
-    let overrides = override_rates(firm_id, payload.overrides.unwrap_or_default()).await?;
+    let overrides = override_rates(firm_id, payload.overrides_brl.unwrap_or_default()).await?;
     let mode = payload.billing_mode.unwrap_or_default();
     if !["por_hora", "fixo", "mensal", "blended"].contains(&mode.as_str()) {
         return Err(field_error("billing_mode", "Modo de cobrança inválido."));
     }
-    let blended = blended_rate(&mode, payload.blended_rate_cents.as_deref())?;
+    let blended = blended_rate(&mode, payload.blended_rate_brl.as_deref())?;
     let mask = payload.mask_rates.unwrap_or(false);
     store_billing_config(firm_id, case_id, mode, blended, mask, overrides).await?;
     Ok(Redirect::to(format!("/erp/horas/processos/{case_id}/configuracao")))
 }
 
-/// Each override band must exist in this firm; the values are kept as submitted.
+/// The contracted rate of each band, in cents. Each band must exist in this firm; an empty rate is left out.
 async fn override_rates(
     firm_id: i64,
-    overrides: std::collections::BTreeMap<String, String>,
-) -> laravel::Result<std::collections::BTreeMap<i64, String>> {
-    let mut checked = std::collections::BTreeMap::new();
-    for (band_id, value) in overrides {
-        let band_id = band_id
+    overrides: BTreeMap<String, Option<String>>,
+) -> laravel::Result<BTreeMap<i64, i64>> {
+    let mut checked = BTreeMap::new();
+    for (band, typed) in overrides {
+        let band_id = band
             .parse::<i64>()
-            .map_err(|_| field_error("overrides", "Faixa inválida."))?;
+            .map_err(|_| field_error("overrides_brl", "Faixa inválida."))?;
         let exists = query!("SELECT EXISTS(SELECT 1 FROM rate_bands WHERE firm_id = {firm_id} AND id = {band_id})")
             .scalar::<bool>()
             .await?
@@ -219,18 +228,22 @@ async fn override_rates(
         if !exists {
             return Err(laravel::abort(404));
         }
-        checked.insert(band_id, value);
+        if let Some(cents) = parse_rate_brl(typed.as_deref(), &format!("overrides_brl.{band_id}"))? {
+            checked.insert(band_id, cents);
+        }
     }
     Ok(checked)
 }
 
-/// The blended rate is required (and parsed) only in `blended` mode.
-fn blended_rate(mode: &str, rate: Option<&str>) -> laravel::Result<Option<i64>> {
+/// The one rate for everybody is required and kept only in `blended` mode; a wrong amount is refused in every mode.
+fn blended_rate(mode: &str, typed: Option<&str>) -> laravel::Result<Option<i64>> {
+    let cents = parse_rate_brl(typed, "blended_rate_brl")?;
     if mode != "blended" {
         return Ok(None);
     }
-    let cents = parse_cents(rate)?.ok_or_else(|| field_error("blended_rate_cents", "Informe a tarifa blended."))?;
-    Ok(Some(cents))
+    cents
+        .map(Some)
+        .ok_or_else(|| field_error("blended_rate_brl", "Informe a tarifa única."))
 }
 
 async fn store_billing_config(
@@ -239,7 +252,7 @@ async fn store_billing_config(
     mode: String,
     blended: Option<i64>,
     mask: bool,
-    overrides: std::collections::BTreeMap<i64, String>,
+    overrides: BTreeMap<i64, i64>,
 ) -> laravel::Result<()> {
     db::transaction(async |_| {
         query!(
@@ -253,12 +266,7 @@ async fn store_billing_config(
         query!("DELETE FROM case_rate_overrides WHERE firm_id = {firm_id} AND legal_case_id = {case_id}")
             .delete()
             .await?;
-        for (band_id, override_value) in overrides {
-            if override_value.trim().is_empty() {
-                continue;
-            }
-            let rate =
-                parse_cents(Some(&override_value))?.ok_or_else(|| field_error("overrides", "Tarifa inválida."))?;
+        for (band_id, rate) in overrides {
             query!(
                 "INSERT INTO case_rate_overrides (firm_id, legal_case_id, rate_band_id, rate_cents)
                 SELECT {firm_id}, {case_id}, id, {rate} FROM rate_bands WHERE firm_id = {firm_id} AND id = {band_id}"
