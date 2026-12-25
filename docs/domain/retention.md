@@ -127,7 +127,7 @@ confirmation. Another firm's member is a 404; nobody removes themselves, and the
 
 The dialog shows how much open work the person has (`GET /adm/users/{member_id}/trabalho`) and asks who takes over each
 kind. Everything except a deadline may stay "Sem responsável" (#519, ADR 0019). Closed work keeps the person it had,
-except won and lost opportunities, which the CRM empties when a membership ends (a known gap).
+also won and lost opportunities (ADR 0023): pages and reports show "Usuário removido (…)" there.
 Work in cases that the administrator may not see is not counted; it goes to somebody who may already see the case.
 
 First the open work changes hands (`services::member_handover`). Then, in the same

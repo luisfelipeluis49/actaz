@@ -154,4 +154,4 @@ Until now a removed member stayed responsible for their cases, deadlines and tas
     to its recipients.
 
 *Not chosen:* a migration that gives the work of members removed earlier to somebody. The software can't know who that should be. *Still open:* one place
-that shows such work and hands it over, and won or lost opportunities, which still lose their person by the trigger `clear_ineligible_opportunity_assignments`.
+that shows such work and hands it over. (Won and lost opportunities used to lose their person here; since migration `2026_12_25_005600` they keep it, see ADR 0023.)

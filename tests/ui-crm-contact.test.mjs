@@ -226,3 +226,28 @@ await test('Opportunities: only a won one leads to a new case, and only for who 
     assert.deepEqual(await caseLinks(true), [null, '/erp/juridico/processos/novo?oportunidade=2', null]);
     assert.deepEqual(await caseLinks(false), [null, null, null]);
 });
+
+/** The people offered in the edit dialog, and the chosen one. */
+async function peopleInDialog(changes) {
+    await renderContact({
+        opportunities: [{ ...opportunity(2, 'won'), ...changes }],
+        opportunity_members: [{ id: 7, name: 'Ana Souza' }],
+        can_edit_opportunities: true,
+    });
+    await press('Ações de Assunto 2');
+    const edit = [...document.querySelectorAll('[role="menuitem"]')].find(
+        (item) => item.textContent === 'Editar oportunidade',
+    );
+    await act(() => edit.click());
+    const select = document.querySelector('select[name="responsible_member_id"]');
+    return [select.value, [...select.options].map((option) => option.textContent)];
+}
+
+await test('Opportunities: the edit of a closed one keeps a person who left', async () => {
+    const left = { responsible_member_id: 9, responsible_name: 'Usuário removido (3f2a)' };
+    const [chosen, people] = await peopleInDialog(left);
+    assert.equal(chosen, '9');
+    assert.deepEqual(people.slice(-2), ['Ana Souza', 'Usuário removido (3f2a)']);
+    const [, usual] = await peopleInDialog({ responsible_member_id: 7, responsible_name: 'Ana Souza' });
+    assert.equal(usual.filter((name) => name === 'Ana Souza').length, 1);
+});

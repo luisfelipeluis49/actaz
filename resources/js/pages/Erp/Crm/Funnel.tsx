@@ -2,7 +2,13 @@ import { Head, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { FunnelBoard } from '../../../components/crm/funnel/FunnelBoard';
-import { BOARD_FILTERS, countOlder, filterCards, FunnelFilterBar } from '../../../components/crm/funnel/FunnelFilters';
+import {
+    BOARD_FILTERS,
+    countOlder,
+    filterCards,
+    FunnelFilterBar,
+    peopleOnBoard,
+} from '../../../components/crm/funnel/FunnelFilters';
 import { FunnelNotices, type PendingItem } from '../../../components/crm/funnel/FunnelNotices';
 import { LossDialog } from '../../../components/crm/funnel/LossDialog';
 import { OpportunityDialog } from '../../../components/crm/funnel/OpportunityDialog';
@@ -62,7 +68,11 @@ function FunnelScreen({ props, move }: { props: Props; move: FunnelMove }) {
     return (
         <>
             <div className="flex flex-col gap-4">
-                <FunnelFilterBar filters={filters} members={props.members} found={cards.length} />
+                <FunnelFilterBar
+                    filters={filters}
+                    members={peopleOnBoard(props.members, move.cards)}
+                    found={cards.length}
+                />
                 <FunnelNotices error={move.loss ? '' : move.error} status={move.status} items={pendingItems} />
                 <FunnelBoard
                     stages={stages}
