@@ -248,7 +248,7 @@ The owner decided that ActaZ makes the call itself. When the check says `number_
 
 **Who and when.** Only `FirmPolicy::manage_site_identity`, and only while the saved reason is `number_not_registered` and the revision is the one on the screen: otherwise the PIN could go to a number that another tab has saved. A lock lets one request of a firm run at a time. A second click or a retry on a registered number sends nothing. The route may take 60 seconds instead of the usual 30, so that a slow answer of Meta does not end it between the registration and the check.
 
-**Afterwards** the check of the connection runs by itself. If Meta accepted the registration but still shows the number as `PENDING`, the reason is `registration_pending` and the page says to check again later. After a timeout or a failure of Meta the outcome is unknown: ActaZ looks the number up, and if it is not connected, the page says to use the same PIN again. After a clear refusal nothing is asked again.
+**Afterwards** the check of the connection runs by itself. If Meta accepted the registration but still shows the number as `PENDING`, the reason is `registration_pending` and the page says to check again later. A later check that still sees `PENDING` gives `number_not_registered` and the field again, so that a lost registration is no dead end; the field says to use the same PIN. After a timeout or a failure of Meta the outcome is unknown: ActaZ looks the number up, and if it is not connected, the page says to use the same PIN again. After a clear refusal nothing is asked again.
 
 | Answer of Meta ([D/…/error-codes](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes), updated 2026-12-18) | What the page says |
 | --- | --- |

@@ -84,7 +84,7 @@ export const whatsappText = {
             'Depois do registro, o número deixa de funcionar no aplicativo do WhatsApp no celular. Anote o PIN antes: ninguém consegue lê-lo depois, nem o ActaZ.',
         pin: 'PIN de 6 dígitos',
         pinHint:
-            'Se o número já tem a confirmação em duas etapas, digite o PIN que já existe. Se não tem, invente um: ele passa a ser o PIN do número.',
+            'Se o número já tem a confirmação em duas etapas, digite o PIN que já existe. Se não tem, invente um: ele passa a ser o PIN do número. Se você já pediu o registro aqui, use o mesmo PIN.',
         submit: 'Registrar número',
         submitting: 'Registrando…',
         confirmTitle: 'Registrar este número?',

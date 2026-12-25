@@ -135,6 +135,7 @@ await test('the field takes digits only, stays readable and warns before it send
     assert.match(form.textContent, /deixa de funcionar no aplicativo/);
     assert.match(form.textContent, /ninguém consegue lê-lo depois/);
     assert.match(form.textContent, /digite o PIN que já existe/);
+    assert.match(form.textContent, /já pediu o registro aqui, use o mesmo PIN/);
     await typePin(view, '04a82 13');
     assert.equal(pinField(view).value, '048213');
     await act(async () => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
