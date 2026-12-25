@@ -195,3 +195,21 @@ async fn a_public_entity_citation_gets_the_tacit_deadline(app: Application) -> l
 
     Ok(())
 }
+
+/// The case's lawyer gets the deadline only while they can do its work; else it waits for a person (#519, ADR 0097).
+#[laravel::test]
+async fn a_lawyer_without_access_does_not_get_the_deadline(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    let mut case = w.case_a.clone();
+    update!(case {
+        responsible_user_id: Some(w.collaborator.id)
+    })
+    .await?;
+    w.fake
+        .set_items(vec![item("C-1", "INTIMACAO", "2027-03-08T12:00:00Z", 5)]);
+    app.travel_to(instant("2027-03-19T15:00:00Z"));
+    sync(&w, date(2027, 3, 19)).await;
+    let rows = deadlines(w.case_a.id).await;
+    assert_eq!((rows.len(), rows[0].assignee_id), (1, None));
+    Ok(())
+}

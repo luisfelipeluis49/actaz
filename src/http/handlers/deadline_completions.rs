@@ -14,6 +14,8 @@ use crate::services::deadline_workflow::approve;
 pub struct DoubleCheckInput {
     #[validate(accepted.message("Confirme que o comprovante corresponde a este prazo."))]
     pub proof_matches: bool,
+    /// The proof on the screen (#519).
+    pub proof_id: Option<i64>,
 }
 
 /// Approves the filing. Another firm's deadline, or one of a sealed case the user may not see, is a 404; without
@@ -27,9 +29,9 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let (deadline, _) = find_visible(&user, ctx.firm.id, deadline_id).await?;
     user.authorize(DeadlinePolicy::double_check, &deadline).await?;
-    request.validate::<DoubleCheckInput>().await?;
+    let input = request.validate::<DoubleCheckInput>().await?;
 
-    let deadline = approve(deadline, &user).await?;
+    let deadline = approve(deadline, &user, input.proof_id).await?;
 
     Ok(Redirect::to(format!("/erp/juridico/prazos/{}", deadline.id))
         .with("status", "Conferência registrada: prazo cumprido."))

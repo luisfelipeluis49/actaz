@@ -23,6 +23,8 @@ function ReassignForm({ row, members }: { row: ObligationRow; members: Member[] 
                 <Select
                     value={responsible}
                     onChange={(e) => setResponsible(e.target.value)}
+                    placeholder="Selecione…"
+                    required
                     options={members.map((member) => ({ value: String(member.id), label: member.name }))}
                 />
             </label>

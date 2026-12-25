@@ -17,6 +17,7 @@ pub mod court;
 pub mod court_credential;
 pub mod data_subject_request;
 pub mod deadline;
+pub mod deadline_change;
 pub mod deadline_review;
 // Deadline work workflow and filing proofs (#29)
 pub mod deadline_workflow;
@@ -111,6 +112,7 @@ pub use data_subject_request::{
     DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequestPolicy, LGPD_MANAGE_PERMISSION,
 };
 pub use deadline::{Deadline, DeadlineFactory, DeadlinePolicy};
+pub use deadline_change::{DeadlineChange, DeadlineChangeKind};
 pub use deadline_review::{DeadlineReview, DeadlineReviewPolicy};
 pub use djen_tribunal::{DjenTribunal, DjenTribunalPolicy};
 pub use document_requirement::{

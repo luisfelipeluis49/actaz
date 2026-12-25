@@ -13,15 +13,15 @@ use laravel::validation::InvalidInput;
 use serde::Serialize;
 use serde_json::json;
 
-use super::super::court_events::ensure_active_assignee;
 use super::{find_visible_case, find_visible_publication};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court::{UnitChoices, choose_unit, unit_choices, unit_named};
-use crate::models::deadline::{NewDeadline, court_for, create_deadline_for_case};
+use crate::models::deadline::{NewDeadline, court_for};
 use crate::models::publication::STATUS_PROCESSED;
 use crate::models::{
     DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, User, record_activity,
 };
+use crate::services::deadline_creation::create_assigned;
 use crate::services::publications::import::SUBJECT_TYPE;
 use crate::services::publications::inbox::show_path;
 use crate::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind};
@@ -49,6 +49,8 @@ pub struct PublicationDeadlineInput {
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,
     pub assignee_id: Option<i64>,
+    #[serde(default)]
+    pub add_to_team: bool,
     #[validate(
         required.message("Informe a antecedência do prazo interno."),
         min_value(0).message("A antecedência não pode ser negativa."),
@@ -71,7 +73,6 @@ pub async fn store(
     let legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
-    ensure_active_assignee(ctx.firm.id, input.assignee_id).await?;
 
     let request = deadline_request(&input, &publication, &legal_case).await?;
     let new_deadline = NewDeadline {
@@ -79,7 +80,7 @@ pub async fn store(
         assignee_id: input.assignee_id,
         request,
     };
-    let deadline = create_deadline_for_case(&legal_case, &user, new_deadline).await?;
+    let deadline = create_assigned(&legal_case, &user, new_deadline, input.add_to_team).await?;
 
     link_publication(ctx.firm.id, user.id, &mut publication, deadline.id).await?;
 

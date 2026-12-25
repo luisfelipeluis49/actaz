@@ -235,6 +235,13 @@ relaxes it.
 - **Removing a member (#519, ADR 0019):** the dialog counts the open work of visible cases only. Work in hidden cases goes
   to somebody who may already see the case, and nobody joins an allow-list by a hand-over.
 
+## Deadlines of people without access (#519)
+
+- Nobody without access can become responsible for a deadline, a hearing or an examination of a sealed case, and no form adds
+  anyone to the allow-list on the way. The refusal has the same words for a member and for an unknown id.
+- When the responsible person of a deadline loses access, the people who may see the case and can take it are asked for someone else. The
+  notice does not say why, and the person who lost access gets none.
+
 ## Allow-list
 
 Dossier panel "Sigilo e credenciais" (`CaseConfidentialityPanel.tsx`). Everyone who can see the case sees the list;

@@ -17,9 +17,14 @@ function kindOf({ kind, substantive_nature }: DeadlineDetail): string {
     return substantive_nature ? `${label} — ${NATURE_LABEL[substantive_nature]}` : label;
 }
 
-/** Procedural deadlines only count in business days (art. 219 CPC); the trail words the length of the others. */
+const setByHand = (calculation: Calculation) => calculation.warnings.some(({ code }) => code === 'date_set_by_hand');
+
+/**
+ * Procedural deadlines only count in business days (art. 219 CPC); the trail words the length of the others. A date
+ * set by hand has no length of its own.
+ */
 function lengthOf({ kind, calculation }: DeadlineDetail): string | undefined {
-    if (!calculation || kind !== 'procedural') return undefined;
+    if (!calculation || kind !== 'procedural' || setByHand(calculation)) return undefined;
     const length = calculation.effective_length;
     return length === 1 ? '1 dia útil' : `${length} dias úteis`;
 }

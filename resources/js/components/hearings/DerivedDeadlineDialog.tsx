@@ -5,14 +5,14 @@ import { FormField, Input, Select } from '@/components/ui';
 
 import { courtArticles } from '../deadlines/courtArticles';
 import { doublingLabels, hearingStrings as t, triggerKindLabels } from '../../i18n/hearings';
+import { AssigneePicker } from '../deadlines/AssigneePicker';
 import { PreviewSection, ruleChooser, useDeadlinePreview } from './deadline-preview';
-import { FormDialog, LabelSelectField, MemberSelectField } from './form-parts';
-import type { DerivedRule, ExaminationView, MemberOption } from './types';
+import { FormDialog, LabelSelectField } from './form-parts';
+import type { DerivedRule, ExaminationView } from './types';
 
 interface Props {
     examination: ExaminationView;
     rules: DerivedRule[];
-    members: MemberOption[];
     onClose: () => void;
 }
 
@@ -24,10 +24,11 @@ type DerivedForm = {
     doubled_reason: string;
     court_ref: string;
     assignee_id: string;
+    add_to_team: boolean;
     soft_offset_days: string;
 };
 
-type SetField = (field: keyof DerivedForm, value: string) => void;
+type SetField = (field: Exclude<keyof DerivedForm, 'add_to_team'>, value: string) => void;
 type Errors = Partial<Record<keyof DerivedForm, string>>;
 
 const FORM_ID = 'derived-deadline-form';
@@ -57,6 +58,7 @@ function initialData(examination: ExaminationView, first: DerivedRule | undefine
         doubled_reason: '',
         court_ref: '',
         assignee_id: examination.responsible_user_id ? String(examination.responsible_user_id) : '',
+        add_to_team: false,
         soft_offset_days: '2',
     };
 }
@@ -157,15 +159,21 @@ function CourtFields({ data, errors, setField }: FieldsProps) {
     );
 }
 
-function AssigneeFields({ data, errors, setField, members }: FieldsProps & { members: MemberOption[] }) {
+type AssigneeFieldsProps = FieldsProps & {
+    caseId: number;
+    chooseAssignee: (id: string, addToTeam: boolean) => void;
+};
+
+function AssigneeFields({ caseId, data, errors, setField, chooseAssignee }: AssigneeFieldsProps) {
     return (
         <div className="grid gap-4 sm:grid-cols-2">
-            <MemberSelectField
+            <AssigneePicker
                 id="derived-assignee"
                 label={t.derived.assignee}
-                members={members}
+                caseId={caseId}
                 value={data.assignee_id}
-                onChange={(value) => setField('assignee_id', value)}
+                addToTeam={data.add_to_team}
+                onChange={chooseAssignee}
                 error={errors.assignee_id}
             />
             <FormField id="derived-soft-offset" label={`${t.derived.softOffset}*`} error={errors.soft_offset_days}>
@@ -185,13 +193,15 @@ function AssigneeFields({ data, errors, setField, members }: FieldsProps & { mem
  * Creates a deadline derived from an expert examination (Art. 465 §1º or Art. 477 §1º CPC). The rule fixes the
  * length and citation; the user confirms the trigger; the server's deadline engine computes every date.
  */
-export default function DerivedDeadlineDialog({ examination, rules, members, onClose }: Props) {
+export default function DerivedDeadlineDialog({ examination, rules, onClose }: Props) {
     const form = useForm<DerivedForm>(initialData(examination, rules[0]));
     const { data, setData, errors, processing } = form;
     const rule = rules.find((r) => r.code === data.rule) ?? rules[0];
     const chooseRule = ruleChooser<DerivedForm>(rules, setData);
     const ruleProps = { rules, rule, value: data.rule, error: errors.rule, onChoose: chooseRule };
     const preview = useDeadlinePreview(previewQuery(examination.legal_case_id, rule, data));
+    const chooseAssignee = (assignee_id: string, add_to_team: boolean) =>
+        setData((current) => ({ ...current, assignee_id, add_to_team }));
     const fields: FieldsProps = { data, errors, setField: (field, value) => setData(field, value) };
 
     const submit = (event: FormEvent) => {
@@ -212,7 +222,7 @@ export default function DerivedDeadlineDialog({ examination, rules, members, onC
             <TitleField {...fields} />
             <TriggerFields {...fields} hint={rule ? t.derived.triggerHint(rule.trigger_event) : undefined} />
             <CourtFields {...fields} />
-            <AssigneeFields {...fields} members={members} />
+            <AssigneeFields {...fields} caseId={examination.legal_case_id} chooseAssignee={chooseAssignee} />
             <PreviewSection
                 id="derived-preview-title"
                 title={t.derived.preview}

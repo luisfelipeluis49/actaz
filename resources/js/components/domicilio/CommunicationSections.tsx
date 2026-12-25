@@ -92,11 +92,13 @@ function CaseRow({ c }: { c: CommunicationRow }) {
     );
 }
 
+export type LinkedDeadline = { id: number; title: string; fatal_deadline: string; cancelled: boolean };
+
 type DetailsProps = {
     c: CommunicationRow;
     client: CompanySummary;
     details: CommunicationDetails;
-    deadline: { id: number; title: string; fatal_deadline: string } | null;
+    deadline: LinkedDeadline | null;
 };
 
 export function DetailsSection({ c, client, details, deadline }: DetailsProps) {
@@ -117,11 +119,13 @@ export function DetailsSection({ c, client, details, deadline }: DetailsProps) {
                 <Row term="Prazo indicado">{termText(details)}</Row>
                 <Row term="Acompanhamento">{label(OUTCOME, c.outcome)}</Row>
                 {deadline && (
-                    <Row term="Prazo criado">
+                    <Row term="Prazo">
                         <Link href={`/erp/juridico/prazos/${deadline.id}`} className={linkClass}>
                             {deadline.title}
                         </Link>{' '}
-                        · fatal em {formatIsoDateBR(deadline.fatal_deadline)}
+                        {deadline.cancelled
+                            ? '· cancelado: não há prazo em aberto para esta comunicação'
+                            : `· fatal em ${formatIsoDateBR(deadline.fatal_deadline)}`}
                     </Row>
                 )}
                 {c.opened_at && <Row term="Aberta em">{formatTimestampBR(c.opened_at)}</Row>}

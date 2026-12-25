@@ -127,7 +127,7 @@ async fn recalculating_reruns_the_engine_with_the_confirmed_trigger_date(app: Ap
         "one more day of availability moves it"
     );
 
-    recalculate_with_confirmed_date(&app, &w, &review, new_trigger, fatal.clone()).await;
+    recalculate_with_confirmed_date(&app, &w, &review, new_trigger, fatal.clone()).await?;
 
     let deadline = Deadline::find_or_fail(w.deadline.id).await?;
     assert_eq!(deadline.fatal_deadline.to_string(), fatal);
@@ -156,10 +156,12 @@ async fn a_fatal_date_the_user_did_not_see_is_refused(app: Application) -> larav
     import(w.firm_a.id, vec![changed()]).await?;
     let review = pending(w.deadline.id).await?;
 
+    let revision = shown_revision(&review).await?;
     app.post(decision_path(&review))
         .acting_as(&w.admin_a)
         .form([
             ("decision", "recalculate"),
+            ("seen_revision", revision.as_str()),
             ("trigger_date", "2026-12-02"),
             ("confirmed_fatal_deadline", "2027-03-01"),
         ])
@@ -282,7 +284,11 @@ async fn a_publication_decision_supersedes_a_pending_calendar_review(app: Applic
 
     app.post(decision_path(&review))
         .acting_as(&w.admin_a)
-        .form([("decision", "cancel"), ("reason", "Publicação cancelada.")])
+        .form([
+            ("decision", "cancel".to_string()),
+            ("seen_revision", shown_revision(&review).await?),
+            ("reason", "Publicação cancelada.".to_string()),
+        ])
         .await
         .assert_redirect();
 
@@ -294,22 +300,43 @@ async fn a_publication_decision_supersedes_a_pending_calendar_review(app: Applic
     Ok(())
 }
 
+/// Cancelling the deadline on its own page answers the open question about its publication too (#519, ADR 0097).
+#[laravel::test]
+async fn cancelling_the_deadline_closes_its_pending_review(app: Application) -> laravel::Result<()> {
+    let w = world(&app).await?;
+    import(w.firm_a.id, vec![cancelled()]).await?;
+    let review = pending(w.deadline.id).await?;
+    app.post(format!("/erp/juridico/prazos/{}/cancelamento", w.deadline.id))
+        .acting_as(&w.admin_a)
+        .form([
+            ("seen_revision", Deadline::find_or_fail(w.deadline.id).await?.revision()),
+            ("reason", "Publicação cancelada pelo tribunal.".to_string()),
+        ])
+        .await
+        .assert_redirect();
+    assert!(Deadline::find_or_fail(w.deadline.id).await?.cancelled_at.is_some());
+    assert_ne!(PublicationReview::find_or_fail(review.id).await?.status, "pending");
+    Ok(())
+}
+
 async fn recalculate_with_confirmed_date(
     app: &Application,
     w: &World,
     review: &PublicationReview,
     new_trigger: Date,
     fatal: String,
-) {
+) -> laravel::Result<()> {
     app.post(decision_path(review))
         .acting_as(&w.admin_a)
         .form([
             ("decision", "recalculate".to_string()),
             ("trigger_date", new_trigger.to_string()),
-            ("confirmed_fatal_deadline", fatal.clone()),
+            ("confirmed_fatal_deadline", fatal),
+            ("seen_revision", shown_revision(review).await?),
         ])
         .await
         .assert_redirect();
+    Ok(())
 }
 
 async fn assert_reason_is_required(app: &Application, w: &World, review: &PublicationReview) {
@@ -324,8 +351,9 @@ async fn cancel_with_reason(app: &Application, w: &World, review: &PublicationRe
     app.post(decision_path(review))
         .acting_as(&w.admin_a)
         .form([
-            ("decision", "cancel"),
-            ("reason", "Publicação cancelada pelo tribunal."),
+            ("decision", "cancel".to_string()),
+            ("seen_revision", shown_revision(review).await?),
+            ("reason", "Publicação cancelada pelo tribunal.".to_string()),
         ])
         .await
         .assert_redirect();

@@ -17,6 +17,7 @@ pub mod fake;
 pub mod keys;
 pub mod opening;
 pub mod outcomes;
+mod pairing;
 pub mod sync;
 
 use std::fmt;
