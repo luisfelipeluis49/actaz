@@ -15,8 +15,8 @@ pub use access_review::{
     AccessReviewMemberRow, AccessReviewReport, access_review_csv, build_access_review, confirm_access_review,
 };
 pub use invites::{
-    InviteParams, accept_existing_user_invite, accept_new_user_invite, cancel_invite, find_pending_invite_by_token,
-    invite_member, resend_invite,
+    InviteParams, IssuedInvite, accept_existing_user_invite, accept_new_user_invite, cancel_invite,
+    find_pending_invite_by_token, invite_member, issue_invite, resend_invite,
 };
 pub use membership::{reactivate_member, suspend_member};
 

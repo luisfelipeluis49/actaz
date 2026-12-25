@@ -3,14 +3,16 @@ use std::sync::Arc;
 use laravel::container::Registrar;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::PreventRequestForgery;
-use laravel::http::{MiddlewareGroup, layer};
+use laravel::http::{MiddlewareConfig, MiddlewareGroup, layer};
 use laravel::{Application, inertia, model};
 use tower_http::compression::CompressionLayer;
 
+use crate::config::deployment::Deployment;
 use crate::config::services::Pdf;
 use crate::http::middleware::resolve_firm::redirect_marketing_www;
 use crate::http::middleware::{
     HandleInertiaRequests, cache_build_assets, ensure_active_membership, refuse_remember_me_under_limits,
+    refuse_unknown_hosts,
 };
 use crate::models::User;
 use crate::routes;
@@ -125,7 +127,6 @@ fn register_services(services: &mut Registrar) {
     services.instance_as(Arc::new(RuntimeChannelCapabilities) as Arc<dyn ChannelCapabilitySource>);
     services.instance_as(Arc::new(LiveFilerSource) as Arc<dyn AutomatedFilerSource>);
     register_pdf_renderer(services, testing);
-    warn_production_misconfiguration(services.config());
 }
 
 fn register_pdf_renderer(services: &mut Registrar, testing: bool) {
@@ -170,8 +171,10 @@ pub fn configure() -> ApplicationBuilder {
             // Inertia forms keep their own state, so no page reads these back...
             errors.dont_flash(DONT_FLASH);
         })
-        .with_middleware(|middleware, _| {
+        .with_middleware(|middleware, config| {
+            trust_senders(middleware, config.section::<Deployment>());
             middleware
+                .append(refuse_unknown_hosts)
                 .append(redirect_marketing_www)
                 .append(cache_build_assets)
                 .append(layer(CompressionLayer::new()));
@@ -183,26 +186,20 @@ pub fn configure() -> ApplicationBuilder {
         .booted(async |_| start_checks().await)
 }
 
-async fn start_checks() -> laravel::Result<()> {
-    crate::services::session_driver_check::boot_check()?;
-    crate::services::db_role_check::boot_check().await
+/// Which proxies and hosts count (ADR 0090).
+fn trust_senders(middleware: &mut MiddlewareConfig, deployment: &Deployment) {
+    // An empty list trusts nobody. Without this call, laravel-rust trusts any sender on Laravel Cloud.
+    middleware.trust_proxies(deployment.trusted_proxies());
+    // `refuse_unknown_hosts` checks the hosts instead: the domains of the firms are in the database.
+    middleware.trust_hosts(["*"]);
 }
 
-/// Logs production settings that silently lose data or disable delivery (WhatsApp fake provider, container-local disks).
-fn warn_production_misconfiguration(config: &laravel::config::Config) {
-    if config.app.env != laravel::config::app::Environment::Production {
-        return;
-    }
-    if !config.section::<crate::config::services::Whatsapp>().is_meta_provider() {
-        tracing::warn!("WHATSAPP_PROVIDER is set to fake in production; WhatsApp Cloud API delivery is disabled");
-    }
-    let local = crate::config::filesystems::ephemeral_durable_disks(config.section());
-    if !local.is_empty() {
-        tracing::warn!(
-            disks = ?local,
-            "durable disks use container-local storage in production and are wiped on each deploy; set *_STORAGE_DRIVER=s3 (VAULT, PUBLIC_SITE_ASSETS, FILING_PROOFS, CASE_EXPENSE_RECEIPTS) or attach a Laravel Cloud bucket"
-        );
-    }
+/// The logger is installed before the boot hook, so a warning from here is seen (#450).
+async fn start_checks() -> laravel::Result<()> {
+    crate::services::production_settings_check::boot_check()?;
+    crate::services::session_driver_check::boot_check()?;
+    crate::services::db_role_check::boot_check().await?;
+    crate::services::demo_account_check::boot_check().await
 }
 
 pub fn create() -> Application {

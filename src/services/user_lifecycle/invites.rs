@@ -14,7 +14,8 @@ use crate::services::crm_funnel;
 
 pub struct InviteParams<'a> {
     pub firm: &'a Firm,
-    pub actor_user_id: i64,
+    /// The member who invites, or `None` for the operator's console (`firm:create`).
+    pub actor_user_id: Option<i64>,
     pub name: &'a str,
     pub email: &'a str,
     pub profile_id: i64,
@@ -46,13 +47,36 @@ impl InviteToken {
     }
 }
 
+/// A stored invitation whose e-mail has not left yet.
+pub struct IssuedInvite {
+    pub membership: FirmUser,
+    /// Secret: whoever opens it first gets the membership.
+    pub accept_url: String,
+    raw_token: String,
+    email: String,
+    name: String,
+    firm_name: String,
+}
+
+impl IssuedInvite {
+    pub async fn send(&self) -> laravel::Result<()> {
+        send_invite_mail(&self.email, &self.firm_name, &self.name, &self.accept_url).await
+    }
+}
+
 pub async fn invite_member(params: InviteParams<'_>) -> laravel::Result<(FirmUser, String)> {
+    let invite = issue_invite(params).await?;
+    invite.send().await?;
+    Ok((invite.membership, invite.raw_token))
+}
+
+/// Stores the invitation without sending it.
+pub async fn issue_invite(params: InviteParams<'_>) -> laravel::Result<IssuedInvite> {
     let firm_id = params.firm.id;
     let (normalized_email, trimmed_name) = validated_identity(&params)?;
     let supervision_kind = validated_supervision(&params).await?;
     let token = InviteToken::issue()?;
 
-    let expires_at_str = token.expires_at.to_string();
     let membership = db::transaction(async |tx| {
         crm_funnel::lock_funnel(tx, firm_id).await?;
         let target_user = invitee_user(firm_id, trimmed_name, &normalized_email).await?;
@@ -60,28 +84,40 @@ pub async fn invite_member(params: InviteParams<'_>) -> laravel::Result<(FirmUse
     })
     .await?;
 
+    record_invited(&params, &membership, &token).await?;
+    Ok(IssuedInvite {
+        membership,
+        accept_url: accept_url(params.base_origin, &token.raw),
+        raw_token: token.raw,
+        email: normalized_email,
+        name: trimmed_name.to_owned(),
+        firm_name: params.firm.name.clone(),
+    })
+}
+
+async fn record_invited(params: &InviteParams<'_>, membership: &FirmUser, token: &InviteToken) -> laravel::Result<()> {
+    let mut metadata = json!({
+        "membership_id": membership.id,
+        "profile_id": params.profile_id,
+        "expires_at": token.expires_at.to_string(),
+    });
+    if params.actor_user_id.is_none() {
+        metadata["source"] = json!("console");
+    }
     record_activity(
-        Some(firm_id),
-        Some(params.actor_user_id),
+        Some(params.firm.id),
+        params.actor_user_id,
         "firm_user.invited",
         Some("User"),
         Some(membership.user_id),
-        json!({
-            "membership_id": membership.id,
-            "profile_id": params.profile_id,
-            "expires_at": expires_at_str,
-        }),
+        metadata,
     )
     .await?;
-    send_invite_mail(
-        &normalized_email,
-        &params.firm.name,
-        trimmed_name,
-        params.base_origin,
-        &token.raw,
-    )
-    .await?;
-    Ok((membership, token.raw))
+    Ok(())
+}
+
+fn accept_url(base_origin: &str, raw_token: &str) -> String {
+    format!("{}/convites/{raw_token}", base_origin.trim_end_matches('/'))
 }
 
 fn validated_identity<'a>(params: &InviteParams<'a>) -> laravel::Result<(String, &'a str)> {
@@ -108,7 +144,7 @@ async fn create_invited_membership(
         profile_id: params.profile_id,
         active: false,
         status: MEMBER_STATUS_INVITED.to_string(),
-        invited_by_user_id: Some(params.actor_user_id),
+        invited_by_user_id: params.actor_user_id,
         invited_at: Some(token.now.clone()),
         invite_expires_at: Some(token.expires_at.clone()),
         invite_token_hash: Some(token.hash.clone()),
@@ -182,19 +218,12 @@ async fn invitee_user(firm_id: i64, name: &str, email: &str) -> laravel::Result<
     Ok(existing)
 }
 
-async fn send_invite_mail(
-    email: &str,
-    firm_name: &str,
-    invitee_name: &str,
-    base_origin: &str,
-    raw_token: &str,
-) -> laravel::Result<()> {
-    let accept_url = format!("{}/convites/{raw_token}", base_origin.trim_end_matches('/'));
+async fn send_invite_mail(email: &str, firm_name: &str, invitee_name: &str, accept_url: &str) -> laravel::Result<()> {
     mail::to(email.to_owned())
         .send(MemberInviteMail {
             firm_name: firm_name.to_owned(),
             invitee_name: invitee_name.to_owned(),
-            accept_url,
+            accept_url: accept_url.to_owned(),
             ttl_days: INVITE_TTL_DAYS,
         })
         .await?;
@@ -229,8 +258,7 @@ pub async fn resend_invite(
         &target_user.email,
         &firm.name,
         &target_user.name,
-        base_origin,
-        &token.raw,
+        &accept_url(base_origin, &token.raw),
     )
     .await?;
     Ok(token.raw)

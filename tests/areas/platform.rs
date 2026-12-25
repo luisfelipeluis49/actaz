@@ -28,6 +28,8 @@ mod notifications;
 mod oab_registrations;
 #[path = "../outbound_webhooks.rs"]
 mod outbound_webhooks;
+#[path = "../production_start/mod.rs"]
+mod production_start;
 #[path = "../public_api.rs"]
 mod public_api;
 #[path = "../record_options.rs"]

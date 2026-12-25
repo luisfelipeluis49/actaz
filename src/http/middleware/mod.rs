@@ -1,5 +1,6 @@
 mod active_membership;
 mod handle_inertia_requests;
+mod known_host;
 mod payment_webhook_throttle;
 pub mod public_api_auth;
 mod remember_me_limit;
@@ -15,6 +16,7 @@ use subtle::ConstantTimeEq;
 
 pub use active_membership::ensure_active_membership;
 pub use handle_inertia_requests::HandleInertiaRequests;
+pub use known_host::{is_served_host, refuse_unknown_hosts};
 pub use payment_webhook_throttle::throttle_payment_webhook;
 pub use public_api_auth::require_public_api_token;
 pub use remember_me_limit::refuse_remember_me_under_limits;
@@ -51,6 +53,8 @@ pub async fn require_portal_session(mut request: Request, next: Next) -> laravel
             .with_cookie(crate::http::handlers::portal::clear_portal_session_cookie())
             .into_response());
     };
+    let meta = crate::http::handlers::portal::ClientMeta::of(&request);
+    request.extensions_mut().insert(meta);
     request.extensions_mut().insert(std::sync::Arc::new(client));
     Ok(next.run(request).await)
 }

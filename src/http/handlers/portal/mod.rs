@@ -36,25 +36,32 @@ impl<S: Send + Sync> FromRequestParts<S> for PortalClient {
     }
 }
 
+/// Who sent a request of the portal. `require_portal_session` notes it, because only the whole request knows the
+/// client's address behind a proxy (#486).
+#[derive(Clone)]
 pub struct ClientMeta {
     pub ip: Option<String>,
     pub user_agent: Option<String>,
+}
+
+impl ClientMeta {
+    pub fn of(request: &Request) -> Self {
+        Self {
+            ip: request_ip(request),
+            user_agent: request_ua(request),
+        }
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientMeta {
     type Rejection = laravel::Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let user_agent = parts
-            .headers
-            .get(http::header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let ip = parts
+        parts
             .extensions
-            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-            .map(|c| c.0.ip().to_string());
-        Ok(Self { ip, user_agent })
+            .get::<Self>()
+            .cloned()
+            .ok_or_else(|| laravel::abort(401))
     }
 }
 

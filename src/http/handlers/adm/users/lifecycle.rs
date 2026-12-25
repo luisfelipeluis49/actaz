@@ -29,7 +29,7 @@ pub async fn invite(Authenticated(user): Authenticated<User>, request: Request) 
 
     user_lifecycle::invite_member(user_lifecycle::InviteParams {
         firm: &ctx.firm,
-        actor_user_id: user.id,
+        actor_user_id: Some(user.id),
         name: &input.name,
         email: &input.email,
         profile_id: input.profile_id,
