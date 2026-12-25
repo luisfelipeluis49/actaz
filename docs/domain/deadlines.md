@@ -534,7 +534,7 @@ The doubling step keeps its own CPC article, without "c/c art. 769 CLT" (see bel
 
 Arts. 775 and 775-A say the same as CPC arts. 219, 220 and 224 caput: business days, first day out, last day in, no
 counting from 20/12 to 20/01. The CLT does not define a business day (CPC art. 216 applies) and has no rule like CPC
-art. 224 §1º (reduced hours, unavailable system), which the engine keeps applying through art. 769.
+art. 224 §1º (reduced hours, unavailable system), which the engine keeps applying through art. 769 (case 4 below).
 
 These cases can give a different day in a labour court. The engine was **not** changed; each one is **TODO(legal)**.
 
@@ -548,16 +548,19 @@ The engine's date can be **later** than the right one (the risky direction):
 3. **Doubling.** The TST's OJ 310 of the SBDI-1 refuses CPC art. 229 (co-parties) in labour procedure. The engine still
    doubles when the user picks it. For public bodies, Decreto-lei 779/1969 art. 1º III gives "o prazo em dôbro para
    recurso"; open: whether CPC art. 183 doubles their other acts in a labour court.
+4. **Art. 775 §1º against CPC art. 224 §1º.** The engine postpones a start or end day with reduced hours or an
+   unavailable system on its own. Art. 775 §1º extends a deadline when the court finds it necessary or on proven force
+   majeure. If that list leaves no room for art. 224 §1º through art. 769, the postponed date is too late.
 
 The engine's date can be **earlier** than the right one:
 
-4. **Art. 775 §§1º–2º.** A judge may extend or enlarge a deadline. The engine does not model it.
-5. **Decreto-lei 779/1969 art. 1º II** gives public bodies four times the period of CLT art. 841 before the hearing.
+5. **Art. 775 §§1º–2º.** A judge may extend or enlarge a deadline. The engine does not model it.
+6. **Decreto-lei 779/1969 art. 1º II** gives public bodies four times the period of CLT art. 841 before the hearing.
    There is no such doubling reason in the engine.
-6. **Súmula 262, I, of the TST (notification on a Saturday).** The count starts on the next business day and runs from
+7. **Súmula 262, I, of the TST (notification on a Saturday).** The count starts on the next business day and runs from
    the one after. A consultation on a Saturday (`intimation`) already gives this; a `manual` or `publication` date on a
    Saturday counts one business day earlier.
-7. **Súmula 262, II (TST collective vacations).** Appeal deadlines stop during the Justices' vacations. Only the days on
+8. **Súmula 262, II (TST collective vacations).** Appeal deadlines stop during the Justices' vacations. Only the days on
    the TST calendar are skipped.
 
 OJ 310 and Súmula 262 were read from secondary sources only (the TST's pages did not load). Check the official text
@@ -617,5 +620,5 @@ If the source later cancels or changes that publication, each open deadline crea
 13. **RISTJ wording (#104):** arts. 81 and 106 were read from secondary sources; the STJ's official text could not be fetched.
 14. **Ação rescisória ending in the férias (#104):** Art. 975 §1º CPC: "Prorroga-se até o primeiro dia útil imediatamente subsequente o prazo a que se refere o caput, quando expirar durante férias forenses, recesso, feriados ou em dia em que não houver expediente forense." The STF/STJ férias are seeded as `deadline_suspension`, which does not extend a substantive deadline, so a rescisória ending in the férias keeps the earlier date. Whether superior-court férias are "férias forenses" for Art. 975 §1º stays open.
 15. **Labour courts (#429, §2c):** whether CPC art. 231 IX and Res. CNJ 455/2022 art. 20 apply to a confirmed electronic
-    citation against CLT art. 774; juntada triggers against art. 774; CPC arts. 183 and 229 doubling (OJ 310 SBDI-1,
+    citation against CLT art. 774; juntada triggers against art. 774; CPC art. 224 §1º against CLT art. 775 §1º; CPC arts. 183 and 229 doubling (OJ 310 SBDI-1,
     Decreto-lei 779/1969 art. 1º II–III); Súmula 262 of the TST for Saturdays and the TST's collective vacations.
