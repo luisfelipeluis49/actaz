@@ -117,6 +117,24 @@ await describe('the drawn pages', () => {
         assert.match(html, /Use o contato que você já tem com o escritório\./);
     });
 
+    void test('the privacy notice says why the IP address and browser are kept, how long, and how to object', async () => {
+        const off = { ...fixture.bare[0].props.site, enabled: false };
+        const [own, bare] = ['own', 'bare'].map((name) => fixture[name].find(({ path }) => path === '/privacidade'));
+        for (const page of [own, bare, { ...own, props: { ...own.props, site: off, publicIdentity: null } }]) {
+            const text = (await draw(page)).replace(/<[^>]*>|<!-- -->/g, '');
+            assert.match(text, /Quando você marca uma autorização opcional[^.]*o endereço IP/);
+            assert.match(text, /proteção contra robôs e fraudes e a auditoria técnica/);
+            assert.match(
+                text,
+                /legítimo interesse do escritório \(LGPD, art\. 7º, IX, e art\. 10\), e não o seu consentimento/,
+            );
+            assert.match(text, /apagados seis meses depois do envio; o registro da autorização permanece/);
+            assert.match(text, /se opor a esse uso se entender que ele descumpre a LGPD \(art\. 18, § 2º\)/);
+            assert.match(text, /apagado no máximo cerca de um dia depois que a sessão expira/);
+            assert.doesNotMatch(text, /a data, o canal, o endereço IP/);
+        }
+    });
+
     void test('the demo website keeps its eight areas in their order, and the booking sorts them by title', async () => {
         const areas = [
             'Direito Empresarial',

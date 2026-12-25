@@ -34,7 +34,7 @@ pub struct NewClientInput {
     pub legal_name: String,
     #[validate(
         required.message("Informe a natureza jurídica."),
-        one_of("private", "public").message("Natureza jurídica inválida.")
+        one_of(["private", "public"]).message("Natureza jurídica inválida.")
     )]
     pub legal_nature: String,
 }
@@ -49,7 +49,7 @@ pub struct ClientInput {
     pub legal_name: String,
     #[validate(
         required.message("Informe a natureza jurídica."),
-        one_of("private", "public").message("Natureza jurídica inválida.")
+        one_of(["private", "public"]).message("Natureza jurídica inválida.")
     )]
     pub legal_nature: String,
     /// The end of the client contract: credentials are deleted at once and monitoring stops (#81 J6).

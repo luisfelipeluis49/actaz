@@ -131,7 +131,7 @@ struct TemplateInput {
 struct TemplateItemInput {
     #[validate(required.message("Informe o nome do item."), max_length(120).message("Use até :max caracteres."))]
     label: String,
-    #[validate(one_of("documento", "tarefa").message("Selecione um tipo de item válido."))]
+    #[validate(one_of(["documento", "tarefa"]).message("Selecione um tipo de item válido."))]
     kind: String,
     required: bool,
 }
@@ -260,7 +260,7 @@ async fn apply(
 #[laravel::input]
 #[validate(authenticated)]
 struct StatusInput {
-    #[validate(one_of("pendente", "recebido", "dispensado").message("Selecione um status válido."))]
+    #[validate(one_of(["pendente", "recebido", "dispensado"]).message("Selecione um status válido."))]
     status: String,
     #[validate(max_length(160).message("Use até :max caracteres."))]
     waiver_reason: Option<String>,

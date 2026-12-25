@@ -256,8 +256,12 @@ The script dumps the source with `pg_dump -Fc`, restores it into a new scratch d
 
 ## Load balancer / idle timeout
 
-`laravel-rust` 0.3.0 closes a connection that sends no request for **75 seconds** (the `SERVER_IDLE_TIMEOUT` environment variable, in seconds; `0` disables it). Active requests, event streams and WebSocket upgrades stay open. See [ADR 0074](adr/0074-laravel-rust-0-3-0-upgrade.md).
+`laravel-rust` closes a connection that sends no request for **75 seconds** (the `SERVER_IDLE_TIMEOUT` environment variable, in seconds; `0` disables it). Active requests, event streams and WebSocket upgrades stay open. See [ADR 0074](adr/0074-laravel-rust-0-3-0-upgrade.md).
 
 Any proxy or load balancer in front of `serve` must use an **upstream idle timeout (or keep-alive timeout) below 75 seconds**. Otherwise the proxy can reuse a connection the server is already closing and return intermittent 502 errors. Leave `SERVER_IDLE_TIMEOUT` at its default of 75 unless the proxy's value cannot be lowered. In that case raise `SERVER_IDLE_TIMEOUT` above the proxy value.
 
-On Laravel Cloud, check in the environment's networking or load balancer settings (or with Laravel Cloud support) that the upstream keep-alive/idle timeout is below 75 seconds, and that `SERVER_IDLE_TIMEOUT` is not set to a lower value in the environment variables. Laravel Cloud's own timeout is not documented here: **verify it before the first deploy on 0.3.0** and write the confirmed value in this section.
+On Laravel Cloud, check in the environment's networking or load balancer settings (or with Laravel Cloud support) that the upstream keep-alive/idle timeout is below 75 seconds, and that `SERVER_IDLE_TIMEOUT` is not set to a lower value in the environment variables. Laravel Cloud's own timeout is not documented here: **verify it before the first deploy** and write the confirmed value in this section.
+
+**Slow uploads (since 0.4.0):** a request body that arrives slower than 16 KB per 60 seconds gets a 408 (`SERVER_BODY_TIMEOUT`, in seconds; `0` turns it off). Keep the default.
+
+**First deploy with `laravel-rust` 0.5.0:** "remember me" cookies from before stop working, so these people sign in once more. See [ADR 0092](adr/0092-laravel-rust-0-5-0-upgrade.md).

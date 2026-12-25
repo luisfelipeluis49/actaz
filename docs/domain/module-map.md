@@ -14,6 +14,7 @@
 - **Management reports** (#73, [ADR 0069](../adr/0069-management-reports.md)): read-only KPIs, tasks, receivables, and the CRM conversion and loss views, behind `relatorios.ver`. Page `/erp/relatorios`.
 - **Conversion reports** (admin-only, rule 15): [live opportunities combined with retained funnel aggregates, by creation month, practice area, loss reason, responsible lawyer and channel](../adr/0033-crm-conversion-reports.md). Page `/erp/crm/relatorios`.
 - **Retention and erasure**: [CRM schedule, conflict records and anonymized funnel totals](retention.md#crm-contacts-and-conflict-records) ([ADR 0030](../adr/0030-crm-retention-and-erasure.md)).
+- **Legitimate interest**: [balancing test of the website forms](lia-site-forms.md) (#510).
 - **Agenda & Tasks** (shared board across CRM / Law / ADM; see `docs/domain/agenda.md`)
 - **Conflict screening**: [opportunity opposing parties, firm-scoped checks before conversion, and immutable lawyer clearances](../adr/0025-crm-conflict-check.md).
 - **Customer-Service Funnel**: [Kanban board of opportunities with firm-defined stages and structured loss reasons](../adr/0023-crm-opportunities-and-funnel.md), [Versioned proposals, fee calculator, firm templates and seccional minimums](../adr/0027-crm-proposals-and-fee-engine.md)

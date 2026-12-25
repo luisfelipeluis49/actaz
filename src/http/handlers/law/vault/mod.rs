@@ -1,8 +1,7 @@
 use laravel::db;
-use laravel::http::middleware::LimitUploads;
 use laravel::prelude::*;
 
-use crate::http::middleware::secure_upload_csrf;
+use crate::http::middleware::{limit_secure_upload, secure_upload_csrf};
 use crate::models::{LegalCase, LegalCasePolicy, User, VaultDocument};
 use crate::services::crm_funnel::field_error;
 
@@ -31,13 +30,13 @@ pub fn routes(route: &mut Router) {
     route.get(PATH, index);
     route
         .post(PATH, store)
-        .middleware(LimitUploads::megabytes(11))
+        .middleware(limit_secure_upload(11))
         .middleware(secure_upload_csrf);
     route.get("/erp/juridico/documentos/arquivos/{id}", download);
     route.get("/erp/juridico/documentos/{id}/versoes/{version_id}", download_version);
     route
         .post("/erp/juridico/documentos/{id}/versoes", store_version)
-        .middleware(LimitUploads::megabytes(11))
+        .middleware(limit_secure_upload(11))
         .middleware(secure_upload_csrf);
     route.post(
         "/erp/juridico/documentos/{id}/versoes/{version_id}/restaurar",

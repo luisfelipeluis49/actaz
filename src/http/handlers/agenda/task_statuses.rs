@@ -14,7 +14,7 @@ use crate::models::{TaskPolicy, User, record_activity};
 pub struct TaskStatusForm {
     #[validate(
         required.message("Selecione uma coluna válida."),
-        one_of("todo", "in_progress", "done").message("Selecione uma coluna válida.")
+        one_of(["todo", "in_progress", "done"]).message("Selecione uma coluna válida.")
     )]
     pub status: String,
 }

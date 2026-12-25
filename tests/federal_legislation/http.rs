@@ -20,6 +20,7 @@ async fn authenticated_lawyer_can_browse_and_inspect_federal_legislation(app: Ap
     let index_res = app
         .get("/erp/juridico/legislacao?q=LGPD&norm_type=lei_ordinaria")
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .acting_as(&admin)
         .await;
     index_res.assert_status(200);
@@ -31,6 +32,7 @@ async fn authenticated_lawyer_can_browse_and_inspect_federal_legislation(app: Ap
     let show_res = app
         .get(format!("/erp/juridico/legislacao/{}", lgpd.id))
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .acting_as(&admin)
         .await;
     show_res.assert_status(200);

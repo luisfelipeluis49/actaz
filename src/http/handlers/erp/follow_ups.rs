@@ -30,7 +30,7 @@ pub fn routes(route: &mut Router) {
 #[derive(Serialize)]
 pub struct FollowUpFilters {
     /// `open` (pending and due, the default), `due`, `pending`, `done` or `cancelled`.
-    #[validate(one_of("open", "due", "pending", "done", "cancelled"))]
+    #[validate(one_of(["open", "due", "pending", "done", "cancelled"]))]
     pub status: Option<String>,
     /// Administrators only: `all` (the default), `mine_or_unassigned`, `mine`, `unassigned`, or a membership id.
     #[validate(max_length(20))]

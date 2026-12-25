@@ -19,10 +19,10 @@ use crate::support::validation::field_error;
 #[laravel::input]
 #[validate(authenticated)]
 pub struct StoreInteractionInput {
-    #[validate(one_of("ligacao", "email", "reuniao", "whatsapp", "nota", "agendamento", "documentos")
+    #[validate(one_of(["ligacao", "email", "reuniao", "whatsapp", "nota", "agendamento", "documentos"])
         .message("Selecione um tipo de interação válido."))]
     pub kind: Option<String>,
-    #[validate(one_of("entrada", "saida", "interna").message("Selecione uma direção válida."))]
+    #[validate(one_of(["entrada", "saida", "interna"]).message("Selecione uma direção válida."))]
     pub direction: Option<String>,
     #[validate(date_format("%Y-%m-%dT%H:%M").message("Informe a data e a hora da interação."))]
     pub occurred_at: String,
