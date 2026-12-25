@@ -18,7 +18,15 @@ The report compares monthly, quarterly and annual planned cents with ledger move
 
 ### One recognition for the accrual basis
 
-The view `finance_accrual_movements` (`2026_12_25_005300`) is the only place that says what the accrual basis recognizes: issued invoices at the gross fee, in the category of their fee title; the other titles that are not cancelled, paid or not; and the entries that are neither the settlement of a title nor its reversal. Each one counts in its competence month. The books, the budget and the tax estimate (ADR 0072) read it and differ only in the natures they show. Before #519 the books also counted titles of clients' money (`passivo_terceiros`), which are neither income nor expense of the firm.
+The view `finance_accrual_movements` (`2026_12_25_005300`) is the only place that says what the accrual basis recognizes: issued invoices at the gross fee, in the category of their fee title; the other titles that are not cancelled, paid or not; and the entries that are neither the settlement of a title nor its reversal. Each one counts in its competence month.
+
+A title counts at the price agreed. What a payment adds (late fee) or takes off (discount) is one more movement, marked `price_adjustment`, in the category of the title and in the month of the payment, below zero for a discount. A reversed payment takes the same amount back in the month of the reversal, so an earlier month never changes. The books and the budget count these movements; the tax estimate leaves them out (ADR 0072).
+
+The books, the budget and the tax estimate (ADR 0072) read it and differ only in the natures they show. Before #519 the books also counted titles of clients' money (`passivo_terceiros`), which are neither income nor expense of the firm.
+
+### An entry dated after today is forecast
+
+One rule everywhere (#519): money dated after today (São Paulo) has not moved yet. It is not in the balance of today, in the cash books, in the budget of a firm on the cash basis or in the cash basis of the tax estimate; the cash flow shows it as expected. A cash flow that starts after today starts from the balance expected on that day (what the accounts hold today, the entries booked ahead and the open titles due before it, without the titles already overdue) and the page says that this balance is a forecast. `ledger.csv` lists every entry of the period with its date, later days included, and the README of the export says so.
 
 ### Legal books
 

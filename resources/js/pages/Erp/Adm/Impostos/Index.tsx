@@ -59,10 +59,10 @@ function HeaderActions({ props }: { props: Props }) {
 const PLACES: Record<string, string> = {
     sem_aliquota_iss: 'iss',
     sem_resposta_reducao: 'nfse-ibscbs',
-    iss_fixo_sem_valor: 'iss_fixed_per_professional_brl',
+    iss_fixo_sem_valor: 'perfil/iss_fixed_per_professional_brl',
     simples_opcao_nao_informada: 'nfse-simples',
     simples_regime_caixa: 'regime',
-    rbt12_historico_curto: 'rbt12_override_brl',
+    rbt12_historico_curto: 'perfil/rbt12_override_brl',
 };
 
 function FixLink({ of: name, props }: { of: string; props: Props }) {
@@ -94,7 +94,7 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
                     <FixLink of={warning} props={props} />
                 </Notice>
             ))}
-            <TaxSummary shown={shown} />
+            <TaxSummary shown={shown} untilToday={!props.selected && props.month === props.current_month} />
             <TaxLines
                 lines={shown.lines}
                 notCalculated={Boolean(shown.not_calculated)}

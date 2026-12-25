@@ -149,3 +149,24 @@ async fn a_typed_amount_is_revenue_but_never_a_credit(app: Application) -> larav
 async fn draft_of(f: &Fixture, entry: i64, month: &str) -> laravel::Result<i64> {
     invoicing::create_draft(f.firm.id, f.client.id, &[entry], month, false, None, None, f.admin.id).await
 }
+
+/// By cash the current month goes up to today, with the share of the withholdings, and a later month has nothing yet.
+#[laravel::test]
+async fn by_cash_a_payment_dated_after_today_is_not_received_yet(app: Application) -> laravel::Result<()> {
+    let f = fixture(&app).await?;
+    set_regime(f.firm.id, "lucro_presumido", "caixa").await?;
+    let (_, title) = issue_invoice(&f, 1_000_000, "2027-10-01").await?;
+    let bank = account(&f).await?;
+    settle(&f, bank, title, 487_500, "2027-10-10").await?;
+    settle(&f, bank, title, 487_500, "2027-10-20").await?;
+    let received = async || {
+        let october = taxes::compute(f.firm.id, date(2027, 10, 1)).await?;
+        laravel::Result::Ok((october.gross_revenue_cents, october.credits.irrf_cents))
+    };
+    assert_eq!(received().await?, (500_000, 7_500));
+    let november = taxes::compute(f.firm.id, date(2027, 11, 1)).await?;
+    assert_eq!((november.gross_revenue_cents, november.credits.irrf_cents), (0, 0));
+    app.travel_to("2027-10-20T15:00:00Z".parse::<Timestamp>()?);
+    assert_eq!(received().await?, (1_000_000, 15_000));
+    Ok(())
+}

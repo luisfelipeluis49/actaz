@@ -5,6 +5,7 @@ use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db::{self, query};
 use laravel::model::create;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::json;
 
 mod access;

@@ -139,3 +139,69 @@ async fn client_money(office: &Office, amount_cents: i64, day: &str) -> laravel:
     .await?;
     Ok(())
 }
+
+/// A bill of the firm that nobody has paid yet.
+async fn bill(office: &Office, kind: &str, amount_cents: i64, due_on: &str) -> laravel::Result<()> {
+    let code = if kind == "pagar" {
+        "aluguel"
+    } else {
+        "honorarios_contratuais"
+    };
+    finance::create_titles(
+        office.firm.id,
+        finance::NewTitle {
+            kind,
+            category_id: category(office.firm.id, code).await?,
+            default_account_id: Some(office.bank),
+            contact_id: None,
+            legal_case_id: None,
+            description: "Título em aberto",
+            document_number: None,
+            issued_on: "2027-03-01",
+            due_on,
+            competence_month: "2027-03-01",
+            amount_cents,
+            installments: 1,
+            created_by: member_id(office.firm.id, office.admin.id).await?,
+            audit_user_id: office.admin.id,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// What is expected between today and the first day of the period is in the balance the period starts from.
+#[laravel::test]
+async fn a_period_that_starts_later_starts_from_the_forecast_of_that_day(app: Application) -> laravel::Result<()> {
+    let office = office(&app).await?;
+    let (firm_id, admin, bank) = (office.firm.id, &office.admin, Some(office.bank));
+    let fees = category(firm_id, "honorarios_contratuais").await?;
+    let rent = category(firm_id, "aluguel").await?;
+    entry(firm_id, admin, office.bank, fees, 1_000_000, "entrada", TODAY).await?;
+    entry(firm_id, admin, office.bank, rent, 300_000, "saida", LATER).await?;
+    entry(firm_id, admin, office.bank, fees, 1, "entrada", "2027-04-01").await?;
+    let balance = async |from: &str| {
+        let rows = finance_collection::cash_flow(firm_id, from, "2027-04-30", "day", bank).await?;
+        laravel::Result::Ok(rows.first().expect("a row").running_balance_cents.clone())
+    };
+    assert_eq!(balance("2027-04-01").await?, "700001", "the rent of 20/03 is counted");
+    assert_eq!(balance("2027-03-21").await?, "700001");
+    assert_eq!(balance(LATER).await?, "700000", "and only once");
+
+    bill(&office, "pagar", 50_000, TODAY).await?;
+    bill(&office, "receber", 20_000, "2027-03-31").await?;
+    bill(&office, "pagar", 7, "2027-04-01").await?;
+    assert_eq!(
+        balance("2027-04-01").await?,
+        "669994",
+        "and the open bills due before it"
+    );
+
+    let path = format!(
+        "/erp/financeiro/fluxo-de-caixa.csv?from=2027-04-01&until=2027-04-30&grouping=day&account_id={}",
+        office.bank
+    );
+    let csv = app.acting_as(admin).get(path).await.assert_ok().text();
+    assert!(csv.contains(",669994\r\n"), "{csv}");
+    Ok(())
+}

@@ -2,7 +2,7 @@ use laravel::db;
 use laravel::time::civil::Date;
 
 use super::calc;
-use super::computation::Credits;
+use super::computation::{Credits, today};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Revenue {
@@ -10,13 +10,19 @@ pub(super) struct Revenue {
     pub(super) credits: Credits,
 }
 
+/// Money dated after today is forecast (ADR 0044), so a period on the cash basis stops at the end of today.
+fn received_period(from: Date, until: Date) -> laravel::Result<(Date, Date)> {
+    let tomorrow = today()?.tomorrow().map_err(|_| laravel::abort(500))?;
+    Ok((from.min(tomorrow), until.min(tomorrow)))
+}
+
 /// Revenue and withholdings of `[from, until)`. Reimbursements, client funds, transfers and personal items never count.
 pub(super) async fn revenue(firm_id: i64, basis: &str, from: Date, until: Date) -> laravel::Result<Revenue> {
-    let (from, until) = (from.to_string(), until.to_string());
     if basis == "caixa" {
-        cash_revenue(firm_id, from, until).await
+        let (from, until) = received_period(from, until)?;
+        cash_revenue(firm_id, from.to_string(), until.to_string()).await
     } else {
-        accrual_revenue(firm_id, from, until).await
+        accrual_revenue(firm_id, from.to_string(), until.to_string()).await
     }
 }
 
@@ -98,13 +104,14 @@ async fn accrual_revenue(firm_id: i64, from: String, until: String) -> laravel::
     })
 }
 
-/// Gross revenue by competence month, with the recognition of the accrual book.
+/// Gross revenue by competence month, with the recognition of the accrual book, but at the price agreed.
+// TODO(legal): whether a late fee or a discount granted at the payment changes the base of the accrual estimate.
 async fn accrual_gross(firm_id: i64, from: String, until: String) -> laravel::Result<i64> {
     let gross = db::query!(
         "SELECT COALESCE(sum(CASE WHEN m.direction = 'entrada' THEN m.amount_cents ELSE -m.amount_cents END), 0)::bigint
            FROM finance_accrual_movements m
           WHERE m.firm_id = {firm_id} AND m.month >= {from}::date AND m.month < {until}::date
-            AND m.nature = 'receita' AND m.category_code <> 'reembolso_despesas'"
+            AND m.nature = 'receita' AND m.category_code <> 'reembolso_despesas' AND NOT m.price_adjustment"
     )
     .scalar::<i64>()
     .await?
@@ -140,7 +147,13 @@ pub(super) async fn withholding_warnings(
     from: Date,
     until: Date,
 ) -> laravel::Result<Vec<&'static str>> {
-    let (from, until, cash) = (from.to_string(), until.to_string(), basis == "caixa");
+    let cash = basis == "caixa";
+    let (from, until) = if cash {
+        received_period(from, until)?
+    } else {
+        (from, until)
+    };
+    let (from, until) = (from.to_string(), until.to_string());
     let (missing, typed) = db::query!(
         "SELECT COALESCE(bool_or(i.typed_withheld_cents IS NULL), false),
                 COALESCE(bool_or(i.typed_withheld_cents IS NOT NULL), false)

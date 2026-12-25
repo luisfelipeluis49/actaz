@@ -37,9 +37,10 @@ async fn uses_cash_basis(firm_id: i64) -> laravel::Result<bool> {
 }
 
 /// Planned and actual amounts of a year. The actual ones follow the basis of the books: the money of each day by cash,
-/// and by accrual the same movements as the books, unpaid bills and invoices included.
+/// up to today, and by accrual the same movements as the books, unpaid bills and invoices included.
 pub async fn budget_lines(firm_id: i64, year: i16) -> laravel::Result<Vec<BudgetLine>> {
     let cash_basis = uses_cash_basis(firm_id).await?;
+    let today = crate::services::finance::today()?;
     db::query!(
         "WITH budget AS (
             SELECT id FROM finance_budgets WHERE firm_id={firm_id} AND year={year}
@@ -50,7 +51,7 @@ pub async fn budget_lines(firm_id: i64, year: i16) -> laravel::Result<Vec<Budget
             FROM (
                 SELECT e.category_id,e.occurred_on AS recognized_on,c.nature,e.direction,e.amount_cents
                 FROM finance_entries e JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
-                WHERE {cash_basis} AND e.firm_id={firm_id}
+                WHERE {cash_basis} AND e.firm_id={firm_id} AND e.occurred_on<={today}::date
                 UNION ALL
                 SELECT a.category_id,a.month,a.nature,a.direction,a.amount_cents
                 FROM finance_accrual_movements a WHERE NOT {cash_basis} AND a.firm_id={firm_id}
@@ -79,11 +80,13 @@ pub async fn budget_lines(firm_id: i64, year: i16) -> laravel::Result<Vec<Budget
 }
 
 pub async fn personal_expenses(firm_id: i64, year: i16) -> laravel::Result<String> {
+    let today = crate::services::finance::today()?;
     db::query!(
         "SELECT COALESCE(sum(CASE WHEN e.direction='saida' THEN e.amount_cents ELSE -e.amount_cents END),0)::text FROM finance_entries e
          JOIN finance_categories c ON c.firm_id=e.firm_id AND c.id=e.category_id
          JOIN firms f ON f.id=e.firm_id
          WHERE e.firm_id={firm_id} AND c.nature='despesa_pessoal'
+          AND (f.revenue_recognition<>'caixa' OR e.occurred_on<={today}::date)
           AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) >= make_date({year}::int,1,1)
           AND (CASE WHEN f.revenue_recognition='caixa' THEN e.occurred_on ELSE e.competence_month END) < make_date({year}::int+1,1,1)"
     ).scalar::<String>().await.map(|value|value.unwrap_or_else(||"0".to_owned()))

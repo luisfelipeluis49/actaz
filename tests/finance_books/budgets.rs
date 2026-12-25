@@ -4,6 +4,7 @@ use app::models::{Firm, User};
 use app::services::{finance, finance_books};
 use laravel::db::query;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::json;
 
 #[laravel::test]
@@ -92,8 +93,10 @@ async fn plain_entry(
 }
 
 #[laravel::test]
-async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(_: Application) -> laravel::Result<()> {
+async fn budgets_include_actual_only_rows_reversals_and_cross_year_exports(app: Application) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
+    // The movements below have happened: a later one would be forecast.
+    app.travel_to("2028-02-01T15:00:00Z".parse::<Timestamp>()?);
     query!("UPDATE firms SET legal_form='autonomo_pf',tax_regime='carne_leao',revenue_recognition='caixa' WHERE id={firm.id}").update().await?;
     let bank = account(firm.id, &admin, "Orçamento reversões").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;
@@ -293,9 +296,11 @@ async fn assert_personal_and_restore_cash(firm_id: i64) -> laravel::Result<()> {
 
 #[laravel::test]
 async fn budget_actual_follows_recognition_and_excludes_personal_transfers_and_third_party_passives(
-    _: Application,
+    app: Application,
 ) -> laravel::Result<()> {
     let (firm, admin, _) = setup().await?;
+    // The movements below have happened: a later one would be forecast.
+    app.travel_to("2028-02-01T15:00:00Z".parse::<Timestamp>()?);
     let bank = account(firm.id, &admin, "Books test").await?;
     let second_bank = account(firm.id, &admin, "Books transfer").await?;
     let revenue = category(firm.id, "honorarios_contratuais").await?;

@@ -117,7 +117,7 @@ function InvoiceList({ props }: { props: Props }) {
     );
 }
 
-const NFSE_ERROR_KEYS = ['nfse', 'preview', 'reason_text', 'reason_code', 'reason'];
+const NFSE_ERROR_KEYS = ['nfse', 'preview', 'certificate', 'cert_custody', 'reason_text', 'reason_code', 'reason'];
 
 function PageErrorsBanner() {
     const errors = usePage().props.errors as Record<string, string | undefined> | undefined;

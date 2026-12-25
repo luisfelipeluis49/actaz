@@ -9,6 +9,7 @@ import {
     flowSummary,
     LateTitles,
     LowBalance,
+    StartsLater,
     useFlowFilters,
 } from '../../../components/finance/part-b/cash-flow/FlowHead';
 import { FlowTable } from '../../../components/finance/part-b/cash-flow/FlowTable';
@@ -55,7 +56,8 @@ export default function CashFlow(page: FlowPage) {
             <div className="space-y-6">
                 <LowBalance flow={flow} grouping={shown.grouping} />
                 <FlowFilterBar accounts={accounts} {...choices} />
-                {flow.balanceToday === null ? (
+                <StartsLater flow={flow} from={shown.from} />
+                {flow.startingBalance === null ? (
                     <NoMovement filters={choices.filters} />
                 ) : (
                     <>
@@ -63,7 +65,7 @@ export default function CashFlow(page: FlowPage) {
                             <FlowChart flow={flow} grouping={shown.grouping} now={now} />
                             <LateTitles overdue={flow.overdue} />
                         </Section>
-                        <FlowTable page={page} balanceToday={flow.balanceToday} now={now} />
+                        <FlowTable page={page} startingBalance={flow.startingBalance} now={now} />
                     </>
                 )}
             </div>

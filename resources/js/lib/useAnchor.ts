@@ -1,10 +1,14 @@
 import { useEffect } from 'react';
 
-/** The element of an address such as `#nfse-ibscbs`; when that field is not on the page, the part before the hyphen. */
+/**
+ * The field of an address such as `#nfse-ibscbs` or `#perfil/rbt12_override_brl`; when it is not on the page for this
+ * person, the part of the page before the hyphen or the slash.
+ */
 function target(hash: string): HTMLElement | null {
-    const id = decodeURIComponent(hash.slice(1));
-    if (!id) return null;
-    return document.getElementById(id) ?? document.getElementById(id.split('-')[0] ?? id);
+    const place = decodeURIComponent(hash.slice(1));
+    if (!place) return null;
+    const field = place.split('/').at(-1) ?? place;
+    return document.getElementById(field) ?? document.getElementById(place.split(/[-/]/)[0]);
 }
 
 /** Two seconds of frames: more than the time that a `<details>` takes to open. */

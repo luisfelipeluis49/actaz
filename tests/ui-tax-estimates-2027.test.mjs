@@ -455,7 +455,7 @@ await test('on the cash basis the page says which taxes follow the money and whi
         indexProps({ computation: { ...computation, services_cents: '2500000' } }),
     );
     const text = spaces(cash.container.textContent);
-    assert.match(text, /Recebido no mêsR\$ 10\.000,00/);
+    assert.match(text, /Recebido no mês, com os impostos retidosR\$ 10\.000,00/);
     assert.match(text, /Serviços do mêsR\$ 25\.000,00/);
     assert.match(text, /IRPJ e CSLL são calculados sobre o que o escritório recebeu/);
     const basis = [...cash.container.querySelectorAll('tbody th')].map((cell) => cell.textContent);
@@ -467,16 +467,42 @@ await test('on the cash basis the page says which taxes follow the money and whi
         'ISSsobre os serviços do mês',
     ]);
     await cash.unmount();
+
+    const fixed = [...computation.lines.slice(0, 4), { ...taxLine('iss'), base_cents: '0', rate_ppm: 0 }];
+    const perPerson = await render(
+        ImpostosIndex,
+        indexProps({ computation: { ...computation, lines: fixed, services_cents: '2500000' } }),
+    );
+    const said = spaces(perPerson.container.textContent);
+    assert.match(said, /ISSvalor fixo por profissional/);
+    assert.match(said, /CBS e IBS são calculados sobre os serviços .* O ISS é um valor fixo por profissional\./);
+    assert.doesNotMatch(said, /CBS, IBS e ISS são calculados/);
+    await perPerson.unmount();
     const other = await render(ImpostosIndex, indexProps({ computation }));
     assert.doesNotMatch(other.container.textContent, /sobre os serviços do mês|sobre o recebido no mês/);
     await other.unmount();
+});
+
+await test('on the cash basis the month that has not ended says "até hoje"', async () => {
+    const label = async (computation, month) => {
+        const props = indexProps({ month, computation: { ...BASE_COMPUTATION, ...computation } });
+        const view = await render(ImpostosIndex, props);
+        const said = view.container.querySelector('dl dt').textContent;
+        await view.unmount();
+        return said;
+    };
+    const twoAmounts = { services_cents: '2500000' };
+    assert.equal(await label(twoAmounts, '2027-10'), 'Recebido no mês até hoje, com os impostos retidos');
+    assert.equal(await label(twoAmounts, '2027-06'), 'Recebido no mês, com os impostos retidos');
+    assert.equal(await label({}, '2027-10'), 'Receita bruta do mês até hoje');
+    assert.equal(await label({ basis: 'competencia' }, '2027-10'), 'Receita bruta do mês');
 });
 
 await test('a notice about a missing answer leads to the field, for who may open the settings', async () => {
     const places = {
         sem_aliquota_iss: '#iss',
         sem_resposta_reducao: '#nfse-ibscbs',
-        iss_fixo_sem_valor: '#iss_fixed_per_professional_brl',
+        iss_fixo_sem_valor: '#perfil/iss_fixed_per_professional_brl',
     };
     const fixLink = (view) => view.container.querySelector('a[href*="/config#"]');
     for (const [reason, place] of Object.entries(places)) {
@@ -522,6 +548,15 @@ await test('the settings open the part that the address names, and say who chang
     const part = await open('#nfse-ibscbs', {});
     assert.equal(document.activeElement.id, 'nfse');
     await part.unmount();
+    // A field of the profile, and the part it is in for a person who may not change it.
+    for (const [allowed, id] of [
+        [true, 'rbt12_override_brl'],
+        [false, 'perfil'],
+    ]) {
+        const profile = await open('#perfil/rbt12_override_brl', { can_manage_profile: allowed });
+        assert.equal(document.activeElement.id, id);
+        await profile.unmount();
+    }
 
     const finance = await open('', { is_admin: false, can_manage_profile: false, profile: null, nfse: null });
     const text = finance.container.textContent;
