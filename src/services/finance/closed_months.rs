@@ -69,6 +69,21 @@ pub(crate) async fn ensure_open_tx(
     Ok(())
 }
 
+/// The fee of an invoice belongs to its competence month, and the withheld taxes to the day of issue.
+pub(crate) async fn ensure_emission_open_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    competence_month: &str,
+    issued_on: &str,
+) -> laravel::Result<()> {
+    ensure_open_tx(tx, firm_id, "issued_on", issued_on).await?;
+    if is_closed_tx(tx, firm_id, competence_month).await? {
+        let way_out = "Faça o rascunho com um mês aberto";
+        return Err(closed_month_error("issued_on", competence_month, way_out));
+    }
+    Ok(())
+}
+
 /// "Junho de 2027 está fechado. {way_out} ou peça a um administrador para reabrir o mês."
 pub(crate) fn closed_month_error(field: &str, day: &str, way_out: &str) -> laravel::Error {
     let name = month_name(day);

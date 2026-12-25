@@ -15,6 +15,7 @@ import {
     ViewingNotice,
 } from '../../../../components/adm/impostos/TaxReport';
 import { buttonClasses, EmptyState } from '../../../../components/ui';
+import { CLOSING_PAGE, closingText } from '../../../../i18n/month-closing';
 import { impostosPtBR as t, shortDate, TAX_SETTINGS } from '../../../../i18n/impostos';
 import ErpLayout from '../../../../layouts/ErpLayout';
 
@@ -32,6 +33,9 @@ interface Props {
     can_export: boolean;
     can_confirm: boolean;
     can_open_settings: boolean;
+    /** The month is closed; `stored_estimate` when the amounts are those of the closing. */
+    month_closed?: boolean;
+    stored_estimate?: boolean;
     unreceived_2026?: Unreceived2026 | null;
     /** First day of the rules that ActaZ calculates. */
     rules_start: string;
@@ -75,11 +79,24 @@ function FixLink({ of: name, props }: { of: string; props: Props }) {
     );
 }
 
+function ClosedNotice({ props }: { props: Props }) {
+    if (!props.month_closed || props.selected) return null;
+    return (
+        <Notice tone="info" role="note">
+            {props.stored_estimate ? closingText.taxNotice : closingText.taxNoticePlain}{' '}
+            <Link className="ax-focus-ring rounded-control underline" href={`${CLOSING_PAGE}?month=${props.month}`}>
+                {closingText.goToClosing}
+            </Link>
+        </Notice>
+    );
+}
+
 function Report({ props, shown }: { props: Props; shown: Computation }) {
     return (
         <>
             <MonthPicker month={props.month} />
             {props.selected && <ViewingNotice sequence={props.selected.row.sequence} month={props.month} />}
+            <ClosedNotice props={props} />
             <PeriodLine shown={shown} regApIbsCbsSn={props.selected ? null : props.fiscal.reg_ap_ibscbs_sn} />
             {shown.not_calculated && (
                 <Notice tone="warning">
@@ -109,6 +126,7 @@ function Report({ props, shown }: { props: Props; shown: Computation }) {
                 canManage={props.can_manage}
                 canConfirm={props.can_confirm}
                 notCalculated={Boolean(props.computation?.not_calculated)}
+                monthClosed={Boolean(props.month_closed)}
             />
         </>
     );

@@ -100,8 +100,7 @@ function OpenMonth({ review, canClose }: { review: Review; canClose: boolean }) 
 
 function ReopenDialog({ month, onClose }: { month: string; onClose: () => void }) {
     const form = useForm({ month, reason: '' });
-    const submit = () =>
-        form.post(`${CLOSING_PAGE}/reaberturas`, { preserveScroll: true, onSuccess: onClose });
+    const submit = () => form.post(`${CLOSING_PAGE}/reaberturas`, { preserveScroll: true, onSuccess: onClose });
     return (
         <FormDialog
             title={text.reopenTitle(month)}

@@ -88,7 +88,6 @@ pub(super) async fn settle_title_tx_source(
         provider: provider.as_ref(),
     };
     let amount = settle.validated_amount()?;
-    let encrypted = crypt::encrypt_string("Baixa de título")?;
     let loaded = settle.load_tx(tx).await?;
     ensure_open_tx(tx, firm_id, "paid_on", input.paid_on).await?;
     if let Some(outcome) = settle.provider_gate_tx(tx).await? {
@@ -104,7 +103,9 @@ pub(super) async fn settle_title_tx_source(
     {
         return settle.excess_outcome();
     }
-    let entry_id = settle.post_tx(tx, &loaded, amount, &encrypted).await?;
+    let entry_id = settle
+        .post_tx(tx, &loaded, amount, &crypt::encrypt_string("Baixa de título")?)
+        .await?;
     if paid.checked_add(input.principal_cents) == Some(loaded.title.amount_cents) {
         settle.close_collection_tx(tx).await?;
     }

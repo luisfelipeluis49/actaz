@@ -208,7 +208,6 @@ pub(crate) async fn undo_title_settlement_tx(
     reversed_on: &str,
 ) -> laravel::Result<i64> {
     let encrypted = crypt::encrypt_string("Estorno de baixa")?;
-    let now = laravel::now().timestamp();
     lock_firm_update_tx(tx, firm_id).await?;
     ensure_open_tx(tx, firm_id, "reversed_on", reversed_on).await?;
     let snapshot = settlement_snapshot_tx(tx, firm_id, settlement_id).await?;
@@ -217,7 +216,7 @@ pub(crate) async fn undo_title_settlement_tx(
     let reversal_id = insert_undo_entry_tx(tx, firm_id, &snapshot, (&encrypted, created_by, reversed_on)).await?;
     copy_entry_link_tx(tx, firm_id, snapshot.entry_id, reversal_id).await?;
     mark_settlement_reversed_tx(tx, firm_id, settlement_id, reversal_id).await?;
-    reactivate_reminders_tx(tx, firm_id, snapshot.title_id, now).await?;
+    reactivate_reminders_tx(tx, firm_id, snapshot.title_id, laravel::now().timestamp()).await?;
     crate::services::case_expenses::sync_title_lifecycle_tx(tx, firm_id, snapshot.title_id).await?;
     crate::services::case_fees::sync_event_after_title_reversal_tx(
         tx,

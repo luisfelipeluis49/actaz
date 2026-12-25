@@ -134,7 +134,7 @@ export function NfseInvoicePanel({
             )}
             {doc && <NfseDownloadLinks invoiceId={invoice.id} doc={doc} />}
             <NfseCancelSection
-                invoiceId={invoice.id}
+                invoice={invoice}
                 canCancel={doc?.status === 'autorizada' && canManage}
                 onClosed={onClosed}
             />

@@ -393,6 +393,14 @@
     },
     {
         "menu": "sidebar",
+        "label": "Fechamento do mês",
+        "href": "/erp/financeiro/fechamento",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
         "label": "Exportação contábil",
         "href": "/erp/financeiro/exportacao",
         "permissions": [],

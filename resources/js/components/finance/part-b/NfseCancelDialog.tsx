@@ -1,9 +1,11 @@
-import { useForm } from '@inertiajs/react';
+import { useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { invoicingText as text } from '../../../i18n/invoicing';
+import { closingText } from '../../../i18n/month-closing';
 import { FormDialog, WIDE } from '../../deadlines/FormDialog';
 import { Button, FormField, Input, Notice, Select } from '../../ui';
+import type { Invoice } from './invoicing-types';
 import { formFailure } from './request-failure';
 
 const t = text.nfse;
@@ -61,16 +63,23 @@ export function CancelDialog({ invoiceId, onClose, notice }: CancelDialogProps) 
     );
 }
 
+/** The note of a closed month can be cancelled, but its invoice cannot: said before the note is gone. */
+function useClosedMonthNotice(month: string) {
+    const { closed_months: closed = [] } = usePage<{ closed_months?: string[] }>().props;
+    return closed.includes(month) ? closingText.cancelNoteOfClosedMonth(month) : undefined;
+}
+
 export function NfseCancelSection({
-    invoiceId,
+    invoice,
     canCancel,
     onClosed,
 }: {
-    invoiceId: number;
+    invoice: Pick<Invoice, 'id' | 'competence_month'>;
     canCancel: boolean;
     onClosed: () => void;
 }) {
     const [open, setOpen] = useState(false);
+    const notice = useClosedMonthNotice(invoice.competence_month);
     const close = () => {
         setOpen(false);
         onClosed();
@@ -82,7 +91,7 @@ export function NfseCancelSection({
                     {t.cancelTitle}
                 </Button>
             )}
-            {open && <CancelDialog invoiceId={invoiceId} onClose={close} />}
+            {open && <CancelDialog invoiceId={invoice.id} notice={notice} onClose={close} />}
         </>
     );
 }

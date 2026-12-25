@@ -12,6 +12,8 @@ export function monthName(month: string): string {
     });
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export const closingText = {
@@ -47,8 +49,9 @@ export const closingText = {
     closeTitle: (month: string) => `Fechar ${monthName(month)}?`,
     closeBody:
         'O mês fica somente para leitura para todos. Só um administrador pode reabrir, com um motivo que fica registrado.',
-    cannotClose: 'Para fechar o mês, é preciso poder gerir o financeiro e, quando o escritório tem impostos, também os impostos.',
-    isClosed: (month: string) => `${monthName(month).replace(/^./, (first) => first.toUpperCase())} está fechado.`,
+    cannotClose:
+        'Para fechar o mês, é preciso poder gerir o financeiro e, quando o escritório tem impostos, também os impostos.',
+    isClosed: (month: string) => `${capital(monthName(month))} está fechado.`,
     lateCorrection:
         'Para corrigir algo deste mês, registre o lançamento em um mês aberto e informe em “Corrige um mês fechado” que ele se refere a este.',
     reopen: 'Reabrir mês',
@@ -69,4 +72,7 @@ export const closingText = {
     taxNotice: 'Este mês está fechado. Estes são os valores guardados no fechamento.',
     taxNoticePlain: 'Este mês está fechado.',
     goToClosing: 'Ver o fechamento',
+    confirmedByClosing: 'O mês está fechado: a estimativa não muda e não precisa de nova conferência.',
+    cancelNoteOfClosedMonth: (month: string) =>
+        `${capital(monthName(month))} está fechado. A nota pode ser cancelada, mas a fatura só pode ser cancelada depois que um administrador reabrir o mês.`,
 };

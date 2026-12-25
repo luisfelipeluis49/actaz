@@ -12,7 +12,7 @@ function MonthLink({ row, current }: { row: MonthRow; current: boolean }) {
                 href={`${CLOSING_PAGE}?month=${row.month}`}
                 aria-current={current ? 'page' : undefined}
                 className={cn(
-                    'ax-focus-ring flex items-center justify-between gap-3 rounded-control px-3 py-2 text-sm text-foreground hover:bg-hover',
+                    'ax-focus-ring flex items-center justify-between gap-3 rounded-control px-3 py-2 text-sm text-foreground hover:bg-surface-subtle',
                     current && 'bg-neutral-subtle font-semibold',
                 )}
             >

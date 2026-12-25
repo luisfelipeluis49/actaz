@@ -319,9 +319,6 @@ async fn replace_payment_tx(
     ) {
         return Ok(());
     }
-    if keep_payment {
-        finance::ensure_open_tx(tx, firm_id, "paid_on", occurred_on).await?;
-    }
     reverse_payment_tx(tx, firm_id, payment.0, input).await?;
     if keep_payment {
         let posting = PaymentPosting {
