@@ -10,6 +10,7 @@ pub use cases::{index, show_case};
 pub use login::{privacy, request_login, show_code, show_login, show_magic_confirm, verify_code, verify_magic};
 pub use uploads::upload_document;
 
+use crate::config::deployment::counts_as_production;
 use crate::models::Firm;
 use crate::services::portal::{AuthenticatedPortalClient, PORTAL_SESSION_COOKIE, SESSION_MAX_HOURS};
 use axum::extract::FromRequestParts;
@@ -36,25 +37,32 @@ impl<S: Send + Sync> FromRequestParts<S> for PortalClient {
     }
 }
 
+/// Who sent a request of the portal. `require_portal_session` notes it, because only the whole request knows the
+/// client's address behind a proxy (#486).
+#[derive(Clone)]
 pub struct ClientMeta {
     pub ip: Option<String>,
     pub user_agent: Option<String>,
+}
+
+impl ClientMeta {
+    pub fn of(request: &Request) -> Self {
+        Self {
+            ip: request_ip(request),
+            user_agent: request_ua(request),
+        }
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientMeta {
     type Rejection = laravel::Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let user_agent = parts
-            .headers
-            .get(http::header::USER_AGENT)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let ip = parts
+        parts
             .extensions
-            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-            .map(|c| c.0.ip().to_string());
-        Ok(Self { ip, user_agent })
+            .get::<Self>()
+            .cloned()
+            .ok_or_else(|| laravel::abort(401))
     }
 }
 
@@ -193,9 +201,9 @@ pub(super) async fn enforce_firm_upload_limit(firm_id: i64) -> laravel::Result<(
 
 fn portal_cookie_secure() -> bool {
     let cfg = laravel::config();
-    cfg.session.secure.unwrap_or_else(|| {
-        cfg.app.url.starts_with("https://") || cfg.app.env == laravel::config::app::Environment::Production
-    })
+    cfg.session
+        .secure
+        .unwrap_or_else(|| cfg.app.url.starts_with("https://") || counts_as_production(&cfg.app.env))
 }
 
 fn portal_session_cookie(raw_token: String) -> Cookie {

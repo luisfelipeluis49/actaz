@@ -1,3 +1,4 @@
+use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::resolve_public_firm;
 use crate::services::crm_funnel::field_error;
 use crate::services::portal::{self};
@@ -25,12 +26,12 @@ pub async fn show_login(request: Request) -> laravel::Result<Page> {
 }
 
 pub async fn request_login(request: Request) -> laravel::Result<Redirect> {
-    let origin = request.origin();
     let ip = request_ip(&request);
     let ua = request_ua(&request);
     let firm = resolve_public_firm(&request)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
+    let origin = firm_address(&request, &firm);
     enforce_firm_auth_limit(firm.id).await?;
     if let Some(ip_str) = ip.as_deref() {
         enforce_firm_ip_login_limit(firm.id, ip_str).await?;

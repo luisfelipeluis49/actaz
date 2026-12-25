@@ -174,7 +174,7 @@ async fn assert_expired_invite_is_refused(
     // Expired invite cannot be accepted
     let (_, raw_expired) = user_lifecycle::invite_member(user_lifecycle::InviteParams {
         firm: firm_a,
-        actor_user_id: admin_a.id,
+        actor_user_id: Some(admin_a.id),
         name: "Expirado",
         email: "expirado@exemplo.com.br",
         profile_id: autonomous_prof.id,

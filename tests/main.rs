@@ -88,6 +88,7 @@ mod pii_redaction_runtime;
 mod pii_redaction_services;
 mod pii_redaction_whatsapp;
 mod process_monitoring;
+mod production_start;
 mod public_api;
 mod publication_reviews;
 mod publication_watchlists;

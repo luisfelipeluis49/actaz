@@ -9,7 +9,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::validation::ValidRequest;
 
-use super::{PATH, ensure_connection, field_error};
+use super::{PATH, ensure_connection, field_error, webhook_url};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -194,12 +194,13 @@ pub(super) async fn show_secret_reveal(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::manage, ctx.firm.id).await?;
     let (token, public_id) = payments::consume_secret_reveal(ctx.firm.id, user.id, &id).await?;
+    let webhook_url = webhook_url(&request, &ctx.firm, &public_id);
     Ok(inertia::render(
         "Erp/Finance/WebhookToken",
         props! {
             firm => ctx.firm,
             token => token,
-            webhook_url => format!("{}/webhooks/pagamentos/asaas/{public_id}", request.origin()),
+            webhook_url => webhook_url,
         },
     )
     .without_ssr()

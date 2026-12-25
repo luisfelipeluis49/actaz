@@ -3,6 +3,7 @@ use laravel::model::update;
 use laravel::prelude::*;
 use serde_json::json;
 
+use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
     Contact, ContactPolicy, Deadline, DocumentRequirement, LegalCase, LegalCasePolicy, PortalAccessPolicy, Publication,
@@ -352,9 +353,9 @@ async fn update_requirement_portal(
     Params((case_id, id)): Params<(i64, i64)>,
     request: Request,
 ) -> laravel::Result<Redirect> {
-    let origin = request.origin();
-    let input = request.parse::<RequirementPortalInput>()?;
     let ctx = FirmContext::resolve_for_user(&user).await?;
+    let origin = firm_address(&request, &ctx.firm);
+    let input = request.parse::<RequirementPortalInput>()?;
     user.authorize(PortalAccessPolicy::manage, ctx.firm.id).await?;
     let legal_case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
     user.authorize(LegalCasePolicy::update, &legal_case).await?;
@@ -379,7 +380,7 @@ async fn update_requirement_portal(
     })
     .await?;
     if input.portal_requested && !was_requested {
-        let portal_url = format!("{}/portal/processos/{}", origin.trim_end_matches('/'), legal_case.id);
+        let portal_url = format!("{}/portal/processos/{}", origin, legal_case.id);
         notify_requested_client(&ctx, &mut req, &portal_url).await?;
     }
 

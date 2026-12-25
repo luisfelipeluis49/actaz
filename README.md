@@ -21,11 +21,11 @@ cargo run -- db:seed
 laravel dev
 ```
 
-Visit `http://127.0.0.1:8000`. The seeder creates a demo firm and users such as `admin@gammarogoncalves.com.br`, with password `password`.
+Visit `http://127.0.0.1:8000`. With `APP_ENV=local`, the seeder creates a demo firm and users such as `admin@gammarogoncalves.com.br`, with password `password`.
 
 ### Seeding after migrations
 
-Permissions and their grants to the access profiles come from the seeder (`database/seeders/mod.rs`), not from migrations. **After pulling or deploying changes that add permissions, run the seeder again**, locally and in every environment:
+Permissions and their grants to the access profiles come from the seeder (`database/seeders/reference.rs`), not from migrations. **After pulling or deploying changes that add permissions, run the seeder again**, locally and in every environment:
 
 ```sh
 cargo run -- db:seed                 # local
@@ -33,6 +33,8 @@ cargo run -- db:seed                 # local
 ```
 
 The seeder is idempotent: it skips records that already exist. Until it runs, users don't hold the new permissions and get 403 on those pages. For example, after the Agenda & Tarefas module (#26), every agenda page returns 403 until `agenda.view` and `agenda.manage` are seeded.
+
+The demo firm and its users (`database/seeders/demo.rs`) are created only with `APP_ENV=local` or `testing`. Everywhere else, create a firm with `firm:create`; see [docs/deploy.md](./docs/deploy.md#first-start-of-a-new-server-486).
 
 The seeder doesn't update existing rows. If seeded content changes, such as the demo firm's FAQ, update existing databases by hand or with a migration.
 

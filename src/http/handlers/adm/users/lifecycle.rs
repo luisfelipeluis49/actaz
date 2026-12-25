@@ -3,6 +3,7 @@ use laravel::http::Request;
 use laravel::prelude::*;
 
 use super::ensure_firm_member;
+use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FirmUserPolicy, Profile, User};
 use crate::services::sod::{self, SodRule};
@@ -24,12 +25,12 @@ pub struct InviteMemberInput {
 pub async fn invite(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
-    let origin = request.origin();
+    let origin = firm_address(&request, &ctx.firm);
     let input: InviteMemberInput = request.validate().await?;
 
     user_lifecycle::invite_member(user_lifecycle::InviteParams {
         firm: &ctx.firm,
-        actor_user_id: user.id,
+        actor_user_id: Some(user.id),
         name: &input.name,
         email: &input.email,
         profile_id: input.profile_id,
@@ -56,7 +57,7 @@ pub async fn resend_invite(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
     ensure_firm_member(ctx.firm.id, member_id).await?;
-    let origin = request.origin();
+    let origin = firm_address(&request, &ctx.firm);
     let input: RevisionInput = request.validate().await?;
 
     user_lifecycle::resend_invite(&ctx.firm, user.id, member_id, input.revision, &origin).await?;
@@ -73,7 +74,7 @@ pub async fn cancel_invite(
     user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
     ensure_firm_member(ctx.firm.id, member_id).await?;
 
-    user_lifecycle::cancel_invite(ctx.firm.id, user.id, member_id, input.revision).await?;
+    user_lifecycle::cancel_invite(ctx.firm.id, Some(user.id), member_id, input.revision).await?;
 
     Ok(Redirect::to("/adm/users").with("status", "Convite cancelado."))
 }

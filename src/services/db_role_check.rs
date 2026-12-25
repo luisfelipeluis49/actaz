@@ -7,6 +7,9 @@
 use laravel::config::app::Environment;
 use laravel::db;
 
+use super::patient_query::ask;
+use crate::config::deployment::counts_as_production;
+
 /// Attributes of the runtime role, read from `pg_roles`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, db::FromRow)]
 pub struct RoleAttributes {
@@ -33,7 +36,7 @@ pub enum Verdict {
 pub enum Outcome {
     /// Not production, or not serving HTTP.
     Skipped,
-    /// The query failed or returned no row; the app keeps booting.
+    /// `pg_roles` has no row for the role; the app keeps booting.
     Unverified,
     Checked(Verdict),
 }
@@ -63,33 +66,27 @@ pub fn serves_http(args: &[String]) -> bool {
     command.is_none_or(|arg| arg == "serve")
 }
 
-/// The check only runs in production and only while serving HTTP.
-pub fn enforced(env: Environment, args: &[String]) -> bool {
-    env == Environment::Production && serves_http(args)
+/// The start checks run where the rules of production apply, and only while serving HTTP.
+pub fn enforced(env: &Environment, args: &[String]) -> bool {
+    counts_as_production(env) && serves_http(args)
 }
 
 /// Runs the check for `env` and process `args` against the current database connection.
 pub async fn run(env: Environment, args: &[String]) -> laravel::Result<Outcome> {
-    if !enforced(env, args) {
+    if !enforced(&env, args) {
         return Ok(Outcome::Skipped);
     }
-    let role = match current_role().await {
-        Ok(Some(role)) => role,
-        Ok(None) => {
-            tracing::warn!("database role check: no pg_roles row for current_user; skipping");
-            return Ok(Outcome::Unverified);
-        }
-        Err(error) => {
-            tracing::warn!(%error, "database role check: the role query failed; skipping");
-            return Ok(Outcome::Unverified);
-        }
+    let Some(role) = ask("database role check", current_role).await? else {
+        tracing::warn!("database role check: no pg_roles row for current_user; skipping");
+        return Ok(Outcome::Unverified);
     };
     let verdict = assess(role);
     log_verdict(verdict, role);
     Ok(Outcome::Checked(verdict))
 }
 
-/// The boot hook (`booted` in `src/app.rs`): refuses to start only for a confirmed superuser.
+/// The boot hook (`booted` in `src/app.rs`): refuses to start for a superuser, and when the database does
+/// not answer.
 pub async fn boot_check() -> laravel::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(laravel::config().app.env.clone(), &args).await? {
@@ -172,9 +169,10 @@ mod tests {
 
     #[test]
     fn enforced_only_in_production_while_serving() {
-        assert!(enforced(Environment::Production, &args(&["serve"])));
-        assert!(!enforced(Environment::Production, &args(&["migrate"])));
-        assert!(!enforced(Environment::Local, &args(&["serve"])));
-        assert!(!enforced(Environment::Testing, &args(&[])));
+        assert!(enforced(&Environment::Production, &args(&["serve"])));
+        assert!(enforced(&Environment::Other("prod".to_owned()), &args(&["serve"])));
+        assert!(!enforced(&Environment::Production, &args(&["migrate"])));
+        assert!(!enforced(&Environment::Local, &args(&["serve"])));
+        assert!(!enforced(&Environment::Testing, &args(&[])));
     }
 }

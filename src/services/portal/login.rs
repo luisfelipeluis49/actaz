@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 
 use crate::mail::PortalLoginCodeMail;
 use crate::models::{Contact, Firm, PortalAccess, PortalLoginToken};
+use crate::services::mail_delivery::mail_goes_to_the_log;
 use crate::services::mail_outbox::{self, CATEGORY_PORTAL_LOGIN, DeliverMailOutbox, NewOutboxMail};
+use crate::support::validation::field_error;
 use laravel::config::app::Environment;
 use laravel::crypt;
 use laravel::db;
@@ -27,6 +29,7 @@ pub async fn request_login(
     ip: Option<&str>,
     user_agent: Option<&str>,
 ) -> laravel::Result<()> {
+    ensure_login_can_leave()?;
     let started = Instant::now();
     let issued = try_issue_login(firm, email, base_origin, ip, user_agent).await?;
     if !issued {
@@ -35,6 +38,18 @@ pub async fn request_login(
     enforce_timing_floor(started).await;
     if issued {
         let _ = queue::dispatch(DeliverMailOutbox::default()).await;
+    }
+    Ok(())
+}
+
+/// Refuses a login whose secret link and code would end in the log of a production server. It asks nothing about the
+/// address, so the answer does not reveal who is a client.
+fn ensure_login_can_leave() -> laravel::Result<()> {
+    if mail_goes_to_the_log(&laravel::config()) {
+        return Err(field_error(
+            "email",
+            "O envio de e-mails ainda não está configurado neste portal. Fale com o escritório.",
+        ));
     }
     Ok(())
 }

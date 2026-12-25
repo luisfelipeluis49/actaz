@@ -10,9 +10,78 @@ ActaZ compiles to a single Rust binary (`app`) with an optional Node.js Inertia 
 - **Deploy migration command:** `./target/release/app migrate --force`
 - **Backfill contact match keys (once on the #174 deploy, before traffic):** `./target/release/app contacts:backfill-match-keys`. It is idempotent and batched per firm; run it right after `migrate --force` and before opening traffic because capture, WhatsApp, and client-portal lookups read only from `contact_match_keys` (no fallback scan).
 - **Recompute WhatsApp phone hashes (once on the #228 deploy, before traffic):** `./target/release/app whatsapp:recompute-phone-hashes`. It is idempotent and batched; it recomputes keyed `phone_hash` blind indexes on non-erased `whatsapp_threads` and non-null `whatsapp_webhook_events` from their encrypted phone/payload columns (`whatsapp_hourly_turn_caps` is ephemeral and expires within 24h).
-- **Seed after migrating:** `./target/release/app db:seed --force`. It's idempotent, and it grants new permissions to the access profiles. Without it, users get 403 on modules that add permissions. See README, "Seeding after migrations".
+- **Seed after migrating:** `./target/release/app db:seed --force`. It's idempotent, and it grants new permissions to the access profiles and gives existing firms new default categories. Without it, users get 403 on modules that add permissions. It creates no firm and no user, except with `APP_ENV=local` or `testing`. See README, "Seeding after migrations".
 - **Queue worker command:** `./target/release/app queue:work`
 - **Scheduler command:** `./target/release/app schedule:work`
+
+## First start of a new server (#486)
+
+The decisions behind this section are in [ADR 0090](adr/0090-first-production-start.md).
+
+1. Set the environment: the [checklist](#production-environment-checklist), the [proxy](#proxy-and-hosts), [object storage](#object-storage), and the [e-mail delivery](#e-mail-delivery).
+2. Point the firm's domain at the server, with a certificate. The invitation link is `https://<firm domain>/convites/...`.
+   **The public website still has fixed content:** the texts, the default logo and the assistant's knowledge are those of Gammaro & Gonçalves, also on the domain of another firm. The ERP is not affected. Do not announce another firm's website before that changes.
+3. Prepare the empty database and create the first firm:
+
+   ```sh
+   ./target/release/app migrate --force
+   ./target/release/app db:seed --force
+   ./target/release/app firm:create \
+     --name "Silva & Souza Advogados" --slug silva-souza --domain silvasouza.com.br \
+     --admin-name "Marina Souza" --admin-email marina@silvasouza.com.br
+   ```
+
+4. Start the web server, a queue worker and the scheduler. `GET /up` answers 200.
+5. The administrator opens the link in the e-mail within 7 days, chooses a password and is signed in. Then the firm completes [the public site identity](#required-setup-for-website-intake-115).
+
+**`firm:create`** creates the firm, its default categories, checklists and rules, and the invitation in one transaction. When a value is wrong, the slug or domain is taken, or the e-mail cannot be sent, it says so and creates nothing. It needs only the normal database role. If the e-mail already has an ActaZ account, the person accepts with the password of that account.
+
+`--print-invite-link` prints the link and sends no e-mail, for a server that cannot send e-mail yet. **The link is secret:** whoever opens it first becomes administrator. Do not use the option where the output is recorded, such as a deploy log. With `MAIL_MAILER=log` (the default) in production, the command works only with this option.
+
+**`firm:invite`** invites the first administrator again, when the invitation expired or had a wrong address or name:
+
+```sh
+./target/release/app firm:invite --slug silva-souza
+./target/release/app firm:invite --slug silva-souza \
+  --admin-name "Marina Souza" --admin-email marina.souza@silvasouza.com.br
+```
+
+To correct only the name, give it with the same address. The old link stops working at once. The command follows the rules of `firm:create` for e-mail and `--print-invite-link`, and is refused as soon as somebody has accepted an invitation of the firm. From then on, its administrators invite people under Administração → Usuários & Perfis.
+
+## Demo accounts
+
+`db:seed` creates the demo firm and its accounts only with `APP_ENV=local` or `testing`. Versions before #486 created them everywhere, with a public password. In production, the web server refuses to start while one of them can sign in with that password.
+
+**Before the update, while the old version still runs,** look for these accounts under Administração → Usuários & Perfis:
+
+- When a real person uses one, that person changes its password. The check looks for the demo password only.
+- When a firm has no other administrator, invite one with a real address and wait until the invitation is accepted. The SQL below closes the demo accounts, and no command makes another administrator in a firm that already has members.
+
+Then close the accounts that are left, before or after the update:
+
+```sql
+UPDATE firm_user SET active = false, status = 'suspenso', suspended_at = now()
+WHERE user_id IN (SELECT id FROM users WHERE lower(email) IN (
+  'admin@gammarogoncalves.com.br', 'autonomo@gammarogoncalves.com.br',
+  'supervisionado@gammarogoncalves.com.br', 'colaborador@gammarogoncalves.com.br'));
+```
+
+This keeps the firm and its records, but it also closes an account whose password was changed: take such an address out of the list first. If you updated too early, start the old version again to do the first two steps.
+
+## E-mail delivery
+
+- **`MAIL_MAILER`**: the default, `log`, delivers nothing and writes the e-mails, with their secret links, to the log. In production ActaZ then logs a warning and refuses invitations of members and logins to the client portal. Set a real mailer and its secrets.
+- **`MAIL_FROM_ADDRESS`** and **`MAIL_FROM_NAME`**: the sender. The default address is `hello@example.com`, which mail services refuse. Use an address of a domain that your mail service has verified.
+- Links in e-mails and the webhook address for the payment provider use the domain of the firm, or `APP_URL` for a firm without a domain. In production they are always `https`, with the port of an `https` `APP_URL`. **A test server with a copy of the production database** would therefore send people to the production server: change `firms.domain` in the copy before the first start, and use the log mailer there.
+
+## Proxy and hosts
+
+- **`TRUSTED_PROXIES`**: the IP addresses and networks (CIDR) of the proxies in front of ActaZ, separated by commas. For a proxy on the same machine: `127.0.0.1,::1`. Default: empty, nobody is trusted, and a production web server logs a warning. List every proxy of the chain. Without it, all visitors have the address of the proxy: one person's wrong passwords lock the login for everybody, the audit records are useless, and ActaZ does not see `https`.
+- **Refused values:** an entry that is no address stops the program, and so does an IPv4 address in IPv6 form (`::ffff:10.0.0.1`; write `10.0.0.1`). In production, `*`, IPv4 networks larger than `/8` and IPv6 networks larger than `/16` stop the web server.
+- **With Cloudflare in front:** add the address ranges that Cloudflare publishes to `TRUSTED_PROXIES`, next to the local proxy, and keep them up to date. The local proxy must hand on the `X-Forwarded-For` that it gets and append the address of its sender. If it replaces the header, every visitor has an address of Cloudflare.
+- **The proxy must** keep the `Host` header, append the client's address to `X-Forwarded-For`, and set `X-Forwarded-Proto`. A request whose `X-Forwarded-Host` is not equal to `Host` gets 400.
+- **Hosts:** ActaZ answers for the host of `APP_URL` and its subdomains, the marketing host, and the domain of every firm. Any other host gets 400, except for `/up`, so a monitor can ask `http://127.0.0.1:<port>/up`. The domains are kept in memory for a minute: a new firm works at once or a second later, and a domain that a firm gives up is served for up to a minute. `www.<firm domain>` is not served: redirect it in the proxy.
+- **`APP_URL`** must be `https`. The session cookies are `Secure` because of it, not because of the proxy headers.
 
 ## Required setup for website intake (#115)
 
@@ -58,7 +127,7 @@ The release with `2026_12_21_004550_add_contact_and_run_control_to_agents` and `
 
 ## Database role
 
-`DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. If the role query fails, the app logs it and keeps booting. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).
+`DATABASE_URL` must use a role that is **not a superuser** and, ideally, has no `BYPASSRLS` or `CREATEROLE`. The role may own its tables: it is also the migration role. In production, when the app serves HTTP, it refuses to start for a superuser role and logs a warning for `BYPASSRLS` or `CREATEROLE`. `migrate` and `db:seed` skip the check. The web server waits up to 30 seconds for the database and then refuses to start, so the service manager should start it again. Keep `APP_ENV=production` in the deployment (local development uses `APP_ENV=local`). See [ADR 0076](adr/0076-database-role-least-privilege.md).
 
 ## Sessions (#472)
 
@@ -78,11 +147,15 @@ Set nothing: sessions live in the `sessions` table, with their content encrypted
 4. **Object Storage:** private S3-compatible buckets for the Vault (`vault`), firm logos and favicons (`public_site_assets`), filing proofs (`filing_proofs`), and case expense receipts (`case_expense_receipts`). See [Object storage](#object-storage) below.
 5. **Inertia SSR:** Enable the **Inertia SSR** toggle (`INERTIA_SSR=true`) so public website pages render server-side for SEO.
 6. **Scheduler:** Enable the **Scheduler** toggle so `schedule:work` runs scheduled jobs (deadline alerts, publication capture, stagnation checks, CRM follow-ups).
-7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and store its lowercase hostname in `firms.domain`. Public pages and intake return 404 on unmatched hosts in production and staging. The `/up` health check and authenticated ERP use separate routing.
+7. **Custom Domain:** Attach the firm's institutional domain (e.g., `gammarogoncalves.com.br`) and store its lowercase hostname in `firms.domain`. `firm:create` stores it for a new firm. Unknown hosts get 400 ([Proxy and hosts](#proxy-and-hosts)); public pages and intake return 404 on a served host that belongs to no firm. The `/up` health check answers on every host.
 
 ## Object storage
 
-Container disks on Laravel Cloud are wiped on each deploy, so the `vault`, `public_site_assets`, `filing_proofs`, and `case_expense_receipts` disks must not stay local in production. The app logs a warning at startup when any of them resolves to a local disk. Pick one option per disk:
+Container disks on Laravel Cloud are wiped on each deploy, so the `vault`, `public_site_assets`, `filing_proofs`, and `case_expense_receipts` disks must not stay local there. **In production the web server refuses to start while any of them is on a local disk.**
+
+On a server whose disk survives a deploy, `DURABLE_FILES_ON_LOCAL_DISK=accepted` allows it. Every production process then logs a warning with the names of the disks: those files are lost with the disk, so [back them up](#backups-and-restore).
+
+Otherwise pick one option per disk:
 
 - **Laravel Cloud bucket:** attach a bucket and name its disk `vault`, `public_site_assets`, `filing_proofs`, or `case_expense_receipts`. It takes priority over the variables below.
 - **Another S3-compatible store:** set the variables below. ActaZ does not use AWS (owner, 2026-12-23); the variables keep their `AWS_` names because S3 clients use them everywhere.
@@ -117,10 +190,12 @@ The database paths need no change. Then set the two `PUBLIC_SITE_ASSETS_*` varia
 
 ## Production Environment Checklist
 
-- `APP_ENV=production`, `APP_DEBUG=false`, strong `APP_KEY`
+- `APP_ENV=production`, `APP_DEBUG=false`, strong `APP_KEY`. Only `local`, `testing` and `staging` leave the rules of production. Any other name, such as `prod`, keeps them and logs a warning.
+- `APP_URL` with `https`, and `TRUSTED_PROXIES` when a proxy is in front ([Proxy and hosts](#proxy-and-hosts))
+- `MAIL_MAILER` and `MAIL_FROM_ADDRESS` set ([E-mail delivery](#e-mail-delivery))
 - `INERTIA_SSR=true`
 - Serve the ERP over HTTPS so Inertia can encrypt its history with Web Crypto.
-- `LLM_PROVIDER` and `WHATSAPP_PROVIDER` configured with production secrets in Laravel Cloud environment variables (never in git)
+- `LLM_PROVIDER` and `WHATSAPP_PROVIDER` configured with production secrets in Laravel Cloud environment variables (never in git). With `WHATSAPP_PROVIDER=fake`, the app starts and logs a warning that WhatsApp delivers nothing.
 - **ActaZ marketing host (#210):** set `ACTAZ_MARKETING_HOST` (e.g., `actaz.com.br`) and, if different from `https://<ACTAZ_MARKETING_HOST>`, `ACTAZ_MARKETING_ORIGIN` (no trailing slash). `ACTAZ_MARKETING_ALLOW_INDEXING` defaults to `true` only when `APP_ENV=production` and `false` otherwise (adding `X-Robots-Tag: noindex, nofollow` and `Disallow: /` in `robots.txt` on non-production hosts). Keep `INERTIA_SSR=true` so `Marketing/*` pages render server-side for SEO and social-sharing crawlers.
 - **Marketing SEO and Google Search Console:** production values are `ACTAZ_MARKETING_HOST=actaz.com.br`, `ACTAZ_MARKETING_ORIGIN=https://actaz.com.br` and `APP_ENV=production` (indexing on). `www.actaz.com.br` is routed to the app and answers with a 301 to the canonical origin (path and query kept), so point both names at it and issue a certificate for both. The host also serves `/sitemap.xml`, `/robots.txt` and `/llms.txt` (llmstxt.org; `noindex` when indexing is off). The recommended Search Console setup is a **Domain property verified by a DNS TXT record**, then submit `https://actaz.com.br/sitemap.xml`. Only if an HTML-tag verification is needed, set `ACTAZ_GOOGLE_SITE_VERIFICATION` to the token and the marketing pages emit `<meta name="google-site-verification">`. The sitemap has no `<lastmod>`, because no truthful per-page date exists to derive.
 

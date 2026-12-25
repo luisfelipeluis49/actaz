@@ -65,7 +65,7 @@ crates/
   cli/                  # Small program that lets the `laravel` command start the server
 database/
   migrations/           # Forward-only SQL/Rust migrations compiled via build.rs
-  seeders/              # Baseline seeders (demo firm, profiles, permissions, FAQ)
+  seeders/              # reference.rs: profiles, permissions, courts, everywhere; demo.rs: demo firm, only local and testing
 resources/
   css/app.css           # Tailwind CSS v4 (@import "tailwindcss"; @theme)
   js/pages/             # Inertia React pages mapped by area: Erp/Crm/, Erp/Law/, Erp/Adm/, Site/

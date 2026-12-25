@@ -1,4 +1,5 @@
 use app::mail::OutboxPlainMail;
+use app::models::portal::PortalAuditLog;
 use app::models::{Contact, Deadline, DocumentRequirement, LegalCase, Publication, User, VaultDocument};
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::support::deadlines::{CourtCalendar, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
@@ -169,6 +170,8 @@ async fn upload_requirement_file(app: &Application, login_res: &TestResponse, re
     let body = multipart_body(boundary, "file", "doc.pdf", "application/pdf", &minimal_pdf());
     app.post(format!("/portal/solicitacoes/{requirement_id}/upload"))
         .with_cookies_from(login_res)
+        .with_ip(PROXY)
+        .header("x-forwarded-for", CLIENT_IP)
         .header("sec-fetch-site", "same-origin")
         .header("content-type", format!("multipart/form-data; boundary={boundary}"))
         .body(body)
@@ -230,7 +233,7 @@ async fn assert_vault_document_created(firm_id: i64, requirement_id: i64) -> lar
     let vault_id = requirement.vault_document_id.expect("vault doc created");
     let vault_doc = VaultDocument::find_or_fail(vault_id).await?;
     assert_eq!(vault_doc.firm_id, firm_id);
-    Ok(())
+    assert_upload_has_the_client_address(firm_id).await
 }
 
 /// The portal page never leaks the raw AI summary of an upload.
@@ -255,7 +258,30 @@ async fn assert_neutral_document_request_mail(mail: &mail::MailFake, forbidden_l
     Ok(())
 }
 
-#[laravel::test]
+/// The address of the proxy in front of the app, and of the client behind it (#486).
+const PROXY: [u8; 4] = [10, 0, 0, 2];
+const CLIENT_IP: &str = "203.0.113.5";
+
+fn behind_a_proxy() -> Application {
+    app::testing::configure()
+        .with_env("TRUSTED_PROXIES", "10.0.0.2")
+        .create()
+}
+
+/// The upload is recorded with the address of the client, not of the proxy.
+async fn assert_upload_has_the_client_address(firm_id: i64) -> laravel::Result<()> {
+    let audit = PortalAuditLog::query()
+        .filter(PortalAuditLog::firm_id.eq(firm_id) & PortalAuditLog::action.eq("portal.document.uploaded"))
+        .first_or_fail()
+        .await?;
+    assert_eq!(
+        audit.ip_address_encrypted.as_ref().map(|ip| ip.as_str()),
+        Some(CLIENT_IP)
+    );
+    Ok(())
+}
+
+#[laravel::test(app = behind_a_proxy)]
 async fn document_request_upload_and_validation(app: Application) -> laravel::Result<()> {
     let (firm_a, admin_a, _collab, _firm_b, _admin_b, contact_a, case_a) = Box::pin(setup_fixture()).await?;
     let mail = mail::fake();

@@ -13,4 +13,4 @@ pub mod testing;
 /// The lower layers are the crate `actaz-core` (`crates/core/src/lib.rs`). Their files stay in this folder, and
 /// `crate::services::…` and `app::services::…` stay the paths to use.
 pub use actaz_core::{config, events, mail, models, services, support};
-pub use app::{configure, create};
+pub use app::{configure, create, without_start_checks};

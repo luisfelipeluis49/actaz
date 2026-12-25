@@ -78,7 +78,8 @@ impl Site {
     }
 }
 
-fn normalize_host(raw: &str) -> Option<String> {
+/// A host name in the form that `firms.domain` stores: lowercase, without port or trailing dot.
+pub fn normalize_host(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     let without_port = if let Some(rest) = trimmed.strip_prefix('[') {
         rest.split_once(']').map(|(host, _)| host).unwrap_or(trimmed)
