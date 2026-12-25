@@ -7,6 +7,7 @@ use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::Timestamp;
 
 use crate::models::firm_context::FirmContext;
+use crate::models::opportunity::OpportunityPolicy;
 use crate::models::{FirmUser, Profile, User};
 use crate::support::search::{digits_of, like_literal, words};
 
@@ -60,6 +61,14 @@ pub async fn contact_names(firm_id: i64, ids: impl Iterator<Item = i64>) -> lara
 pub async fn can_perform_legal_triage(ctx: &FirmContext) -> laravel::Result<bool> {
     let profile = Profile::find_or_fail(ctx.membership.profile_id).await?;
     Ok(matches!(profile.name.as_str(), "Administrator" | "AutonomousLawyer"))
+}
+
+/// Who may make a lead a client: whoever edits contacts and may also move a deal to "Ganho".
+pub async fn may_make_client(user: &User, ctx: &FirmContext) -> laravel::Result<bool> {
+    Ok(ctx.membership.supervision_kind.is_none()
+        && ContactPolicy::create(user, ctx.firm.id).await
+        && OpportunityPolicy::manage(user, ctx.firm.id).await
+        && can_perform_legal_triage(ctx).await?)
 }
 
 pub struct ContactPolicy;

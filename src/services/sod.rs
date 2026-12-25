@@ -268,6 +268,11 @@ pub async fn enforce_on_field(
     Err(sod_field_error(field, rule.refusal_pt()))
 }
 
+/// Whether an administrator of the firm relaxed the rule. It only answers: [`enforce`] is what allows and records.
+pub async fn is_relaxed(firm_id: i64, rule: SodRule) -> laravel::Result<bool> {
+    Ok(active_override(firm_id, rule.key()).await?.is_some())
+}
+
 async fn active_override(firm_id: i64, rule_key: &str) -> laravel::Result<Option<SodOverride>> {
     SodOverride::query()
         .filter(

@@ -57,9 +57,9 @@ const NO_FILTERS = {
     forecast: null,
 };
 
-async function open(props = {}, permissions = ['finance.view', 'finance.manage']) {
+async function open(props = {}, permissions = ['finance.view', 'finance.manage'], isAdministrator = false) {
     installDom();
-    signIn('/erp/financeiro/titulos', permissions);
+    signIn('/erp/financeiro/titulos', permissions, { isAdministrator });
     globalThis.fetch = async () => ({ ok: false, status: 404, headers: new Map() });
     const page = {
         firm: { name: 'Souza Advogados' },
@@ -72,6 +72,8 @@ async function open(props = {}, permissions = ['finance.view', 'finance.manage']
         ],
         titles: [TITLE],
         settlements: [],
+        own_titles: { title_ids: [], alone_ids: [] },
+        linked_titles: [],
         charge_settings: [],
         reminders: [],
         charge_previews: [],
@@ -213,4 +215,53 @@ await test('titles: a case filter shows as chosen and says what it leaves out, w
     }
     await press('Só o que entra na previsão', container);
     assert.deepEqual(takeCalls(), [['get', '/erp/financeiro/titulos', { kind: 'receber', legal_case_id: '4' }]]);
+});
+
+await test('titles: who created a title reads why they cannot receive it, in the place of the form', async () => {
+    const own = { own_titles: { title_ids: [TITLE.id], alone_ids: [TITLE.id] } };
+    const manager = ['finance.view', 'finance.manage'];
+    const container = await open(own, manager, true);
+    await press('Receber Honorários de dezembro', container);
+    assert.equal(isThere(dialog().querySelector('form')), false, 'nothing to fill in for nothing');
+    assert.match(dialog().textContent, /Outra pessoa precisa registrar esta baixa/);
+    assert.match(dialog().textContent, /ninguém mais no escritório pode fazer isso/);
+    assert.equal(control('Abrir Usuários & Perfis', dialog()).getAttribute('href'), '/adm/users');
+    await press('Entendi', dialog());
+    assert.equal(isThere(dialog()), false);
+    assert.deepEqual(takeCalls(), []);
+
+    const other = await open({ own_titles: { title_ids: [TITLE.id], alone_ids: [] } }, manager);
+    await press('Receber Honorários de dezembro', other);
+    assert.match(dialog().textContent, /Fale com um administrador/);
+    assert.equal(dialog().textContent.includes('ninguém mais'), false);
+    assert.equal(isThere(control('Abrir Usuários & Perfis', dialog())), false, 'the page is for administrators');
+});
+
+await test('titles: a title of an invoice or of a fee event is cancelled there, whoever asks', async () => {
+    const manager = ['finance.view', 'finance.manage'];
+    const openCancel = async (origin) => {
+        const props = {
+            own_titles: { title_ids: [TITLE.id], alone_ids: [TITLE.id] },
+            linked_titles: [{ title_id: TITLE.id, ...origin }],
+        };
+        const container = await open(props, manager, true);
+        await press('Ações de Honorários de dezembro', container);
+        await press('Cancelar título');
+        assert.equal(isThere(dialog().querySelector('form')), false);
+        assert.equal(dialog().textContent.includes('segregação'), false, 'relaxing the rule would not help');
+        return container;
+    };
+    const invoice = '/erp/financeiro/faturamento?q=12';
+    const container = await openCancel({ source: 'fatura', href: invoice });
+    assert.match(dialog().textContent, /Cancele pela fatura/);
+    assert.equal(control('Abrir a fatura', dialog()).getAttribute('href'), invoice);
+    await press('Entendi', dialog());
+    await press('Receber Honorários de dezembro', container);
+    assert.match(dialog().textContent, /quem cadastra não dá baixa/, 'receiving it still needs another person');
+    assert.equal(dialog().textContent.includes('cancela'), false);
+
+    await openCancel({ source: 'honorario', href: null });
+    assert.match(dialog().textContent, /Cancele pelo evento de honorários/);
+    assert.match(dialog().textContent, /Quem tem acesso ao processo/);
+    assert.equal(isThere(control('Abrir honorários do processo', dialog())), false);
 });

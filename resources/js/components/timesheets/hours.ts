@@ -1,4 +1,4 @@
-import { addDays, weekday } from '../finance/part-b/dates';
+import { addDays, monthName, weekday } from '../finance/part-b/dates';
 
 export type CaseOption = { id: number; title: string };
 export type TimeEntry = {
@@ -15,7 +15,13 @@ export type TimeEntry = {
     amount_cents?: string | null;
 };
 
+/** Drafts of weeks before the one on screen: how many, how long, and the day of the latest one. */
+export type OlderDrafts = { count: number; minutes: number; latest_on: string };
+
 export const HOURS_URL = '/erp/horas';
+
+/** The address of the week a day is in. */
+export const weekAddress = (day: string) => `${HOURS_URL}?semana=${day}`;
 
 /** 90 → "1h30". */
 export const duration = (minutes: number) => `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}`;
@@ -46,6 +52,15 @@ export function spokenDuration(total: number): string {
 
 /** Monday to Sunday around a date: the week the server sends. */
 export const weekOf = (date: string) => Array.from({ length: 7 }, (_, index) => addDays(date, index - weekday(date)));
+
+/** "semana de 21 a 27 de dezembro", with the year when it is not the one of `today`. */
+export function weekName(date: string, today: string): string {
+    const week = weekOf(date);
+    const [first, last] = [week[0], week[6]];
+    const sameMonth = first.slice(0, 7) === last.slice(0, 7);
+    const start = `${Number(first.slice(8))}${sameMonth ? '' : ` de ${monthName(first, last)}`}`;
+    return `semana de ${start} a ${Number(last.slice(8))} de ${monthName(last, today)}`;
+}
 
 const DAY_NAME = new Intl.DateTimeFormat('pt-BR', {
     weekday: 'long',

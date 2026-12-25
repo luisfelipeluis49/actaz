@@ -302,26 +302,25 @@ await test('revoking an authorization and deleting bank details are sent once', 
     assert.deepEqual(calls().slice(1), [['delete', '/erp/financeiro/valores-de-terceiros/clientes/2/dados-bancarios']]);
 });
 
-await test('invoice filters apply at once, and the client number only on Enter', async () => {
+await test('invoice filters apply at once, and the search on Enter', async () => {
     const view = await render(Invoicing(), invoicingProps());
     const bar = view.container.querySelector('form[role="search"]');
-    await change(bar.querySelector('input[name="client_id"]'), 'n 12');
-    assert.equal(bar.querySelector('input[name="client_id"]').value, '12');
+    await change(bar.querySelector('input[name="q"]'), 'Prado');
     assert.equal(calls().length, 0);
     await send(bar);
     await change(bar.querySelector('input[name="month"]'), '2026-11');
     assert.deepEqual(calls(), [
-        ['get', '/erp/financeiro/faturamento', { client_id: '12' }],
-        ['get', '/erp/financeiro/faturamento', { client_id: '12', month: '2026-11' }],
+        ['get', '/erp/financeiro/faturamento', { q: 'Prado' }],
+        ['get', '/erp/financeiro/faturamento', { q: 'Prado', month: '2026-11' }],
     ]);
 });
 
-await test('the invoice filters have a submit button, so Enter applies the client where months are text', async () => {
+await test('the invoice filters have a submit button, so Enter searches where months are text', async () => {
     const view = await render(Invoicing(), invoicingProps());
     const bar = view.container.querySelector('form[role="search"]');
     const submit = bar.querySelector('button[type="submit"]');
     assert.equal(Boolean(submit), true);
-    await change(bar.querySelector('input[name="client_id"]'), '12');
+    await change(bar.querySelector('input[name="q"]'), 'Prado');
     await act(() => submit.click());
-    assert.deepEqual(calls(), [['get', '/erp/financeiro/faturamento', { client_id: '12' }]]);
+    assert.deepEqual(calls(), [['get', '/erp/financeiro/faturamento', { q: 'Prado' }]]);
 });
