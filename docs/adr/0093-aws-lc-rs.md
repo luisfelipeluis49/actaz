@@ -48,7 +48,7 @@ The whole ActaZ server in the development build, with debug information:
 | --- | --- |
 | laravel-rust 0.3.0, `ring` only | 470.2 MB |
 | laravel-rust 0.5.0, both libraries (ADR 0092) | 476.6 MB |
-| this change, `aws-lc-rs` only | 477.0 MB, with the features merged in between |
+| this change, `aws-lc-rs` only | 477.1 MB, with the features merged in between |
 
 So most of the growth of about 7 MB comes with the framework.
 
