@@ -66,7 +66,7 @@ async fn a_closed_month_keeps_its_result_when_the_firm_changes_the_basis(app: Ap
         ),
         ("competencia", "80000", "80000")
     );
-    query!("UPDATE firms SET tax_regime=NULL,legal_form='autonomo_pf' WHERE id={firm}")
+    query!("UPDATE firms SET tax_regime='carne_leao',legal_form='autonomo_pf' WHERE id={firm}")
         .update()
         .await?;
     assert_eq!(month_closing::review(firm, june()).await?.digest, shown.digest);
