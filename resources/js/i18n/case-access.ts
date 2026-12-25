@@ -11,7 +11,7 @@ export const historyLevelLabels: Record<string, string> = { ...levelLabels, sigi
 export const levelMeanings: Record<OpenLevel, string> = {
     normal: 'Todas as pessoas do escritório que podem ver processos veem este.',
     confidencial:
-        'Só o responsável, a equipe do processo e os perfis que veem todos os processos (como o de administrador) veem este. Os acessos ficam registrados.',
+        'Só veem este processo o responsável, a equipe, os perfis que veem todos (como o de administrador) e quem tem um acesso emergencial ativo. Os acessos ficam registrados.',
 };
 
 export const accessText = {
@@ -23,7 +23,7 @@ export const accessText = {
     reason: 'Motivo da redução',
     reasonHint: 'Fica no histórico do processo, para quem pode vê-lo. Não escreva nomes nem dados do cliente.',
     raising:
-        'Quem não está na equipe deixa de ver o processo, e o processo sai do portal do cliente. Você e o responsável entram na equipe.',
+        'Quem não está na equipe deixa de ver o processo, a não ser que o perfil veja todos ou que tenha um acesso emergencial ativo. O processo sai do portal do cliente. Você e o responsável entram na equipe.',
     people: 'Pessoas com acesso',
     add: 'Adicionar à equipe',
     person: 'Pessoa',

@@ -10,6 +10,8 @@ use crate::services::whatsapp::retention::ExportedWhatsappThread;
 pub struct ExportPackage {
     pub generated_at: i64,
     pub firm_name: String,
+    /// That records under restricted access may exist and are not in this copy (#519).
+    pub restricted_records_notice: &'static str,
     pub contact: Option<ExportedContact>,
     pub consents: Vec<ExportedConsent>,
     pub interactions: Vec<ExportedInteraction>,
@@ -69,7 +71,7 @@ pub struct ExportedDocumentGeneration {
     pub created_at: i64,
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(Serialize)]
 pub struct ExportedContact {
     pub id: i64,
     pub name: String,

@@ -61,24 +61,32 @@ function RevocationFields({ identity, errors }: { identity: Identity; errors: Er
     );
 }
 
+function MechanismField({ identity }: { identity: Identity }) {
+    return (
+        <div className="space-y-1">
+            <label className={`block ${labelClass}`} htmlFor="transfer_mechanism">
+                {s.mechanismLabel}
+            </label>
+            <Select
+                id="transfer_mechanism"
+                name="transfer_mechanism"
+                defaultValue={identity.transfer_mechanism ?? 'anpd_standard_contractual_clauses'}
+                aria-describedby="transfer-mechanism-help"
+                options={[{ value: 'anpd_standard_contractual_clauses', label: s.mechanismOption }]}
+            />
+            <p id="transfer-mechanism-help" className={mutedText}>
+                {s.mechanismOption}
+            </p>
+        </div>
+    );
+}
+
 function TransferFields({ identity }: { identity: Identity }) {
+    const saved = identity.transfer_mechanism && identity.transfer_destination_countries;
     return (
         <>
-            <div className="space-y-1">
-                <label className={`block ${labelClass}`} htmlFor="transfer_mechanism">
-                    {s.mechanismLabel}
-                </label>
-                <Select
-                    id="transfer_mechanism"
-                    name="transfer_mechanism"
-                    defaultValue={identity.transfer_mechanism ?? 'anpd_standard_contractual_clauses'}
-                    aria-describedby="transfer-mechanism-help"
-                    options={[{ value: 'anpd_standard_contractual_clauses', label: s.mechanismOption }]}
-                />
-                <p id="transfer-mechanism-help" className={mutedText}>
-                    {s.mechanismOption}
-                </p>
-            </div>
+            {!saved && <p className={mutedText}>{s.missingForPrivacyPage}</p>}
+            <MechanismField identity={identity} />
             <div className="space-y-1">
                 <label className={`block ${labelClass}`} htmlFor="transfer_destination_countries">
                     {s.destinationLabel}

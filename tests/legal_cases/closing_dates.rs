@@ -105,13 +105,12 @@ async fn the_list_hides_sealed_cases_and_keeps_its_page(app: Application) -> lar
         .acting_as(&lawyer)
         .from(&second_page)
         .form([("closed_on", "2022-08-09")])
+        // The page is empty now, so the last one that exists opens, with the message.
+        .follow_redirects()
         .await
-        .assert_redirect_to(&second_page);
-    // The page is empty now, so the last one that exists opens.
-    app.get(&second_page)
-        .acting_as(&lawyer)
-        .await
-        .assert_redirect_to(format!("{LIST}?page=1"));
+        .assert_inertia()
+        .equals("cases.current_page", 1)
+        .equals("status", "Data de encerramento salva.");
     Ok(())
 }
 
