@@ -161,7 +161,7 @@ async fn by_cash_a_payment_dated_after_today_is_not_received_yet(app: Applicatio
     settle(&f, bank, title, 487_500, "2027-10-20").await?;
     let received = async || {
         let october = taxes::compute(f.firm.id, date(2027, 10, 1)).await?;
-        laravel::Result::Ok((october.gross_revenue_cents, october.credits.irrf_cents))
+        Ok::<_, laravel::Error>((october.gross_revenue_cents, october.credits.irrf_cents))
     };
     assert_eq!(received().await?, (500_000, 7_500));
     let november = taxes::compute(f.firm.id, date(2027, 11, 1)).await?;
