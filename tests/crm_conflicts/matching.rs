@@ -219,7 +219,7 @@ async fn checks_the_registered_document_of_a_client(app: Application) -> laravel
         .assert_json_path("report.message", json!(null))
         .assert_json_path("report.hits.0.kind", "document")
         .assert_json_path("report.hits.0.contact_id", known.id)
-        .assert_json_path("report.hits.1", json!(null));
+        .assert_json_count_at("report.hits", 1);
 
     let (_, own) = opportunity(firm.id, "Terceira Pessoa Distinta").await?;
     let contact_id = db::query!("SELECT contact_id FROM opportunities WHERE id = {own}")
