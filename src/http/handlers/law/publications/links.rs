@@ -1,6 +1,7 @@
 //! Linking a publication to a case by hand.
 
 use laravel::auth::Authenticated;
+use laravel::db;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::validation::InvalidInput;
@@ -10,6 +11,7 @@ use super::{find_visible_case, find_visible_publication};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::publication::{MATCH_MANUAL, STATUS_MATCHED, STATUS_UNMATCHED};
 use crate::models::{LegalCase, Publication, PublicationPolicy, User, record_activity};
+use crate::services::case_act_explanations::withdraw_moved_publication;
 use crate::services::publications::import::SUBJECT_TYPE;
 use crate::services::publications::inbox::show_path;
 
@@ -20,12 +22,14 @@ pub struct LinkInput {
     pub legal_case_id: i64,
 }
 
+/// Runs in one transaction: a client never reads what was written for the client of the former case.
 async fn link_case(publication: &mut Publication, legal_case: &LegalCase, user_id: i64) -> laravel::Result<()> {
     let status = if publication.status == STATUS_UNMATCHED {
         STATUS_MATCHED.to_string()
     } else {
         publication.status.clone()
     };
+    withdraw_moved_publication(publication.firm_id, publication.id, legal_case.id).await?;
     update!(publication {
         legal_case_id: Some(legal_case.id),
         match_reason: Some(MATCH_MANUAL.to_string()),
@@ -65,7 +69,7 @@ pub async fn store(
     };
 
     let previous_case_id = publication.legal_case_id;
-    link_case(&mut publication, &legal_case, user.id).await?;
+    db::transaction(async |_| link_case(&mut publication, &legal_case, user.id).await).await?;
     reindex_if_readable(&publication, ctx.firm.id).await;
 
     record_activity(

@@ -30,6 +30,9 @@ export const notificationKindLabels: Record<string, string> = {
     calendar_proposal: 'Calendário forense',
     hearing_reminder: 'Audiência',
     examination_reminder: 'Perícia',
+    client_upload: 'Documento do cliente',
+    lgpd_request: 'Pedido LGPD',
+    website_contact: 'Contato do site',
     whatsapp_waiting: 'WhatsApp aguarda resposta',
 };
 
@@ -58,6 +61,7 @@ export const outboxCategoryLabels: Record<string, string> = {
     notification_digest: 'Resumo diário',
     portal_login: 'Acesso ao portal',
     portal_document_request: 'Solicitação de documento',
+    portal_invitation: 'Convite para o portal',
     scheduled_report: 'Relatório agendado',
     password_reset: 'Redefinição de senha',
     password_changed: 'Aviso de senha alterada',

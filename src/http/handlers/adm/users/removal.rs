@@ -12,7 +12,9 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::legal_case::ALL_CASES_PERMISSION;
 use crate::models::profile::MEMBER_STATUS_REMOVED;
 use crate::models::{FirmUser, FirmUserPolicy, User, record_activity};
-use crate::services::member_handover::{Answer, Answers, Successor, WorkKind, successors, visible_counts};
+use crate::services::member_handover::{
+    Answer, Answers, Successor, WorkKind, hand_left_work_over, successors, visible_counts,
+};
 use crate::services::member_removal::{self, RemovalReport};
 use crate::support::validation::field_error;
 
@@ -87,6 +89,28 @@ fn answer(kind: WorkKind, value: &str) -> laravel::Result<Answer> {
         .parse()
         .map(Answer::Person)
         .map_err(|_| field_error(kind.as_str(), "Escolha uma pessoa da lista."))
+}
+
+/// The open work that a removed member still holds goes to the people chosen in the dialog (`member_handover`).
+pub async fn hand_over_left_work(
+    Authenticated(user): Authenticated<User>,
+    Params(member_id): Params<i64>,
+    Valid(input): Valid<RemoveMemberInput>,
+) -> laravel::Result<Redirect> {
+    let ctx = FirmContext::resolve_for_user(&user).await?;
+    user.authorize(FirmUserPolicy::manage, ctx.firm.id).await?;
+    let member = ensure_firm_member(ctx.firm.id, member_id).await?;
+    let moved = hand_left_work_over(user.id, &member, &input.answers()?).await?;
+    record_activity(
+        Some(ctx.firm.id),
+        Some(user.id),
+        "firm_user.work_handed_over",
+        Some("User"),
+        Some(member.user_id),
+        json!({ "handed_over": moved }),
+    )
+    .await?;
+    Ok(Redirect::to("/adm/users").with("status", "Trabalho transferido."))
 }
 
 /// A soft delete with pseudonymization (`services::member_removal`). Another firm's member is a 404; removing yourself

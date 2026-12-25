@@ -241,7 +241,8 @@ pub fn open_case_ids(user: &User, firm_id: i64) -> laravel::db::Builder {
 }
 
 /// Resolves a case for a portal-originated operation without a staff `User`.
-/// Sealed cases always return `CaseAccess::Sealed`; non-portal-enabled cases return `CaseAccess::NotFound`.
+/// A case in secrecy always returns `CaseAccess::Sealed`; one that is not released returns `CaseAccess::NotFound`
+/// (`LegalCase::is_released_to_client`).
 pub async fn resolve_case_for_portal(firm_id: i64, case_id: i64) -> laravel::Result<CaseAccess> {
     Box::pin(async move {
         let Some(legal_case) = LegalCase::query()
@@ -252,7 +253,7 @@ pub async fn resolve_case_for_portal(firm_id: i64, case_id: i64) -> laravel::Res
             return Ok(CaseAccess::NotFound);
         };
 
-        if legal_case.is_sealed {
+        if !legal_case.can_be_released_to_client() {
             return Ok(CaseAccess::Sealed { id: legal_case.id });
         }
 
@@ -305,8 +306,8 @@ pub struct PortalVisibleCase {
     pub open_document_requests: Vec<PortalVisibleDocumentRequest>,
 }
 
-/// Loads ONLY portal-enabled, non-sealed cases and curated portal-visible items for `contact_id` (#61, ADR 0058).
-/// Sealed cases (`is_sealed = true`) and non-portal-enabled cases are never returned.
+/// Loads ONLY the cases released to `contact_id` (`LegalCase::released_to_client`) and their curated portal-visible
+/// items (#61, ADR 0058).
 pub async fn load_portal_visible_cases_for_contact(
     firm_id: i64,
     contact_id: i64,
@@ -317,11 +318,11 @@ pub async fn load_portal_visible_cases_for_contact(
             return Ok(Vec::new());
         }
 
-        let cases = portal_enabled_cases(firm_id, contact_id).await?;
+        let cases = released_cases(firm_id, contact_id).await?;
         let mut out = Vec::with_capacity(cases.len());
         for legal_case in cases {
             // Defense in depth: never read text if sealed or portal disabled.
-            if legal_case.is_sealed || !legal_case.portal_enabled {
+            if !legal_case.is_released_to_client() {
                 continue;
             }
             out.push(portal_visible_case(firm_id, contact_id, legal_case).await?);
@@ -331,14 +332,9 @@ pub async fn load_portal_visible_cases_for_contact(
     .await
 }
 
-async fn portal_enabled_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
+async fn released_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<LegalCase>> {
     LegalCase::query()
-        .filter(
-            LegalCase::firm_id.eq(firm_id)
-                & LegalCase::contact_id.eq(Some(contact_id))
-                & LegalCase::portal_enabled.eq(true)
-                & LegalCase::is_sealed.eq(false),
-        )
+        .filter(LegalCase::released_to_client(firm_id, contact_id))
         .order_by(LegalCase::updated_at.desc())
         .order_by(LegalCase::id.desc())
         .limit(20)

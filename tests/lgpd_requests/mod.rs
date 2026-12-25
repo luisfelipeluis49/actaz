@@ -104,14 +104,22 @@ async fn portal_login(
     email: &str,
 ) -> laravel::Result<TestResponse> {
     let mail = mail::fake();
-    portal::invite_contact(&f.firm_a, contact, f.admin_a.id, None, None).await?;
+    let invitation = portal::Invitation {
+        actor_user_id: f.admin_a.id,
+        ip: None,
+        user_agent: None,
+        portal_origin: "https://actaz.test",
+    };
+    portal::invite_contact(&f.firm_a, contact, email, invitation).await?;
     app.post("/portal/entrar")
         .form([("email", email)])
         .await
         .assert_redirect_to("/portal/codigo");
     DeliverMailOutbox::default().handle().await?;
     let sent = mail.sent::<OutboxPlainMail>();
-    let magic_token = sent[0]
+    let magic_token = sent
+        .last()
+        .expect("login mail")
         .mailable()
         .body
         .lines()

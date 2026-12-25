@@ -104,7 +104,14 @@ async fn the_address_of_the_portal_login_needs_the_portal_permission(app: Applic
     let firm = Firm::find_or_fail(firm_id).await?;
     let marina = registered(&app, &admin, firm_id, person("Marina Teste", CPF)).await?;
     let _mail = mail::fake();
-    portal::invite_contact(&firm, &marina, admin.id, None, None).await?;
+    let invitation = portal::Invitation {
+        actor_user_id: admin.id,
+        ip: None,
+        user_agent: None,
+        portal_origin: "https://actaz.test",
+    };
+    let email = marina.email.as_deref().expect("e-mail");
+    portal::invite_contact(&firm, &marina, email, invitation).await?;
     let clerk = member_with_permissions(&firm, &["crm.contacts.view", "crm.contacts.manage"]).await?;
 
     let moved = with(person("Marina Teste", CPF), json!({ "email": "nova@exemplo.com.br" }));

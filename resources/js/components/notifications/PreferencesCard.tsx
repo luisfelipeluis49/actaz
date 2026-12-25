@@ -42,6 +42,7 @@ const EVENT_TOGGLES: { name: EventToggle; label: string }[] = [
     { name: 'notify_deadline_reminders', label: 'Lembretes de prazo interno e fatal' },
     { name: 'notify_calendar_proposals', label: 'Propostas do calendário forense' },
     { name: 'notify_hearings', label: 'Lembretes de audiências e perícias' },
+    { name: 'notify_client_activity', label: 'Documentos e pedidos de clientes no portal e contatos do site' },
 ];
 
 const choiceRow = 'flex min-h-6 cursor-pointer items-start gap-3 rounded-control px-2 py-1.5 hover:bg-surface-subtle';

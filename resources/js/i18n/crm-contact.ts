@@ -44,6 +44,10 @@ export const contactText = {
     revoke: 'Revogar',
     revokeTitle: 'Revogar esta autorização?',
     portalStatus: 'Situação do acesso',
+    portalMail: 'E-mail do convite',
+    portalMailFailed:
+        'O e-mail do convite não chegou ao cliente. Confira o endereço cadastrado e use “Reenviar convite”.',
+    portalFailed: 'Não foi possível concluir. Tente de novo.',
     portalNone: 'Este contato ainda não tem acesso ao portal.',
     portalInvite: 'Convidar para o portal',
     portalInviteAgain: 'Reenviar convite',
@@ -119,4 +123,13 @@ export const contactMergeText = {
     confirm: 'Confirmar mesclagem',
     notice: 'O contato atual será removido. Todos os registros vinculados serão transferidos para o contato selecionado. Se os dois têm CPF ou CNPJ diferentes, fica o do contato selecionado, também quando é um número antigo a conferir.',
     cancel: 'Cancelar',
+};
+
+/** Outbox states of the last portal invitation. */
+export const portalMailLabels: Record<string, string> = {
+    pending: 'Na fila de envio',
+    processing: 'Enviando',
+    sent: 'Enviado',
+    failed: 'Não entregue',
+    cancelled: 'Cancelado',
 };

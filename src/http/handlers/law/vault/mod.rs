@@ -82,7 +82,7 @@ async fn visible_case_for_document(
 
 /// The document's title as the name of the file, with its accents. A secret document (a sealed case, or marked
 /// "sigiloso") keeps a neutral name, so that its title does not stay in a downloads folder.
-fn download_name(
+pub(in crate::http::handlers) fn download_name(
     document: &VaultDocument,
     legal_case: Option<&LegalCase>,
     mime: &str,
@@ -100,7 +100,7 @@ fn download_name(
     Ok(format!("{stem}{version}.{extension}"))
 }
 
-fn extension_of(mime: &str) -> &'static str {
+pub(in crate::http::handlers) fn extension_of(mime: &str) -> &'static str {
     match mime {
         "application/pdf" => "pdf",
         "image/jpeg" => "jpg",

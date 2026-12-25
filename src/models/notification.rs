@@ -40,6 +40,8 @@ pub struct NotificationPreference {
     pub notify_calendar_proposals: bool,
     #[default]
     pub notify_hearings: bool,
+    #[default]
+    pub notify_client_activity: bool,
     pub updated_at: Timestamp,
 }
 
