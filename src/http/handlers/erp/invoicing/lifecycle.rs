@@ -8,7 +8,7 @@ use laravel::http::{Download, UploadedFile};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
-use super::{PATH, field_error, index, parse_optional_rate, value_i64};
+use super::{field_error, index, parse_optional_rate, value_i64};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -43,7 +43,7 @@ pub(super) async fn emit(
     let due_on = input.get("due_on").and_then(Value::as_str);
     let issued_on = input.get("issued_on").and_then(Value::as_str);
     invoicing::emit_with_input(ctx.firm.id, id, category_id, due_on, issued_on, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 pub(super) async fn cancel(
@@ -62,7 +62,7 @@ pub(super) async fn cancel(
     }
     let input: CancelInput = request.parse()?;
     invoicing::cancel(ctx.firm.id, id, &input.reason, user.id).await?;
-    Ok(Redirect::to(PATH))
+    Ok(Redirect::back())
 }
 
 pub(super) async fn update_nsfe(
@@ -96,7 +96,7 @@ pub(super) async fn update_nsfe(
         }
         return Ok((StatusCode::OK, Json(json!({"unchanged":true}))).with_header("cache-control", "private, no-store"));
     }
-    Ok(Redirect::to(PATH).into_response())
+    Ok(Redirect::back().into_response())
 }
 
 /// Reads the uploaded NFS-e XML (at most 1 MB, UTF-8) when one was sent.

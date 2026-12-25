@@ -40,6 +40,7 @@ pub mod client_documents;
 pub mod client_funds;
 pub mod client_registration;
 pub mod connectors;
+pub mod contact_conversion;
 pub mod contact_intake;
 pub mod contact_interactions;
 pub mod contact_match_keys;

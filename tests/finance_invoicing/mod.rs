@@ -59,8 +59,10 @@ async fn approved_entry_with_snapshot(
         .await?
         .expect("seeded firm membership");
     let description = timesheets::encrypt_description("Nota interna não incluída na fatura")?;
+    // A day has 24 hours for one person.
     Ok(query!("INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
-        VALUES ({firm_id},{member_id},{case_id},'2027-02-01',60,{description},{billable},'aprovado',{rate_cents},{band_code}) RETURNING id")
+        VALUES ({firm_id},{member_id},{case_id},
+          '2027-02-01'::date+(SELECT count(*)/24 FROM time_entries WHERE firm_id={firm_id} AND membership_id={member_id})::int,60,{description},{billable},'aprovado',{rate_cents},{band_code}) RETURNING id")
         .scalar::<i64>().await?.expect("time entry inserted"))
 }
 
@@ -168,13 +170,17 @@ async fn title_id_for_number(firm_id: i64, number: &str) -> laravel::Result<i64>
         .ok_or_else(|| laravel::abort(500))
 }
 
+mod blocked;
 mod client_view;
 mod contributions;
 mod expense_emission;
 mod expense_reservations;
 mod guards;
+mod lead_to_client;
 mod letterhead;
 mod lifecycle;
+mod linked_titles;
+mod listing;
 mod public_body;
 mod queue_and_numbering;
 mod simples_guards;

@@ -1,4 +1,5 @@
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::contact::may_make_client;
 use crate::models::{FinancePolicy, FirmPolicy, LegalCase, SealedCaseView, User};
 use crate::services::{finance, invoicing, nfse};
 use laravel::auth::Authenticated;
@@ -15,7 +16,9 @@ use super::field_error;
 struct InvoiceFilterTargets {
     status: Option<Value>,
     client_id: Option<Value>,
+    q: Option<Value>,
     month: Option<Value>,
+    page: Option<Value>,
 }
 
 pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Request) -> laravel::Result<Page> {
@@ -24,8 +27,12 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let (queue_visible, restricted) = time_queue_rows(&user, &ctx, can_manage).await?;
     let (expense_queue, restricted_expenses) = expense_queue_rows(&user, &ctx, can_manage).await?;
-    let (invoices, filters) = filtered_invoices(ctx.firm.id, &request).await?;
-    let (drafts, withholding_previews) = draft_details(&ctx, &invoices).await?;
+    let blocked = blocked_rows(&user, &ctx, can_manage).await?;
+    let can_make_client = may_make_client(&user, &ctx).await?;
+    let (filters, page) = invoice_filters(ctx.firm.id, &request).await?;
+    let invoice_page = invoicing::invoice_page(ctx.firm.id, &filters, page).await?;
+    let (drafts, withholding_previews) = draft_details(&ctx, &invoice_page.rows).await?;
+    let pages = json!({"page":invoice_page.page,"per_page":invoice_page.per_page,"total":invoice_page.total});
     let can_add_manual = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let is_admin = FirmPolicy::manage_site_identity(&user, &ctx.firm).await;
     let categories = finance::categories(ctx.firm.id).await?;
@@ -39,7 +46,8 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>, request: Req
     Ok(inertia::render(
         "Erp/Finance/Invoicing",
         props! {firm=>ctx.firm,queue=>queue_visible,restricted=>restricted,expense_queue=>expense_queue,restricted_expenses=>restricted_expenses,
-        invoices=>invoices,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
+        blocked=>blocked.visible,restricted_blocked=>blocked.restricted,can_make_client=>can_make_client,
+        invoices=>invoice_page.rows,pages=>pages,drafts=>drafts,withholding_previews=>withholding_previews,categories=>categories,can_manage=>can_manage,can_add_manual=>can_add_manual,is_admin=>is_admin,month=>month,filters=>filters,
         today=>now,legal_form=>fiscal.0,tax_regime=>fiscal.1,iss_settings=>iss,
         nfse_settings=>nfse_bundle.settings,nfse_documents=>nfse_bundle.documents,nfse_test_documents=>nfse_bundle.test_documents,nfse_rules_start=>nfse_bundle.rules_start,fee_tax_notice=>notice,closed_months=>closed_months},
     )
@@ -151,6 +159,38 @@ async fn expense_queue_rows(
     Ok((expense_queue, restricted_expense_json(restricted_expenses)))
 }
 
+/// Approved work that cannot be billed yet; what sits on restricted cases is only counted and summed.
+struct Blocked {
+    visible: Vec<invoicing::BlockedRow>,
+    restricted: Option<Value>,
+}
+
+async fn blocked_rows(user: &User, ctx: &FirmContext, can_manage: bool) -> laravel::Result<Blocked> {
+    let rows = if can_manage {
+        invoicing::blocked(ctx.firm.id).await?
+    } else {
+        vec![]
+    };
+    let mut visible = Vec::new();
+    let (mut count, mut cents) = (0_usize, 0_i128);
+    for row in rows {
+        if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(row.legal_case_id)).await? {
+            count += 1;
+            cents += row.amount_cents.parse::<i128>().unwrap_or_default();
+            continue;
+        }
+        let case = LegalCase::find_visible(user.id, ctx.firm.id, row.legal_case_id).await?;
+        let text = case.text();
+        let case_label = text.case_number.unwrap_or(text.title);
+        if case.is_sealed {
+            SealedCaseView::record(user.id, &case, "invoice_queue").await?;
+        }
+        visible.push(invoicing::BlockedRow { case_label, ..row });
+    }
+    let restricted = (count > 0).then(|| json!({"count":count,"amount_cents":cents.to_string()}));
+    Ok(Blocked { visible, restricted })
+}
+
 fn restricted_expense_json(groups: BTreeMap<i64, (String, usize, i128)>) -> Vec<Value> {
     groups
         .into_iter()
@@ -165,18 +205,17 @@ fn restricted_expense_json(groups: BTreeMap<i64, (String, usize, i128)>) -> Vec<
 /// Items and withholding preview of every draft invoice in the list.
 async fn draft_details(
     ctx: &FirmContext,
-    invoices: &[invoicing::InvoiceRow],
+    invoices: &[invoicing::ListedInvoice],
 ) -> laravel::Result<(
     BTreeMap<i64, Vec<invoicing::InvoiceItemRow>>,
     BTreeMap<i64, invoicing::WithholdingPreview>,
 )> {
     let mut drafts = BTreeMap::<i64, Vec<invoicing::InvoiceItemRow>>::new();
-    for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
-        drafts.insert(invoice.id, invoicing::draft_items(ctx.firm.id, invoice.id).await?);
-    }
     // Read-only withholding preview of each draft (#72): the same rules and inputs emission applies.
     let mut withholding_previews = BTreeMap::<i64, invoicing::WithholdingPreview>::new();
-    for invoice in invoices.iter().filter(|invoice| invoice.status == "rascunho") {
+    let rows = invoices.iter().map(|listed| &listed.invoice);
+    for invoice in rows.filter(|invoice| invoice.status == "rascunho") {
+        drafts.insert(invoice.id, invoicing::draft_items(ctx.firm.id, invoice.id).await?);
         if let Some(preview) = invoicing::preview_withholding(ctx.firm.id, invoice.id).await? {
             withholding_previews.insert(invoice.id, preview);
         }
@@ -190,6 +229,36 @@ fn issued_typed_amount(invoice: &invoicing::InvoiceRow) -> &str {
     typed.filter(|_| invoice.status != "rascunho").unwrap_or_default()
 }
 
+const CSV_HEADER: &str = "numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe,tributos_federais_retidos_digitados_centavos,pagamento,falta_receber_centavos";
+
+fn csv_line(listed: &invoicing::ListedInvoice) -> String {
+    let invoice = &listed.invoice;
+    format!(
+        "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+        crate::services::timesheets::csv_cell(invoice.invoice_number.as_deref().unwrap_or("Rascunho")),
+        crate::services::timesheets::csv_cell(&invoice.client_name),
+        crate::services::timesheets::csv_cell(&invoice.status),
+        invoice.issued_on.as_deref().unwrap_or(""),
+        invoice.due_on.as_deref().unwrap_or(""),
+        invoice.competence_month,
+        invoice.gross_cents,
+        invoice.expense_cents,
+        invoice.irrf_cents.as_deref().unwrap_or_default(),
+        invoice.csll_cents.as_deref().unwrap_or_default(),
+        invoice.csrf_cents,
+        invoice.iss_cents,
+        invoice.net_cents,
+        crate::services::timesheets::csv_cell(invoice.nsfe_number.as_deref().unwrap_or("")),
+        issued_typed_amount(invoice),
+        listed.payment_state.as_deref().unwrap_or_default(),
+        // Nothing is asked for a draft or a cancelled invoice, which is not the same as nothing left to pay.
+        listed
+            .payment_state
+            .as_ref()
+            .map_or("", |_| listed.outstanding_cents.as_str())
+    )
+}
+
 pub(super) async fn export_csv(
     Authenticated(user): Authenticated<User>,
     request: Request,
@@ -197,29 +266,11 @@ pub(super) async fn export_csv(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     crate::services::export_guard::authorize_and_check_rate_limit(ctx.firm.id, user.id).await?;
-    let (invoices, _) = filtered_invoices(ctx.firm.id, &request).await?;
+    let (filters, _) = invoice_filters(ctx.firm.id, &request).await?;
+    let invoices = invoicing::filtered_invoices(ctx.firm.id, &filters).await?;
     let row_count = invoices.len();
-    let mut csv=vec!["numero,cliente,status,emissao,vencimento,competencia,bruto_honorarios_centavos,reembolsos_centavos,irrf_centavos,csll_centavos,csrf_centavos,iss_centavos,total_a_receber_centavos,nsfe,tributos_federais_retidos_digitados_centavos".to_owned()];
-    for invoice in invoices {
-        csv.push(format!(
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
-            crate::services::timesheets::csv_cell(invoice.invoice_number.as_deref().unwrap_or("Rascunho")),
-            crate::services::timesheets::csv_cell(&invoice.client_name),
-            crate::services::timesheets::csv_cell(&invoice.status),
-            invoice.issued_on.as_deref().unwrap_or(""),
-            invoice.due_on.as_deref().unwrap_or(""),
-            invoice.competence_month,
-            invoice.gross_cents,
-            invoice.expense_cents,
-            invoice.irrf_cents.as_deref().unwrap_or_default(),
-            invoice.csll_cents.as_deref().unwrap_or_default(),
-            invoice.csrf_cents,
-            invoice.iss_cents,
-            invoice.net_cents,
-            crate::services::timesheets::csv_cell(invoice.nsfe_number.as_deref().unwrap_or("")),
-            issued_typed_amount(&invoice)
-        ));
-    }
+    let mut csv = vec![CSV_HEADER.to_owned()];
+    csv.extend(invoices.iter().map(csv_line));
     crate::services::export_guard::record_export(ctx.firm.id, user.id, "invoicing_csv", row_count).await?;
     Ok(Download::new("faturas.csv", (csv.join("\r\n") + "\r\n").into_bytes())
         .content_type("text/csv; charset=utf-8")
@@ -230,20 +281,27 @@ pub(super) async fn export_csv(
         .into_response())
 }
 
-async fn filtered_invoices(firm_id: i64, request: &Request) -> laravel::Result<(Vec<invoicing::InvoiceRow>, Value)> {
+/// What the list is filtered by, and its page.
+async fn invoice_filters(firm_id: i64, request: &Request) -> laravel::Result<(invoicing::InvoiceFilter, usize)> {
     let targets: InvoiceFilterTargets = request.query().await?;
-    let client_id = client_filter(firm_id, targets.client_id.as_ref()).await?;
-    let status = status_filter(targets.status)?;
-    let month = month_filter(targets.month)?;
-    let mut rows = invoicing::invoices(firm_id).await?;
-    rows.retain(|row| {
-        status.as_ref().is_none_or(|value| &row.status == value)
-            && client_id.is_none_or(|value| row.client_contact_id == value)
-            && month
-                .as_ref()
-                .is_none_or(|value| row.competence_month.starts_with(value))
-    });
-    Ok((rows, json!({"status":status,"client_id":client_id,"month":month})))
+    let filter = invoicing::InvoiceFilter {
+        status: status_filter(targets.status)?,
+        client_id: client_filter(firm_id, targets.client_id.as_ref()).await?,
+        q: text_of(targets.q).map(|typed| typed.trim().chars().take(120).collect()),
+        month: month_filter(targets.month)?,
+    };
+    let page = text_of(targets.page).and_then(|page| page.parse().ok()).unwrap_or(1);
+    Ok((filter, page))
+}
+
+/// A query value as text; `None` when it is blank.
+fn text_of(value: Option<Value>) -> Option<String> {
+    let text = match value? {
+        Value::String(text) => text,
+        Value::Number(number) => number.to_string(),
+        _ => return None,
+    };
+    (!text.trim().is_empty()).then_some(text)
 }
 
 async fn client_filter(firm_id: i64, client_id: Option<&Value>) -> laravel::Result<Option<i64>> {
@@ -265,12 +323,10 @@ async fn client_filter(firm_id: i64, client_id: Option<&Value>) -> laravel::Resu
 }
 
 fn status_filter(status: Option<Value>) -> laravel::Result<Option<String>> {
-    let status = status
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .filter(|value| !value.is_empty());
+    let status = text_of(status);
     if status
         .as_deref()
-        .is_some_and(|value| !matches!(value, "rascunho" | "emitida" | "cancelada"))
+        .is_some_and(|value| !invoicing::INVOICE_STATUSES.contains(&value))
     {
         return Err(field_error("status", "Selecione um status válido."));
     }
@@ -278,9 +334,7 @@ fn status_filter(status: Option<Value>) -> laravel::Result<Option<String>> {
 }
 
 fn month_filter(month: Option<Value>) -> laravel::Result<Option<String>> {
-    let month = month
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .filter(|value| !value.is_empty());
+    let month = text_of(month);
     if month.as_deref().is_some_and(|value| {
         value.len() != 7
             || !value

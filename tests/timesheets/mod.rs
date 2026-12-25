@@ -12,6 +12,7 @@ mod basics;
 mod mutations;
 mod rates;
 mod reports;
+mod weeks;
 
 const DAY: &str = "2026-12-04";
 

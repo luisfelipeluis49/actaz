@@ -305,11 +305,11 @@ async fn the_csv_of_the_list_leaves_a_draft_without_the_typed_amount(app: Applic
     };
     let csv = rows().await;
     assert!(
-        csv.contains("\"rascunho\"") && !csv.contains("46500") && csv.trim_end().ends_with(','),
+        csv.contains("\"rascunho\"") && !csv.contains("46500") && csv.trim_end().ends_with(",\"\",,,"),
         "{csv}"
     );
     s.emit(draft, "2027-01-20").await?;
     let csv = rows().await;
-    assert!(csv.trim_end().ends_with(",46500"), "{csv}");
+    assert!(csv.contains(",46500,aberta,"), "{csv}");
     Ok(())
 }

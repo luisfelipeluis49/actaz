@@ -11,14 +11,14 @@ use crate::common::members::ADMIN_EMAIL;
 /// The kinds that [`fill_the_agenda`] and the others add.
 const OTHER_KINDS: [&str; 4] = ["agenda", "obligations", "opportunities", "messages"];
 
-fn answers(w: &World) -> Vec<(&'static str, String)> {
+pub(super) fn answers(w: &World) -> Vec<(&'static str, String)> {
     let mut answers = w.all_to(&w.lawyer);
     answers.extend(OTHER_KINDS.map(|kind| (kind, w.lawyer.id.to_string())));
     answers
 }
 
 /// An obligation without a case: who is responsible, who made it, and whether it is done.
-async fn obligation(w: &World, responsible: i64, by: i64, status: &str) -> laravel::Result<i64> {
+pub(super) async fn obligation(w: &World, responsible: i64, by: i64, status: &str) -> laravel::Result<i64> {
     let title = laravel::crypt::encrypt_string("Renovar a procuração")?;
     let closed_by = (status != "aberta").then_some(by);
     let id = db::query!(
@@ -33,7 +33,7 @@ async fn obligation(w: &World, responsible: i64, by: i64, status: &str) -> larav
     Ok(id.expect("an obligation"))
 }
 
-async fn opportunity_and_message(w: &World) -> laravel::Result<(i64, ChannelCaptureEntry)> {
+pub(super) async fn opportunity_and_message(w: &World) -> laravel::Result<(i64, ChannelCaptureEntry)> {
     let contact = create!(Contact::factory() { firm_id: w.firm.id }).await?;
     let opportunity = db::query!(
         "INSERT INTO opportunities (firm_id, contact_id, stage_id, title, responsible_member_id)

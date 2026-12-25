@@ -1,7 +1,7 @@
 # ADR 0039: Consolidated invoicing
 
 - **Status:** Accepted
-- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); withheld amount typed by hand: [#485](https://github.com/luisfelipeluis49/actaz/issues/485) (2026-12-24); public bodies: [#479](https://github.com/luisfelipeluis49/actaz/issues/479) (2026-12-25)
+- **Issue:** #45; withholding rules of 2027: [#473](https://github.com/luisfelipeluis49/actaz/issues/473) (2026-12-23); withheld amount typed by hand: [#485](https://github.com/luisfelipeluis49/actaz/issues/485) (2026-12-24); public bodies: [#479](https://github.com/luisfelipeluis49/actaz/issues/479) (2026-12-25); blocked work, dates and the list: [#519](https://github.com/luisfelipeluis49/actaz/issues/519) (2026-12-25)
 - **Depends on:** [Finance core (ADR 0035)](0035-finance-core.md), [timesheets (ADR 0036)](0036-timesheets-with-rate-masking.md), [payables and receivables (ADR 0037)](0037-finance-payables-receivables.md)
 - **Legal rules:** 11, 17, 18, 19 and 22 in [finance legal rules](../domain/finance-legal-rules.md)
 
@@ -133,6 +133,27 @@ Base of IRRF and CSLL: the whole fee, with the CBS and IBS that the note states 
 Open legal question (`TODO(legal)` in `fee_rules.rs`):
 
 1. **Base of ISS.** The Constitution (arts. 156-A §1 IX and 195 §17) takes CBS and IBS out of the base of other taxes but does not name ISS, and a city may want them inside it. ActaZ follows the national layout.
+
+### Nothing billable disappears (#519)
+
+The queue has only what can go on an invoice now: approved time and expenses of a contact of type `client`. Until #519 the hours of a contact who was still a lead were left out without a word. Now everything that is approved and waits for something else is in a list of its own, "Falta algo para faturar" (`services/invoicing/blocked.rs`), with the way to solve it:
+
+| What is missing (`missing`) | How it is solved |
+| --- | --- |
+| `contato_lead`: the contact of the case is a lead | "Tornar cliente", for who may edit contacts and move a deal to "Ganho"; the others read whom to ask |
+| `sem_contato`: the case has no client | the registration of the case |
+| `sem_comprovante`: the expense has no receipt | the expenses of the case |
+
+- **A lead is not billed.** An invoice, a receivable and a note need the data of a client, so the contact becomes one first. A person confirms it, it is logged as `contact.converted`, and nothing is sent.
+- **The conflict check of "Ganho" applies** (ADR [0025](0025-crm-conflict-check.md)). Under the lock of the firm, every open opportunity of the lead is screened, and one match that nobody cleared, or a check that did not finish, refuses the conversion with the message of the funnel. A lead with no open opportunity is refused too and sent to create one, because the opposing parties and the clearance live there.
+- **One total.** The page of the billing of cases sums the queues and this list, with the same rule for hours and expenses.
+- **Restricted cases** are only counted and summed, as in the queue.
+
+### Dates, state and pages of the list (#519)
+
+- **Due date.** An invoice cannot be due before its issue date, and both must be real days. The check is in the service. Older invoices that break it stay as they are.
+- **State.** An issued invoice shows the state of its receivables: `aberta`, `parcial`, `vencida` or `paga`, and what is still to be received. It is read from the titles each time and never stored, so an undone payment shows at once. An invoice with a reimbursement has two receivables and is paid when both are. A late one wins over a partly paid one.
+- **Pages and filters.** 25 invoices a page, drafts first. The search takes the name of the client, without accents, or the number of the invoice. The CSV has every invoice of the filters, whatever the page.
 
 ## Consequences
 

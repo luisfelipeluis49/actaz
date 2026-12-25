@@ -51,16 +51,58 @@ pub enum Applied {
     DeadlineFailed,
 }
 
-/// Evaluates one pending communication on `today` (court-local) and applies the decision.
+/// Evaluates one pending communication on `today` (court-local) and applies the decision, all of it or nothing. The row
+/// is read again under its lock: the listing job, an opening and a link may work on it at the same time.
 pub async fn apply(
+    client: &DomicilioClient,
+    seen: &DomicilioCommunication,
+    actor_id: Option<i64>,
+) -> laravel::Result<Applied> {
+    db::transaction(async |_| {
+        let communication = locked(seen.firm_id, seen.id).await?;
+        if communication.outcome != OUTCOME_PENDING {
+            return Ok(Applied::Unchanged);
+        }
+        Box::pin(settle(client, communication, actor_id)).await
+    })
+    .await
+}
+
+/// The firm's communication, locked until the transaction ends.
+pub async fn locked(firm_id: i64, id: i64) -> laravel::Result<DomicilioCommunication> {
+    DomicilioCommunication::query()
+        .filter(DomicilioCommunication::id.eq(id) & DomicilioCommunication::firm_id.eq(firm_id))
+        .lock_for_update()
+        .first()
+        .await?
+        .ok_or_else(|| laravel::abort(404))
+}
+
+/// Ciência is registered at the court, but [`apply`] failed and left nothing behind. The alert puts the communication in
+/// front of a person; it stays pending, so the next listing and a new link try again.
+pub async fn deadline_missing(communication: &DomicilioCommunication, actor_id: i64) -> laravel::Result<Applied> {
+    db::transaction(async |_| {
+        let mut communication = locked(communication.firm_id, communication.id).await?;
+        if communication.outcome != OUTCOME_PENDING {
+            return Ok(Applied::Unchanged);
+        }
+        update!(communication {
+            alert_kind: Some(ALERT_DEADLINE_FAILED.to_string()),
+            alert_raised_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+        let metadata = json!({ "retry": true });
+        log(&communication, Some(actor_id), "domicilio.deadline_failed", metadata).await?;
+        Ok(Applied::DeadlineFailed)
+    })
+    .await
+}
+
+async fn settle(
     client: &DomicilioClient,
     mut communication: DomicilioCommunication,
     actor_id: Option<i64>,
 ) -> laravel::Result<Applied> {
-    if communication.outcome != OUTCOME_PENDING {
-        return Ok(Applied::Unchanged);
-    }
-
     let legal_case = linked_case(&communication).await?;
     let court = court_of(&communication, legal_case.as_ref());
     let zone = time_zone_for(&court).await?;
@@ -78,13 +120,10 @@ pub async fn apply(
         Decision::CitationNotConfirmed { alert_on, task_due_on } => {
             citation_not_confirmed(&mut communication, alert_on, task_due_on, actor_id).await
         }
-        Decision::Deadline { trigger, date } => match legal_case {
-            None => needs_case(&mut communication, trigger, date, actor_id).await,
-            Some(legal_case) => {
-                let deadline = create_deadline(communication, &legal_case, court, trigger, date, actor_id);
-                Box::pin(deadline).await
-            }
-        },
+        Decision::Deadline { trigger, date } => {
+            let portal = AlternateTrigger { kind: trigger, date };
+            Box::pin(after_ciencia(communication, legal_case, court, portal, actor_id)).await
+        }
     }
 }
 
@@ -156,68 +195,71 @@ async fn needs_case(
     Ok(Applied::NeedsCase)
 }
 
-/// Creates the deadline of a communication whose ciência was taken (or deemed taken), or adds the portal date to the
-/// DJEN deadline of the same act, in one transaction with the communication itself. On an engine refusal the
-/// communication keeps a critical alert: ciência happened, so a missing deadline must never go unnoticed.
-pub async fn create_deadline(
-    communication: DomicilioCommunication,
-    legal_case: &LegalCase,
+/// Ciência happened: the deadline, or the alert that it needs a case first.
+async fn after_ciencia(
+    mut communication: DomicilioCommunication,
+    legal_case: Option<LegalCase>,
     court: CourtRef,
-    trigger: TriggerKind,
-    date: Date,
+    portal: AlternateTrigger,
     actor_id: Option<i64>,
 ) -> laravel::Result<Applied> {
-    let communication_id = communication.id;
-    let portal = AlternateTrigger { kind: trigger, date };
-    let outcome = db::transaction(async |_| {
-        let Some(communication) = still_pending(&communication).await? else {
-            return Ok(Outcome::Unchanged);
-        };
-        Box::pin(settle_deadline(communication, legal_case, court, portal, actor_id)).await
-    })
-    .await?;
-    outcome.tell(legal_case, communication_id).await
+    let Some(legal_case) = legal_case else {
+        return needs_case(&mut communication, portal.kind, portal.date, actor_id).await;
+    };
+    let outcome = settle_deadline(communication, &legal_case, court, portal, actor_id).await?;
+    outcome.tell(legal_case).await
 }
 
-/// What the transaction left behind; the notices go out once it is stored.
+/// What became of the deadline, and with it whom to tell.
 enum Outcome {
-    Unchanged,
     Failed,
     Created(Deadline),
     Updated(Deadline),
-    Kept(Deadline, Option<Date>),
+    /// With the communication, and the fatal date of both channels when the engine can count.
+    Kept(Deadline, i64, Option<Date>),
 }
 
 impl Outcome {
-    async fn tell(self, legal_case: &LegalCase, communication_id: i64) -> laravel::Result<Applied> {
-        Ok(match self {
-            Outcome::Unchanged => Applied::Unchanged,
-            Outcome::Failed => Applied::DeadlineFailed,
-            Outcome::Updated(deadline) => Applied::DeadlineUpdated(deadline.id),
-            Outcome::Created(deadline) => {
-                if deadline.assignee_id.is_none() {
-                    notify_needs_assignee(&deadline, legal_case).await?;
-                }
-                Applied::DeadlineCreated(deadline.id)
-            }
-            Outcome::Kept(deadline, counted) => {
-                notify_portal_date_kept(&deadline, legal_case, communication_id, counted).await?;
-                Applied::DeadlineKept(deadline.id)
-            }
+    /// The notices go out once everything is stored: one that fails must not undo the deadline.
+    async fn tell(self, legal_case: LegalCase) -> laravel::Result<Applied> {
+        let applied = match &self {
+            Outcome::Failed => return Ok(Applied::DeadlineFailed),
+            Outcome::Updated(deadline) => return Ok(Applied::DeadlineUpdated(deadline.id)),
+            Outcome::Created(deadline) => Applied::DeadlineCreated(deadline.id),
+            Outcome::Kept(deadline, ..) => Applied::DeadlineKept(deadline.id),
+        };
+        db::after_commit(move || async move {
+            self.notify_or_log(&legal_case).await;
+            Ok(())
         })
+        .await?;
+        Ok(applied)
+    }
+
+    /// The page of the deadline asks for the decision too, and `SweepStrandedDeadlines` tells again.
+    async fn notify_or_log(&self, legal_case: &LegalCase) {
+        if let Err(error) = db::transaction(async |_| self.notify(legal_case).await).await {
+            tracing::error!(legal_case_id = legal_case.id, %error, "a notice about a Domicílio deadline failed");
+        }
+    }
+
+    async fn notify(&self, legal_case: &LegalCase) -> laravel::Result<()> {
+        match self {
+            Outcome::Created(deadline) if deadline.assignee_id.is_none() => {
+                notify_needs_assignee(deadline, legal_case).await?;
+            }
+            Outcome::Kept(deadline, communication_id, counted) => {
+                notify_portal_date_kept(deadline, legal_case, *communication_id, *counted).await?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 
-/// The communication, locked, unless the listing job or another person settled it in the meantime.
-async fn still_pending(seen: &DomicilioCommunication) -> laravel::Result<Option<DomicilioCommunication>> {
-    let locked = DomicilioCommunication::query()
-        .filter(DomicilioCommunication::id.eq(seen.id) & DomicilioCommunication::firm_id.eq(seen.firm_id))
-        .lock_for_update()
-        .first()
-        .await?;
-    Ok(locked.filter(|communication| communication.outcome == OUTCOME_PENDING))
-}
-
+/// Creates the deadline of a communication whose ciência was taken (or deemed taken), or adds the portal date to the
+/// DJEN deadline of the same act. On an engine refusal the communication keeps a critical alert: ciência happened, so a
+/// missing deadline must never go unnoticed.
 async fn settle_deadline(
     mut communication: DomicilioCommunication,
     legal_case: &LegalCase,
@@ -269,7 +311,8 @@ async fn join_paired_deadline(
     let (id, action, outcome) = match Box::pin(add_alternate_trigger(&existing, portal, actor_id)).await? {
         PortalDate::Applied(deadline) => (deadline.id, "domicilio.deadline_updated", Outcome::Updated(deadline)),
         PortalDate::Kept(deadline, counted) => {
-            (deadline.id, "domicilio.deadline_kept", Outcome::Kept(deadline, counted))
+            let kept = Outcome::Kept(deadline.clone(), communication.id, counted);
+            (deadline.id, "domicilio.deadline_kept", kept)
         }
         PortalDate::NotApplicable => return Ok(None),
     };
@@ -355,12 +398,12 @@ async fn finish_deadline(
     log(communication, actor_id, action, metadata).await
 }
 
-/// The J4 alert outlives the deadline (the fine risk and the justification task remain); other alerts are resolved.
+/// The J4 alert outlives the deadline (the fine risk and the justification task remain), also when the alert about a
+/// missing deadline or a missing case took its place. Other alerts are resolved. Only J4 suggests a task.
 fn kept_alert(communication: &DomicilioCommunication) -> Option<String> {
     communication
-        .alert_kind
-        .clone()
-        .filter(|kind| kind == ALERT_CITATION_NOT_CONFIRMED)
+        .suggested_task_due_on
+        .map(|_| ALERT_CITATION_NOT_CONFIRMED.to_string())
 }
 
 /// The court of a communication: its own `J.TR` (from the CNJ number), else the linked case's.
