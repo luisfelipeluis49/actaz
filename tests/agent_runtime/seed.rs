@@ -175,6 +175,7 @@ pub(super) async fn send(
         Asks::Page => request
             .from(BASE)
             .header("x-inertia", "true")
+            .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
             .header("accept", "text/html, application/xhtml+xml"),
     };
     Box::pin(request.into_future()).await

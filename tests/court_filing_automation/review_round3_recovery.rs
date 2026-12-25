@@ -382,6 +382,7 @@ async fn injected_capability_source_is_single_gate_for_cloud_a3_enrollment_and_r
         .get("/erp/juridico/certificados")
         .acting_as(&fx.lawyer)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .await;
     index.assert_status(200);
     assert!(index.text().contains("\"cloud_a3_available\":true"));

@@ -26,6 +26,7 @@ impl ApplyRetention {
             vault_documents_erased = report.vault_documents_erased,
             signers_scrubbed = report.signers_scrubbed,
             watchlist_hits_purged = report.watchlist_hits_purged,
+            consent_origins_erased = report.consent_origins_erased,
             oauth_states_swept,
             sessions_swept,
             "retention run finished"

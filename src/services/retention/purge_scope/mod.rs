@@ -75,6 +75,7 @@ async fn erase_in_transaction(s: &Scope) -> laravel::Result<(PurgeReport, Vec<(S
         vault_documents_erased,
         signers_scrubbed,
         watchlist_hits_purged: 0,
+        consent_origins_erased: 0,
     };
     Ok((report, vault_objects))
 }
