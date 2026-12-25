@@ -10,9 +10,19 @@ use super::mime::sniff_multimodal_mime;
 use crate::models::{VaultAccessLog, VaultDocument};
 
 pub fn title(document: &VaultDocument) -> laravel::Result<String> {
-    let data_key = unwrap_data_key(document.firm_id, document.id, &document.data_key_encrypted)?;
-    let encrypted_title = decode_database_envelope(&document.title_encrypted)?;
-    let aad = associated_data(document.firm_id, document.id, b"title");
+    title_of(
+        document.firm_id,
+        document.id,
+        &document.data_key_encrypted,
+        &document.title_encrypted,
+    )
+}
+
+/// The title of a document read without its other columns, as the search does.
+pub fn title_of(firm_id: i64, id: i64, data_key_encrypted: &str, title_encrypted: &str) -> laravel::Result<String> {
+    let data_key = unwrap_data_key(firm_id, id, data_key_encrypted)?;
+    let encrypted_title = decode_database_envelope(title_encrypted)?;
+    let aad = associated_data(firm_id, id, b"title");
     let title = decrypt_envelope(&data_key, &aad, encrypted_title)?;
     String::from_utf8(title).map_err(|_| laravel::abort(500))
 }

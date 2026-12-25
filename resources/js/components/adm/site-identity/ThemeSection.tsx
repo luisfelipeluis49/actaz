@@ -2,6 +2,7 @@ import { Form } from '@inertiajs/react';
 
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
+import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { Reveal } from '../../motion';
 import type { FontPairPreset, PalettePreset, SiteTheme } from '../../site/siteTheme';
 import { Button, Section } from '../../ui';
@@ -81,13 +82,14 @@ const ASSETS = {
     favicon: { title: t.faviconTitle, help: t.faviconHelp, upload: t.faviconUploadAction, img: 'h-8 w-8' },
 };
 
-function FileInput({ kind }: { kind: AssetProps['kind'] }) {
+function FileInput({ kind, take }: { kind: AssetProps['kind']; take: (input: HTMLInputElement) => File | null }) {
     return (
         <input
             id={`theme_${kind}`}
             name={kind}
             type="file"
             accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => take(e.currentTarget)}
             className="ax-focus-ring block w-full rounded-control text-sm text-foreground file:mr-3 file:rounded-control file:border file:border-border-strong file:bg-surface file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-foreground"
         />
     );
@@ -95,6 +97,7 @@ function FileInput({ kind }: { kind: AssetProps['kind'] }) {
 
 function AssetForm({ firmId, firmName, revision, kind, url }: AssetProps) {
     const a = ASSETS[kind];
+    const check = useUploadCheck(kind);
     return (
         <Form
             action={`/adm/site-identity/${firmId}/theme/${kind}`}
@@ -102,6 +105,7 @@ function AssetForm({ firmId, firmName, revision, kind, url }: AssetProps) {
             encType="multipart/form-data"
             className="space-y-2"
             options={{ preserveScroll: true }}
+            onHttpException={check.onHttpException}
         >
             {({ errors, processing }) => (
                 <>
@@ -117,12 +121,12 @@ function AssetForm({ firmId, firmName, revision, kind, url }: AssetProps) {
                         />
                     )}
                     {!url && kind === 'logo' && <p className="text-xs text-foreground-muted">{t.noLogo}</p>}
-                    <FileInput kind={kind} />
+                    <FileInput kind={kind} take={check.take} />
                     <input type="hidden" name="theme_revision" value={String(revision)} />
                     <Button type="submit" variant="secondary" size="sm" disabled={processing}>
                         {processing ? text.saving : a.upload}
                     </Button>
-                    <FieldError name={kind}>{errors[kind]}</FieldError>
+                    <FieldError name={kind}>{check.problem ?? errors[kind]}</FieldError>
                 </>
             )}
         </Form>

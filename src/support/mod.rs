@@ -12,7 +12,9 @@ pub mod money;
 pub mod municipalities;
 pub mod oab;
 pub mod practice_areas;
+pub mod search;
 pub mod tribunals;
+pub mod upload_limits;
 pub mod validation;
 // Domicílio Judicial Eletrônico (#82)
 pub mod br_documents;

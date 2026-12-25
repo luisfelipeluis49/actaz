@@ -1,16 +1,11 @@
 import { useForm } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useRef, useState } from 'react';
 
-import {
-    CONSENT_VERSION,
-    CREDENTIALS_BASE,
-    credentialsText,
-    formatDay,
-    MAX_PFX_BYTES,
-} from '../../../i18n/filingCredentials';
+import { CONSENT_VERSION, CREDENTIALS_BASE, credentialsText, formatDay } from '../../../i18n/filingCredentials';
 import { Button, Dialog, FormField, Input } from '../../ui';
 import { Detail, Notice } from '../../deadlines/surface';
 import { ConsentCheckbox, optionalText, TextField } from './fields';
+import { useUploadCheck } from '../../../lib/useUploadCheck';
 
 const t = credentialsText.enroll;
 const f = credentialsText.fields;
@@ -62,7 +57,6 @@ function a1Payload(data: A1Data, inspected: InspectedA1Certificate | null) {
 
 function filePinProblem(data: A1Data): [keyof A1Data, string] | null {
     if (!data.pfx) return ['pfx', t.pfxRequired];
-    if (data.pfx.size > MAX_PFX_BYTES) return ['pfx', t.pfxTooLarge];
     if (!data.pin) return ['pin', t.pinRequired];
     return null;
 }
@@ -201,9 +195,10 @@ function InspectedSummary({ cert }: { cert: InspectedA1Certificate }) {
 }
 
 function SecretFields({ form, onSecretChange }: { form: A1Form; onSecretChange: () => void }) {
+    const check = useUploadCheck('certificate');
     return (
         <>
-            <FormField id="cred-pfx" label={f.pfx} hint={f.pfxHint} required error={form.errors.pfx}>
+            <FormField id="cred-pfx" label={f.pfx} hint={f.pfxHint} required error={check.problem ?? form.errors.pfx}>
                 <Input
                     name="pfx"
                     type="file"
@@ -211,7 +206,7 @@ function SecretFields({ form, onSecretChange }: { form: A1Form; onSecretChange: 
                     className="py-1.5"
                     onChange={(e) => {
                         onSecretChange();
-                        form.setData('pfx', e.target.files?.[0] ?? null);
+                        form.setData('pfx', check.take(e.target));
                     }}
                 />
             </FormField>

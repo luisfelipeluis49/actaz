@@ -2,6 +2,7 @@ import { router } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
 import { formatVaultSizeBR, vaultPtBR as t } from '../../i18n/vault';
+import { useUploadCheck } from '../../lib/useUploadCheck';
 import { FileInput } from '../law/tools/FileInput';
 import { Button, Input } from '../ui';
 import { type DocumentRow, xsrfToken } from './types';
@@ -38,30 +39,40 @@ export function VaultTransitionBar({ document }: { document: DocumentRow }) {
     );
 }
 
+function sendVersion(
+    document: DocumentRow,
+    file: File,
+    note: string,
+    onHttpException: (r: { status: number }) => false | undefined,
+) {
+    const data = new FormData();
+    data.append('file', file);
+    data.append('expected_revision', String(document.revision));
+    if (note) {
+        data.append('change_note', note);
+    }
+    router.post(`/erp/juridico/documentos/${document.id}/versoes`, data, {
+        forceFormData: true,
+        preserveState: 'errors',
+        headers: { 'X-XSRF-TOKEN': xsrfToken() },
+        onHttpException,
+    });
+}
+
 export function VaultVersionUpload({ document }: { document: DocumentRow }) {
     const [file, setFile] = useState<File | null>(null);
     const [note, setNote] = useState('');
+    const check = useUploadCheck('document');
     const submit = (event: FormEvent) => {
         event.preventDefault();
-        if (!file) return;
-        const data = new FormData();
-        data.append('file', file);
-        data.append('expected_revision', String(document.revision));
-        if (note) {
-            data.append('change_note', note);
-        }
-        router.post(`/erp/juridico/documentos/${document.id}/versoes`, data, {
-            forceFormData: true,
-            preserveState: 'errors',
-            headers: { 'X-XSRF-TOKEN': xsrfToken() },
-        });
+        if (file) sendVersion(document, file, note, check.onHttpException);
     };
     return (
         <form onSubmit={submit} className="flex flex-wrap items-center gap-2 text-xs">
             <FileInput
                 accept="application/pdf,image/jpeg,image/png"
                 aria-label={t.uploadNewVersion}
-                onChange={(e) => setFile(e.currentTarget.files?.[0] ?? null)}
+                onChange={(e) => setFile(check.take(e.currentTarget))}
                 className="w-auto text-xs"
             />
             <Input
@@ -74,6 +85,11 @@ export function VaultVersionUpload({ document }: { document: DocumentRow }) {
             <Button type="submit" size="sm" variant="secondary">
                 {t.uploadNewVersion}
             </Button>
+            {check.problem && (
+                <p role="alert" className="w-full text-sm font-medium text-danger">
+                    {check.problem}
+                </p>
+            )}
         </form>
     );
 }

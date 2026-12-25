@@ -185,7 +185,6 @@ export const filingText = {
     },
     receipt: {
         fileRequired: 'Anexe o comprovante de protocolo.',
-        fileTooLarge: 'O comprovante deve ter no máximo 5 MB.',
         title: 'Protocolo e comprovante',
         description:
             'Protocole a petição no portal do tribunal e registre aqui o número e o comprovante. O arquivo vai para o Cofre.',

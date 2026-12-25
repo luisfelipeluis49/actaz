@@ -11,6 +11,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{Contact, ContactPolicy, LegalCase, LegalCasePolicy, User};
 use crate::support::cnj::CnjNumber;
 use crate::support::municipalities::Municipality;
+use crate::support::search::digits_of;
 
 const MAX_OPTIONS: u64 = 20;
 /// No title or name is longer.
@@ -215,11 +216,4 @@ fn has_word(word: &str) -> Condition {
 /// Without accents or case: `funnel_stage_name_key` is the database's function for that.
 fn contains(text: &str) -> Condition {
     db::raw!("strpos(funnel_stage_name_key(found_by), funnel_stage_name_key({text})) > 0").into()
-}
-
-/// The digits of a word that is only a number and its punctuation, such as `4520-42.2024` or `(11)`.
-fn digits_of(word: &str) -> Option<String> {
-    let is_number = word.chars().all(|c| c.is_ascii_digit() || ".-/()+".contains(c));
-    let digits: String = word.chars().filter(char::is_ascii_digit).collect();
-    (is_number && !digits.is_empty()).then_some(digits)
 }
