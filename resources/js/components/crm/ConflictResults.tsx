@@ -1,9 +1,9 @@
-import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { conflictText as text } from '../../i18n/crm';
 import { Notice, type NoticeTone } from '../ui';
-import type { Hit, Report } from './useConflictEditor';
+import { ConflictPeople, type ConflictSubject } from './ConflictPeople';
+import type { Report } from './useConflictEditor';
 
 export interface ConflictBlock extends Report {
     message: string;
@@ -15,65 +15,53 @@ export function readConflictBlock(data: unknown): ConflictBlock | null {
     return data as ConflictBlock;
 }
 
-/** Where the name was found and how it matches: "Parte contrária em processo, nome igual". */
-function reasonsOf({ kind, source, cleared }: Hit): string {
-    return [
-        source !== 'sealed_case' && text[source],
-        kind && (kind === 'document' ? text.documentMatch : text[kind]),
-        cleared && text.cleared,
-    ]
-        .filter(Boolean)
-        .join(' · ');
+/** What to do about matches that nobody cleared. Only some readers may clear them. */
+function advice({ can_clear }: Report, subject: ConflictSubject): string {
+    return can_clear ? text[subject].review : text[subject].ask;
 }
 
-function HitItem({ hit }: { hit: Hit }) {
-    const { name, case_id } = hit;
+/** What the check left out, so that "no match" is not read as "nothing there". */
+function NotCompared({ report, subject }: { report: Report; subject: ConflictSubject }) {
+    if (!report.unreadable_record && !report.unnamed_party) return null;
     return (
-        <li className="py-1.5 [overflow-wrap:anywhere]">
-            {case_id ? (
-                <Link
-                    href={`/erp/juridico/cases/${case_id}`}
-                    className="ax-focus-ring rounded-sm font-medium underline underline-offset-2"
-                >
-                    {name}
-                </Link>
-            ) : (
-                <span className="font-medium">{name}</span>
+        <Notice tone="warning" role="status">
+            {report.unreadable_record && (
+                <p>
+                    {text.unreadableRecord} {subject === 'opportunity' && text.opportunity.unreadable}
+                </p>
             )}
-            <span className="block text-xs">{reasonsOf(hit)}</span>
-        </li>
+            {report.unnamed_party && <p>{text.unnamedParty}</p>}
+        </Notice>
     );
 }
 
-function headline(report: Report, alert: string | null | undefined): [NoticeTone, string] {
-    if (alert) return [report.unresolved ? 'danger' : 'neutral', alert];
-    if (report.unresolved) return ['danger', text.possible];
-    return ['success', report.hits.length ? text.clearedStatus : text.noHits];
+function headline(report: Report, subject: ConflictSubject, alert: string | null | undefined): [NoticeTone, string] {
+    if (report.unresolved) return ['danger', alert || text.possible];
+    if (alert) return [report.unreadable_record ? 'warning' : 'neutral', alert];
+    const isPartial = report.unreadable_record || report.unnamed_party;
+    if (!report.hits.length) return isPartial ? ['warning', text.noHitsCompared] : ['success', text.noHits];
+    return report.unreadable_record ? ['warning', text.releasedCompared] : ['success', text[subject].released];
 }
 
 type ResultsProps = {
     report: Report;
+    subject?: ConflictSubject;
     message?: string;
     /** What the reader can do about it. */
     action?: ReactNode;
 };
 
 /** The result of a check for conflicts of interest. */
-export function ConflictResults({ report, message, action }: ResultsProps) {
+export function ConflictResults({ report, subject = 'opportunity', message, action }: ResultsProps) {
     const alert = message ?? report.message;
-    const [tone, title] = headline(report, alert);
+    const [tone, title] = headline(report, subject, alert);
     return (
         <div className="space-y-2 text-sm">
             <Notice tone={tone} title={title} action={action} role={report.unresolved ? 'alert' : 'status'}>
-                {report.unresolved && !alert && <p>{text.review}</p>}
-                {report.hits.length > 0 && (
-                    <ul className="mt-1.5 divide-y divide-current/15">
-                        {report.hits.map((hit, index) => (
-                            <HitItem key={index} hit={hit} />
-                        ))}
-                    </ul>
-                )}
+                {report.unresolved && !alert && <p>{advice(report, subject)}</p>}
+                {report.hits.length > 0 && <ConflictPeople hits={report.hits} subject={subject} />}
             </Notice>
+            <NotCompared report={report} subject={subject} />
             {!report.similar_names_available && !report.message && (
                 <p className="text-xs text-foreground-muted">{text.noSimilarity}</p>
             )}

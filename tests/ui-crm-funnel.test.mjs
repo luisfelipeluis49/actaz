@@ -199,7 +199,17 @@ await test('Funnel: a win stopped by a conflict brings the card back and opens t
     assert.equal(countIn(4), '1');
     const report = {
         message: 'Conversão bloqueada por possível conflito de interesses.',
-        hits: [{ kind: 'exact_name', source: 'client', name: 'Mercado Lima', case_id: null, cleared: false }],
+        hits: [
+            {
+                kind: 'exact_name',
+                side: 'opposing_party',
+                source: 'client',
+                name: 'Mercado Lima',
+                group: 0,
+                contact_id: 12,
+                cleared: false,
+            },
+        ],
         snapshot: 'x',
         unresolved: true,
         similar_names_available: true,

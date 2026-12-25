@@ -34,6 +34,9 @@ pub struct FollowUp {
     pub status: String,
     pub cancel_reason: Option<String>,
     pub responsible_member_id: Option<i64>,
+    /// The last entry and the last case of the firm when the series of a known contact began: older ones are no answer.
+    pub after_interaction_id: Option<i64>,
+    pub after_case_id: Option<i64>,
     pub reminded_at: Option<Timestamp>,
     pub done_by_id: Option<i64>,
     pub done_at: Option<Timestamp>,

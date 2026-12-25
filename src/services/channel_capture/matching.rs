@@ -3,6 +3,7 @@ use laravel::db::{self, Transaction};
 use crate::models::contact_consent::normalize_email;
 use crate::services::client_documents::readable;
 use crate::services::contact_match_keys;
+use crate::services::whatsapp::webhook::contact_whatsapp_phone;
 use crate::support::blind_index::ContactMatchKind;
 use crate::support::br_phone::comparable_phone;
 
@@ -83,6 +84,18 @@ async fn match_kind(
     Ok(candidates.into_iter().filter(predicate).map(|row| row.id).collect())
 }
 
+/// The fewest digits of a foreign number with its country code. Fewer are an extension or half a number.
+const MIN_FOREIGN_DIGITS: usize = 8;
+
+/// How a phone is found: a Brazilian number in its comparable form, any other one by its digits (#519).
+fn phone_key(phone: &str) -> Option<(ContactMatchKind, String)> {
+    if let Some(brazilian) = comparable_phone(phone) {
+        return Some((ContactMatchKind::PhoneBr, brazilian));
+    }
+    let digits = contact_whatsapp_phone(phone);
+    (digits.len() >= MIN_FOREIGN_DIGITS).then_some((ContactMatchKind::PhoneWa, digits))
+}
+
 /// The contacts that match each identifier of the sender, in priority order. An identifier without a match is left out.
 async fn matches_by_identifier(
     tx: &mut Transaction<'_>,
@@ -97,9 +110,12 @@ async fn matches_by_identifier(
         .await?;
         found.push((MatchedBy::Email, ids));
     }
-    if let Some(target) = sender.phone.as_deref().and_then(comparable_phone) {
-        let ids = match_kind(tx, firm_id, ContactMatchKind::PhoneBr, &target, |c| {
-            c.phone.as_deref().and_then(comparable_phone).as_deref() == Some(target.as_str())
+    if let Some((kind, target)) = sender.phone.as_deref().and_then(phone_key) {
+        let ids = match_kind(tx, firm_id, kind, &target, |c| {
+            c.phone
+                .as_deref()
+                .and_then(phone_key)
+                .is_some_and(|(_, phone)| phone == target)
         })
         .await?;
         found.push((MatchedBy::Phone, ids));
@@ -143,7 +159,7 @@ pub(super) async fn lock_contact(tx: &mut Transaction<'_>, firm_id: i64, contact
 }
 
 /// Finds matching contacts strictly within `firm_id` in priority order:
-/// 1) email, 2) normalized Brazilian phone (with or without the ninth digit), 3) CPF/CNPJ document.
+/// 1) email, 2) phone (a Brazilian one with or without the ninth digit, a foreign one by its digits), 3) CPF/CNPJ document.
 ///
 /// Never matches on name alone. Returns `potential_duplicate = true` with all candidate IDs
 /// when more than one contact matches on the winning identifier.

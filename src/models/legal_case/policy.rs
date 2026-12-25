@@ -79,6 +79,19 @@ impl LegalCasePolicy {
     pub async fn manage_sealed_monitoring(user: &User, legal_case: &LegalCase) -> bool {
         Self::is_administrator(user, legal_case.firm_id).await && Self::view(user, legal_case).await
     }
+
+    /// Clearing the possible conflicts of a case with a reason (#519, ADR 0025), like `clear_conflicts` of an
+    /// opportunity: an Administrator, or the lawyer who answers for the case. Both must be able to edit it.
+    pub async fn clear_conflicts(user: &User, legal_case: &LegalCase) -> bool {
+        if !Self::update(user, legal_case).await {
+            return false;
+        }
+        match Self::profile_name(user, legal_case.firm_id).await.as_deref() {
+            Some("Administrator") => true,
+            Some("AutonomousLawyer") => legal_case.responsible_user_id == Some(user.id),
+            _ => false,
+        }
+    }
 }
 
 impl LegalCasePolicy {
@@ -89,12 +102,12 @@ impl LegalCasePolicy {
     }
 
     async fn is_administrator(user: &User, firm_id: i64) -> bool {
-        let Ok(Some(member)) = FirmUser::active_in_firm(user.id, firm_id).await else {
-            return false;
-        };
-        matches!(
-            crate::models::Profile::find(member.profile_id).await,
-            Ok(Some(profile)) if profile.name == "Administrator"
-        )
+        Self::profile_name(user, firm_id).await.as_deref() == Some("Administrator")
+    }
+
+    async fn profile_name(user: &User, firm_id: i64) -> Option<String> {
+        let member = FirmUser::active_in_firm(user.id, firm_id).await.ok()??;
+        let profile = crate::models::Profile::find(member.profile_id).await.ok()??;
+        Some(profile.name)
     }
 }

@@ -1,14 +1,15 @@
 //! A lead that a member types (#519). Nothing is saved before the member decides about a person the firm already knows.
 
 use laravel::db::{self, Transaction};
-use laravel::time::ToSpan;
+use laravel::time::{Timestamp, ToSpan};
 
 use super::pipeline::{CaptureCtx, build_ctx, replay_outcome, run_capture};
+use super::resolve::{DUPLICATE_FLAGGED, lead_name};
 use super::{CaptureChannel, CaptureOutcome, CapturePayload, CaptureSender, MatchedBy, matching, new_matter};
-use crate::models::ChannelCaptureEntry;
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent};
 use crate::models::contact_interaction::ContactInteraction;
 use crate::models::opportunity::Opportunity;
+use crate::models::{ActivityLog, ChannelCaptureEntry, Contact};
 use crate::services::crm_funnel;
 
 /// How long the same request counts as sent twice: a double click, a retry, a second tab.
@@ -46,6 +47,7 @@ async fn run(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>, another_person: boo
     }
     let repeated = match chosen {
         Some(contact_id) => find_repeated(ctx, contact_id).await?,
+        None if !known.is_empty() => find_repeated_person(ctx).await?,
         None => None,
     };
     let outcome = match repeated {
@@ -72,7 +74,10 @@ async fn find_repeated(ctx: &CaptureCtx<'_>, contact_id: i64) -> laravel::Result
     let typed = new_matter::typed_text(ctx);
     for note in notes {
         let is_same_text = note.summary.as_ref().is_some_and(|summary| summary.as_str() == typed);
-        if is_same_text && is_same_open_matter(ctx, &note).await? && has_all_consents(ctx, &note).await? {
+        if is_same_text
+            && is_same_open_matter(ctx, &note).await?
+            && has_all_consents(ctx, contact_id, &note.occurred_at).await?
+        {
             return ChannelCaptureEntry::query()
                 .filter(
                     ChannelCaptureEntry::firm_id.eq(ctx.firm_id)
@@ -83,6 +88,72 @@ async fn find_repeated(ctx: &CaptureCtx<'_>, contact_id: i64) -> laravel::Result
         }
     }
     Ok(None)
+}
+
+/// The contact that the same member saved a moment ago as another person with the same data. The mark "possible duplicate"
+/// tells it from the known contact of the question.
+async fn find_repeated_person(ctx: &CaptureCtx<'_>) -> laravel::Result<Option<ChannelCaptureEntry>> {
+    let since = ctx.now.timestamp() - REPEAT_MINUTES.minutes();
+    let entries = ChannelCaptureEntry::query()
+        .filter(
+            ChannelCaptureEntry::firm_id.eq(ctx.firm_id)
+                & ChannelCaptureEntry::channel.eq(ctx.channel.key())
+                & ChannelCaptureEntry::entry_point.eq(ctx.payload.entry_point.clone())
+                & ChannelCaptureEntry::potential_duplicate.eq(true)
+                & ChannelCaptureEntry::captured_at.ge(since),
+        )
+        .order_by(ChannelCaptureEntry::id.desc())
+        .get()
+        .await?;
+    for entry in entries {
+        let is_same = is_same_person(ctx, entry.contact_id).await?
+            && has_open_matter(ctx, entry.contact_id).await?
+            && has_all_consents(ctx, entry.contact_id, &entry.captured_at).await?;
+        if is_same {
+            return Ok(Some(entry));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether this member saved the contact, with exactly what is typed now.
+async fn is_same_person(ctx: &CaptureCtx<'_>, contact_id: i64) -> laravel::Result<bool> {
+    let contact = Contact::query()
+        .filter(Contact::firm_id.eq(ctx.firm_id) & Contact::id.eq(contact_id))
+        .first_or_fail()
+        .await?;
+    let (sender, payload) = (ctx.sender, ctx.payload);
+    let subject = contact.subject.as_ref().map(|text| text.as_str());
+    let description = contact.description.as_ref().map(|text| text.as_str());
+    let is_same_text = contact.name == lead_name(sender)
+        && (&contact.email, &contact.phone) == (&sender.email, &sender.phone)
+        && (subject, description) == (payload.subject.as_deref(), payload.description.as_deref());
+    if !is_same_text {
+        return Ok(false);
+    }
+    let saved = ActivityLog::query()
+        .filter(
+            ActivityLog::firm_id.eq(Some(ctx.firm_id))
+                & ActivityLog::user_id.eq(payload.actor_user_id)
+                & ActivityLog::action.eq(DUPLICATE_FLAGGED)
+                & ActivityLog::subject_id.eq(Some(contact_id)),
+        )
+        .count()
+        .await?;
+    Ok(saved > 0)
+}
+
+async fn has_open_matter(ctx: &CaptureCtx<'_>, contact_id: i64) -> laravel::Result<bool> {
+    let open = Opportunity::query()
+        .filter(
+            Opportunity::firm_id.eq(ctx.firm_id)
+                & Opportunity::contact_id.eq(contact_id)
+                & Opportunity::status.eq("open")
+                & Opportunity::practice_area.eq(&ctx.practice_area),
+        )
+        .count()
+        .await?;
+    Ok(open > 0)
 }
 
 async fn is_same_open_matter(ctx: &CaptureCtx<'_>, note: &ContactInteraction) -> laravel::Result<bool> {
@@ -102,12 +173,12 @@ async fn is_same_open_matter(ctx: &CaptureCtx<'_>, note: &ContactInteraction) ->
 }
 
 /// Whether the first request recorded every consent of this one: a consent ticked only now must not get lost.
-async fn has_all_consents(ctx: &CaptureCtx<'_>, note: &ContactInteraction) -> laravel::Result<bool> {
+async fn has_all_consents(ctx: &CaptureCtx<'_>, contact_id: i64, recorded_at: &Timestamp) -> laravel::Result<bool> {
     let recorded = ContactConsent::query()
         .filter(
             ContactConsent::firm_id.eq(ctx.firm_id)
-                & ContactConsent::contact_id.eq(note.contact_id)
-                & ContactConsent::recorded_at.eq(note.occurred_at),
+                & ContactConsent::contact_id.eq(contact_id)
+                & ContactConsent::recorded_at.eq(*recorded_at),
         )
         .pluck(ContactConsent::purpose)
         .await?;

@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use serde::Serialize;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -46,32 +44,65 @@ pub(super) fn exact_match(
     }
 }
 
-// pg_trgm pads each word with two leading spaces and one trailing space, then compares trigram sets.
-// Sealed text stays in application memory, including its normalized form and trigrams.
-pub(super) struct FuzzyName(HashSet<[char; 3]>);
+/// A normalized name with its trigrams, when similar names are compared and it is long enough for that.
+pub(super) struct Name {
+    pub(super) key: String,
+    trigrams: Option<Vec<u64>>,
+}
 
-impl FuzzyName {
-    pub(super) fn new(name: &str) -> Option<Self> {
-        (name.contains(' ') && name.chars().count() >= 8).then(|| Self(trigrams(name)))
+impl Name {
+    pub(super) fn new(key: String, with_similar: bool) -> Self {
+        let is_long_enough = key.contains(' ') && key.chars().count() >= 8;
+        let trigrams = (with_similar && is_long_enough).then(|| trigrams(&key));
+        Self { key, trigrams }
     }
 
+    /// The threshold of pg_trgm, 0.6. Sealed text stays in application memory, its trigrams included.
     pub(super) fn is_similar(&self, other: &Self) -> bool {
-        let shared = self.0.intersection(&other.0).count();
-        let total = self.0.len() + other.0.len() - shared;
-        shared * 5 >= total * 3
+        let (Some(left), Some(right)) = (&self.trigrams, &other.trigrams) else {
+            return false;
+        };
+        // Most pairs end here: the shorter list cannot hold enough of the longer one.
+        if left.len().min(right.len()) * 5 < left.len().max(right.len()) * 3 {
+            return false;
+        }
+        let shared = shared_count(left, right);
+        shared * 5 >= (left.len() + right.len() - shared) * 3
     }
 }
 
-fn trigrams(name: &str) -> HashSet<[char; 3]> {
-    name.split_whitespace()
-        .flat_map(|word| {
-            let chars: Vec<_> = [' ', ' '].into_iter().chain(word.chars()).chain([' ']).collect();
-            chars
-                .windows(3)
-                .map(|window| [window[0], window[1], window[2]])
-                .collect::<Vec<_>>()
-        })
-        .collect()
+/// How many trigrams two sorted lists have in common.
+fn shared_count(left: &[u64], right: &[u64]) -> usize {
+    let (mut i, mut j, mut shared) = (0, 0, 0);
+    while i < left.len() && j < right.len() {
+        let order = left[i].cmp(&right[j]);
+        shared += usize::from(order.is_eq());
+        i += usize::from(order.is_le());
+        j += usize::from(order.is_ge());
+    }
+    shared
+}
+
+// pg_trgm pads each word with two leading spaces and one trailing space, then compares trigram sets.
+fn trigrams(name: &str) -> Vec<u64> {
+    let mut trigrams = Vec::with_capacity(name.len() + 1);
+    for word in name.split_whitespace() {
+        let mut last = [' ', ' '];
+        for char in word.chars().chain([' ']) {
+            trigrams.push(packed([last[0], last[1], char]));
+            last = [last[1], char];
+        }
+    }
+    trigrams.sort_unstable();
+    trigrams.dedup();
+    trigrams
+}
+
+/// Three characters as one number, because a check sorts and compares hundreds of thousands. A character has 21 bits.
+fn packed(trigram: [char; 3]) -> u64 {
+    trigram
+        .into_iter()
+        .fold(0, |number, char| (number << 21) | u64::from(char))
 }
 
 #[cfg(test)]
@@ -100,13 +131,14 @@ mod tests {
 
     #[test]
     fn sealed_name_similarity_obeys_the_postgres_threshold() {
-        let mirante = FuzzyName::new("escritorio mirante").unwrap();
-        assert!(mirante.is_similar(&FuzzyName::new("escritorio miranti").unwrap()));
-        assert!(FuzzyName::new("malva").is_none());
-        assert!(FuzzyName::new("").is_none());
-        assert!(FuzzyName::new("ana").is_none());
-        assert!(FuzzyName::new("ana a").is_none());
-        assert!(FuzzyName::new("alexandre").is_none());
-        assert!(FuzzyName::new("ana dias").is_some());
+        let name = |key: &str| Name::new(key.to_owned(), true);
+        let mirante = name("escritorio mirante");
+        assert!(mirante.is_similar(&name("escritorio miranti")));
+        assert!(!mirante.is_similar(&name("escritorio aurora")));
+        assert!(!Name::new("escritorio mirante".into(), false).is_similar(&mirante));
+        for short in ["malva", "", "ana", "ana a", "alexandre"] {
+            assert!(!name(short).is_similar(&name(short)), "{short}");
+        }
+        assert!(name("ana dias").is_similar(&name("ana dias")));
     }
 }

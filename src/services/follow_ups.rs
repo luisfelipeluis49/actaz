@@ -73,6 +73,38 @@ pub fn follow_up_dates(requested_on: Date) -> [Date; 3] {
     })
 }
 
+/// The three follow-ups of a new matter of a contact the firm knows (#519), unless a series is still open: one person gets
+/// one series. The replies and cases from before are not an answer to this matter. Needs the lock of the contact.
+pub async fn schedule_for_new_matter(
+    firm_id: i64,
+    opportunity_id: i64,
+    contact_id: i64,
+    requested_on: Date,
+    actor_user_id: Option<i64>,
+) -> laravel::Result<()> {
+    let has_open_series = query!(
+        "SELECT EXISTS (SELECT 1 FROM follow_ups
+             WHERE firm_id = {firm_id} AND contact_id = {contact_id} AND status IN ('pending', 'due'))"
+    )
+    .scalar::<bool>()
+    .await?
+    .unwrap_or(false);
+    if has_open_series {
+        return Ok(());
+    }
+    schedule_for_intake(firm_id, opportunity_id, contact_id, requested_on, actor_user_id).await?;
+    // Of the firm and not of the contact: a merge may bring older entries with higher numbers than the contact has now.
+    query!(
+        "UPDATE follow_ups SET
+             after_interaction_id = (SELECT max(id) FROM contact_interactions WHERE firm_id = {firm_id}),
+             after_case_id = (SELECT max(id) FROM legal_cases WHERE firm_id = {firm_id})
+         WHERE firm_id = {firm_id} AND opportunity_id = {opportunity_id} AND contact_id = {contact_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
 /// Creates the three follow-ups of an intake opportunity. Runs in the intake transaction (ADR 0021, ADR 0023).
 pub async fn schedule_for_intake(
     firm_id: i64,
@@ -256,9 +288,9 @@ async fn sweep_firm(firm_id: i64, now: Timestamp, report: &mut SweepReport) -> l
 }
 
 /// Safety net: the same facts the listeners act on. A won or lost opportunity, or an inbound entry from the lead
-/// (not a correction; ADR 0022), stops its open follow-ups. Follow-ups are only created in the transaction that
-/// creates the contact, so every entry of the contact was logged after them (`contact_interactions` has no
-/// creation time, and `occurred_at` is typed by staff and may be backdated).
+/// (not a correction; ADR 0022), stops its open follow-ups. Only entries and cases with a higher number than the series
+/// remembers count: `contact_interactions` has no creation time, and `occurred_at` is typed by staff and may be
+/// backdated. A series that remembers none began with the contact, so everything came after it.
 async fn cancel_stale(firm_id: i64, report: &mut SweepReport) -> laravel::Result<()> {
     let stale = query!(
         "SELECT follow_up.id,
@@ -267,6 +299,7 @@ async fn cancel_stale(firm_id: i64, report: &mut SweepReport) -> laravel::Result
                      WHEN EXISTS (
                          SELECT 1 FROM legal_cases AS matter
                          WHERE matter.firm_id = follow_up.firm_id AND matter.contact_id = follow_up.contact_id
+                           AND matter.id > COALESCE(follow_up.after_case_id, 0)
                      ) THEN {CANCEL_CASE_OPENED}
                      ELSE {CANCEL_REPLIED} END AS reason
             FROM follow_ups AS follow_up
@@ -277,9 +310,11 @@ async fn cancel_stale(firm_id: i64, report: &mut SweepReport) -> laravel::Result
                     SELECT 1 FROM contact_interactions AS reply
                     WHERE reply.firm_id = follow_up.firm_id AND reply.contact_id = follow_up.contact_id
                         AND reply.direction = 'entrada' AND reply.corrects_interaction_id IS NULL
+                        AND reply.id > COALESCE(follow_up.after_interaction_id, 0)
                 ) OR EXISTS (
                     SELECT 1 FROM legal_cases AS matter
                     WHERE matter.firm_id = follow_up.firm_id AND matter.contact_id = follow_up.contact_id
+                      AND matter.id > COALESCE(follow_up.after_case_id, 0)
                 ))
             ORDER BY follow_up.id"
     )
@@ -347,10 +382,12 @@ async fn claim_due(firm_id: i64, id: i64, today: Date, now: Timestamp) -> larave
                     SELECT 1 FROM contact_interactions AS reply
                     WHERE reply.firm_id = follow_up.firm_id AND reply.contact_id = follow_up.contact_id
                         AND reply.direction = 'entrada' AND reply.corrects_interaction_id IS NULL
+                        AND reply.id > COALESCE(follow_up.after_interaction_id, 0)
                 )
                 AND NOT EXISTS (
                     SELECT 1 FROM legal_cases AS matter
                     WHERE matter.firm_id = follow_up.firm_id AND matter.contact_id = follow_up.contact_id
+                      AND matter.id > COALESCE(follow_up.after_case_id, 0)
                 )
             RETURNING follow_up.id, follow_up.opportunity_id, follow_up.contact_id, follow_up.sequence,
                 follow_up.responsible_member_id, opportunity.assistant_membership_id"
