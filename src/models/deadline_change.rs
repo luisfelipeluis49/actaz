@@ -103,6 +103,7 @@ fn facts(deadline: &Deadline) -> serde_json::Value {
         "court_ref": deadline.court_ref,
         "alternate_trigger_kind": deadline.alternate_trigger_kind,
         "alternate_trigger_date": deadline.alternate_trigger_date,
+        "recess_rule": deadline.recess_rule,
         "soft_offset_days": deadline.soft_offset_days,
         "hand_basis": deadline.hand_basis,
         "calculation": deadline.calculation,

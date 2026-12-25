@@ -5,10 +5,11 @@ use serde_json::{Value, json};
 
 use crate::http::handlers::deadlines::{alternate_trigger, find_firm_case, stf_channel_error};
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::deadline::{calendar_for, court_for};
-use crate::models::{DeadlinePolicy, User};
+use crate::models::case_court::court_of_form;
+use crate::models::deadline::{calendar_for, warn_kind_against_area};
+use crate::models::{DeadlinePolicy, LegalCase, User};
 use crate::support::deadlines::{
-    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH,
+    AlternateTrigger, CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, MAX_LENGTH, RecessRule,
     SubstantiveNature, TriggerKind,
 };
 use crate::support::legal_notes::shown_calculation;
@@ -26,7 +27,9 @@ pub struct DeadlinePreviewQuery {
     pub substantive_nature: Option<SubstantiveNature>,
     pub alternate_trigger_kind: Option<TriggerKind>,
     pub alternate_trigger_date: Option<civil::Date>,
+    pub recess_rule: Option<RecessRule>,
     pub personal_intimation: Option<bool>,
+    pub case_place: Option<String>,
     pub court_ref: Option<String>,
     #[default = 2]
     pub soft_offset_days: u32,
@@ -82,9 +85,13 @@ fn checked_alternate(
     }
 }
 
-async fn calculation_response(firm_id: i64, request: &DeadlineRequest) -> laravel::Result<Json<Value>> {
-    let calendar = calendar_for(firm_id, request).await?;
-    let response = match calendar.calculate(request) {
+async fn calculation_response(legal_case: &LegalCase, request: &DeadlineRequest) -> laravel::Result<Json<Value>> {
+    let calendar = calendar_for(legal_case.firm_id, request).await?;
+    let counted = calendar.calculate(request).map(|mut calculation| {
+        warn_kind_against_area(&mut calculation, request.kind, legal_case);
+        calculation
+    });
+    let response = match counted {
         Ok(calculation) => json!({
             "ready": true,
             "court_ref": request.court.code(),
@@ -113,7 +120,7 @@ pub async fn show(
         return Ok(rejection);
     }
 
-    let court = court_for(explicit_court, &legal_case);
+    let court = court_of_form(explicit_court, query.case_place.as_deref(), &legal_case).await?;
     let alternate_trigger = match checked_alternate(&query, &court, trigger_kind) {
         Ok(alternate) => alternate,
         Err(rejection) => return Ok(rejection),
@@ -129,7 +136,8 @@ pub async fn show(
         court: court.clone(),
         soft_offset_days: query.soft_offset_days,
         alternate_trigger,
+        recess: query.recess_rule.filter(|_| kind == DeadlineKind::Criminal),
     };
 
-    calculation_response(ctx.firm.id, &request).await
+    calculation_response(&legal_case, &request).await
 }

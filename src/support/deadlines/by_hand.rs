@@ -39,9 +39,15 @@ pub const HAND_BASES: [HandBasis; 6] = [
 
 impl HandBasis {
     /// The named grounds are rules of civil procedure. A limitation period (decadência, prescrição) is not a
-    /// procedural time, so its date only changes with a ground the person names (`Other`).
+    /// procedural time, so its date only changes with a ground the person names (`Other`). In criminal procedure the
+    /// time is "peremptório" and stops only for the reasons of CPP Art. 798 §4º (#519).
+    /// TODO(legal): whether CPC arts. 139 VI, 191, 218 §1º and 223 apply there through CPP Art. 3º.
     pub fn applies_to(self, kind: DeadlineKind) -> bool {
-        self == Self::Other || kind != DeadlineKind::Substantive
+        match kind {
+            DeadlineKind::Procedural => true,
+            DeadlineKind::Criminal => matches!(self, Self::Suspension | Self::Other),
+            DeadlineKind::Substantive => self == Self::Other,
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -57,7 +63,10 @@ impl HandBasis {
 
     /// In a labour court the CLT comes first where it has its own rule (art. 775 §1º I and §2º: the court extends the
     /// time it finds necessary); the CPC enters through CLT art. 769 (#429).
-    pub fn legal_basis(self, court: &CourtRef) -> &'static str {
+    pub fn legal_basis(self, kind: DeadlineKind, court: &CourtRef) -> &'static str {
+        if kind == DeadlineKind::Criminal && self == Self::Suspension {
+            return "Art. 798, § 4º, CPP";
+        }
         if court.is_labour_justice() {
             return self.labour_basis();
         }
@@ -98,7 +107,7 @@ pub struct HandDate {
 pub fn set_by_hand(
     counted: Option<Calculation>,
     hand: HandDate,
-    court: &CourtRef,
+    (kind, court): (DeadlineKind, &CourtRef),
     calendar: &dyn NonWorkingDays,
 ) -> Result<Calculation, DeadlineError> {
     let (soft_date, _) = soft_target(hand.fatal, hand.soft_offset_days, Date::MIN, court, calendar)?;
@@ -107,7 +116,7 @@ pub fn set_by_hand(
         date: hand.fatal,
         kind: StepKind::Fatal,
         description: format!("prazo fatal definido à mão — {}", hand.basis.label()),
-        legal_basis: Some(hand.basis.legal_basis(court).to_string()),
+        legal_basis: Some(hand.basis.legal_basis(kind, court).to_string()),
     });
     trail.push(TrailStep {
         date: soft_date,
@@ -201,6 +210,7 @@ mod tests {
             court: CourtRef::unknown(),
             soft_offset_days: 2,
             alternate_trigger: None,
+            recess: None,
         };
         calculate(&request, calendar).expect("calculation")
     }
@@ -222,7 +232,7 @@ mod tests {
         let after = set_by_hand(
             Some(before.clone()),
             hand(date(2026, 10, 9)),
-            &CourtRef::unknown(),
+            (DeadlineKind::Procedural, &CourtRef::unknown()),
             &calendar,
         )
         .unwrap();
@@ -256,7 +266,13 @@ mod tests {
     fn a_day_without_court_work_is_warned_about_and_never_moved() {
         // Mon 12/10/2026 is a national holiday (Lei 6.802/1980).
         let day = date(2026, 10, 12);
-        let after = set_by_hand(None, hand(day), &CourtRef::unknown(), &NationalCalendar).unwrap();
+        let after = set_by_hand(
+            None,
+            hand(day),
+            (DeadlineKind::Procedural, &CourtRef::unknown()),
+            &NationalCalendar,
+        )
+        .unwrap();
         assert_eq!(after.fatal_date, day);
         assert!(after.has_warning("hand_date_without_court_work"));
         assert_eq!(after.effective_length, 0, "nothing was counted");
@@ -266,8 +282,16 @@ mod tests {
     fn every_ground_has_an_article_and_a_labour_court_names_the_clt() {
         let labour = CourtRef::parse("5.02").expect("a labour court");
         for basis in HAND_BASES {
-            assert!(!basis.label().is_empty() && !basis.legal_basis(&CourtRef::unknown()).contains("CLT"));
-            assert_eq!(basis.legal_basis(&labour).contains("CLT"), basis != HandBasis::Other);
+            assert!(
+                !basis.label().is_empty()
+                    && !basis
+                        .legal_basis(DeadlineKind::Procedural, &CourtRef::unknown())
+                        .contains("CLT")
+            );
+            assert_eq!(
+                basis.legal_basis(DeadlineKind::Procedural, &labour).contains("CLT"),
+                basis != HandBasis::Other
+            );
         }
     }
 }

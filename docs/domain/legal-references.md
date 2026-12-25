@@ -22,3 +22,34 @@ See the [M2 CRM legal decisions](crm-legal-rules.md) for lead intake, purpose-sp
 | **Law 13.709/2018 Art. 46** (LGPD) | Security, technical, and administrative measures to protect personal data; drives consent recording, encryption, retention, and instant access revocation. |
 | **Civil Code Art. 1.179** (Law 10.406/2002) | Accounting/bookkeeping obligations and strict separation between firm and personal accounts. |
 | **Res. CNJ 65/2008 Art. 1º and Anexo VIII** | CNJ unique case number `NNNNNNN-DD.AAAA.J.TR.OOOO`; check digits by Módulo 97 Base 10 (ISO 7064:2003). Validated in `src/support/cnj.rs`. Official compiled text: https://atos.cnj.jus.br/files/compilado23285720221017634de539229ab.pdf (checked 2026-12-02). See `docs/domain/cases.md`. |
+
+## Criminal deadlines (#519)
+
+Read on 2026-12-25. CPP: https://www.planalto.gov.br/ccivil_03/decreto-lei/del3689compilado.htm
+
+- **CPP art. 798**, caput: "Todos os prazos correrão em cartório e serão contínuos e peremptórios, não se interrompendo por
+  férias, domingo ou dia feriado." **§1º:** "Não se computará no prazo o dia do começo, incluindo-se, porém, o do
+  vencimento." **§3º:** "O prazo que terminar em domingo ou dia feriado considerar-se-á prorrogado até o dia útil imediato."
+  **§5º:** the time runs from the notice, from the hearing in which the decision was given with the party present, or from
+  the day the party shows full knowledge of it.
+- **CPP art. 798-A** (Lei 14.365/2022): "Suspende-se o curso do prazo processual nos dias compreendidos entre 20 de dezembro
+  e 20 de janeiro, inclusive, salvo nos seguintes casos: I - que envolvam réus presos, nos processos vinculados a essas
+  prisões; II - nos procedimentos regidos pela Lei nº 11.340, de 7 de agosto de 2006 (Lei Maria da Penha); III - nas medidas
+  consideradas urgentes, mediante despacho fundamentado do juízo competente."
+- **CPP arts. 396, 593, 600, 382 and 619:** answer to the charge in 10 days, appeal in 5, its reasons in 8, embargos in 2.
+- **Lei 11.419/2006 art. 4º §3º:** "Considera-se como data da publicação o primeiro dia útil seguinte ao da disponibilização da
+  informação no Diário da Justiça eletrônico." **§4º:** "Os prazos processuais terão início no primeiro dia útil que seguir ao
+  considerado como data da publicação." **Art. 6º** excepts the citations "dos Direitos Processuais Criminal e Infracional"
+  from the electronic citation. **Art. 10 §2º** extends the time when the court's system is unavailable.
+- **Lei 1.408/1951 art. 3º** (Lei 4.674/1965): "Os prazos judiciais que se iniciarem ou vencerem aos sábados serão prorrogados
+  por um dia útil."
+- **LC 80/1994 arts. 44 I, 89 I and 128 I** (LC 132/2009): the public defender is notified in person, "contando-se-lhes em
+  dobro todos os prazos".
+- **CP art. 10:** "O dia do começo inclui-se no cômputo do prazo. Contam-se os dias, os meses e os anos pelo calendário comum."
+- **CPC art. 219** counts in business days the deadlines "em dias, estabelecido por lei ou pelo juiz"; the CPP has its own rule in
+  art. 798, so it is not used in criminal procedure.
+- **Súmulas STF 310 and 710**, read in publications of the TJMG and the TJSP because the STF site refused the request: a notice
+  on a Friday starts the time on the next working day; the time runs from the notice, not from the juntada of the mandate.
+- **CPC arts. 335, 350, 351, 1.003 §5º, 1.010 §1º and 1.023** (templates), read at planalto.gov.br and, from art. 1.003 on, at
+  https://normas.leg.br (Senado). **Lei 9.099/1995 arts. 82 §1º and 83 §1º:** appeal in 10 days and embargos in 5 in the Juizado
+  Especial Criminal.

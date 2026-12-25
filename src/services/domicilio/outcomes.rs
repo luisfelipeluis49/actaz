@@ -10,9 +10,10 @@ use laravel::time::civil::Date;
 use serde_json::json;
 
 use super::evaluation::{Decision, Facts, decide};
+use crate::models::case_court::court_for;
 use crate::models::court::time_zone_for;
 use crate::models::deadline::{
-    NewDeadline, add_alternate_trigger, calendar_for, court_calendar, court_for, create_deadline_for_case_by,
+    NewDeadline, add_alternate_trigger, calendar_for, court_calendar, create_deadline_for_case_by,
 };
 use crate::models::domicilio::{
     ALERT_CITATION_NOT_CONFIRMED, ALERT_DEADLINE_FAILED, ALERT_NEEDS_CASE, DomicilioClient, DomicilioCommunication,
@@ -56,7 +57,7 @@ pub async fn apply(
     }
 
     let legal_case = linked_case(&communication).await?;
-    let court = court_of(&communication, legal_case.as_ref());
+    let court = court_of(&communication, legal_case.as_ref()).await?;
     let zone = time_zone_for(&court).await?;
     let from = communication
         .sent_on
@@ -175,7 +176,7 @@ pub async fn create_deadline(
     let new = NewDeadline {
         title: title_of(&communication, provisional),
         assignee_id: responsible_for(legal_case).await?,
-        request: deadline_request(court, trigger, date, length, publication.as_ref()),
+        request: deadline_request(legal_case.is_criminal(), court, portal, length, publication.as_ref()),
     };
     let calendar = calendar_for(legal_case.firm_id, &new.request).await?;
     if calendar.calculate(&new.request).is_err() {
@@ -228,34 +229,37 @@ async fn update_paired_deadline(
 }
 
 /// The procedural-deadline request; paired with a DJEN publication it counts from the availability date and the
-/// portal date becomes the alternate trigger.
+/// portal date becomes the alternate trigger. A criminal case counts calendar days (CPP Art. 798, #519); nobody answered
+/// about Art. 798-A yet, so the date is the earlier one, with a warning.
 fn deadline_request(
+    criminal: bool,
     court: CourtRef,
-    trigger: TriggerKind,
-    date: Date,
+    portal: AlternateTrigger,
     length: u32,
     publication: Option<&Publication>,
 ) -> DeadlineRequest {
     let (trigger_kind, trigger_date, alternate_trigger) = match publication {
-        Some(publication) => (
-            TriggerKind::Availability,
-            publication.availability_date,
-            Some(AlternateTrigger { kind: trigger, date }),
-        ),
-        None => (trigger, date, None),
+        Some(publication) => (TriggerKind::Availability, publication.availability_date, Some(portal)),
+        None => (portal.kind, portal.date, None),
+    };
+    let (kind, unit) = if criminal {
+        (DeadlineKind::Criminal, LengthUnit::Days)
+    } else {
+        (DeadlineKind::Procedural, LengthUnit::BusinessDays)
     };
     DeadlineRequest {
-        kind: DeadlineKind::Procedural,
+        kind,
         trigger_kind,
         trigger_date,
         length,
-        unit: LengthUnit::BusinessDays,
+        unit,
         // Doubling is always the lawyer's choice (Arts. 180, 183, 186, 229 CPC); without it the date is earlier.
         doubled_reason: None,
         substantive_nature: None,
         court,
         soft_offset_days: SOFT_OFFSET_DAYS,
         alternate_trigger,
+        recess: None,
     }
 }
 
@@ -305,14 +309,22 @@ fn kept_alert(communication: &DomicilioCommunication) -> Option<String> {
         .filter(|kind| kind == ALERT_CITATION_NOT_CONFIRMED)
 }
 
-/// The court of a communication: its own `J.TR` (from the CNJ number), else the linked case's.
-pub fn court_of(communication: &DomicilioCommunication, legal_case: Option<&LegalCase>) -> CourtRef {
-    communication
-        .court_ref
-        .as_deref()
-        .and_then(CourtRef::parse)
-        .or_else(|| legal_case.map(|c| court_for(None, c)))
-        .unwrap_or_default()
+/// The court of a communication: its own `J.TR` (from the CNJ number), with the calendar of the linked case when that is
+/// the same tribunal (#519); else the linked case's.
+pub async fn court_of(
+    communication: &DomicilioCommunication,
+    legal_case: Option<&LegalCase>,
+) -> laravel::Result<CourtRef> {
+    let own = communication.court_ref.as_deref().and_then(CourtRef::parse);
+    let of_case = match legal_case {
+        Some(legal_case) => Some(court_for(None, legal_case).await?),
+        None => None,
+    };
+    Ok(match (own, of_case) {
+        (Some(own), Some(case)) if own.unit.is_none() && own.same_tribunal(&case) => case,
+        (Some(own), _) => own,
+        (None, case) => case.unwrap_or_default(),
+    })
 }
 
 pub async fn linked_case(communication: &DomicilioCommunication) -> laravel::Result<Option<LegalCase>> {

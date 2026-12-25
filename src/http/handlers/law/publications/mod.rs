@@ -99,6 +99,8 @@ struct LawyerView {
 
 #[derive(Serialize)]
 pub struct CaseSummary {
+    /// Its deadlines start with the criminal count (#519).
+    pub criminal: bool,
     pub id: i64,
     pub title: String,
     pub case_number: Option<String>,
@@ -302,6 +304,7 @@ pub async fn find_visible_publication(user: &User, firm_id: i64, id: i64) -> lar
 fn case_summary(legal_case: &LegalCase) -> CaseSummary {
     let text = legal_case.text();
     CaseSummary {
+        criminal: legal_case.is_criminal(),
         id: legal_case.id,
         title: text.title,
         case_number: text.case_number,

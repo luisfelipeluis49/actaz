@@ -11,14 +11,15 @@ pub use facts::{StoreDeadlineInput, alternate_trigger, deadline_request, stf_cha
 pub use urgency::{Urgency, UrgencyScale};
 
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::case_court::{CourtDirectory, answered_place, remember_place};
 use crate::models::court::court_options;
 use crate::models::deadline::NewDeadline;
 use crate::models::deadline_review::DeadlineReview;
 use crate::models::deadline_workflow::{WorkflowStatus, status_condition as workflow_status_condition};
 use crate::models::{Deadline, DeadlinePolicy, FirmUser, LegalCase, User};
+use crate::services::criminal_recount::{Recount, civil_counts_in_criminal_cases};
 use crate::services::deadline_assignees::stranded;
-use crate::services::deadline_creation::create_assigned;
-use crate::support::deadlines::CourtRef;
+use crate::services::deadline_creation::{create_assigned, recess_answered};
 use crate::support::legal_notes::{shown_calculation, shown_citation};
 
 const FIRM_TIMEZONE: &str = "America/Sao_Paulo";
@@ -58,6 +59,10 @@ pub struct CaseOption {
     pub title: String,
     pub case_number: Option<String>,
     pub court_ref: Option<String>,
+    /// The area of the case is criminal: the form starts with that count (#519).
+    pub criminal: bool,
+    /// The form asks where the case runs: its court has places with their own calendar, and none is known (#519).
+    pub asks_place: bool,
     pub status: String,
 }
 
@@ -147,6 +152,7 @@ pub async fn index(
     let waiting = stranded(ctx.firm.id, Deadline::open_visible_to(user.id, ctx.firm.id)).await?;
     let rows = deadline_rows(ctx.firm.id, deadlines, &cases, &members, today, &waiting).await?;
     let reviews = review_rows(&user, ctx.firm.id, &cases).await?;
+    let civil = civil_counts_in_criminal_cases(user.id, ctx.firm.id).await?;
 
     let can_manage = DeadlinePolicy::create(&user, ctx.firm.id).await;
     let publication_reviews = crate::http::handlers::law::publication_reviews::pending_rows(&user, ctx.firm.id).await?;
@@ -157,6 +163,7 @@ pub async fn index(
             firm => ctx.firm,
             deadlines => rows,
             needs_assignee => waiting_rows(waiting, &cases),
+            civil_in_criminal => recount_rows(civil, &cases),
             cases => cases,
             members => members,
             filters => filters,
@@ -214,8 +221,10 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
-    let legal_case = find_firm_case(&user, ctx.firm.id, input.legal_case_id).await?;
+    let mut legal_case = find_firm_case(&user, ctx.firm.id, input.legal_case_id).await?;
+    let place = answered_place(&legal_case, input.case_place.as_deref()).await?;
     let request = deadline_request(&input, &legal_case).await?;
+    recess_answered(ctx.firm.id, &request).await?;
 
     let new = NewDeadline {
         title: input.title,
@@ -223,6 +232,9 @@ pub async fn store(
         request,
     };
     create_assigned(&legal_case, &user, new, input.add_to_team).await?;
+    if let Some(place) = place {
+        remember_place(&mut legal_case, &place, user.id).await?;
+    }
 
     Ok(Redirect::to("/erp/juridico/prazos").with("status", "Prazo cadastrado com sucesso."))
 }
@@ -239,17 +251,17 @@ pub async fn firm_cases(user: &User, firm_id: i64) -> laravel::Result<Vec<CaseOp
         .get()
         .await?;
 
+    let directory = CourtDirectory::load().await?;
     let mut options: Vec<CaseOption> = cases
         .into_iter()
         .map(|c| {
             let text = c.text();
+            let place = directory.place_of(&c);
             CaseOption {
-                court_ref: text
-                    .case_number
-                    .as_deref()
-                    .and_then(CourtRef::parse)
-                    .and_then(|r| r.code()),
+                court_ref: place.court.code(),
+                asks_place: place.asks_place,
                 id: c.id,
+                criminal: c.is_criminal(),
                 title: text.title,
                 case_number: text.case_number,
                 status: c.status,
@@ -298,6 +310,30 @@ fn waiting_rows(waiting: Vec<Deadline>, cases: &[CaseOption]) -> Vec<WaitingRow>
             case_label: label(deadline.legal_case_id),
             title: deadline.title,
             fatal_deadline: deadline.fatal_deadline,
+        })
+        .collect()
+}
+
+/// An open deadline of a criminal case that was counted as civil, with the date of the criminal count (#519).
+#[derive(Serialize)]
+struct RecountRow {
+    id: i64,
+    title: String,
+    case_label: String,
+    fatal_deadline: civil::Date,
+    criminal_fatal_date: Option<civil::Date>,
+}
+
+fn recount_rows(found: Vec<Recount>, cases: &[CaseOption]) -> Vec<RecountRow> {
+    let label = |id: i64| cases.iter().find(|c| c.id == id).map(case_label).unwrap_or_default();
+    found
+        .into_iter()
+        .map(|row| RecountRow {
+            id: row.deadline.id,
+            case_label: label(row.deadline.legal_case_id),
+            title: row.deadline.title,
+            fatal_deadline: row.deadline.fatal_deadline,
+            criminal_fatal_date: row.criminal_fatal_date,
         })
         .collect()
 }

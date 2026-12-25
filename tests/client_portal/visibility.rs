@@ -2,7 +2,7 @@ use app::mail::OutboxPlainMail;
 use app::models::portal::PortalAuditLog;
 use app::models::{Contact, Deadline, DocumentRequirement, LegalCase, Publication, User, VaultDocument};
 use app::services::agent_runtime::RuntimeLlmOverride;
-use app::support::deadlines::{CourtCalendar, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
+use app::support::deadlines::{Calculation, CourtCalendar, DeadlineKind, DeadlineRequest, LengthUnit, TriggerKind};
 use laravel::crypt;
 use laravel::mail;
 use laravel::model::create;
@@ -16,11 +16,9 @@ use super::{
     FakeLlmProvider, deliver_outbox, invite_contact, login_portal, minimal_pdf, multipart_body, setup_fixture,
 };
 
-/// Two deadlines on `case_id`: one visible on the portal and one internal. Returns the visible one.
-async fn seed_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Deadline> {
-    // Create deterministic deadline
+fn fifteen_days_from_the_second_of_march() -> Calculation {
     let calendar = CourtCalendar::default();
-    let calc = calendar
+    calendar
         .calculate(&DeadlineRequest {
             kind: DeadlineKind::Procedural,
             trigger_kind: TriggerKind::Publication,
@@ -32,8 +30,15 @@ async fn seed_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Deadline>
             substantive_nature: None,
             soft_offset_days: 2,
             alternate_trigger: None,
+            recess: None,
         })
-        .expect("calc");
+        .expect("calc")
+}
+
+/// Two deadlines on `case_id`: one visible on the portal and one internal. Returns the visible one.
+async fn seed_deadlines(firm_id: i64, case_id: i64) -> laravel::Result<Deadline> {
+    // Create deterministic deadline
+    let calc = fifteen_days_from_the_second_of_march();
 
     let visible_deadline = create!(Deadline {
         firm_id: firm_id,

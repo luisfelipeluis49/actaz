@@ -165,7 +165,7 @@ pub fn status_condition(status: WorkflowStatus) -> laravel::db::Condition {
 
 /// The court's local zone for a deadline (#103, G1): its court reference, or the case's CNJ number.
 pub async fn court_time_zone(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<String> {
-    let court = crate::models::deadline::court_for(deadline.court_ref.as_deref(), legal_case);
+    let court = crate::models::case_court::court_for(deadline.court_ref.as_deref(), legal_case).await?;
     crate::models::court::time_zone_for(&court).await
 }
 

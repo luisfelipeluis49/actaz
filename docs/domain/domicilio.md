@@ -149,6 +149,7 @@ listing's `dataCiente`, re-listed if needed, else the sending date (the earliest
 | Private company's citation confirmed in the portal **after** the J4 alert (or opened in ActaZ, or HTTP 422) | Deadline from the ciência date (`ElectronicCitationConfirmed`); the J4 alert and its task stay |
 | Cancelled by the court | Nothing |
 | Ciência happened but no case is linked | Critical alert; the deadline is created when a lawyer links the case |
+| The case is criminal (#519) | The criminal count (CPP art. 798), with the earlier date until someone answers about art. 798-A |
 | The engine refuses the calculation | Critical alert: create the deadline by hand |
 
 - The 3-business-day window counts from the day after sending, skipping the court calendar's non-business days; a

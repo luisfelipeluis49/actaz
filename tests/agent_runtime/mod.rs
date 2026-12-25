@@ -160,6 +160,7 @@ fn procedural_deadline_request() -> DeadlineRequest {
         court: CourtRef::default(),
         soft_offset_days: 2,
         alternate_trigger: None,
+        recess: None,
     }
 }
 

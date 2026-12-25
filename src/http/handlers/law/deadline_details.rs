@@ -9,6 +9,7 @@ use serde::Serialize;
 use super::deadline_history::change_rows;
 use crate::http::handlers::deadlines::{MemberOption, firm_members};
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::deadline::kind_of;
 use crate::models::deadline_workflow::{
     FIRM_TIMEZONE, WorkflowAction, WorkflowStatus, court_time_zone, filed_after, find_visible, is_filer,
 };
@@ -203,7 +204,7 @@ struct HandBasisOption {
 }
 
 fn hand_bases(deadline: &Deadline) -> Vec<HandBasisOption> {
-    let substantive = deadline.kind == "substantive";
+    let kind = kind_of(deadline).unwrap_or(DeadlineKind::Procedural);
     let court = deadline
         .court_ref
         .as_deref()
@@ -211,11 +212,11 @@ fn hand_bases(deadline: &Deadline) -> Vec<HandBasisOption> {
         .unwrap_or_default();
     HAND_BASES
         .into_iter()
-        .filter(|basis| !substantive || basis.applies_to(DeadlineKind::Substantive))
+        .filter(|basis| basis.applies_to(kind))
         .map(|value| HandBasisOption {
             value,
             label: value.label(),
-            legal_basis: value.legal_basis(&court),
+            legal_basis: value.legal_basis(kind, &court),
         })
         .collect()
 }

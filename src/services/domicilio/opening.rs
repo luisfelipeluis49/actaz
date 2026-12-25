@@ -162,7 +162,7 @@ struct CourtStamp {
 impl CourtStamp {
     async fn now(communication: &DomicilioCommunication) -> laravel::Result<Self> {
         let legal_case = outcomes::linked_case(communication).await?;
-        let court = outcomes::court_of(communication, legal_case.as_ref());
+        let court = outcomes::court_of(communication, legal_case.as_ref()).await?;
         let zone = time_zone_for(&court).await?;
         let now = laravel::now();
         let local = now.in_tz(&zone)?;

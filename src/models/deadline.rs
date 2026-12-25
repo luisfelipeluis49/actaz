@@ -10,7 +10,7 @@ use crate::models::deadline_workflow::{DOUBLE_CHECK_PERMISSION, WorkflowStatus};
 use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{
     AlternateTrigger, Calculation, CourtCalendar, CourtRef, DeadlineError, DeadlineKind, DeadlineRequest,
-    DoubledReason, HandBasis, LengthUnit, SubstantiveNature, TriggerKind,
+    DoubledReason, HandBasis, LengthUnit, RecessRule, SubstantiveNature, TriggerKind, Warning,
 };
 
 #[model]
@@ -45,6 +45,8 @@ pub struct Deadline {
     /// The portal intimation of the same act (#103, F3). Both NULL on single-trigger deadlines.
     pub alternate_trigger_kind: Option<TriggerKind>,
     pub alternate_trigger_date: Option<civil::Date>,
+    /// Criminal deadlines only (#519): the answer about CPP Art. 798-A.
+    pub recess_rule: Option<RecessRule>,
     /// Why the fatal date was set by hand (#519); `None` while it is the one the engine counted. A calendar change
     /// proposes nothing for a date set by hand.
     pub hand_basis: Option<HandBasis>,
@@ -126,14 +128,8 @@ pub async fn calendar_for(firm_id: i64, request: &DeadlineRequest) -> laravel::R
 
 /// Rebuilds the engine request from a stored deadline, or `None` for rows created before the engine (#24).
 pub fn request_for(deadline: &Deadline) -> Option<DeadlineRequest> {
-    let kind = match deadline.kind.as_str() {
-        "procedural" => DeadlineKind::Procedural,
-        "substantive" => DeadlineKind::Substantive,
-        _ => return None,
-    };
-
     Some(DeadlineRequest {
-        kind,
+        kind: kind_of(deadline)?,
         trigger_kind: deadline.trigger_kind?,
         trigger_date: deadline.trigger_date?,
         length: u32::try_from(deadline.length?).ok()?,
@@ -151,16 +147,8 @@ pub fn request_for(deadline: &Deadline) -> Option<DeadlineRequest> {
             (Some(kind), Some(date)) => Some(AlternateTrigger { kind, date }),
             _ => None,
         },
+        recess: deadline.recess_rule,
     })
-}
-
-/// Court for a deadline: the explicit `J.TR` reference, or the one embedded in the case's CNJ number
-/// (read through `LegalCase::text`, since a sealed case's number is encrypted, #28).
-pub fn court_for(explicit: Option<&str>, legal_case: &LegalCase) -> CourtRef {
-    explicit
-        .and_then(CourtRef::parse)
-        .or_else(|| legal_case.text().case_number.as_deref().and_then(CourtRef::parse))
-        .unwrap_or_default()
 }
 
 /// Runs the engine and turns rule violations into pt-BR validation errors on the matching form field.
@@ -168,10 +156,12 @@ pub async fn calculate_or_invalid(firm_id: i64, request: &DeadlineRequest) -> la
     let calendar = Box::pin(calendar_for(firm_id, request)).await?;
     calendar.calculate(request).map_err(|error| {
         let field = match error {
-            DeadlineError::ProceduralRequiresBusinessDays | DeadlineError::SubstantiveRequiresCalendarUnit => "unit",
-            DeadlineError::DoublingRequiresProcedural => "doubled_reason",
+            DeadlineError::ProceduralRequiresBusinessDays
+            | DeadlineError::CriminalRequiresCalendarDays
+            | DeadlineError::SubstantiveRequiresCalendarUnit => "unit",
+            DeadlineError::DoublingRequiresProcedural | DeadlineError::CriminalDoubling => "doubled_reason",
             DeadlineError::InvalidAlternateTrigger => "alternate_trigger_kind",
-            DeadlineError::InvalidBackwardDeadline => "trigger_kind",
+            DeadlineError::InvalidBackwardDeadline | DeadlineError::CriminalElectronicCitation => "trigger_kind",
             DeadlineError::InvalidLength => "length",
             DeadlineError::DateOutOfRange => "trigger_date",
         };
@@ -197,7 +187,8 @@ pub async fn create_deadline_for_case_by(
     actor_id: Option<i64>,
     new: NewDeadline,
 ) -> laravel::Result<Deadline> {
-    let calculation = Box::pin(calculate_or_invalid(legal_case.firm_id, &new.request)).await?;
+    let mut calculation = Box::pin(calculate_or_invalid(legal_case.firm_id, &new.request)).await?;
+    warn_kind_against_area(&mut calculation, new.request.kind, legal_case);
     let deadline = insert_calculated_deadline(legal_case, new, &calculation).await?;
 
     Box::pin(record_activity(
@@ -251,6 +242,7 @@ async fn insert_calculated_deadline(
         court_ref: request.court.code(),
         alternate_trigger_kind: request.alternate_trigger.map(|a| a.kind),
         alternate_trigger_date: request.alternate_trigger.map(|a| a.date),
+        recess_rule: request.recess_answer(),
         calculation: Some(stored_calculation),
         soft_offset_days: i32::try_from(request.soft_offset_days).unwrap_or(0),
     })))
@@ -384,8 +376,44 @@ impl Deadline {
 pub fn kind_name(kind: DeadlineKind) -> &'static str {
     match kind {
         DeadlineKind::Procedural => "procedural",
+        DeadlineKind::Criminal => "criminal",
         DeadlineKind::Substantive => "substantive",
     }
+}
+
+/// The stored kind, or `None` for a row from before the engine (#24).
+pub fn kind_of(deadline: &Deadline) -> Option<DeadlineKind> {
+    [
+        DeadlineKind::Procedural,
+        DeadlineKind::Criminal,
+        DeadlineKind::Substantive,
+    ]
+    .into_iter()
+    .find(|kind| kind_name(*kind) == deadline.kind)
+}
+
+/// Says when the kind of count does not fit the area of the case (#519). A civil count in a criminal case gives a date
+/// that is too late, so this warning is in the preview and in the stored calculation.
+pub fn warn_kind_against_area(calculation: &mut Calculation, kind: DeadlineKind, legal_case: &LegalCase) {
+    let message = match (legal_case.is_criminal(), kind) {
+        (true, DeadlineKind::Procedural) => {
+            "Este processo é da área penal, e o prazo está contado em dias úteis, pela regra do CPC. O prazo processual \
+             penal corre em dias corridos (Art. 798 CPP) e vence antes. Confira o tipo de prazo."
+        }
+        (true, DeadlineKind::Substantive) => {
+            "Este processo é da área penal. Prazos de direito penal, como a decadência do direito de queixa, incluem o \
+             dia do começo (Art. 10 CP), e esta contagem o exclui: a data certa pode ser anterior."
+        }
+        (false, DeadlineKind::Criminal) if legal_case.practice_area.is_some() => {
+            "Este processo não é da área penal, e o prazo está contado em dias corridos, pela regra do CPP. No processo \
+             civil os prazos correm em dias úteis (Art. 219 CPC). Confira o tipo de prazo."
+        }
+        _ => return,
+    };
+    calculation.warnings.push(Warning {
+        code: "kind_against_area".to_string(),
+        message: message.to_string(),
+    });
 }
 
 #[factory(Deadline)]

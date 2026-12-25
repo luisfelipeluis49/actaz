@@ -29,6 +29,7 @@ There is no delete route. A case leaves the active list by moving to `closed` or
 | `case_type` | text, default `judicial` | `judicial` or `extrajudicial` |
 | `case_number` (existing) | text | CNJ number, stored masked; judicial only; optional (pre-filing) |
 | `court` (existing), `court_unit`, `district`, `state`, `instance`, `phase` | text | Judicial only. `court_unit` = vara/órgão julgador, `district` = comarca/foro, `state` = UF |
+| `calendar_ref` | text | The court calendar a person chose for the case (`J.TR[/unit]`), asked once by "Novo prazo" ([ADR 0098](../adr/0098-criminal-deadlines-and-the-calendar-of-a-case.md)). Read it through `models::case_court` |
 | `subject` | text | Required for extrajudicial matters (negotiation, consultancy, administrative proceeding) |
 | `opposing_party` | text | Free text |
 | `cause_value_cents` | bigint | Valor da causa in BRL cents (ADR 0008) |
@@ -192,7 +193,6 @@ non-sealed cases. Statistics over them: [ADR 0071](../adr/0071-jurimetrics-and-c
 
 ## Known limits
 
-- Court, vara and comarca are free text. A structured court reference (CNJ segment J + tribunal TR +
-  unit) comes with the court calendar in #25.
+- Court, vara and comarca are free text. `models::case_court` reads the court calendar from them (#519).
 - Several parties per side and lawyer-by-party records are out of scope. `opposing_party` is free text.
 - A sealed case is searchable only by exact CNJ number and client name (its text is encrypted, #28).

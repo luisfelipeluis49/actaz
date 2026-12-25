@@ -15,16 +15,20 @@ use serde_json::json;
 
 use super::{find_visible_case, find_visible_publication};
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::case_court::{court_for, place_of, remember_place};
 use crate::models::court::{UnitChoices, choose_unit, unit_choices, unit_named};
-use crate::models::deadline::{NewDeadline, court_for};
+use crate::models::deadline::NewDeadline;
 use crate::models::publication::STATUS_PROCESSED;
 use crate::models::{
-    DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, User, record_activity,
+    Deadline, DeadlinePolicy, LegalCase, Publication, PublicationDeadline, PublicationPolicy, User, record_activity,
 };
-use crate::services::deadline_creation::create_assigned;
+use crate::services::deadline_creation::{create_assigned, recess_answered};
 use crate::services::publications::import::SUBJECT_TYPE;
 use crate::services::publications::inbox::show_path;
-use crate::support::deadlines::{CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, TriggerKind};
+use crate::support::deadlines::{
+    CourtRef, DeadlineKind, DeadlineRequest, DoubledReason, LengthUnit, RecessRule, TriggerKind,
+};
+use crate::support::plain_text::fold;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -45,6 +49,8 @@ pub struct PublicationDeadlineInput {
     #[validate(required.message("Selecione a unidade."))]
     pub unit: LengthUnit,
     pub doubled_reason: Option<DoubledReason>,
+    /// Criminal deadlines only (#519): whether an exception of CPP Art. 798-A applies.
+    pub recess_rule: Option<RecessRule>,
     /// The comarca or unit of the case's court (`J.TR/unit`, #430). Empty means none.
     #[validate(max_length(40).message("Use no máximo :max caracteres."))]
     pub court_ref: Option<String>,
@@ -70,33 +76,38 @@ pub async fn store(
     user.authorize(DeadlinePolicy::create, ctx.firm.id).await?;
 
     let case_id = linkable_case_id(&publication)?;
-    let legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
+    let mut legal_case = find_visible_case(user.id, ctx.firm.id, case_id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
 
     let request = deadline_request(&input, &publication, &legal_case).await?;
+    recess_answered(ctx.firm.id, &request).await?;
+    let court = request.court.clone();
     let new_deadline = NewDeadline {
         title: input.title,
         assignee_id: input.assignee_id,
         request,
     };
     let deadline = create_assigned(&legal_case, &user, new_deadline, input.add_to_team).await?;
-
+    remember_unit(&mut legal_case, &court, user.id).await?;
     link_publication(ctx.firm.id, user.id, &mut publication, deadline.id).await?;
 
-    let details = json!({ "deadline_id": deadline.id, "legal_case_id": legal_case.id });
-    let (firm_id, user_id) = (Some(ctx.firm.id), Some(user.id));
-    record_activity(
-        firm_id,
-        user_id,
-        "publication.deadline_created",
-        Some(SUBJECT_TYPE),
-        Some(publication.id),
-        details,
-    )
-    .await?;
+    log_created(ctx.firm.id, user.id, publication.id, &deadline).await?;
 
     Ok(Redirect::to(show_path(publication.id)).with("status", "Prazo cadastrado a partir da publicação."))
+}
+
+async fn log_created(firm_id: i64, user_id: i64, publication_id: i64, deadline: &Deadline) -> laravel::Result<()> {
+    record_activity(
+        Some(firm_id),
+        Some(user_id),
+        "publication.deadline_created",
+        Some(SUBJECT_TYPE),
+        Some(publication_id),
+        json!({ "deadline_id": deadline.id, "legal_case_id": deadline.legal_case_id }),
+    )
+    .await?;
+    Ok(())
 }
 
 async fn link_publication(
@@ -153,23 +164,25 @@ async fn deadline_request(
         court,
         soft_offset_days: input.soft_offset_days,
         alternate_trigger: None,
+        recess: input.recess_rule.filter(|_| input.kind == DeadlineKind::Criminal),
     })
 }
 
 /// The court of the publication's case number, or of the linked case when the publication has none.
-fn publication_court(publication: &Publication, legal_case: &LegalCase) -> CourtRef {
-    court_for(publication.real_case_number().as_deref(), legal_case)
+async fn publication_court(publication: &Publication, legal_case: &LegalCase) -> laravel::Result<CourtRef> {
+    court_for(publication.real_case_number().as_deref(), legal_case).await
 }
 
-/// That court, with the unit the lawyer chose. A unit is never added by the server on its own (#430).
+/// That court, with the unit the lawyer chose. Without one the bare court counts, also when the place of the case is
+/// known: the form shows that place already chosen, so an empty field is an answer (#430, #519).
 async fn chosen_court(
     publication: &Publication,
     legal_case: &LegalCase,
     chosen: Option<&str>,
 ) -> laravel::Result<CourtRef> {
-    let court = publication_court(publication, legal_case);
+    let court = publication_court(publication, legal_case).await?;
     let Some(code) = chosen.map(str::trim).filter(|code| !code.is_empty()) else {
-        return Ok(court);
+        return Ok(CourtRef { unit: None, ..court });
     };
     choose_unit(&court, code).await?.ok_or_else(|| {
         invalid(
@@ -179,11 +192,12 @@ async fn chosen_court(
     })
 }
 
-/// The unit filled in on the form, with the court organ it came from, so the lawyer can check it.
+/// The unit filled in on the form, with the court organ it came from, so the lawyer can check it. Without an organ it
+/// is the place of the case.
 #[derive(Serialize)]
 pub struct SuggestedUnit {
     pub code: String,
-    pub organ: String,
+    pub organ: Option<String>,
 }
 
 #[derive(Default, Serialize)]
@@ -205,18 +219,53 @@ pub async fn court_choices(
     let Some(legal_case) = linked.filter(|_| can_create) else {
         return Ok(PublicationCourt::default());
     };
-    let court = publication_court(publication, legal_case);
-    let suggested = match publication.court_unit.as_deref() {
-        Some(organ) => unit_named(&court, organ).await?.map(|code| SuggestedUnit {
-            code,
-            organ: organ.trim().to_string(),
-        }),
+    let court = publication_court(publication, legal_case).await?;
+    let suggested = match unit_of_organ(&court, publication.court_unit.as_deref()).await? {
+        Some(unit) => Some(unit),
+        None if from_first_instance(publication.court_unit.as_deref()) => unit_of_case(&court, legal_case).await?,
         None => None,
     };
     Ok(PublicationCourt {
         choices: unit_choices(&court).await?,
         suggested,
     })
+}
+
+async fn unit_of_organ(court: &CourtRef, organ: Option<&str>) -> laravel::Result<Option<SuggestedUnit>> {
+    let Some(organ) = organ else { return Ok(None) };
+    Ok(unit_named(court, organ).await?.map(|code| SuggestedUnit {
+        code,
+        organ: Some(organ.trim().to_string()),
+    }))
+}
+
+/// Only then does the deadline run in the comarca of the case: an organ of the tribunal (câmara, turma) sits elsewhere,
+/// and the city holidays of the comarca would make the date late.
+fn from_first_instance(organ: Option<&str>) -> bool {
+    organ.is_none_or(|organ| {
+        fold(organ)
+            .split(' ')
+            .any(|word| matches!(word, "vara" | "foro" | "juizado" | "comarca"))
+    })
+}
+
+/// The place of the case, when the publication comes from the same tribunal (#519).
+async fn unit_of_case(court: &CourtRef, legal_case: &LegalCase) -> laravel::Result<Option<SuggestedUnit>> {
+    let place = place_of(legal_case).await?.court;
+    let known = place.unit.is_some() && place.same_tribunal(court);
+    Ok(place
+        .code()
+        .filter(|_| known)
+        .map(|code| SuggestedUnit { code, organ: None }))
+}
+
+/// The unit chosen here answers for the case too, when nobody had said where it runs (#519).
+async fn remember_unit(legal_case: &mut LegalCase, court: &CourtRef, user_id: i64) -> laravel::Result<()> {
+    let place = place_of(legal_case).await?;
+    if place.asks_place && court.unit.is_some() && place.court.same_tribunal(court) {
+        remember_place(legal_case, court, user_id).await?;
+    }
+    Ok(())
 }
 
 fn invalid(field: &str, message: &str) -> laravel::Error {

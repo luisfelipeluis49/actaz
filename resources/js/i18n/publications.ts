@@ -51,5 +51,6 @@ export const courtUnitStrings = {
     hint: 'Os feriados municipais e as suspensões da comarca ou unidade escolhida entram no cálculo.',
     fromOrgan: (organ: string) =>
         `Preenchida a partir do órgão da publicação (“${organ}”). Confira e troque se for outra.`,
+    fromCase: 'É a comarca do processo. Confira e troque se o prazo corre em outro lugar.',
     saved: 'Unidade registrada no prazo',
 };

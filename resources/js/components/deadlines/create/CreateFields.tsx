@@ -5,8 +5,9 @@ import { FormField, Input, Notice, Section, Segmented, Select } from '../../ui';
 import { AssigneePicker } from '../AssigneePicker';
 import { SoftOffsetField, UNITS } from '../DeadlineFields';
 import { WIDE } from '../FormDialog';
+import { asksRecess, RecessField } from '../RecessField';
 import { choiceClass, InlineError } from '../surface';
-import { type CaseOption, type CourtOption, kindOptions, NATURES, PRESETS } from './options';
+import { type CaseOption, type CourtOption, kindOptions, NATURES, placeOptions } from './options';
 import { RareFields } from './RareFields';
 import type { DeadlineFactsForm } from './useDeadlineCreateForm';
 
@@ -27,11 +28,17 @@ function KindField({ f }: Props) {
     const kinds = kindOptions(f.court);
     const hint = kinds.find(({ value }) => value === data.kind)?.hint;
     return (
-        <div className="flex flex-col items-start gap-1.5">
+        <div className="flex min-w-0 flex-col items-start gap-1.5 sm:col-span-2">
             <span aria-hidden="true" className="text-sm font-medium">
                 Tipo de prazo
             </span>
-            <Segmented label="Tipo de prazo" value={data.kind} options={kinds} onChange={f.setKind} />
+            <Segmented
+                label="Tipo de prazo"
+                value={data.kind}
+                options={kinds}
+                onChange={f.setKind}
+                className="max-sm:w-full max-sm:[&>button]:grow max-sm:[&>button]:px-1"
+            />
             <p className="text-sm text-foreground-muted">
                 <Swap value={hint}>{hint}</Swap>
             </p>
@@ -40,15 +47,18 @@ function KindField({ f }: Props) {
     );
 }
 
+const PRESET_HINT = 'Preenche tipo, duração e título. Confira com a intimação: a lei ou o juiz pode fixar outro prazo.';
+
 function PresetField({ f }: Props) {
+    const hint = f.presets.find(({ value }) => value === f.preset)?.hint ?? PRESET_HINT;
     return (
-        <FormField id="preset" label="Modelo (opcional)" hint="Preenche tipo, natureza e duração.">
+        <FormField id="preset" label="Modelo (opcional)" hint={hint}>
             <Select
                 value={f.preset}
                 onChange={(e) => f.choosePreset(e.target.value)}
                 placeholder="Nenhum"
                 className="truncate"
-                options={PRESETS.map(({ value, label }) => ({ value, label }))}
+                options={f.presets.map(({ value, label }) => ({ value, label }))}
             />
         </FormField>
     );
@@ -103,12 +113,12 @@ function NatureField({ f }: Props) {
 }
 
 export function CaseField({ f, cases }: Props & { cases: CaseOption[] }) {
-    const { data, setData, errors } = f.form;
+    const { data, errors } = f.form;
     return (
         <FormField id="legal_case_id" label="Processo" error={errors.legal_case_id} required className={WIDE}>
             <Select
                 value={data.legal_case_id}
-                onChange={(e) => setData('legal_case_id', e.target.value)}
+                onChange={(e) => f.chooseCase(e.target.value)}
                 placeholder="Selecione…"
                 className="truncate"
                 options={cases.map((c) => ({
@@ -203,6 +213,31 @@ function StfNotice({ f }: Props) {
     );
 }
 
+/** Asked once: the answer stays on the case, and its city holidays enter the count from then on. */
+function PlaceField({ f, courts }: Props & { courts: CourtOption[] }) {
+    const { data, setData, errors } = f.form;
+    const court = f.selectedCase?.court_ref;
+    if (!court) return null;
+    return (
+        <Reveal className={WIDE}>
+            <FormField
+                id="case_place"
+                label="Em que comarca o processo corre?"
+                error={errors.case_place}
+                hint="Os feriados do lugar entram no cálculo. A resposta fica no processo e não é pedida de novo. Em recurso, é a sede do tribunal."
+            >
+                <Select
+                    value={data.case_place}
+                    onChange={(e) => setData('case_place', e.target.value)}
+                    placeholder="Selecione…"
+                    className="truncate"
+                    options={placeOptions(court, courts)}
+                />
+            </FormField>
+        </Reveal>
+    );
+}
+
 export function CountsFrom({ f, courts }: Props & { courts: CourtOption[] }) {
     const { data, setData, errors } = f.form;
     return (
@@ -217,6 +252,16 @@ export function CountsFrom({ f, courts }: Props & { courts: CourtOption[] }) {
             </FormField>
             {f.stf && <StfNotice f={f} />}
             <LengthFields f={f} />
+            {asksRecess(data, f.live.preview, errors.recess_rule) && (
+                <Reveal className={WIDE}>
+                    <RecessField
+                        value={data.recess_rule}
+                        error={errors.recess_rule}
+                        onChange={(value) => setData('recess_rule', value)}
+                    />
+                </Reveal>
+            )}
+            {f.asksPlace && <PlaceField f={f} courts={courts} />}
             <RareFields f={f} courts={courts} />
         </Group>
     );

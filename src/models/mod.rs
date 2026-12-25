@@ -4,6 +4,7 @@ pub mod appointment;
 pub mod caderno_run;
 pub mod calendar_entry;
 pub mod case_act_explanation;
+pub mod case_court;
 pub mod case_expense;
 pub mod case_fee;
 pub mod case_member;

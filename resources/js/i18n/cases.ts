@@ -45,6 +45,7 @@ export const clientPoloOptions = (polos: readonly string[], labels = clientPoloL
 
 export const deadlineKindLabels: Record<string, string> = {
     procedural: 'Processual',
+    criminal: 'Processual penal',
     substantive: 'Material',
 };
 

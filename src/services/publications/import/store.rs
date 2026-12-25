@@ -341,6 +341,7 @@ pub async fn publication_date(firm_id: i64, item: &RawPublication) -> (Option<Da
             .unwrap_or_default(),
         soft_offset_days: 0,
         alternate_trigger: None,
+        recess: None,
     };
 
     let Ok(calendar) = court_calendar(firm_id, &request.court, request.trigger_date).await else {

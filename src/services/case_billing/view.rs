@@ -4,10 +4,10 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::{CasePosition, Figures, Positions};
 use crate::services::case_fees::CurrentTerms;
+use crate::support::plain_text::fold;
 
 pub const PAGE_SIZE: usize = 50;
 
@@ -220,13 +220,4 @@ fn amounts(figures: &Figures, unbilled: bool) -> Amounts {
         received_cents: figures.received_cents.to_string(),
         open_cents: figures.open_cents.to_string(),
     }
-}
-
-/// Lower case without accents, so "joao" finds "João".
-fn fold(text: &str) -> String {
-    text.trim()
-        .nfkd()
-        .filter(|c| !is_combining_mark(*c))
-        .flat_map(char::to_lowercase)
-        .collect()
 }

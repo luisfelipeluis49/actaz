@@ -219,7 +219,13 @@ await test('expenses: one client is charged at a time, only for what has a recei
     const container = await open();
     await press('Mais', container);
     await press('Cobrar despesas do cliente');
-    assert.deepEqual([...field('Cliente', dialog()).options].map(plain), ['Transportes Vale do Ipê', 'Ferrobom']);
+    assert.deepEqual([...field('Cliente', dialog()).options].map(plain), [
+        'Selecione…',
+        'Transportes Vale do Ipê',
+        'Ferrobom',
+    ]);
+    assert.deepEqual(checks(), [], 'nobody is chosen for the person');
+    await fill(field('Cliente', dialog()), '4');
     assert.deepEqual(checks(), [true, 'off']);
     assert.match(plain(dialog()), /Conta a receber de R\$ 1\.260,00/);
     await fill(field('Cliente', dialog()), '5');

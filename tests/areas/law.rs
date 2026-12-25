@@ -10,6 +10,8 @@ mod agenda;
 mod caderno_reconciliation;
 #[path = "../calculators.rs"]
 mod calculators;
+#[path = "../case_calendars.rs"]
+mod case_calendars;
 #[path = "../court_calendar/mod.rs"]
 mod court_calendar;
 #[path = "../court_calendar_2027.rs"]
@@ -18,6 +20,8 @@ mod court_calendar_2027;
 mod court_calendar_engine;
 #[path = "../court_calendar_expanded.rs"]
 mod court_calendar_expanded;
+#[path = "../criminal_deadlines.rs"]
+mod criminal_deadlines;
 #[path = "../deadline_changes/mod.rs"]
 mod deadline_changes;
 #[path = "../deadline_engine/mod.rs"]

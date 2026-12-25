@@ -161,6 +161,7 @@ pub async fn update(
     db::transaction(async |tx| {
         let firm_id = ctx.firm.id;
         apply_attributes(&mut legal_case, attrs, sealed).await?;
+        forget_place_if_moved(&before, &mut legal_case).await?;
         let user_id = user.id;
         reset_portal_on_client_change(firm_id, &before, &mut legal_case).await?;
         record_seal_changes(firm_id, user_id, &before, &legal_case).await?;
@@ -223,6 +224,25 @@ async fn apply_attributes(legal_case: &mut LegalCase, attrs: CaseAttributes, sea
     })
     .await?;
     legal_case.write_text(attrs.text, sealed).await
+}
+
+/// The answer to "where does this case run?" was given for the place the case had then (#519). In another one the
+/// comarca written on the case decides again, or the next deadline asks.
+async fn forget_place_if_moved(before: &LegalCase, legal_case: &mut LegalCase) -> laravel::Result<()> {
+    let place = |c: &LegalCase| {
+        let (district, state) = (c.district.clone(), c.state.clone());
+        (
+            c.text().case_number,
+            c.court.clone(),
+            district,
+            state,
+            c.instance.clone(),
+        )
+    };
+    if legal_case.calendar_ref.is_some() && place(before) != place(legal_case) {
+        update!(legal_case { calendar_ref: None }).await?;
+    }
+    Ok(())
 }
 
 /// A new client invalidates the portal setup: it is switched off until the lawyer re-enables it.

@@ -9,6 +9,8 @@ use super::{CalendarEntryRef, CourtRef};
 pub enum DeadlineKind {
     /// Prazo processual: business days (Art. 219 CPC).
     Procedural,
+    /// Prazo processual penal: calendar days (CPP Art. 798), #519.
+    Criminal,
     /// Prazo material, prescricional or decadencial: Código Civil Art. 132.
     Substantive,
 }
@@ -31,6 +33,41 @@ impl SubstantiveNature {
         match self {
             Self::Judicial => "judicial (ajuizamento)",
             Self::Extrajudicial => "extrajudicial",
+        }
+    }
+}
+
+/// What the person answered about CPP Art. 798-A, which suspends criminal deadlines from 20/12 to 20/01 except in three
+/// cases (#519). Without an answer the engine does not suspend: the earlier date.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum RecessRule {
+    /// No exception applies: the days from 20/12 to 20/01 are not counted.
+    Suspended,
+    /// I: "que envolvam réus presos, nos processos vinculados a essas prisões".
+    Custody,
+    /// II: "nos procedimentos regidos pela Lei nº 11.340, de 7 de agosto de 2006 (Lei Maria da Penha)".
+    MariaDaPenha,
+    /// III: "nas medidas consideradas urgentes, mediante despacho fundamentado do juízo competente".
+    Urgent,
+}
+
+impl RecessRule {
+    pub fn legal_basis(self) -> &'static str {
+        match self {
+            Self::Suspended => "Art. 798-A, caput, CPP",
+            Self::Custody => "Art. 798-A, I, CPP",
+            Self::MariaDaPenha => "Art. 798-A, II, CPP",
+            Self::Urgent => "Art. 798-A, III, CPP",
+        }
+    }
+
+    pub fn label_pt(self) -> &'static str {
+        match self {
+            Self::Suspended => "nenhuma exceção",
+            Self::Custody => "réu preso",
+            Self::MariaDaPenha => "Lei Maria da Penha",
+            Self::Urgent => "medida urgente",
         }
     }
 }
@@ -164,9 +201,16 @@ pub struct DeadlineRequest {
     /// The portal intimation of the same act, when it also came through the DJEN (#103, F3). `None` for every
     /// deadline stored before rule version `2026-12-04.5`.
     pub alternate_trigger: Option<AlternateTrigger>,
+    /// Criminal deadlines only (#519); ignored for the others.
+    pub recess: Option<RecessRule>,
 }
 
 impl DeadlineRequest {
+    /// The answer to store: only a criminal deadline has one.
+    pub fn recess_answer(&self) -> Option<RecessRule> {
+        self.recess.filter(|_| self.kind == DeadlineKind::Criminal)
+    }
+
     /// First day the calendar must cover for this request: backward deadlines walk back from the event, and a
     /// portal trigger may come before the DJEN one. Loading less would drop holidays and give a **later** backward
     /// date (#103, F4).
@@ -244,6 +288,18 @@ impl Calculation {
 pub enum DeadlineError {
     #[error("Prazos processuais são contados em dias úteis (Art. 219 CPC).")]
     ProceduralRequiresBusinessDays,
+    #[error("Prazos processuais penais são contados em dias corridos (Art. 798 CPP).")]
+    CriminalRequiresCalendarDays,
+    #[error(
+        "No processo penal só a Defensoria Pública tem prazo em dobro (LC 80/1994, Arts. 44, I, 89, I, e 128, I). As \
+         hipóteses do CPC não se aplicam."
+    )]
+    CriminalDoubling,
+    #[error(
+        "A citação do réu em processo penal não é feita por meio eletrônico (Lei 11.419/2006, Art. 6º). Informe o dia em \
+         que ele foi citado."
+    )]
+    CriminalElectronicCitation,
     #[error("Prazos materiais são contados em dias corridos, meses ou anos (Art. 132 do Código Civil).")]
     SubstantiveRequiresCalendarUnit,
     #[error(

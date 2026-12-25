@@ -264,6 +264,25 @@ async fn only_the_exact_name_of_one_unit_fills_it_in(app: Application) -> larave
     Ok(())
 }
 
+/// The comarca of the case fills the field in, but not for an organ of the tribunal, which sits elsewhere (#519).
+#[laravel::test]
+async fn the_comarca_of_the_case_fills_it_in_for_the_first_instance(app: Application) -> laravel::Result<()> {
+    let w = world().await?;
+    let mut case = w.case_a.clone();
+    update!(case {
+        district: Some("Santos".to_string())
+    })
+    .await?;
+    let santos = court_ref("tjsp-santos").await?;
+    for (source_id, organ, filled) in [("900000107", "1ª Vara Cível", true), ("900000108", "3ª Câmara", false)] {
+        let publication = publication_from(&w, source_id, organ).await?;
+        let suggested = court_units(&app, &w, &publication).await["suggested"].clone();
+        assert_eq!(suggested["code"] == santos.as_str(), filled, "{organ}");
+        assert!(suggested["organ"].is_null());
+    }
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_unit_of_another_court_is_rejected(app: Application) -> laravel::Result<()> {
     let w = world().await?;

@@ -40,6 +40,7 @@ pub mod contact_interactions;
 pub mod contact_match_keys;
 pub mod contact_merge;
 pub mod court_filing;
+pub mod criminal_recount;
 pub mod crm_conflicts;
 pub mod crm_funnel;
 pub mod crm_proposals;

@@ -13,6 +13,7 @@ use crate::models::{
 };
 use crate::support::blind_index::cnj_index;
 use crate::support::cnj::CnjNumber;
+use crate::support::practice_areas::CRIMINAL_AREA;
 
 /// A judicial or extrajudicial matter (processo). See `docs/domain/cases.md`.
 #[model]
@@ -55,6 +56,8 @@ pub struct LegalCase {
     pub case_type: String,
     pub court_unit: Option<String>,
     pub district: Option<String>,
+    /// The court calendar a person chose for this case (`J.TR[/unit]`, #519). Read it through `case_court`.
+    pub calendar_ref: Option<String>,
     pub state: Option<String>,
     pub instance: Option<String>,
     pub phase: Option<String>,
@@ -158,6 +161,11 @@ pub const CASE_INSTANCES: &[&str] = &["first", "second", "superior"];
 pub const CASE_PHASES: &[&str] = &["knowledge", "appeal", "enforcement", "closed"];
 
 impl LegalCase {
+    /// Criminal procedure has its own count (CPP Art. 798, #519).
+    pub fn is_criminal(&self) -> bool {
+        self.practice_area.as_deref() == Some(CRIMINAL_AREA)
+    }
+
     pub fn is_judicial(&self) -> bool {
         self.case_type == CASE_TYPE_JUDICIAL
     }

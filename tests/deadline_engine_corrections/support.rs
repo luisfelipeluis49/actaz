@@ -20,6 +20,7 @@ pub(super) fn procedural(trigger_kind: TriggerKind, trigger: &str, length: u32, 
         court: court(court_code),
         soft_offset_days: 2,
         alternate_trigger: None,
+        recess: None,
     }
 }
 
@@ -51,6 +52,7 @@ pub(super) fn substantive_days(trigger: &str, days: u32, court_code: &str) -> De
         court: court(court_code),
         soft_offset_days: 2,
         alternate_trigger: None,
+        recess: None,
     }
 }
 

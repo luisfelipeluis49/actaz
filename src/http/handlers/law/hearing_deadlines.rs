@@ -12,8 +12,9 @@ use serde_json::json;
 use super::court_events::{explicit_court_ref, field_error, find_visible_case, may_manage};
 use super::hearings::find_for_user;
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::case_court::court_for;
 use crate::models::court::time_zone_for;
-use crate::models::deadline::{NewDeadline, court_for};
+use crate::models::deadline::NewDeadline;
 use crate::models::hearing::HearingDeadlineRule;
 use crate::models::{DeadlinePolicy, Hearing, HearingPolicy, LegalCase, User, record_activity};
 use crate::services::deadline_creation::create_assigned;
@@ -95,7 +96,7 @@ async fn deadline_request(
     legal_case: &LegalCase,
     explicit_court: Option<&str>,
 ) -> laravel::Result<DeadlineRequest> {
-    let court = court_for(explicit_court, legal_case);
+    let court = court_for(explicit_court, legal_case).await?;
     let zone = time_zone_for(&court).await?;
     Ok(DeadlineRequest {
         kind: DeadlineKind::Procedural,
@@ -108,6 +109,7 @@ async fn deadline_request(
         court,
         soft_offset_days: form.soft_offset_days,
         alternate_trigger: None,
+        recess: None,
     })
 }
 

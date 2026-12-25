@@ -7,6 +7,8 @@ mod backward;
 mod by_hand;
 mod calendar;
 mod court_calendar;
+mod criminal;
+mod criminal_walk;
 mod labour;
 mod procedural;
 mod procedural_walk;
@@ -15,10 +17,11 @@ mod superior_courts;
 mod types;
 
 pub use by_hand::{HAND_BASES, HandBasis, HandDate, set_by_hand};
+pub use criminal::RECESS_UNANSWERED;
 pub use substantive::add_months;
 pub use types::{
     AdoptedChannel, AlternateTrigger, Calculation, ChannelComparison, DeadlineError, DeadlineKind, DeadlineRequest,
-    DoubledReason, LengthUnit, StepKind, SubstantiveNature, TrailStep, TriggerKind, Warning,
+    DoubledReason, LengthUnit, RecessRule, StepKind, SubstantiveNature, TrailStep, TriggerKind, Warning,
 };
 
 use laravel::time::{ToSpan, civil::Date};
@@ -47,7 +50,8 @@ pub use superior_courts::{STF_SEGMENT, STJ_SEGMENT, touches_vacation};
 /// `2026-12-22.1` warns when no court unit was chosen, or it has no holidays on file for a year used (#430).
 /// `2026-12-25.1` labour courts cite the CLT (arts. 775 and 775-A) first, the CPC as support (#429). Dates unchanged.
 /// `2026-12-25.2` a date set by hand enters the trail with its article (#519).
-pub const RULE_VERSION: &str = "2026-12-25.2";
+/// `2026-12-25.3` criminal procedural deadlines: calendar days (CPP arts. 798 and 798-A, #519). Others unchanged.
+pub const RULE_VERSION: &str = "2026-12-25.3";
 
 /// Upper bound on any day-by-day walk, so a misconfigured calendar can never loop forever.
 const MAX_WALK_DAYS: u32 = 20_000;
@@ -63,7 +67,8 @@ pub fn calculate(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Re
     let Some(alternate) = request.alternate_trigger else {
         return calculate_single(request, calendar);
     };
-    if request.kind != DeadlineKind::Procedural || !request.trigger_kind.is_gazette() || !alternate.kind.is_portal() {
+    let gazette_and_portal = request.trigger_kind.is_gazette() && alternate.kind.is_portal();
+    if request.kind == DeadlineKind::Substantive || !gazette_and_portal {
         return Err(DeadlineError::InvalidAlternateTrigger);
     }
 
@@ -128,6 +133,7 @@ fn adopt_earlier_channel(
 
 fn calculate_single(request: &DeadlineRequest, calendar: &dyn NonWorkingDays) -> Result<Calculation, DeadlineError> {
     let mut calculation = match (request.kind, request.trigger_kind) {
+        (DeadlineKind::Criminal, _) => criminal::calculate(request, calendar)?,
         (_, TriggerKind::BackwardFromEvent) => backward::calculate(request, calendar)?,
         (DeadlineKind::Procedural, _) => procedural::calculate(request, calendar)?,
         (DeadlineKind::Substantive, _) => substantive::calculate(request, calendar)?,

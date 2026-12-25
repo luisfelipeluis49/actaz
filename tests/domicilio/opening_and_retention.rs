@@ -187,6 +187,7 @@ async fn seed_djen_deadline(w: &World) -> laravel::Result<Deadline> {
                 court: CourtRef::parse("8.26").expect("court"),
                 soft_offset_days: 2,
                 alternate_trigger: None,
+                recess: None,
             },
         },
     )

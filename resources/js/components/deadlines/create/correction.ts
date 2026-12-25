@@ -1,4 +1,5 @@
-import { BACKWARD_TRIGGER, type CreateData, initialCreateData } from './options';
+import { UNITS } from '../DeadlineFields';
+import { BACKWARD_TRIGGER, type CreateData, initialCreateData, withFormKind } from './options';
 
 /** The dates in force of the deadline being corrected. */
 export interface CurrentDates {
@@ -18,6 +19,7 @@ export interface StoredFacts {
     unit: string | null;
     doubled_reason: string | null;
     substantive_nature: string | null;
+    recess_rule: string | null;
     /** `null` when it is the court of the case number. */
     court_ref: string | null;
     soft_offset_days: number;
@@ -27,25 +29,30 @@ export interface StoredFacts {
 }
 
 /** The form with what is stored. A missing fact stays empty: its usual value would be a guess. */
-export function correctionData(caseId: number, facts: StoredFacts): CreateData {
+export function correctionData(caseId: number, facts: StoredFacts, criminalCount: boolean): CreateData {
     const usual = initialCreateData(caseId);
-    return {
+    const stored: CreateData = {
         ...usual,
         title: facts.title,
         kind: facts.kind,
         trigger_kind: facts.trigger_kind ?? usual.trigger_kind,
         trigger_date: facts.trigger_date ?? '',
         length: facts.length === null ? '' : String(facts.length),
-        unit: facts.unit ?? (facts.kind === 'procedural' ? 'business_days' : 'days'),
+        unit: facts.unit ?? UNITS[facts.kind][0].value,
         doubled_reason: facts.doubled_reason ?? '',
         substantive_nature: facts.substantive_nature ?? usual.substantive_nature,
+        recess_rule: facts.recess_rule ?? '',
         court_ref: facts.court_ref ?? '',
         soft_offset_days: String(facts.soft_offset_days),
         alternate_trigger_kind: facts.alternate_trigger_kind ?? '',
         alternate_trigger_date: facts.alternate_trigger_date ?? '',
         personal_intimation: facts.personal_intimation,
     };
+    return criminalCount ? withStoredLength(stored) : stored;
 }
+
+/** From the list of civil counts in criminal cases: the criminal count, over the same facts. */
+const withStoredLength = (stored: CreateData) => ({ ...withFormKind(stored, 'criminal'), length: stored.length });
 
 type Trigger = { value: string; label: string };
 

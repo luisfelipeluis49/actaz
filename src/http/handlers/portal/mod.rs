@@ -239,6 +239,7 @@ fn case_status_label_pt(status: &str) -> &'static str {
 fn deadline_kind_label_pt(kind: &str) -> &'static str {
     match kind {
         "procedural" => "Prazo processual",
+        "criminal" => "Prazo processual penal",
         "substantive" => "Prazo material",
         _ => "Prazo",
     }

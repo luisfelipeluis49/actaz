@@ -38,6 +38,7 @@ const URGENCY: Record<Urgency, { tone: RowDate['tone']; badge?: string }> = {
 
 export const KIND_LABEL: Record<string, string> = {
     procedural: 'Processual',
+    criminal: 'Processual penal',
     substantive: 'Material',
 };
 
