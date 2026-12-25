@@ -4,7 +4,6 @@
 //! A client company is listed only when its monitoring is on, its J1 checklist is complete, its contract has not
 //! ended, it has credentials, and at least one active representative (whose CPF goes in `On-behalf-Of`).
 
-use laravel::db;
 use laravel::model::{create, update};
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
@@ -181,8 +180,7 @@ async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> l
     let mut all_applied = true;
     for communication in pending {
         let id = communication.id;
-        let applied = db::transaction(async |_| outcomes::apply(client, communication.clone(), None).await).await;
-        let applied = match applied {
+        let applied = match outcomes::apply(client, &communication, None).await {
             Ok(applied) => applied,
             Err(error) => {
                 tracing::error!(communication_id = id, %error, "a Domicílio communication could not be applied");
@@ -338,7 +336,7 @@ async fn refresh(
 ) -> laravel::Result<()> {
     let legal_case_id = communication.legal_case_id.or(case_id);
     // A citation confirmed late in the portal: ciência happened, so the term runs and the deadline must exist
-    // (the J4 alert and its task stay; see `outcomes::create_deadline`).
+    // (the J4 alert and its task stay; see `outcomes::kept_alert`).
     let aware_now = [STATUS_AWARE, STATUS_CONTENT_OBTAINED].contains(&item.status.as_str()) && aware_on.is_some();
     let outcome = if communication.outcome == OUTCOME_CITATION_NOT_CONFIRMED && aware_now {
         OUTCOME_PENDING.to_string()

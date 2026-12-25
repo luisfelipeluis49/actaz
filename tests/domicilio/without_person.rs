@@ -4,7 +4,7 @@
 use super::*;
 
 /// The lawyer of the closed case is removed, as before the hand-over existed, and nobody took the case.
-async fn lawyer_left_a_closed_case(w: &World) -> laravel::Result<()> {
+pub(super) async fn lawyer_left_a_closed_case(w: &World) -> laravel::Result<()> {
     db::query!("UPDATE legal_cases SET status = 'closed' WHERE id = {w.case_a.id}")
         .update()
         .await?;
@@ -21,7 +21,7 @@ async fn lawyer_left_a_closed_case(w: &World) -> laravel::Result<()> {
     Ok(())
 }
 
-async fn told_without_person(user: &User) -> laravel::Result<Option<i64>> {
+pub(super) async fn told_without_person(user: &User) -> laravel::Result<Option<i64>> {
     db::query!(
         "SELECT count(*) FROM in_app_notifications WHERE kind = 'deadline_needs_assignee' AND user_id = {user.id}"
     )
