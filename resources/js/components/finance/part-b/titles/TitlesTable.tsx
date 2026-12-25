@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 
 import { collectionText } from '../../../../i18n/finance-collection';
 import {
@@ -55,7 +55,7 @@ function dueTone(title: FinanceTitle, today: string) {
     return isOpen(title) && daysBetween(today, title.due_on) <= SOON_DAYS ? 'warning' : 'neutral';
 }
 
-function Name({ title }: { title: FinanceTitle }) {
+function Name({ title, state }: { title: FinanceTitle; state: ReturnType<typeof stateOf> }) {
     const context = [title.contact_name, title.document_number && `Doc. ${title.document_number}`].filter(Boolean);
     return (
         <NameCell narrow>
@@ -67,8 +67,11 @@ function Name({ title }: { title: FinanceTitle }) {
                 {title.case_reference && context.length > 0 && ' · '}
                 <CaseReference text={title.case_reference} />
             </p>
-            {/* On a phone the category has no column of its own. */}
+            {/* On a phone the category and the situation have no column of their own. */}
             <p className="truncate text-xs text-foreground-muted sm:hidden">{title.category_name}</p>
+            <p className="mt-1 sm:hidden">
+                <Badge tone={state.tone}>{state.label}</Badge>
+            </p>
         </NameCell>
     );
 }
@@ -134,7 +137,7 @@ function RowMenu(props: RowProps) {
     );
 }
 
-function Amount({ title }: { title: FinanceTitle }) {
+function Amount({ title, children }: { title: FinanceTitle; children: ReactNode }) {
     const notes = [
         title.installment_index && `parcela ${title.installment_index} de ${title.installment_total}`,
         title.status === 'parcial' && `saldo ${money(title.outstanding_cents)}`,
@@ -157,43 +160,55 @@ function Amount({ title }: { title: FinanceTitle }) {
                     Já sem a retenção federal digitada à mão na fatura
                 </p>
             )}
+            {/* On a phone the actions stand under the amount, where no swipe is needed to reach them. */}
+            <div className="mt-2 sm:hidden">{children}</div>
         </TableCell>
     );
 }
 
+/** The usual next step and, in the menu, the rest. */
+function Actions(props: RowProps) {
+    const { title, canManage, onTask } = props;
+    return (
+        <div className="flex items-center justify-end gap-1">
+            {canManage && isOpen(title) && (
+                <Button
+                    size="sm"
+                    variant="secondary"
+                    aria-label={`${title.kind === 'receber' ? 'Receber' : 'Pagar'} ${title.description}`}
+                    onClick={() => onTask('settle', title)}
+                >
+                    {title.kind === 'receber' ? 'Receber' : 'Pagar'}
+                </Button>
+            )}
+            <RowMenu {...props} />
+        </div>
+    );
+}
+
 function TitleRow(props: RowProps) {
-    const { title, today, canManage, onTask } = props;
-    const { label, tone } = stateOf(title, today);
+    const { title, today } = props;
+    const state = stateOf(title, today);
     return (
         <TableRow>
             <TableCell className="pr-0">
                 <DateBlock date={title.due_on} tone={dueTone(title, today)} />
             </TableCell>
-            <Name title={title} />
+            <Name title={title} state={state} />
             <TableCell
                 className="max-w-36 truncate text-foreground-muted max-sm:hidden 2xl:max-w-52"
                 title={title.category_name}
             >
                 {title.category_name}
             </TableCell>
-            <Amount title={title} />
-            <TableCell>
-                <Badge tone={tone}>{label}</Badge>
+            <Amount title={title}>
+                <Actions {...props} />
+            </Amount>
+            <TableCell className="max-sm:hidden">
+                <Badge tone={state.tone}>{state.label}</Badge>
             </TableCell>
-            <TableCell className="py-2">
-                <div className="flex items-center justify-end gap-1">
-                    {canManage && isOpen(title) && (
-                        <Button
-                            size="sm"
-                            variant="secondary"
-                            aria-label={`${title.kind === 'receber' ? 'Receber' : 'Pagar'} ${title.description}`}
-                            onClick={() => onTask('settle', title)}
-                        >
-                            {title.kind === 'receber' ? 'Receber' : 'Pagar'}
-                        </Button>
-                    )}
-                    <RowMenu {...props} />
-                </div>
+            <TableCell className="py-2 max-sm:hidden">
+                <Actions {...props} />
             </TableCell>
         </TableRow>
     );
@@ -204,7 +219,7 @@ const HEADERS = [
     ['Título', ''],
     ['Categoria', 'max-sm:hidden'],
     ['Valor', 'text-right'],
-    ['Situação', ''],
+    ['Situação', 'max-sm:hidden'],
 ];
 
 function TitleGroup(row: RowProps) {
@@ -268,7 +283,7 @@ export function TitlesTable({ titles, settlements, reminders, ...shared }: Title
                             {label}
                         </TableHeaderCell>
                     ))}
-                    <TableHeaderCell>
+                    <TableHeaderCell className="max-sm:hidden">
                         <span className="sr-only">Ações</span>
                     </TableHeaderCell>
                 </tr>
