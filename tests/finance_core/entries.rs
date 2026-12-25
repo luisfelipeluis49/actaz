@@ -1,9 +1,8 @@
-use super::{PATH, account, category_id, member_id, new_entry, setup};
+use super::{PATH, account, category_id, member_id, new_entry, setup, setup_on};
 use app::models::User;
 use app::services::finance;
 use laravel::db::{self, query};
 use laravel::testing::prelude::*;
-use laravel::time::Timestamp;
 use serde_json::json;
 
 /// Rule 22: plain SQL updates and deletes fail, a reversal is append-only, and the original can be reversed once.
@@ -317,9 +316,7 @@ async fn assert_reclassified_firm_may_reverse(firm_id: i64, entry_id: i64, actor
 async fn rule_8_book_excludes_personal_transfer_and_third_party_categories_and_exports_csv(
     app: Application,
 ) -> laravel::Result<()> {
-    let (firm, admin, _, _, _) = setup().await?;
-    // The movements below have happened: a later one would be forecast.
-    app.travel_to("2027-05-03T15:00:00Z".parse::<Timestamp>()?);
+    let (firm, admin, _, _, _) = setup_on(&app, "2027-05-03").await?;
     query!("UPDATE firms SET legal_form = 'autonomo_pf', tax_regime = 'carne_leao' WHERE id = {firm.id}")
         .update()
         .await?;
