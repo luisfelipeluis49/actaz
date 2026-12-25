@@ -1,7 +1,7 @@
 use super::*;
 use crate::common::finance::{category, member_id};
 use app::jobs::DeliverCollectionOutbox;
-use app::services::{contact_merge, finance_collection, payments};
+use app::services::{client_registration, contact_merge, finance_collection, payments};
 
 fn simples_url(client_id: i64) -> String {
     format!("/erp/financeiro/faturamento/clientes/{client_id}/simples")
@@ -206,6 +206,32 @@ async fn store_draft_is_atomic_and_reclassifying_to_pf_clears_simples(app: Appli
         .await
         .assert_redirect();
     assert_eq!(contact_simples(client.id).await?, None);
+    Ok(())
+}
+
+/// The invoice changes a field of the client's form, so a form opened before it must not save the old value back.
+#[laravel::test]
+async fn an_invoice_that_changes_the_kind_makes_an_open_client_form_old(app: Application) -> laravel::Result<()> {
+    let (firm, admin, client, case) = setup().await?;
+    let entry = approved_entry(firm.id, admin.id, case.id, 100_000).await?;
+    query!("UPDATE contacts SET is_company=true, is_simples_nacional=true WHERE id={client.id}")
+        .update()
+        .await?;
+    let opened = client_registration::revision(firm.id, client.id).await?;
+    app.post("/erp/financeiro/faturamento")
+        .acting_as(&admin)
+        .json(json!({
+            "client_id": client.id,
+            "time_entry_ids": [entry],
+            "competence_month": "2027-06-01",
+            "public_body_payer": false,
+            "client_is_company": false,
+        }))
+        .await
+        .assert_redirect();
+    assert!(!Contact::find_or_fail(client.id).await?.is_company);
+    let refused = client_registration::ensure_current(firm.id, client.id, Some(&opened)).await;
+    assert!(refused.is_err());
     Ok(())
 }
 

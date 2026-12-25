@@ -15,6 +15,7 @@ mod case_act_explanations;
 mod certificates;
 mod channel_capture;
 mod client_portal;
+mod client_registration;
 mod column_encryption_binding;
 mod confidentiality_lgpd;
 mod connectors;

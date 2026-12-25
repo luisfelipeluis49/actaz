@@ -1,7 +1,7 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, Transaction};
 
 use crate::models::contact_consent::normalize_email;
+use crate::services::client_documents::readable;
 use crate::services::contact_match_keys;
 use crate::support::blind_index::ContactMatchKind;
 use crate::support::br_phone::normalize_phone;
@@ -21,18 +21,19 @@ struct CandidateRow {
     id: i64,
     email: Option<String>,
     phone: Option<String>,
-    tax_document_encrypted: Option<Encrypted<String>>,
-    finance_document_encrypted: Option<Encrypted<String>>,
+    tax_document_encrypted: Option<String>,
+    finance_document_encrypted: Option<String>,
 }
 
-/// Normalizes a Brazilian CPF (11 digits) or CNPJ (14 digits) to digits only.
+/// A CPF (11 digits) or CNPJ (14 characters) without its separators. A CNPJ may hold letters since July 2026 (#519).
 pub fn normalize_document(raw: &str) -> Option<String> {
-    let digits: String = raw.chars().filter(char::is_ascii_digit).collect();
-    if digits.len() == 11 || digits.len() == 14 {
-        Some(digits)
-    } else {
-        None
-    }
+    let document: String = raw
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    let is_cpf = document.len() == 11 && document.bytes().all(|b| b.is_ascii_digit());
+    (is_cpf || document.len() == 14).then_some(document)
 }
 
 fn candidate_sql(open_leads_only: bool) -> &'static str {
@@ -66,7 +67,7 @@ fn candidate_sql(open_leads_only: bool) -> &'static str {
 }
 
 fn candidate_document_matches(candidate: &CandidateRow, target: &str) -> bool {
-    let normalized = |enc: &Option<Encrypted<String>>| enc.as_ref().and_then(|e| normalize_document(e.as_str()));
+    let normalized = |encrypted: &Option<String>| normalize_document(&readable(encrypted.as_deref()?)?);
     normalized(&candidate.tax_document_encrypted).as_deref() == Some(target)
         || normalized(&candidate.finance_document_encrypted).as_deref() == Some(target)
 }

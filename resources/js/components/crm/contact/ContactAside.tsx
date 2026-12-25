@@ -3,6 +3,7 @@ import { type ReactNode, useState } from 'react';
 
 import { formatIsoDateBR, formatTimestampBR } from '../../../i18n/cases';
 import { type ConsentPurpose, consentPurposeLabels, contactStatuses, crm, retentionText } from '../../../i18n/crm';
+import { clientFormText, contactKindText } from '../../../i18n/crm-client';
 import { contactText as text } from '../../../i18n/crm-contact';
 import { portalStrings } from '../../../i18n/portal';
 import { Badge, type BadgeTone, Button, Facts, Menu, Section, useConfirm } from '../../ui';
@@ -12,6 +13,8 @@ export interface Contact {
     name: string;
     email: string | null;
     phone: string | null;
+    contact_person: string | null;
+    is_company: boolean;
     contact_type: string;
     status: string;
     source: string;
@@ -39,21 +42,36 @@ function Reach({ href, children }: { href: string; children: ReactNode }) {
     );
 }
 
-type DataProps = { contact: Contact; subject: string | null; description: string | null };
+/** Shortened on the server for a person who may not edit contacts. */
+export interface Identity {
+    document: string | null;
+    document_to_review: string | null;
+    address: string | null;
+}
+
+type DataProps = { contact: Contact; identity: Identity; subject: string | null; description: string | null };
 
 /** How to reach the person and what they asked for. */
-export function ContactData({ contact, subject, description }: DataProps) {
+export function ContactData({ contact, identity, subject, description }: DataProps) {
     const { email, phone, status } = contact;
+    const { document, document_to_review, address } = identity;
     return (
         <Section title={text.data}>
             <Facts
                 columns={1}
                 items={[
+                    { label: clientFormText.kind, value: contactKindText(contact.is_company) },
+                    {
+                        label: text.document,
+                        value: document ?? (document_to_review && text.documentToReview(document_to_review)),
+                    },
+                    { label: text.contactPerson, value: contact.contact_person },
                     { label: crm.email, value: email && <Reach href={`mailto:${email}`}>{email}</Reach> },
                     {
                         label: crm.phone,
                         value: phone && <Reach href={`tel:${phone.replace(/[^\d+]/g, '')}`}>{phone}</Reach>,
                     },
+                    { label: text.address, value: address },
                     { label: crm.status, value: contactStatuses[status] ?? status },
                     { label: crm.subject, value: subject },
                     {

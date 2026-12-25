@@ -7,7 +7,7 @@ use super::{RequestAction, find_for_firm, record_event_in, revision_conflict};
 use crate::models::contact_consent::{ConsentPurpose, ContactConsent};
 use crate::models::data_subject_request::TERMINAL_STATUSES;
 use crate::models::{Contact, DataSubjectRequest, Task, record_activity};
-use crate::services::{channel_capture, crm_funnel};
+use crate::services::{channel_capture, crm_funnel, portal};
 
 /// Contact fields a correction writes; `None` keeps the stored value.
 struct ContactChange {
@@ -52,14 +52,13 @@ pub async fn record_correction(
     let req = load_actionable(firm_id, request_id, expected_revision, &CORRECTION_RULES).await?;
 
     let contact_id = req.contact_id.ok_or_else(|| laravel::abort(404))?;
-    let contact = load_active_contact(firm_id, contact_id).await?;
-    let changes = contact_change(name, email, phone, &contact);
+    load_active_contact(firm_id, contact_id).await?;
 
     let task = create_correction_task(firm_id, request_id, actor_user_id, note, req.due_on).await?;
     let action = RequestAction::new(firm_id, request_id, actor_user_id, expected_revision);
 
     db::transaction(async |tx| {
-        update_contact_fields_in(tx, firm_id, contact_id, &changes).await?;
+        correct_contact_in(tx, firm_id, contact_id, [name, email, phone]).await?;
         mark_correction_applied_in(tx, &action, task.id, &req.status).await
     })
     .await?;
@@ -168,7 +167,7 @@ async fn load_active_grants(firm_id: i64, contact_id: i64) -> laravel::Result<Ve
 }
 
 /// Submitted values win over stored ones when non-empty; blank or missing input keeps the stored value.
-fn contact_change(name: Option<&str>, email: Option<&str>, phone: Option<&str>, contact: &Contact) -> ContactChange {
+fn contact_change([name, email, phone]: [Option<&str>; 3], contact: &Contact) -> ContactChange {
     ContactChange {
         name: non_empty_trimmed(name).unwrap_or_else(|| contact.name.clone()),
         email: non_empty_trimmed(email).or(contact.email.clone()),
@@ -195,6 +194,28 @@ async fn create_correction_task(
     })
     .await?;
     Ok(task)
+}
+
+/// Writes the submitted `[name, email, phone]` over what the contact has now. An address that changes ends the portal
+/// logins and sessions of the old one: it may belong to somebody else.
+async fn correct_contact_in(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+    submitted: [Option<&str>; 3],
+) -> laravel::Result<()> {
+    tx.query("SELECT id FROM contacts WHERE firm_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(firm_id)
+        .bind(contact_id)
+        .scalar::<i64>()
+        .await?;
+    let contact = load_active_contact(firm_id, contact_id).await?;
+    let changes = contact_change(submitted, &contact);
+    update_contact_fields_in(tx, firm_id, contact_id, &changes).await?;
+    if changes.email != contact.email {
+        portal::end_access_of_old_email_tx(tx, firm_id, contact_id).await?;
+    }
+    Ok(())
 }
 
 async fn update_contact_fields_in(

@@ -1,0 +1,40 @@
+/** Copy of "Novo cliente" and "Editar" (#519). */
+
+export const clientFormText = {
+    create: 'Novo cliente',
+    createHint: 'Para quem já é cliente do escritório. Quem ainda está em negociação entra como lead.',
+    edit: (name: string) => `Editar ${name}`,
+    who: 'Quem é',
+    kind: 'Tipo de pessoa',
+    person: 'Pessoa física',
+    company: 'Pessoa jurídica',
+    name: 'Nome completo',
+    companyName: 'Razão social',
+    cpf: 'CPF',
+    cnpj: 'CNPJ',
+    documentHint: 'Fica criptografado. Faturas, NFS-e, retenção e modelos de documento usam este mesmo número.',
+    contactPerson: 'Pessoa de contato',
+    contactPersonHint: 'Com quem o escritório fala na empresa.',
+    reach: 'Contato',
+    email: 'E-mail',
+    phone: 'Telefone',
+    address: 'Endereço',
+    addressHint: 'Opcional. Usado em notas fiscais e nos modelos de documento.',
+    postalCode: 'CEP',
+    street: 'Logradouro',
+    number: 'Número',
+    numberHint: 'Sem número? Escreva S/N.',
+    complement: 'Complemento',
+    district: 'Bairro',
+    city: 'Cidade',
+    save: 'Salvar',
+    saveAndNew: 'Salvar e cadastrar outro',
+    cancel: 'Cancelar',
+    known: 'Já existe um contato com este documento neste escritório:',
+    knownUnnamed: 'Já existe um contato com este documento neste escritório.',
+    confirmKnown: 'São cadastros diferentes. Salvar mesmo assim.',
+    toReview: (number: string) =>
+        `Há um número antigo guardado, ${number}, que está errado ou é diferente do CPF ou CNPJ atual. Confira o documento e salve para resolver.`,
+};
+
+export const contactKindText = (isCompany: boolean) => (isCompany ? clientFormText.company : clientFormText.person);

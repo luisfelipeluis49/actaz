@@ -1,6 +1,5 @@
 //! Contact resolution for one capture: attach to a verified match or create a new lead.
 
-use laravel::crypt;
 use laravel::db::Transaction;
 use laravel::model::create;
 use serde_json::json;
@@ -10,6 +9,7 @@ use super::{CaptureChannel, MatchedBy, matching};
 use crate::events::{ContactCreated, ContactInteractionLogged};
 use crate::models::contact_interaction::ContactInteraction;
 use crate::models::{Contact, record_activity};
+use crate::services::client_documents::{self, ClientDocument, Writer};
 use crate::services::crm_funnel;
 
 /// The contact a capture resolved to, plus what the resolution did.
@@ -298,14 +298,13 @@ async fn insert_lead_contact(tx: &mut Transaction<'_>, ctx: &CaptureCtx<'_>) -> 
         legal_basis: Some("lgpd_7_v".to_owned()),
     })
     .await?;
-    if let Some(doc_digits) = sender.document.as_deref().and_then(matching::normalize_document) {
-        let encrypted_doc = crypt::encrypt_string(&doc_digits)?;
-        tx.query("UPDATE contacts SET tax_document_encrypted = $1 WHERE firm_id = $2 AND id = $3")
-            .bind(encrypted_doc)
-            .bind(ctx.firm_id)
-            .bind(contact.id)
-            .update()
-            .await?;
+    // A number with wrong check digits is nobody's document, so it is not kept.
+    if let Some(document) = sender.document.as_deref().and_then(ClientDocument::parse) {
+        let writer = Writer {
+            member_id: None,
+            user_id: ctx.payload.actor_user_id,
+        };
+        client_documents::save_tx(tx, (ctx.firm_id, contact.id), &document, writer).await?;
     }
     crate::services::contact_match_keys::recompute_for_contact(tx, ctx.firm_id, contact.id).await?;
     Ok(contact)
