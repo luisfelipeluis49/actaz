@@ -4,10 +4,12 @@
 use std::sync::Arc;
 
 use app::config::filesystems::VAULT_DISK;
+use app::jobs::SweepStalledFilingSubmissions;
 use app::models::{ActivityLog, FilingAttempt, FilingPackage};
 use app::services::court_filing::{
     BoxFuture, CourtFiler, CourtFilerError, FilingRequest, FilingSubmissionResult, PJE_MNI_CHANNEL, SubmitOutcome,
-    UnsavedAnswer, other_court_numbers, recover_unsaved_answers, submit_filing, submit_filing_detached,
+    UnsavedAnswer, other_court_numbers, parse_mni_datetime, recover_unsaved_answers, submit_filing,
+    submit_filing_detached,
 };
 use laravel::db;
 use laravel::storage;
@@ -44,7 +46,8 @@ impl CourtFiler for RowOutOfReach {
             let protocol = self.answer.clone()?;
             Ok(FilingSubmissionResult {
                 protocol_number: protocol.to_owned(),
-                filed_at: laravel::now().timestamp(),
+                // In whole seconds, as a court answers.
+                filed_at: parse_mni_datetime("20260115235000").expect("date"),
                 receipt_bytes: minimal_pdf(),
                 receipt_mime: "application/pdf".to_owned(),
                 external_reference: None,
@@ -97,7 +100,7 @@ async fn send_out_of_reach(
 }
 
 #[laravel::test]
-async fn an_accepted_number_waits_encrypted_and_is_recorded_once(_app: Application) -> laravel::Result<()> {
+async fn an_accepted_number_waits_encrypted_and_is_recorded_once(app: Application) -> laravel::Result<()> {
     let _disk = storage::fake(VAULT_DISK)?;
     let fx = setup_fixture(false).await?;
     let (id, unsaved) = send_out_of_reach(&fx, Ok("PROT-WAITS-1")).await?;
@@ -116,7 +119,8 @@ async fn an_accepted_number_waits_encrypted_and_is_recorded_once(_app: Applicati
     );
 
     move_package(id + AWAY, -AWAY).await?;
-    assert_eq!(recover_unsaved_answers().await?, 1);
+    // The job of every minute, not only the function it calls.
+    app.job(SweepStalledFilingSubmissions).await.assert_succeeded();
     assert!(waiting_files().await?.is_empty());
     // The same file seen twice, as when the delete failed after the write.
     storage::disk(VAULT_DISK)?.put(path, sealed).await?;
@@ -125,6 +129,11 @@ async fn an_accepted_number_waits_encrypted_and_is_recorded_once(_app: Applicati
     let attempts = attempts_of(id).await?;
     assert_eq!(attempts.len(), 1, "recorded once");
     assert_eq!(attempts[0].court_numbers(), ["PROT-WAITS-1"]);
+    assert!(unsaved.filed_at.is_some());
+    assert_eq!(
+        attempts[0].court_filed_at, unsaved.filed_at,
+        "the time of the court waits too"
+    );
     let package = FilingPackage::find_or_fail(id).await?;
     assert_eq!(package.status, "handoff_required", "a person still checks the court");
     assert_eq!(package.protocol_number_text().as_deref(), Some("PROT-WAITS-1"));

@@ -108,6 +108,9 @@ pub struct FilingPackage {
     /// a different manual receipt or an explicit court-check clearance with a written reason.
     #[default]
     pub protocol_unconfirmed: bool,
+    /// The court's own date and time for a confirmed `protocol_number_encrypted`, saved together with it (#457).
+    /// `filed_at` is set only when the filing is complete.
+    pub court_filed_at: Option<Timestamp>,
     pub filing_proof_id: Option<i64>,
     pub receipt_vault_document_id: Option<i64>,
     #[default]
@@ -162,6 +165,8 @@ pub struct FilingAttempt {
     #[default]
     #[serde(skip)]
     pub recovery_key: Option<String>,
+    /// The court's own date and time for `protocol_number_encrypted` (#457).
+    pub court_filed_at: Option<Timestamp>,
     pub created_at: Timestamp,
 }
 

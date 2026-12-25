@@ -117,6 +117,8 @@ export interface PackageDetail {
     protocol_number: string | null;
     secondary_protocol_number?: string | null;
     protocol_unconfirmed?: boolean;
+    /** The court's own date and time for `protocol_number`. */
+    court_filed_at?: string | null;
     /** Numbers a court gave that are not the number of this package. */
     other_court_numbers?: string[];
     filing_proof_id: number | null;
@@ -183,6 +185,7 @@ export interface AttemptView {
     error_code: string | null;
     receipt_sha256: string | null;
     court_numbers?: string[];
+    court_filed_at?: string | null;
     created_at: string;
 }
 

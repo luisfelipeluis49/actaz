@@ -306,6 +306,7 @@ fn raw_target_request(
     FilingRequest {
         firm_id: fx.firm.id,
         package_id,
+        legal_case_id: fx.legal_case.id,
         case_is_sealed: false,
         case_confidentiality_level: LEVEL_NORMAL.to_string(),
         case_instance: instance.map(str::to_string),

@@ -14,8 +14,11 @@ use crate::common::members::{ADMIN_EMAIL, LAWYER_EMAIL, seeded_firm, seeded_user
 mod a1_enrollment_inspect;
 mod address_lists;
 mod after_second_review;
+mod answer_page;
+mod court_time;
 mod departure_limits;
 mod homologation_isolation;
+mod last_checks;
 mod member_cpf_rule;
 mod mni_local_tls;
 mod mni_transport;
@@ -111,7 +114,16 @@ pub async fn prepare_confirmed_package(
     actor: &User,
     title: &str,
 ) -> laravel::Result<app::models::FilingPackage> {
-    let doc = store_petition_pdf(fx, actor).await?;
+    prepare_confirmed_package_of(fx, actor, title, minimal_pdf()).await
+}
+
+pub async fn prepare_confirmed_package_of(
+    fx: &AutoFilingFixture,
+    actor: &User,
+    title: &str,
+    petition: Vec<u8>,
+) -> laravel::Result<app::models::FilingPackage> {
+    let doc = store_petition_pdf(fx, actor, petition).await?;
     let pkg = create_package(
         &fx.legal_case,
         actor,
@@ -142,7 +154,11 @@ pub async fn prepare_confirmed_package(
     confirm_package(&ready, actor, ready.revision, true, None).await
 }
 
-async fn store_petition_pdf(fx: &AutoFilingFixture, actor: &User) -> laravel::Result<app::models::VaultDocument> {
+async fn store_petition_pdf(
+    fx: &AutoFilingFixture,
+    actor: &User,
+    petition: Vec<u8>,
+) -> laravel::Result<app::models::VaultDocument> {
     Box::pin(vault::store_bytes(
         fx.firm.id,
         NewDocument {
@@ -155,7 +171,7 @@ async fn store_petition_pdf(fx: &AutoFilingFixture, actor: &User) -> laravel::Re
             source_filing_proof_id: None,
             record_upload: false,
         },
-        minimal_pdf(),
+        petition,
     ))
     .await
 }
@@ -184,9 +200,13 @@ pub const TEST_A1_PIN: &str = "PinSuperSecreto#2026";
 
 /// A new certificate authority every time, so two of these do not trust each other.
 pub fn generate_test_ecpf() -> GeneratedPfx {
+    generate_ecpf_of(TEST_A1_CPF)
+}
+
+pub fn generate_ecpf_of(cpf: &str) -> GeneratedPfx {
     generate_pfx(TestCertSpec {
-        common_name: "DR ADVOGADO A1:99988877766",
-        tax_id_ext: Some(TaxIdExt::Cpf(TEST_A1_CPF)),
+        common_name: &format!("DR ADVOGADO A1:{cpf}"),
+        tax_id_ext: Some(TaxIdExt::Cpf(cpf)),
         not_before: (2026, 1, 1),
         not_after: (2028, 12, 31),
         is_ca: false,
@@ -222,13 +242,22 @@ pub async fn put_cpf_on_file(firm_id: i64, user_id: i64, cpf: &str) -> laravel::
 
 pub async fn enroll_test_a1(firm: &Firm, user: &User) -> laravel::Result<app::models::FilingCredential> {
     put_cpf_on_file(firm.id, user.id, TEST_A1_CPF).await?;
+    enroll_a1_file(firm, user, test_ecpf_pfx_bytes().to_vec()).await
+}
+
+/// The CPF on file must already be the one of the certificate.
+pub async fn enroll_a1_file(
+    firm: &Firm,
+    user: &User,
+    pfx_bytes: Vec<u8>,
+) -> laravel::Result<app::models::FilingCredential> {
     credentials::enroll_a1_certificate(
         firm,
         user,
         EnrollA1Input {
             label: "e-CPF A1 Pessoal".to_string(),
             oab_masked: Some("SP ***789".to_string()),
-            pfx_bytes: SecretBytes::new(test_ecpf_pfx_bytes().to_vec()),
+            pfx_bytes: SecretBytes::new(pfx_bytes),
             pin: SecretBytes::from_string(TEST_A1_PIN.to_string()),
             consent_accepted: true,
             consent_version: "2026-12-v1".to_string(),

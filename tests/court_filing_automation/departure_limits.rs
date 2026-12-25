@@ -4,12 +4,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use app::models::{FilingCredential, FilingPackage, User};
+use app::models::{FilingCredential, FilingPackage, LegalCase, User};
 use app::services::court_filing::credentials::{self, SecretBytes};
 use app::services::court_filing::{
     BoxFuture, CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, FakeMniTransport,
-    MniClientAuth, MniResponse, MniTransport, MniTransportError, PjeMniCourtFiler, PreparedMniSend, SubmitLimits,
-    SubmitOutcome, recover_stale_submitting_packages, submit_filing_with_limits,
+    MniClientAuth, MniResponse, MniTransport, MniTransportError, PjeMniCourtFiler, PreparedMniSend,
+    STALE_SUBMITTING_MINUTES, SubmitLimits, SubmitOutcome, recover_stale_submitting_packages,
+    submit_filing_with_limits,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -24,6 +25,10 @@ enum WhileOpening {
     RevokeCertificate,
     WithdrawOptIn,
     SweepPackage,
+    SealCase,
+    SealDocument,
+    /// The preparation took so long that the sweep would take the package at the next minute.
+    AgePackage,
     Wait(Duration),
 }
 
@@ -32,6 +37,7 @@ struct SlowOpening {
     event: WhileOpening,
     credential: FilingCredential,
     actor: User,
+    package: FilingPackage,
     court: FakeMniTransport,
     court_silence: Duration,
 }
@@ -50,6 +56,26 @@ impl SlowOpening {
             }
             WhileOpening::SweepPackage => {
                 recover_stale_submitting_packages(laravel::now().timestamp() + 10.minutes()).await?;
+            }
+            WhileOpening::SealCase => {
+                let mut legal_case = LegalCase::find_or_fail(self.package.legal_case_id).await?;
+                let text = legal_case.text();
+                legal_case.write_text(text, true).await?;
+            }
+            WhileOpening::SealDocument => {
+                let id = self.package.id;
+                db::query!(
+                    "UPDATE vault_documents SET confidentiality_level = 'sigiloso' WHERE id IN
+                     (SELECT vault_document_id FROM filing_package_attachments WHERE filing_package_id = {id})"
+                )
+                .update()
+                .await?;
+            }
+            WhileOpening::AgePackage => {
+                let id = self.package.id;
+                db::query!("UPDATE filing_packages SET updated_at = NOW() - INTERVAL '6 minutes' WHERE id = {id}")
+                    .update()
+                    .await?;
             }
             WhileOpening::Wait(delay) => tokio::time::sleep(delay).await,
         }
@@ -85,6 +111,9 @@ impl PreparedMniSend for SilentCourt<'_> {
         Self: 'a,
     {
         Box::pin(async move {
+            // The job of every minute runs while the court answers.
+            let cutoff = laravel::now().timestamp() - STALE_SUBMITTING_MINUTES.minutes();
+            recover_stale_submitting_packages(cutoff).await.expect("the sweep");
             let answer = self.court.send(soap).await;
             tokio::time::sleep(self.silence).await;
             answer
@@ -104,6 +133,7 @@ async fn send_while(
         event,
         credential,
         actor: fx.lawyer.clone(),
+        package: pkg.clone(),
         court: FakeMniTransport::accept(MniResponse {
             protocol_number: "PROT-LEFT-1".to_owned(),
             filed_at: laravel::now().timestamp(),
@@ -123,8 +153,8 @@ async fn send_while(
     .with_cert_provider(Arc::new(FakeMniCertificateProvider::default()))
     .with_test_endpoint("https://mock-pje.example.test/pje/intercomunicacao");
     let limits = SubmitLimits {
-        preparation: Duration::from_millis(1_500),
-        answer: Duration::from_millis(400),
+        preparation: Duration::from_secs(6),
+        answer: Duration::from_millis(1_500),
         ..SubmitLimits::default()
     };
     let outcome =
@@ -142,6 +172,9 @@ async fn what_happens_while_the_certificate_opens_stops_the_send(_app: Applicati
             "confirmed",
         ),
         (WhileOpening::WithdrawOptIn, "firm_a1_custody_disabled", "confirmed"),
+        // The petition was prepared as a public one.
+        (WhileOpening::SealCase, "case_secrecy_changed", "confirmed"),
+        (WhileOpening::SealDocument, "attachment_secrecy_changed", "confirmed"),
         // The sweep already asked the lawyer to check the court, and that stays as it is.
         (WhileOpening::SweepPackage, "claim_lost_before_send", "handoff_required"),
         (
@@ -176,7 +209,7 @@ async fn the_limit_for_the_answer_starts_when_the_request_leaves(_app: Applicati
     let fx = setup_fixture(false).await?;
     let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
     let a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
-    let queue = WhileOpening::Wait(Duration::from_millis(600));
+    let queue = WhileOpening::Wait(Duration::from_secs(2));
     let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Waited for the reader").await?;
     let (outcome, arrived) = send_while(&fx, &pkg, a1.clone(), queue, Duration::ZERO).await?;
     assert!(
@@ -192,5 +225,22 @@ async fn the_limit_for_the_answer_starts_when_the_request_leaves(_app: Applicati
         panic!("the petition left, so the lawyer must check the court");
     };
     assert_eq!((error_code.as_str(), arrived), ("submit_timeout", 1));
+    Ok(())
+}
+
+/// The sweep counts from the moment the request leaves, so a slow preparation does not make it take a package whose
+/// court is still answering.
+#[laravel::test]
+async fn the_sweep_leaves_a_package_alone_that_has_just_left(_app: Application) -> laravel::Result<()> {
+    let fx = setup_fixture(false).await?;
+    let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
+    let a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
+    let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Slow preparation").await?;
+    let (outcome, arrived) = send_while(&fx, &pkg, a1, WhileOpening::AgePackage, Duration::ZERO).await?;
+    assert_eq!(arrived, 1);
+    assert!(
+        matches!(outcome, SubmitOutcome::Filed { .. }),
+        "the sweep took a package that was being answered"
+    );
     Ok(())
 }

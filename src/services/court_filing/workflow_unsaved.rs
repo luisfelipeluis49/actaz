@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use laravel::db::{self, Transaction};
 use laravel::stream::TryStreamExt;
+use laravel::time::Timestamp;
 use laravel::{crypt, storage};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -20,7 +21,7 @@ use crate::services::court_filing::pje_mni::PJE_MNI_CHANNEL;
 use crate::services::court_filing::workflow_errors::{ErrorAttemptCtx, record_error_attempt_tx};
 use crate::services::court_filing::workflow_helpers::protocol_sha256;
 use crate::services::court_filing::workflow_outcome::SubmitOutcome;
-use crate::services::court_filing::workflow_protocol::validate_and_encrypt_protocol;
+use crate::services::court_filing::workflow_protocol::{number_to_record, validate_and_encrypt_protocol};
 use crate::services::court_filing::workflow_recovery::{LateReplyInput, record_late_reply_tx};
 use crate::services::court_filing::{CourtFilerError, FilingSubmissionResult};
 
@@ -42,6 +43,8 @@ pub struct UnsavedAnswer {
     pub secondary_protocol: Option<String>,
     pub court_message: Option<String>,
     pub receipt_sha256: Option<String>,
+    /// The court's date and time for the number. It decides whether the filing was in time.
+    pub filed_at: Option<Timestamp>,
     /// The number waits on the storage disk, so the sweep will record it. Otherwise only this answer has it.
     pub kept_on_disk: bool,
 }
@@ -54,6 +57,7 @@ impl UnsavedAnswer {
                 accepted: true,
                 protocol_number: Some(result.protocol_number.clone()),
                 receipt_sha256: Some(hex::encode(Sha256::digest(&result.receipt_bytes))),
+                filed_at: Some(result.filed_at),
                 ..Self::default()
             },
             Err(err) => Self {
@@ -63,6 +67,7 @@ impl UnsavedAnswer {
                 protocol_unconfirmed: err.protocol_unconfirmed,
                 secondary_protocol: err.secondary_protocol.clone(),
                 court_message: err.court_message.clone(),
+                filed_at: err.filed_at,
                 ..Self::default()
             },
         }
@@ -85,6 +90,7 @@ struct WaitingAnswer {
     protocol_unconfirmed: bool,
     secondary_protocol: Option<String>,
     receipt_sha256: Option<String>,
+    filed_at: Option<Timestamp>,
 }
 
 pub(super) async fn return_unsaved_answer(
@@ -122,6 +128,7 @@ async fn keep_on_disk(
         protocol_unconfirmed: answer.protocol_unconfirmed,
         secondary_protocol: answer.secondary_protocol.clone(),
         receipt_sha256: answer.receipt_sha256.clone(),
+        filed_at: answer.filed_at,
     };
     matches!(tokio::time::timeout(limit, write_waiting(&waiting)).await, Ok(Ok(())))
 }
@@ -177,10 +184,8 @@ async fn record_waiting_tx(tx: &mut Transaction<'_>, waiting: &WaitingAnswer) ->
     if already {
         return Ok(());
     }
-    let number = waiting
-        .protocol_number
-        .as_deref()
-        .and_then(|raw| validate_and_encrypt_protocol(raw).ok());
+    let checked = waiting.protocol_number.as_deref().map(validate_and_encrypt_protocol);
+    let number = checked.map_or(Ok(None), number_to_record)?;
     match number {
         Some((plain, encrypted)) if waiting.accepted => {
             let input = LateReplyInput {
@@ -191,6 +196,7 @@ async fn record_waiting_tx(tx: &mut Transaction<'_>, waiting: &WaitingAnswer) ->
                 result: None,
                 storage_timeout: Duration::ZERO,
                 recovery_key: Some(&waiting.recovery_key),
+                court_filed_at: waiting.filed_at,
             };
             record_late_reply_tx(tx, waiting.firm_id, waiting.package_id, waiting.actor_id, &input).await?;
         }
@@ -213,6 +219,7 @@ async fn record_unclear_tx(
         protocol_unconfirmed: waiting.protocol_unconfirmed,
         secondary_protocol_plain: waiting.secondary_protocol.as_deref(),
         recovery_key: Some(&waiting.recovery_key),
+        court_filed_at: waiting.filed_at,
     };
     let err = CourtFilerError::handoff(RECORDED_LATE_CODE);
     record_error_attempt_tx(tx, waiting.firm_id, waiting.package_id, waiting.actor_id, &ctx, &err).await?;

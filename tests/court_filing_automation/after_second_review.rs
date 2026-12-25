@@ -1,72 +1,28 @@
-//! Findings of the second review of #460: the number that could not be saved, a certificate revoked during a
-//! send, and the rotation of the two columns added by #457.
+//! Findings of the second review of #460: a certificate revoked during a send, and the rotation of the columns added by
+//! #457.
 
 use std::sync::Arc;
 
 use app::models::{FilingAttempt, FilingCredential, FilingMemberCpf, User};
 use app::services::court_filing::credentials::{self, SecretBytes};
 use app::services::court_filing::{
-    AutomatedFilerSource, BoxFuture, ChannelCapabilitySource, CourtFiler, CourtFilingRateLimiter,
-    DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, FakeMniTransport, MniCertificateProvider,
-    MniTransportError, PjeMniCourtFiler, SignedA1Batch, SubmitOutcome, rotate_encrypted_fields, submit_filing,
+    BoxFuture, CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, FakeMniTransport,
+    MniCertificateProvider, MniTransportError, PjeMniCourtFiler, SignedA1Batch, SubmitOutcome, rotate_encrypted_fields,
+    submit_filing,
 };
 use laravel::crypt::{Cipher, Encrypted, Encrypter};
 use laravel::db;
 use laravel::http::client::reqwest;
 use laravel::testing::prelude::*;
-use serde_json::{Value, json};
 
-use super::review_round2::AllMniReadyCaps;
-use super::review_round4_workflow::DeletingRowFiler;
 use super::vault_and_opt_in::{PREVIOUS_KEY, app_with_previous_key};
 use super::{AutoFilingFixture, enroll_test_a1, prepare_confirmed_package, setup_fixture};
 
-struct CourtThatLosesTheRow {
-    package_id: i64,
-}
-
-impl AutomatedFilerSource for CourtThatLosesTheRow {
-    fn pje_mni(&self, _actor_id: i64, _credential_id: i64) -> Arc<dyn CourtFiler> {
-        Arc::new(DeletingRowFiler {
-            package_id: self.package_id,
-            protocol: "PROT-NOT-SAVED-7".to_owned(),
-            entered: None,
-            release: None,
-            done: None,
-        })
-    }
-}
-
-async fn fixture_with_a1() -> laravel::Result<(AutoFilingFixture, FilingCredential)> {
+pub(super) async fn fixture_with_a1() -> laravel::Result<(AutoFilingFixture, FilingCredential)> {
     let fx = setup_fixture(false).await?;
     let firm = credentials::set_firm_a1_custody(&fx.firm, &fx.admin, true, true).await?;
     let a1 = enroll_test_a1(&firm, &fx.lawyer).await?;
     Ok((fx, a1))
-}
-
-/// An error page would replace the text, so the number must arrive as a page of its own.
-#[laravel::test]
-async fn a_number_that_could_not_be_saved_reaches_the_browser(app: Application) -> laravel::Result<()> {
-    let (fx, a1) = fixture_with_a1().await?;
-    let pkg = prepare_confirmed_package(&fx, &fx.lawyer, "Number not saved").await?;
-    app.swap_as(Arc::new(AllMniReadyCaps) as Arc<dyn ChannelCapabilitySource>);
-    app.swap_as(Arc::new(CourtThatLosesTheRow { package_id: pkg.id }) as Arc<dyn AutomatedFilerSource>);
-
-    let response = app
-        .post(format!("/erp/juridico/peticionamento/{}/protocolar-bot", pkg.id))
-        .acting_as(&fx.lawyer)
-        .header("X-Inertia", "true")
-        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
-        .json(json!({ "channel": "pje_mni", "credential_id": a1.id, "revision": pkg.revision }))
-        .await;
-    response.assert_ok();
-    let page: Value = serde_json::from_str(&response.text())?;
-    assert_eq!(page["component"], "Erp/Law/FilingPackages/AnswerNotSaved");
-    assert_eq!(page["props"]["protocol_number"], "PROT-NOT-SAVED-7");
-    assert_eq!(page["props"]["accepted"], true);
-    assert_eq!(page["props"]["may_have_been_sent"], true);
-    assert_eq!(page["props"]["package_id"], pkg.id);
-    Ok(())
 }
 
 #[derive(Clone, Copy)]

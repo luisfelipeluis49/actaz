@@ -60,6 +60,8 @@ struct PackageAuditFields {
     /// Numbers a court gave after the package was already filed, or that nobody could settle.
     other_court_numbers: Vec<String>,
     protocol_unconfirmed: bool,
+    /// The court's own time for `protocol_number`, to register it by hand.
+    court_filed_at: Option<Timestamp>,
     filing_proof_id: Option<i64>,
     receipt_vault_document_id: Option<i64>,
     receipt_download_url: Option<String>,
@@ -274,6 +276,7 @@ async fn build_detail_view(
         .audit
         .other_court_numbers
         .clone_from(&attempts.other_court_numbers);
+    detail.audit.court_filed_at = attempts.court_filed_at;
     Ok(detail)
 }
 
@@ -335,6 +338,7 @@ fn build_audit_fields(
         secondary_protocol_number: pkg.secondary_protocol_text(),
         other_court_numbers: Vec::new(),
         protocol_unconfirmed: pkg.protocol_unconfirmed,
+        court_filed_at: None,
         filing_proof_id: pkg.filing_proof_id,
         receipt_vault_document_id: pkg.receipt_vault_document_id,
         receipt_download_url: receipt_download_url(pkg),

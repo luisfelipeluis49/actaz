@@ -115,6 +115,8 @@ pub(super) async fn finalize_filed_tx(
         status: ATTEMPT_STATUS_SUBMITTED,
         receipt_sha256: Some(record.receipt_sha256),
         protocol_plain: Some(record.protocol_plain),
+        // A date typed by a person is not the court's word.
+        court_filed_at: (record.channel != "manual").then_some(record.filed_at),
         ..NewAttempt::default()
     };
     let attempt = insert_attempt_tx(tx, &locked, new_attempt).await?;

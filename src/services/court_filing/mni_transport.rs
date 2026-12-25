@@ -348,12 +348,14 @@ fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: 
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: Some(resp.filed_at),
         },
         Err(MniTransportError::HandoffWithProtocol {
             code,
             protocol_number,
             secondary_protocol,
             court_message,
+            filed_at,
             ..
         }) => MniTransportError::HandoffWithProtocol {
             code,
@@ -361,6 +363,7 @@ fn classify_non_2xx_body(content_type: Option<&str>, body: &[u8], default_code: 
             protocol_unconfirmed: true,
             secondary_protocol,
             court_message,
+            filed_at,
         },
         Err(
             err @ (MniTransportError::Fault(_)

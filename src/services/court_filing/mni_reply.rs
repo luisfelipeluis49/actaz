@@ -318,6 +318,7 @@ fn finalize_extracted_reply(
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         });
     };
     let Ok(receipt_pdf) = resolve_receipt_bytes(&extracted, attachments) else {
@@ -327,6 +328,7 @@ fn finalize_extracted_reply(
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: Some(filed_at),
         });
     };
     Ok(MniResponse {
@@ -416,6 +418,7 @@ fn handoff_with_salvage_fallback(
             protocol_unconfirmed: true,
             secondary_protocol,
             court_message: court_msg,
+            filed_at: None,
         };
     }
     fallback

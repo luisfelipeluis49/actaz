@@ -18,7 +18,7 @@ use super::workflow_helpers::{
     reject_submitting, reject_terminal, resolve_attachment_label, resolve_cnj_input, validate_create_input,
 };
 
-pub use super::workflow_attempts::other_court_numbers;
+pub use super::workflow_attempts::{court_time_for, court_time_of, other_court_numbers};
 pub use super::workflow_detached::{submit_filing_detached, submit_filing_detached_with_storage};
 pub use super::workflow_entry::{
     RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitLimits, submit_filing, submit_filing_with_limits,

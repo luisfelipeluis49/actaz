@@ -26,6 +26,7 @@ mod mni_gzip;
 pub mod mni_homologation;
 mod mni_homologation_quota;
 mod mni_large_sends;
+mod mni_last_check;
 mod mni_mtom;
 pub mod mni_reply;
 mod mni_salvage;
@@ -104,8 +105,8 @@ pub use rotation::rotate_encrypted_fields;
 pub use workflow::{
     AttachDocumentInput, CreatePackageInput, RECEIPT_STORAGE_TIMEOUT_SECS, ReceiptStorage, SUBMIT_TIMEOUT_SECS,
     SubmitLimits, SubmitOutcome, UnsavedAnswer, VaultReceiptStorage, attach_document, cancel_package, confirm_package,
-    create_package, double_check_package, other_court_numbers, recover_unsaved_answers, remove_attachment,
-    run_preflight, submit_filing, submit_filing_detached, submit_filing_detached_with_storage,
+    court_time_for, court_time_of, create_package, double_check_package, other_court_numbers, recover_unsaved_answers,
+    remove_attachment, run_preflight, submit_filing, submit_filing_detached, submit_filing_detached_with_storage,
     submit_filing_with_limits, submit_filing_with_storage, submit_filing_with_timeout,
 };
 pub use workflow_detached::{await_detached_outcome, spawn_disconnect_safe_with_mode};
@@ -140,6 +141,7 @@ pub struct ManualReceiptInput {
 pub struct FilingRequest {
     pub firm_id: i64,
     pub package_id: i64,
+    pub legal_case_id: i64,
     pub case_is_sealed: bool,
     pub case_confidentiality_level: String,
     pub case_instance: Option<String>,
@@ -175,6 +177,8 @@ pub struct CourtFilerError {
     pub protocol_unconfirmed: bool,
     pub secondary_protocol: Option<String>,
     pub court_message: Option<String>,
+    /// The court's date and time for `protocol_number`.
+    pub filed_at: Option<Timestamp>,
 }
 
 impl CourtFilerError {
@@ -187,6 +191,7 @@ impl CourtFilerError {
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     }
 
@@ -199,6 +204,7 @@ impl CourtFilerError {
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     }
 
@@ -216,6 +222,7 @@ impl CourtFilerError {
             protocol_unconfirmed,
             secondary_protocol,
             court_message: None,
+            filed_at: None,
         }
     }
 
@@ -228,11 +235,17 @@ impl CourtFilerError {
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     }
 
     pub fn with_court_message(mut self, court_message: Option<String>) -> Self {
         self.court_message = court_message;
+        self
+    }
+
+    pub fn with_filed_at(mut self, filed_at: Option<Timestamp>) -> Self {
+        self.filed_at = filed_at;
         self
     }
 }

@@ -213,9 +213,15 @@ export const filingText = {
             numbers.length === 1
                 ? `O tribunal também respondeu com o número ${numbers[0]}, diferente do registrado neste pacote. Confira nos autos se a petição foi protocolada mais de uma vez.`
                 : `O tribunal também respondeu com os números ${numbers.join(', ')}, diferentes do registrado neste pacote. Confira nos autos se a petição foi protocolada mais de uma vez.`,
+        /** No number is registered: the lawyer checked the court and discarded that attempt. */
+        discardedNumbersNotice: (numbers: string[]) =>
+            numbers.length === 1
+                ? `Em uma tentativa anterior, o tribunal respondeu com o número ${numbers[0]}. Este pacote não tem número registrado. Confira esse número nos autos antes de enviar ou registrar o protocolo.`
+                : `Em tentativas anteriores, o tribunal respondeu com os números ${numbers.join(', ')}. Este pacote não tem número registrado. Confira esses números nos autos antes de enviar ou registrar o protocolo.`,
         protocolNumber: 'Número do protocolo',
         filedAt: 'Data e hora do protocolo',
-        filedAtHint: 'Horário de Brasília. Em branco, usa o horário do envio.',
+        filedAtHint: 'Horário de Brasília, como consta no comprovante. Em branco, usa a data e a hora de agora.',
+        filedAtCourtHint: 'Horário de Brasília, informado pelo tribunal na resposta ao envio.',
         file: 'Comprovante de protocolo',
         fileHint: 'PDF, JPG ou PNG, até 5 MB.',
         submit: 'Registrar protocolo',
@@ -234,6 +240,7 @@ export const filingText = {
         status: 'Resultado',
         error: 'Código de erro',
         courtNumbers: 'Número dado pelo tribunal',
+        courtTime: (when: string) => `Recebido pelo tribunal em ${when}`,
         receipt: 'Comprovante (SHA-256)',
         empty: 'Nenhuma tentativa de protocolo registrada.',
         manual: 'Manual (portal do tribunal)',
@@ -278,6 +285,12 @@ export function statusTone(status: string): BadgeTone {
 }
 
 /** Timestamp in pt-BR, America/Sao_Paulo: `dd/MM/yyyy HH:mm`. */
+/** An instant as the value of a `datetime-local` field, in the time of Brasília. */
+export function toBrasiliaInput(value: string | null | undefined): string {
+    const match = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2})$/.exec(formatDateTime(value));
+    return match ? `${match[3]}-${match[2]}-${match[1]}T${match[4]}` : '';
+}
+
 export function formatDateTime(value: string | null | undefined): string {
     if (!value) return filingText.unknown;
     const date = new Date(value);
@@ -370,6 +383,10 @@ const ATTEMPT_ERROR_LABELS: Record<string, string> = {
     case_on_appeal: 'Processo em grau recursal sem endpoint MNI homologado',
     firm_a1_custody_disabled: 'Custódia de certificado A1 desabilitada para o escritório',
     missing_main_petition: 'Pacote sem petição principal anexada',
+    case_secrecy_changed: 'Sigilo do processo alterado durante a preparação; nada foi enviado',
+    attachment_missing_from_vault: 'Documento do pacote ausente do Cofre; nada foi enviado',
+    certificate_cpf_mismatch: 'Certificado de outro CPF; nada foi enviado',
+    certificate_cpf_not_recorded: 'CPF do titular não registrado no escritório; nada foi enviado',
     attachment_secrecy_changed: 'Nível de sigilo de anexo alterado após a confirmação',
     missing_receipt: 'Comprovante de protocolo ausente',
     invalid_protocol_number: 'Número de protocolo inválido',
@@ -434,6 +451,7 @@ export const answerNotSavedText = {
     },
     acceptedLabel: 'Protocolo informado pelo tribunal',
     numberLabel: 'Número citado pelo tribunal em uma resposta inconclusiva',
+    courtTimeLabel: 'Data e hora informadas pelo tribunal (horário de Brasília)',
     secondLabel: 'Outro número citado na mesma resposta',
     courtMessage: (message: string) => `Mensagem do tribunal: “${message}”`,
 } as const;

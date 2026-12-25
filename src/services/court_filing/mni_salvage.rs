@@ -87,6 +87,7 @@ pub(super) fn unconfirmed_handoff_or(
             protocol_unconfirmed: true,
             secondary_protocol,
             court_message,
+            filed_at: None,
         },
         None => fallback,
     }
@@ -120,6 +121,7 @@ pub(super) fn salvage_unconfirmed_from_xml(xml: &str, code: &'static str) -> Opt
         protocol_unconfirmed: true,
         secondary_protocol: second,
         court_message: None,
+        filed_at: None,
     })
 }
 

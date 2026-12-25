@@ -1,31 +1,34 @@
 //! What the lawyer sees after a filing attempt (#457, ADR 0079).
 
-use laravel::inertia::{self, props};
 use laravel::prelude::*;
+use serde_json::json;
 
-use crate::services::court_filing::SubmitOutcome;
+use crate::http::middleware::LastWord;
 use crate::services::court_filing::mni_cert::a1_certificate_failure_message;
+use crate::services::court_filing::{SubmitOutcome, UnsavedAnswer};
 
-/// Returns to the package with a message. An answer that could not be saved gets a page of its own: it
-/// needs neither the database nor the session, and either may be what just failed.
+/// An answer that could not be saved gets a page of its own, because nothing else has it any more. The page needs
+/// neither the database nor the session: either may be what just failed.
+pub(super) fn answer_not_saved(last_word: &LastWord, package_id: i64, answer: &UnsavedAnswer) -> Response {
+    last_word.say(
+        "Erp/Law/FilingPackages/AnswerNotSaved",
+        &format!("/erp/juridico/peticionamento/{package_id}"),
+        json!({
+            "package_id": package_id,
+            "may_have_been_sent": answer.may_have_been_sent,
+            "accepted": answer.accepted,
+            "protocol_number": answer.protocol_number,
+            "secondary_protocol_number": answer.secondary_protocol,
+            "court_filed_at": answer.filed_at,
+            "court_message": answer.court_message,
+            "kept_on_disk": answer.kept_on_disk,
+        }),
+    )
+}
+
+/// Returns to the package with a message.
 pub(super) fn submit_response(package_id: i64, outcome: &SubmitOutcome) -> Response {
-    match outcome {
-        SubmitOutcome::AnswerNotSaved(answer) => inertia::render(
-            "Erp/Law/FilingPackages/AnswerNotSaved",
-            props! {
-                package_id => package_id,
-                may_have_been_sent => answer.may_have_been_sent,
-                accepted => answer.accepted,
-                protocol_number => answer.protocol_number.as_deref(),
-                secondary_protocol_number => answer.secondary_protocol.as_deref(),
-                court_message => answer.court_message.as_deref(),
-                kept_on_disk => answer.kept_on_disk,
-            },
-        )
-        .with_header("cache-control", "private, no-store")
-        .into_response(),
-        saved => submit_redirect(package_id, saved).into_response(),
-    }
+    submit_redirect(package_id, outcome).into_response()
 }
 
 fn submit_redirect(package_id: i64, outcome: &SubmitOutcome) -> Redirect {
@@ -92,8 +95,21 @@ fn format_handoff_warning(
     base
 }
 
+/// The case or its documents changed after the lawyer confirmed them. Nothing was sent.
+fn changed_content_message(error_code: &str) -> Option<&'static str> {
+    match error_code {
+        "case_secrecy_changed" | "attachment_secrecy_changed" => Some(
+            "O sigilo do processo ou de um documento mudou durante a preparação do envio. Nada foi enviado ao tribunal; revise o pacote e confirme novamente.",
+        ),
+        "attachment_missing_from_vault" => Some(
+            "Um documento do pacote não está mais no Cofre. Nada foi enviado ao tribunal; revise os anexos e confirme novamente.",
+        ),
+        _ => None,
+    }
+}
+
 fn format_submit_failure_message(error_code: &str) -> &'static str {
-    if let Some(message) = a1_certificate_failure_message(error_code) {
+    if let Some(message) = a1_certificate_failure_message(error_code).or_else(|| changed_content_message(error_code)) {
         return message;
     }
     match error_code {
@@ -160,6 +176,16 @@ mod tests {
                 refused.contains("cadastre-o") && refused.contains("nada foi enviado"),
                 "{code}"
             );
+        }
+        for code in [
+            "certificate_cpf_mismatch",
+            "certificate_cpf_not_recorded",
+            "case_secrecy_changed",
+            "attachment_secrecy_changed",
+            "attachment_missing_from_vault",
+        ] {
+            let refused = format_submit_failure_message(code).to_lowercase();
+            assert!(refused.contains("nada foi enviado"), "{code}");
         }
         let conn = format_submit_failure_message("court_connection_failed");
         assert!(conn.contains("Nada foi enviado") && conn.contains("tentar novamente"));

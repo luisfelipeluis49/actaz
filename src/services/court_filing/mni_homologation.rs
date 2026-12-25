@@ -24,6 +24,7 @@ use crate::services::court_filing::mni_cert::{
 };
 use crate::services::court_filing::mni_endpoints::CourtInstance;
 use crate::services::court_filing::mni_homologation_quota::reserve_homologation_probe;
+use crate::services::court_filing::mni_last_check::ensure_own_certificate;
 use crate::services::court_filing::mni_schema::{
     MniDocumentPayload, OwnedMniManifestacaoRequest, build_entregar_manifestacao_soap_async, format_mni_datetime,
     tpu_document_code,
@@ -103,7 +104,11 @@ pub async fn run_homologation_probe_with_transport(
     input.court_code = input.court_code.trim().to_string();
     let credential = usable_probe_credential(firm.id, actor, input.credential_id).await?;
     let (pfx, pin) = credentials::decrypt_a1_material(&credential)?;
-    let soap_xml = build_synthetic_homologation_soap(&input.court_code, &pfx, &pin, cert_provider).await?;
+    let (soap_xml, holder_cpf) =
+        build_synthetic_homologation_soap(&input.court_code, &pfx, &pin, cert_provider).await?;
+    ensure_own_certificate(firm.id, actor.id, holder_cpf.as_deref())
+        .await
+        .map_err(|refused| invalid("credential_id", &preparation_problem(refused.code)))?;
     let log = ProbeLog {
         firm_id: firm.id,
         actor_id: actor.id,
@@ -168,7 +173,7 @@ async fn build_synthetic_homologation_soap(
     pfx: &SecretBytes,
     pin: &SecretBytes,
     cert_provider: &dyn MniCertificateProvider,
-) -> laravel::Result<SecretBytes> {
+) -> laravel::Result<(SecretBytes, Option<String>)> {
     let data_envio = format_mni_datetime(laravel::now().timestamp());
     let batch = cert_provider
         .sign_documents(pfx, pin, &[SYNTHETIC_HOMOLOGATION_PDF], &data_envio)
@@ -186,7 +191,8 @@ async fn build_synthetic_homologation_soap(
         signature: batch.signatures.into_iter().next(),
     };
     let cnj = synthetic_homologation_cnj(court_code);
-    build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
+    let holder_cpf = batch.manifestante_id.clone();
+    let soap = build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
         id_manifestante: batch.manifestante_id,
         senha_manifestante: None,
         numero_processo: cnj,
@@ -194,7 +200,8 @@ async fn build_synthetic_homologation_soap(
         documents: vec![doc],
     })
     .await
-    .map_err(|code| invalid("homologation", &format!("Falha ao montar envelope MNI ({code}).")))
+    .map_err(|code| invalid("homologation", &format!("Falha ao montar envelope MNI ({code}).")))?;
+    Ok((soap, holder_cpf))
 }
 
 /// Builds a 20-digit synthetic CNJ number strictly for homologation probes (`0000000DD2026JTR0000`).

@@ -9,7 +9,10 @@ use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
 use crate::models::filing_credential::{KIND_A1_PFX, STATUS_ACTIVE};
-use crate::models::{DomicilioRepresentative, FilingCredentialPolicy, FilingMemberCpf, Firm, FirmUser, User};
+use crate::models::{
+    DomicilioRepresentative, FilingCredential, FilingCredentialPolicy, FilingMemberCpf, Firm, FirmUser, User,
+};
+use crate::services::court_filing::credentials::a1_inspect::holder_cpf_of_stored;
 use crate::support::br_documents::parse_cpf;
 
 const CPF_NOT_RECORDED: &str = "Seu CPF ainda não está cadastrado neste escritório. Peça a um administrador que o registre em \
@@ -32,6 +35,9 @@ pub async fn record_member_cpf(firm: &Firm, actor: &User, member_id: i64, raw_cp
     };
     let firm_id = firm.id;
     let actor_id = actor.id;
+    if FilingMemberCpf::for_member(firm_id, member_id).await?.is_none() {
+        refuse_certificate_of_another(firm_id, member_id, &cpf).await?;
+    }
     db::transaction(async move |tx| save_tx(tx, firm_id, actor_id, member_id, &cpf).await).await?;
     crate::models::record_activity(
         Some(firm_id),
@@ -42,6 +48,29 @@ pub async fn record_member_cpf(firm: &Firm, actor: &User, member_id: i64, raw_cp
         json!({ "user_id": member_id }),
     )
     .await?;
+    Ok(())
+}
+
+/// A certificate stored before the first CPF was recorded was never compared with one. Without a recorded CPF nobody can
+/// store another, so this is asked before the transaction: opening the file takes a turn in the certificate reader.
+async fn refuse_certificate_of_another(firm_id: i64, member_id: i64, cpf: &str) -> laravel::Result<()> {
+    let active = FilingCredential::query()
+        .filter(
+            FilingCredential::firm_id.eq(firm_id)
+                & FilingCredential::user_id.eq(member_id)
+                & FilingCredential::kind.eq(KIND_A1_PFX)
+                & FilingCredential::status.eq(STATUS_ACTIVE),
+        )
+        .get()
+        .await?;
+    for credential in &active {
+        if holder_cpf_of_stored(credential).await?.as_deref() != Some(cpf) {
+            return Err(invalid(
+                "cpf",
+                "Este membro tem um certificado A1 ativo que não corresponde a este CPF. Revogue o certificado antes de registrar o CPF.",
+            ));
+        }
+    }
     Ok(())
 }
 

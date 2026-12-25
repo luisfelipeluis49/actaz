@@ -1,7 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { formatDateTime, filingText as t } from '../../../i18n/filingPackages';
+import { formatDateTime, filingText as t, toBrasiliaInput } from '../../../i18n/filingPackages';
 import { Button, buttonClasses, FormField, Input } from '../../ui';
 import { Detail, Notice, SectionCard } from '../../deadlines/surface';
 import type { PackageDetail } from './types';
@@ -23,7 +23,7 @@ function useReceiptForm(pkg: PackageDetail) {
     const form = useForm<ReceiptData>({
         revision: String(pkg.revision),
         protocol_number: pkg.protocol_unconfirmed ? '' : (pkg.protocol_number ?? ''),
-        filed_at: '',
+        filed_at: pkg.protocol_unconfirmed ? '' : toBrasiliaInput(pkg.court_filed_at),
         receipt: null,
     });
     const submit = (event: FormEvent) => {
@@ -44,7 +44,7 @@ function useReceiptForm(pkg: PackageDetail) {
 
 type ReceiptForm = ReturnType<typeof useReceiptForm>['form'];
 
-function ProtocolFields({ form }: { form: ReceiptForm }) {
+function ProtocolFields({ form, fromCourt }: { form: ReceiptForm; fromCourt: boolean }) {
     return (
         <>
             <FormField
@@ -63,7 +63,7 @@ function ProtocolFields({ form }: { form: ReceiptForm }) {
             <FormField
                 id="filed_at"
                 label={t.receipt.filedAt}
-                hint={t.receipt.filedAtHint}
+                hint={fromCourt ? t.receipt.filedAtCourtHint : t.receipt.filedAtHint}
                 error={form.errors.filed_at}
             >
                 <Input
@@ -87,7 +87,7 @@ function ReceiptUploadForm({ pkg }: { pkg: PackageDetail }) {
             className="space-y-4"
             data-filing="receipt-form"
         >
-            <ProtocolFields form={form} />
+            <ProtocolFields form={form} fromCourt={Boolean(pkg.court_filed_at) && !pkg.protocol_unconfirmed} />
             <FormField
                 id="receipt"
                 label={t.receipt.file}
@@ -140,11 +140,11 @@ function numbersToExplain(pkg: PackageDetail): string[] {
     return [...secondary, ...(pkg.other_court_numbers ?? [])];
 }
 
-function OtherNumbersNotice({ numbers }: { numbers: string[] }) {
+function OtherNumbersNotice({ numbers, registered }: { numbers: string[]; registered: boolean }) {
     if (numbers.length === 0) return null;
     return (
         <Notice tone="warning" data-filing="other-court-numbers">
-            {t.receipt.otherNumbersNotice(numbers)}
+            {registered ? t.receipt.otherNumbersNotice(numbers) : t.receipt.discardedNumbersNotice(numbers)}
         </Notice>
     );
 }
@@ -198,7 +198,7 @@ export default function ReceiptPanel({ pkg, access }: { pkg: PackageDetail; acce
             description={receiptDescription(pkg, hasReceiptForm)}
             className="space-y-4"
         >
-            <OtherNumbersNotice numbers={otherNumbers} />
+            <OtherNumbersNotice numbers={otherNumbers} registered={Boolean(pkg.protocol_number)} />
             {pkg.status === 'filed' ? (
                 <FiledRecord pkg={pkg} />
             ) : (

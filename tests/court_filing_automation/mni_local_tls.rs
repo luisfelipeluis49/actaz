@@ -266,6 +266,7 @@ async fn assert_cut_and_damaged_gzip_keep_the_protocol(pfx: &GeneratedPfx, soap_
                 protocol_unconfirmed: true,
                 secondary_protocol: None,
                 court_message: None,
+                filed_at: None,
             }
         );
     }
@@ -367,6 +368,7 @@ async fn assert_cut_body_over_tls_salvages_protocol(pfx: &GeneratedPfx, soap_req
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 }

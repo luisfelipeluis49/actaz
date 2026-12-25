@@ -48,6 +48,7 @@ async fn assert_dual_protocols_persisted_and_cleared_on_filing(
         protocol_unconfirmed: true,
         secondary_protocol: Some("PROT-SECOND-22".to_string()),
         court_message: None,
+        filed_at: None,
     };
     let filer = build_fake_filer(cfx.lawyer.id, cred_id, dual_err);
     let _ = submit_filing(&pkg, &cfx.legal_case, &cfx.lawyer, pkg.revision, None, &filer).await?;
@@ -345,6 +346,7 @@ async fn trigger_unconfirmed_handoff(
         protocol_unconfirmed: true,
         secondary_protocol: None,
         court_message: None,
+        filed_at: None,
     };
     let filer = build_fake_filer(fx.lawyer.id, cred_id, err);
     let SubmitOutcome::HandoffRequired { package, .. } =

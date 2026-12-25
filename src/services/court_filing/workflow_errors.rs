@@ -2,6 +2,7 @@
 
 use laravel::crypt;
 use laravel::db::{self, Transaction};
+use laravel::time::Timestamp;
 use serde_json::json;
 
 use crate::models::deadline_workflow::invalid;
@@ -26,6 +27,8 @@ pub(super) struct ErrorAttemptCtx<'a> {
     pub secondary_protocol_plain: Option<&'a str>,
     /// Set when the answer waited on the storage disk (`workflow_unsaved`).
     pub recovery_key: Option<&'a str>,
+    /// The court's date and time for `protocol_plain`.
+    pub court_filed_at: Option<Timestamp>,
 }
 
 pub(super) async fn revert_submitting_status(
@@ -100,6 +103,7 @@ fn error_attempt<'a>(actor_id: i64, ctx: &ErrorAttemptCtx<'a>, err: &CourtFilerE
         protocol_plain: ctx.protocol_plain,
         secondary_protocol_plain: ctx.secondary_protocol_plain,
         recovery_key: ctx.recovery_key,
+        court_filed_at: ctx.court_filed_at,
         ..NewAttempt::default()
     }
 }

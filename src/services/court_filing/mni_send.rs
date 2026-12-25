@@ -74,6 +74,8 @@ pub enum MniTransportError {
         protocol_unconfirmed: bool,
         secondary_protocol: Option<String>,
         court_message: Option<String>,
+        /// The court's date and time for `protocol_number`, when the answer had a readable one.
+        filed_at: Option<Timestamp>,
     },
     /// Channel disabled before sending.
     Disabled,
@@ -219,7 +221,9 @@ pub fn map_transport_error(err: MniTransportError) -> CourtFilerError {
             protocol_unconfirmed,
             secondary_protocol,
             court_message,
+            filed_at,
         } => CourtFilerError::handoff_with_protocol(code, protocol_number, protocol_unconfirmed, secondary_protocol)
-            .with_court_message(court_message),
+            .with_court_message(court_message)
+            .with_filed_at(filed_at),
     }
 }

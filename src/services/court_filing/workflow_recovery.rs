@@ -118,6 +118,8 @@ pub(super) struct LateReplyInput<'a> {
     pub storage_timeout: Duration,
     /// Set when the answer waited on the storage disk (`workflow_unsaved`).
     pub recovery_key: Option<&'a str>,
+    /// The court's date and time for this number.
+    pub court_filed_at: Option<Timestamp>,
 }
 
 impl LateReplyInput<'_> {
@@ -130,6 +132,7 @@ impl LateReplyInput<'_> {
             receipt_sha256: Some(self.receipt_sha256),
             protocol_plain: Some(self.protocol_plain),
             recovery_key: self.recovery_key,
+            court_filed_at: self.court_filed_at,
             ..NewAttempt::default()
         }
     }

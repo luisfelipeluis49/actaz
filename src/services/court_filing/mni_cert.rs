@@ -154,6 +154,11 @@ fn append_cert_pem(out: &mut String, der: &[u8]) {
 /// Every certificate reading slot is taken: nothing is wrong with the certificate and nothing was sent.
 pub const CERTIFICATE_READER_BUSY: &str = "certificate_reader_busy";
 
+/// The certificate belongs to another person than the member who files with it.
+pub const CERTIFICATE_CPF_MISMATCH: &str = "certificate_cpf_mismatch";
+/// No administrator recorded the CPF of the member, so nobody knows whose certificate it should be.
+pub const CERTIFICATE_CPF_NOT_RECORDED: &str = "certificate_cpf_not_recorded";
+
 fn map_certificate_error(err: CertificateError) -> &'static str {
     match err {
         CertificateError::WrongPassword => "a1_wrong_pin",
@@ -197,6 +202,12 @@ pub fn a1_certificate_failure_message(error_code: &str) -> Option<&'static str> 
         "invalid_a1_certificate" => {
             "Não foi possível ler o arquivo do certificado A1 cadastrado. Exporte o certificado novamente com criptografia AES e cadastre-o em Certificados de peticionamento; nada foi enviado ao tribunal."
         }
+        CERTIFICATE_CPF_MISMATCH => {
+            "O CPF do certificado A1 não é o CPF registrado para você neste escritório; nada foi enviado ao tribunal. Peça a um administrador que confira o registro ou revogue o certificado e cadastre o seu próprio e-CPF."
+        }
+        CERTIFICATE_CPF_NOT_RECORDED => {
+            "Seu CPF ainda não está registrado neste escritório; nada foi enviado ao tribunal. Peça a um administrador que o registre em Certificados de peticionamento e tente novamente."
+        }
         CERTIFICATE_READER_BUSY => {
             "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente; nada foi enviado ao tribunal."
         }
@@ -206,10 +217,22 @@ pub fn a1_certificate_failure_message(error_code: &str) -> Option<&'static str> 
 }
 
 /// Deterministic offline test double for tests using synthetic `.pfx` fixtures.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct FakeMniCertificateProvider {
     pub fail_mtls: bool,
     pub fail_sign: bool,
+    /// The CPF it reads from any file. The default is the one of the certificates that tests generate.
+    pub holder_cpf: &'static str,
+}
+
+impl Default for FakeMniCertificateProvider {
+    fn default() -> Self {
+        Self {
+            fail_mtls: false,
+            fail_sign: false,
+            holder_cpf: "99988877766",
+        }
+    }
 }
 
 impl MniCertificateProvider for FakeMniCertificateProvider {
@@ -246,7 +269,7 @@ impl MniCertificateProvider for FakeMniCertificateProvider {
                 })
                 .collect();
             Ok(SignedA1Batch {
-                manifestante_id: None,
+                manifestante_id: Some(self.holder_cpf.to_owned()),
                 signatures,
             })
         })

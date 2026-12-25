@@ -13,7 +13,8 @@ use crate::services::court_filing::workflow_entry::SubmitLimits;
 use crate::services::court_filing::workflow_errors::{ErrorAttemptCtx, handle_filer_error, revert_submitting_status};
 use crate::services::court_filing::workflow_outcome::SubmitOutcome;
 use crate::services::court_filing::workflow_protocol::{
-    ProtocolSaveState, persist_claimed_protocol, validate_and_encrypt_protocol, validate_filed_at,
+    ConfirmedNumber, INVALID_PROTOCOL_CODE, ProtocolSaveState, number_to_record, persist_claimed_protocol,
+    validate_and_encrypt_protocol, validate_filed_at,
 };
 use crate::services::court_filing::workflow_receipt::{
     DeadlineFilingPlan, FiledRecord, FinalizedFiling, finalize_filed_tx, prepare_deadline_precheck,
@@ -86,10 +87,13 @@ async fn handle_filer_error_preserving_protocol(
     let raw_proto = err.protocol_number.clone();
     let secondary = err.secondary_protocol.clone();
     let unconfirmed = err.protocol_unconfirmed;
-    if let Some(ref raw) = raw_proto
-        && let Ok((plain, enc)) = validate_and_encrypt_protocol(raw)
-    {
+    let checked = raw_proto.as_deref().map(validate_and_encrypt_protocol);
+    if let Some((plain, enc)) = checked.map_or(Ok(None), number_to_record)? {
         let ctx = error_ctx(claimed, Some(plain), Some(&enc), unconfirmed, secondary.as_deref());
+        let ctx = ErrorAttemptCtx {
+            court_filed_at: err.filed_at,
+            ..ctx
+        };
         return handle_filer_error(package, actor, ctx, err).await;
     }
     let ctx = error_ctx(claimed, None, None, false, secondary.as_deref());
@@ -112,6 +116,7 @@ fn error_ctx<'a>(
         protocol_unconfirmed,
         secondary_protocol_plain,
         recovery_key: None,
+        court_filed_at: None,
     }
 }
 
@@ -122,7 +127,12 @@ async fn complete_filed_submission(
 ) -> laravel::Result<SubmitOutcome> {
     let (protocol_plain, protocol_encrypted) = match validate_and_encrypt_protocol(&result.protocol_number) {
         Ok(pair) => pair,
-        Err((code, err)) => return handle_post_submit_failure(ctx, &claimed, code, err, None, None).await,
+        // The caller gives the number back to the lawyer instead of recording an answer without it.
+        Err((code, err)) if code != INVALID_PROTOCOL_CODE => {
+            revert_manual_claim(ctx, &claimed).await;
+            return Err(err);
+        }
+        Err((code, err)) => return handle_post_submit_failure(ctx, &claimed, code, err, None).await,
     };
     let reply = VerifiedReply {
         result: &result,
@@ -134,7 +144,7 @@ async fn complete_filed_submission(
         return Ok(late);
     }
     if let Err(err) = validate_filed_at(result.filed_at) {
-        return fail_with_reply(ctx, &claimed, "invalid_court_timestamp", err, &reply).await;
+        return handle_post_submit_failure(ctx, &claimed, "invalid_court_timestamp", err, Some(&reply)).await;
     }
     persist_and_finalize(ctx, &claimed, &reply).await
 }
@@ -152,8 +162,11 @@ async fn save_claimed_protocol_or_late_reply(
         ctx.package.id,
         ctx.actor.id,
         claimed.claimed_revision,
-        reply.protocol_plain,
-        &reply.protocol_encrypted,
+        ConfirmedNumber {
+            plain: reply.protocol_plain,
+            encrypted: &reply.protocol_encrypted,
+            court_filed_at: reply.result.filed_at,
+        },
     )
     .await;
     match res {
@@ -179,6 +192,7 @@ async fn record_late_from_reply(
         result: Some(reply.result),
         storage_timeout: ctx.storage_timeout,
         recovery_key: None,
+        court_filed_at: Some(reply.result.filed_at),
     };
     record_late_reply(ctx.package, ctx.legal_case, ctx.actor, input, ctx.storage).await
 }
@@ -197,11 +211,17 @@ async fn persist_and_finalize(
     .await
     {
         Ok(pre) => pre,
-        Err(err) => return fail_with_reply(ctx, claimed, "finalize_filed_failed_after_submit", err, reply).await,
+        Err(err) => {
+            return handle_post_submit_failure(ctx, claimed, "finalize_filed_failed_after_submit", err, Some(reply))
+                .await;
+        }
     };
     let (proof_id, vault_doc_id) = match store_filing_receipt_for(ctx, reply.result).await {
         Ok(ids) => ids,
-        Err(err) => return fail_with_reply(ctx, claimed, "receipt_storage_failed_after_submit", err, reply).await,
+        Err(err) => {
+            return handle_post_submit_failure(ctx, claimed, "receipt_storage_failed_after_submit", err, Some(reply))
+                .await;
+        }
     };
     let plan = precheck.and_then(|pre| proof_id.map(|pid| pre.into_plan(pid)));
     let record = FiledRecord {
@@ -234,32 +254,32 @@ async fn store_filing_receipt_for(
         .await
 }
 
-async fn fail_with_reply(
-    ctx: &SubmissionCtx<'_>,
-    claimed: &ClaimedSubmission,
-    code: &'static str,
-    err: laravel::Error,
-    reply: &VerifiedReply<'_>,
-) -> laravel::Result<SubmitOutcome> {
-    handle_post_submit_failure(
-        ctx,
-        claimed,
-        code,
-        err,
-        Some(reply.protocol_plain),
-        Some(&reply.protocol_encrypted),
-    )
-    .await
-}
-
 async fn handle_post_submit_failure(
     ctx: &SubmissionCtx<'_>,
     claimed: &ClaimedSubmission,
     handoff_code: &'static str,
     manual_err: laravel::Error,
-    protocol_plain: Option<&str>,
-    protocol_encrypted: Option<&str>,
+    reply: Option<&VerifiedReply<'_>>,
 ) -> laravel::Result<SubmitOutcome> {
+    if claimed.channel == "manual" {
+        revert_manual_claim(ctx, claimed).await;
+        return Err(manual_err);
+    }
+    let attempt = ErrorAttemptCtx {
+        court_filed_at: reply.map(|r| r.result.filed_at),
+        ..error_ctx(
+            claimed,
+            reply.map(|r| r.protocol_plain),
+            reply.map(|r| r.protocol_encrypted.as_str()),
+            false,
+            None,
+        )
+    };
+    handle_filer_error(ctx.package, ctx.actor, attempt, CourtFilerError::handoff(handoff_code)).await
+}
+
+/// A person is typing the receipt, so nothing was sent and the package goes back to where it was.
+async fn revert_manual_claim(ctx: &SubmissionCtx<'_>, claimed: &ClaimedSubmission) {
     if claimed.channel == "manual" {
         let _ = revert_submitting_status(
             ctx.package.firm_id,
@@ -268,15 +288,7 @@ async fn handle_post_submit_failure(
             &claimed.previous_status,
         )
         .await;
-        return Err(manual_err);
     }
-    handle_filer_error(
-        ctx.package,
-        ctx.actor,
-        error_ctx(claimed, protocol_plain, protocol_encrypted, false, None),
-        CourtFilerError::handoff(handoff_code),
-    )
-    .await
 }
 
 async fn finalize_filed_outcome(
@@ -329,15 +341,7 @@ async fn recover_finalize_failure(
     err: laravel::Error,
 ) -> laravel::Result<SubmitOutcome> {
     if claimed.channel == "manual" {
-        return handle_post_submit_failure(
-            ctx,
-            claimed,
-            "finalize_filed_failed_after_submit",
-            err,
-            Some(record.protocol_plain),
-            Some(record.protocol_encrypted),
-        )
-        .await;
+        return handle_post_submit_failure(ctx, claimed, "finalize_filed_failed_after_submit", err, None).await;
     }
     let input = LateReplyInput {
         channel: claimed.channel,
@@ -347,6 +351,7 @@ async fn recover_finalize_failure(
         result: None,
         storage_timeout: ctx.storage_timeout,
         recovery_key: None,
+        court_filed_at: Some(record.filed_at),
     };
     record_late_reply(ctx.package, ctx.legal_case, ctx.actor, input, ctx.storage).await
 }

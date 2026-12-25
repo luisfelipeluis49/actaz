@@ -13,10 +13,11 @@ use crate::services::court_filing::mni_address_book::MniAddressBook;
 use crate::services::court_filing::mni_cert::{IcpBrasilA1CertificateProvider, MniCertificateProvider};
 use crate::services::court_filing::mni_endpoints::CourtInstance;
 use crate::services::court_filing::mni_large_sends::shared_large_send_gate;
+use crate::services::court_filing::mni_last_check::{ensure_own_certificate, ensure_secrecy_unchanged};
 use crate::services::court_filing::mni_schema::{
     OwnedMniManifestacaoRequest, build_entregar_manifestacao_soap_async, format_mni_datetime,
 };
-use crate::services::court_filing::mni_send::{MniTransportError, map_transport_error};
+use crate::services::court_filing::mni_send::{MniResponse, MniTransportError, map_transport_error};
 use crate::services::court_filing::mni_vault::{A1SigningContext, load_verified_mni_documents};
 use crate::services::court_filing::rate_limiter::CourtFilingRateLimiter;
 use crate::services::court_filing::{
@@ -118,31 +119,39 @@ impl PjeMniCourtFiler {
             .await?;
         self.rate_limiter.try_acquire(&request.court_code, PJE_MNI_CHANNEL)?;
         let auth = self.build_auth(request, &credential).await?;
-        let soap_xml = self.build_verified_soap(request, &auth).await?;
+        let (soap_xml, signer_cpf) = self.build_verified_soap(request, &auth).await?;
         let prepared = self
             .transport
             .prepare(endpoint, auth)
             .await
             .map_err(map_transport_error)?;
         departure.hold_claim().await?;
-        self.ensure_not_revoked(request, credential.id).await?;
+        self.check_once_more(request, &credential, signer_cpf.as_deref())
+            .await?;
         departure.mark_left()?;
         let resp = prepared
             .send(&soap_xml)
             .await
             .map_err(|err| error_for_request(err, request))?;
         drop(soap_xml);
-        Ok(FilingSubmissionResult {
-            protocol_number: resp.protocol_number,
-            filed_at: resp.filed_at,
-            receipt_bytes: resp.receipt_pdf,
-            receipt_mime: "application/pdf".to_string(),
-            external_reference: resp.external_reference,
-            evidence_screenshots: resp.evidence_screenshots,
-        })
+        Ok(accepted(resp))
     }
 
-    /// The last question before the request leaves. The certificate was read before the waits for a sending slot
+    /// The last questions before the request leaves: everything that can change while it was being prepared.
+    async fn check_once_more(
+        &self,
+        request: &FilingRequest,
+        credential: &FilingCredential,
+        signer_cpf: Option<&str>,
+    ) -> Result<(), CourtFilerError> {
+        self.ensure_not_revoked(request, credential.id).await?;
+        if credential.kind == KIND_A1_PFX {
+            ensure_own_certificate(request.firm_id, self.actor_user_id, signer_cpf).await?;
+        }
+        ensure_secrecy_unchanged(request).await
+    }
+
+    /// Part of the last check before the request leaves. The certificate was read before the waits for a sending slot
     /// and for the certificate reader, and a revocation or a withdrawn opt-in in the meantime stops the petition.
     async fn ensure_not_revoked(&self, request: &FilingRequest, credential_id: i64) -> Result<(), CourtFilerError> {
         let credential =
@@ -172,11 +181,12 @@ impl PjeMniCourtFiler {
         Ok(())
     }
 
+    /// The request, and the CPF read from the certificate that signed its documents.
     async fn build_verified_soap(
         &self,
         request: &FilingRequest,
         auth: &MniClientAuth,
-    ) -> Result<SecretBytes, CourtFilerError> {
+    ) -> Result<(SecretBytes, Option<String>), CourtFilerError> {
         let data_envio = format_mni_datetime(laravel::now().timestamp());
         let signing = match auth {
             MniClientAuth::A1Pfx { pfx, pin } => Some(A1SigningContext {
@@ -188,7 +198,8 @@ impl PjeMniCourtFiler {
             MniClientAuth::CloudA3Signature { .. } => None,
         };
         let verified = load_verified_mni_documents(request, signing.as_ref()).await?;
-        build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
+        let signer_cpf = verified.manifestante_id.clone();
+        let soap = build_entregar_manifestacao_soap_async(OwnedMniManifestacaoRequest {
             id_manifestante: verified.manifestante_id,
             senha_manifestante: None,
             numero_processo: request.cnj_digits.clone(),
@@ -196,7 +207,8 @@ impl PjeMniCourtFiler {
             documents: verified.documents,
         })
         .await
-        .map_err(|code| CourtFilerError::failure(code, false))
+        .map_err(|code| CourtFilerError::failure(code, false))?;
+        Ok((soap, signer_cpf))
     }
 
     async fn build_auth(
@@ -279,6 +291,17 @@ impl PjeMniCourtFiler {
         )
         .await
         .map_err(|_| CourtFilerError::failure("audit_log_failed", false))
+    }
+}
+
+fn accepted(resp: MniResponse) -> FilingSubmissionResult {
+    FilingSubmissionResult {
+        protocol_number: resp.protocol_number,
+        filed_at: resp.filed_at,
+        receipt_bytes: resp.receipt_pdf,
+        receipt_mime: "application/pdf".to_string(),
+        external_reference: resp.external_reference,
+        evidence_screenshots: resp.evidence_screenshots,
     }
 }
 

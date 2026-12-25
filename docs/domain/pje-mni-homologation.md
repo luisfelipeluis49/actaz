@@ -27,7 +27,7 @@ For each target court, a human operator MUST verify and record every item below 
 | 1 | **Official HTTPS WSDL & endpoint URL** | Official `.jus.br` documentation link, date accessed, exact HTTPS endpoint URL (no HTTP, no redirect), and SHA-256 of the fetched WSDL. |
 | 2 | **Private-lawyer access eligibility** | Written confirmation (tribunal manual or SETIC/DGTEC response) that private lawyers' own credentials may call `entregarManifestacaoProcessual` (not restricted to institutional *convênios* / public bodies). |
 | 3 | **Authentication & TLS requirements** | Confirm whether the court authenticates via ICP-Brasil mTLS client certificate (`A1` `.pfx`) or requires `idManifestante`/`senhaManifestante` (both are optional in the official schema), and confirm TLS verification succeeds against standard root CAs (plus ICP-Brasil chain if needed). |
-| 3a | **Certificates stored before the CPF rule** | Every active A1 certificate stored before the migration `2026_12_25_005012` was not compared with a recorded CPF. Revoke it and let the lawyer store it again before the court is switched on. |
+| 3a | **Certificates stored before the CPF rule** | An active A1 certificate stored before the migration `2026_12_25_005012` was not compared with a recorded CPF. A send compares it and sends nothing when it differs or when no CPF is recorded, so record the CPF of every lawyer with an active certificate before the court is switched on. When the certificate has another CPF, ActaZ asks to revoke it first. |
 | 4 | **MNI version & payload encoding** | Confirm MNI 2.2.2 (`http://www.cnj.jus.br/servico-intercomunicacao-2.2.2/`) vs. MNI 3.0; confirm inline `base64Binary` vs. MTOM acceptance for `<inter:conteudo>` and `<recibo>`. |
 | 5 | **TPU & local document type codes** | The codes in `mni_schema::tpu_document_code` are the ones of the national table (`37`, `99`, `94`, `14519`, `106`; [ADR 0079](../adr/0079-court-filing-automation.md), read on 2026-12-25). Confirm that this court accepts each of them, and any `tipoDocumentoLocal` it asks for. |
 | 5a | **What the official schema leaves open** | Confirm that the court accepts a `documento` without the open element of the schema, and the `hash` attribute in hexadecimal. Before the test, run `scripts/mni-xsd-check.py` with the official archive and attach its output. |
@@ -86,7 +86,7 @@ The queue of the certificate reader: one file at a time, 64 waiting. Measured on
 
 ### 3.6 An Answer the Database Refused
 
-The server log then has `the database refused the answer of a court filing attempt`, with `kept_on_disk`. When it is `true`, the number waits encrypted in `court-filing/unsaved-answers/` on the Vault's disk and the every-minute sweep records it. When it is `false` and `has_number` is `true`, only the lawyer's page had the number: talk to the lawyer at once and check the court.
+The server log then has `the database refused the answer of a court filing attempt`, with `kept_on_disk`. When it is `true`, the number waits encrypted in `court-filing/unsaved-answers/` on the Vault's disk and the every-minute sweep records it. When it is `false` and `has_number` is `true`, only the lawyer's page had the number: talk to the lawyer at once and check the court. That page needs neither the database nor the session, so it also arrives while every write fails; it does not arrive when the browser had already lost its connection.
 
 ---
 

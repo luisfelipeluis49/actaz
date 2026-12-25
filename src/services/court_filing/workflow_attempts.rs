@@ -2,6 +2,7 @@
 
 use laravel::crypt;
 use laravel::db::Transaction;
+use laravel::time::Timestamp;
 
 use crate::models::{FilingAttempt, FilingPackage};
 use crate::services::court_filing::workflow_helpers::normalized_protocol_key;
@@ -17,6 +18,7 @@ pub(super) struct NewAttempt<'a> {
     pub protocol_plain: Option<&'a str>,
     pub secondary_protocol_plain: Option<&'a str>,
     pub recovery_key: Option<&'a str>,
+    pub court_filed_at: Option<Timestamp>,
 }
 
 pub(super) async fn insert_attempt_tx(
@@ -27,8 +29,8 @@ pub(super) async fn insert_attempt_tx(
     tx.query(
         "INSERT INTO filing_attempts (
             firm_id, filing_package_id, filer_channel, actor_user_id, status, error_code, receipt_sha256,
-            protocol_number_encrypted, secondary_protocol_encrypted, recovery_key, created_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW())
+            protocol_number_encrypted, secondary_protocol_encrypted, recovery_key, court_filed_at, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOW())
         RETURNING *",
     )
     .bind(package.firm_id)
@@ -41,6 +43,7 @@ pub(super) async fn insert_attempt_tx(
     .bind(encrypt_number(new.protocol_plain)?)
     .bind(encrypt_number(new.secondary_protocol_plain)?)
     .bind(new.recovery_key)
+    .bind(new.court_filed_at)
     .select_as::<FilingAttempt>()
     .await?
     .into_iter()
@@ -75,4 +78,31 @@ pub fn other_court_numbers(package: &FilingPackage, attempts: &[FilingAttempt]) 
         }
     }
     others
+}
+
+/// When the court received the petition that has this number, as the court itself said. The package keeps the time of a
+/// number that was saved before its attempt ended; every other answer has it on the attempt.
+pub fn court_time_of(package: &FilingPackage, attempts: &[FilingAttempt], number: &str) -> Option<Timestamp> {
+    let wanted = normalized_protocol_key(number);
+    let is_wanted = |answered: Option<&str>| answered.is_some_and(|n| normalized_protocol_key(n) == wanted);
+    if is_wanted(package.protocol_number_encrypted.as_ref().map(|n| n.as_str()))
+        && let Some(saved) = package.court_filed_at
+    {
+        return Some(saved);
+    }
+    attempts
+        .iter()
+        .filter(|a| is_wanted(a.protocol_number_encrypted.as_ref().map(|n| n.as_str())))
+        .filter_map(|a| a.court_filed_at.map(|time| (a.id, time)))
+        .max_by_key(|(id, _)| *id)
+        .map(|(_, time)| time)
+}
+
+/// The same, for a filing registered by hand without a date.
+pub async fn court_time_for(package: &FilingPackage, number: &str) -> laravel::Result<Option<Timestamp>> {
+    let attempts = FilingAttempt::query()
+        .filter(FilingAttempt::firm_id.eq(package.firm_id) & FilingAttempt::filing_package_id.eq(package.id))
+        .get()
+        .await?;
+    Ok(court_time_of(package, &attempts, number))
 }

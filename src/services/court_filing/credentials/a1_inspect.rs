@@ -11,6 +11,7 @@ use std::fmt;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::models::FilingCredential;
 use crate::models::deadline_workflow::invalid;
 use crate::services::certificates::{
     CertificateError, IcpBrasilTaxId, IcpBrasilViolation, LoadedA1Certificate, MAX_PFX_BYTES,
@@ -19,6 +20,7 @@ use crate::services::certificates::{
 use crate::services::court_filing::credentials::crypto::SecretBytes;
 use crate::services::court_filing::credentials::member_cpf::require_recorded_cpfs;
 use crate::services::court_filing::credentials::store::MAX_PIN_CHARS;
+use crate::services::court_filing::credentials::usage::decrypt_a1_material;
 
 /// Non-secret certificate summary returned for lawyer confirmation before storing in Vault.
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -81,6 +83,24 @@ pub(super) async fn inspect_own_a1(
         fingerprint_sha256: info.leaf_fingerprint_sha256.clone(),
     };
     Ok((inspected, cpf_digits.to_string()))
+}
+
+/// The CPF inside a stored certificate, or `None` when the file cannot be opened any more or has expired. Its key is
+/// not used and nothing is signed.
+pub(super) async fn holder_cpf_of_stored(credential: &FilingCredential) -> laravel::Result<Option<String>> {
+    let Ok((pfx, pin)) = decrypt_a1_material(credential) else {
+        return Ok(None);
+    };
+    let pfx = CertSecretBytes::from_slice(pfx.as_slice());
+    let pin = CertSecretBytes::from_slice(pin.as_slice());
+    match LoadedA1Certificate::open_async(pfx, pin, laravel::now().timestamp()).await {
+        Ok(cert) => Ok(require_personal_ecpf(&cert.info().tax_id).ok().map(str::to_owned)),
+        Err(CertificateError::Busy) => Err(invalid(
+            "cpf",
+            "O leitor de certificados está ocupado no momento. Aguarde alguns instantes e tente novamente.",
+        )),
+        Err(_) => Ok(None),
+    }
 }
 
 fn validate_raw_a1_limits(pfx_bytes: &SecretBytes, pin: &SecretBytes) -> laravel::Result<()> {

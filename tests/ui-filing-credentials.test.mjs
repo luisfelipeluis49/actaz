@@ -28,6 +28,7 @@ const { default: AnswerNotSaved } = await bundle(
     'ui-credentials-not-saved',
     alias,
 );
+const { erpLayoutFor, registerShell } = await bundle('resources/js/layouts/erp/layoutFor.ts', 'ui-credentials-layout');
 const h = React.createElement;
 
 let activeMount = null;
@@ -321,13 +322,15 @@ await test('A1 dialog: cannot be closed while the certificate is being stored', 
 async function renderNotSaved(extra = {}) {
     await resetMount();
     installDom();
-    setPage({ url: '/erp/juridico/peticionamento/7/protocolar-bot', props: { auth: AUTH } });
+    // The server sends this page without the shared props.
+    setPage({ url: '/erp/juridico/peticionamento/7', props: {} });
     const props = {
         package_id: 7,
         may_have_been_sent: true,
         accepted: false,
         protocol_number: null,
         secondary_protocol_number: null,
+        court_filed_at: null,
         court_message: null,
         kept_on_disk: false,
         ...extra,
@@ -340,8 +343,15 @@ await test('an answer that could not be saved is shown with its numbers and what
     const accepted = await renderNotSaved({
         accepted: true,
         protocol_number: '5021234-11.2026.4.03.6100',
+        court_filed_at: '2026-01-16T02:50:00Z',
         kept_on_disk: true,
     });
+    assert.match(accepted, /15\/01\/2026 23:50/, 'the time of the court, in Brasília');
+    assert.equal(document.querySelectorAll('h1').length, 1, 'the page brings its own heading');
+    const shell = () => null;
+    registerShell(shell);
+    assert.equal(erpLayoutFor('Erp/Law/FilingPackages/Show'), shell);
+    assert.equal(erpLayoutFor('Erp/Law/FilingPackages/AnswerNotSaved'), undefined, 'the shell needs shared props');
     assert.match(accepted, /5021234-11\.2026\.4\.03\.6100/);
     assert.match(document.body.textContent, /tenta registrar o número/);
     assert.match(document.body.textContent, /Confira nos autos antes de enviar novamente/);
@@ -403,6 +413,29 @@ await test('package page: a second court number and the reason of a discarded se
     assert.match(notice, /P-2, P-3/);
     assert.match(notice, /mais de uma vez/);
     assert.match(text('[data-filing="court-check-record"]') ?? '', /a petição não consta/);
+});
+
+await test('package page: after a discard no text speaks of a registered number', async () => {
+    await renderShow({ status: 'confirmed', protocol_number: null, other_court_numbers: ['P-3'] });
+    const notice = text('[data-filing="other-court-numbers"]') ?? '';
+    assert.match(notice, /P-3/);
+    assert.match(notice, /não tem número registrado/);
+    assert.doesNotMatch(notice, /diferente do registrado/);
+});
+
+await test('package page: the form starts with the date and time the court gave', async () => {
+    const waiting = {
+        ...CONFIRMED,
+        status: 'handoff_required',
+        protocol_number: 'P-1',
+        court_filed_at: '2026-01-16T02:50:00Z',
+    };
+    await renderShow({ ...waiting, protocol_unconfirmed: false });
+    assert.equal($('input[name="filed_at"]')?.value, '2026-01-15T23:50');
+    assert.match(document.body.textContent, /informado pelo tribunal/);
+
+    await renderShow({ ...waiting, protocol_unconfirmed: true });
+    assert.equal($('input[name="filed_at"]')?.value, '', 'nor the number nor its time is taken for granted');
 });
 
 await test('table: metadata only, revoke dialog posts to the revoke route', async () => {
