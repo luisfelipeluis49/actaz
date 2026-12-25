@@ -8,8 +8,8 @@ use super::custody::{ACTION_NFSE_CANCEL, load_firm_certificate_for_cnpj};
 use super::issuance::{best_effort_usage_log, current_sao_paulo_iso};
 use super::issuance_actions::{ActionCtx, CancellationLookup, look_up_cancellation, note_still_pending, store_ended};
 use super::issuance_cancel::{
-    EndedNote, begin_cancellation, claim_stale_cancellation_retry, note_pending_cancellation, restore_request_time,
-    revert_cancellation_to_authorized, store_unconfirmed_refusal,
+    EarlierRequest, EndedNote, begin_cancellation, claim_stale_cancellation_retry, earlier_request,
+    note_pending_cancellation, restore_earlier_request, revert_cancellation_to_authorized, store_unconfirmed_refusal,
 };
 use super::issuance_queries::{StoredDocRow, load_authorized_doc_for_cancel};
 use super::preview::{NfseDocumentSummary, load_doc_summary_by_id};
@@ -82,7 +82,7 @@ async fn execute_cancel_or_retry(
     reason_code: &str,
     reason_text: &str,
 ) -> laravel::Result<CancellationOutcome> {
-    let cancel_rev = if doc.status == "cancelando" {
+    let (cancel_rev, earlier) = if doc.status == "cancelando" {
         match look_up_cancellation(ctx, doc, doc.revision).await? {
             CancellationLookup::Ended => return Ok(CancellationOutcome::Cancelled),
             // The note may already be cancelled, so without a clear answer no second request is sent (M1).
@@ -91,25 +91,35 @@ async fn execute_cancel_or_retry(
                 return Ok(CancellationOutcome::LookupFailed);
             }
             CancellationLookup::NotFound => {
-                claim_stale_cancellation_retry(ctx.firm_id, doc.id, doc.revision, reason_code, reason_text).await?
+                let earlier = earlier_request(ctx.firm_id, doc.id, doc.revision).await?;
+                let rev = claim_stale_cancellation_retry(ctx.firm_id, doc.id, doc.revision, reason_code, reason_text);
+                (rev.await?, Some(earlier))
             }
         }
     } else {
-        begin_cancellation(ctx.firm_id, doc.id, doc.revision, reason_code, reason_text).await?
+        let rev = begin_cancellation(ctx.firm_id, doc.id, doc.revision, reason_code, reason_text).await?;
+        (rev, None)
     };
     let res = send_cancel_request(ctx, doc, reason_code, reason_text).await;
     let logged = if res.is_ok() { "ok" } else { "error" };
-    let saved = apply_cancel_outcome(ctx, doc, cancel_rev, res).await;
+    let saved = match res {
+        Err(NfseTransportError::Config(detail)) => undo_unsent_request(ctx, doc, cancel_rev, earlier, &detail).await,
+        res => apply_cancel_outcome(ctx, doc, cancel_rev, res).await,
+    };
+    log_certificate_use(ctx, doc, logged).await;
+    saved
+}
+
+async fn log_certificate_use(ctx: &ActionCtx<'_>, doc: &StoredDocRow, result: &'static str) {
     best_effort_usage_log(
         ctx.firm_id,
         Some(ctx.cert_id),
         Some(ctx.actor_id),
         Some(doc.id),
         ACTION_NFSE_CANCEL,
-        logged,
+        result,
     )
     .await;
-    saved
 }
 
 async fn send_cancel_request(
@@ -153,7 +163,6 @@ async fn apply_cancel_outcome(
         Ok(CancelNfseOutcome::Rejected { code, message }) => {
             verify_rejection_against_events(ctx, doc, cancel_rev, &code, &message).await
         }
-        Err(NfseTransportError::Config(msg)) => Err(undo_unsent_request(ctx, doc, cancel_rev, &msg).await?),
         Err(_) => {
             let (code, text) = (CODE_CANCEL_UNCONFIRMED, CANCEL_UNCONFIRMED);
             note_pending_cancellation(ctx.firm_id, doc.id, cancel_rev, code, text).await?;
@@ -192,14 +201,14 @@ async fn undo_unsent_request(
     ctx: &ActionCtx<'_>,
     doc: &StoredDocRow,
     cancel_rev: i64,
+    earlier: Option<EarlierRequest>,
     detail: &str,
-) -> laravel::Result<laravel::Error> {
-    if doc.status == "cancelando" {
-        restore_request_time(ctx.firm_id, doc.id, cancel_rev, doc.last_request_at).await?;
-    } else {
-        revert_cancellation_to_authorized(ctx.firm_id, doc.id, cancel_rev).await?;
+) -> laravel::Result<CancellationOutcome> {
+    match earlier {
+        Some(earlier) => restore_earlier_request(ctx.firm_id, doc.id, cancel_rev, &earlier).await?,
+        None => revert_cancellation_to_authorized(ctx.firm_id, doc.id, cancel_rev).await?,
     }
-    Ok(invalid(
+    Err(invalid(
         "reason_text",
         &format!("Não foi possível preparar o pedido de cancelamento (nada foi transmitido): {detail}"),
     ))

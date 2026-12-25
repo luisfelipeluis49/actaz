@@ -11,8 +11,8 @@ use crate::services::certificates::LoadedA1Certificate;
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue,
-    SplitAuthor, StateText,
+    ClientQuestions, EmissionCheck, ExpectedNoteIdentity, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts,
+    SettingsIssue, SplitAuthor, StateText,
 };
 use super::errors::PlainRejection;
 use super::fee_split::FeeSplit;
@@ -122,7 +122,12 @@ pub enum EmitDpsOutcome {
     /// Provider issued and authorized a note (either in Sandbox or Produção).
     Authorized(AuthorizedNote),
     /// Provider test mode validated the submission without creating a note (e.g. São Paulo `TesteEnvioLoteRPS`).
-    ValidatedOnly { summary: String, raw_xml: String },
+    ValidatedOnly {
+        summary: String,
+        raw_xml: String,
+        /// The answer names a note although a validation creates none, so nobody may read "no note was created".
+        names_a_note: bool,
+    },
     /// Provider explicitly rejected the submission with a business error (never duplicate/transport errors).
     Rejected { code: String, message: String },
 }
@@ -281,7 +286,11 @@ pub trait NfseProvider: Send + Sync {
     fn explain_rejection(&self, code: &str, raw_message: &str) -> PlainRejection;
 
     /// Accepts a note only when its XML matches our own request.
-    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String>;
+    fn verify_authorized_note(
+        &self,
+        note: &AuthorizedNote,
+        expected: &ExpectedNoteIdentity<'_>,
+    ) -> Result<(), NoteDoubt>;
 
     /// Fiscal issue date (`YYYY-MM-DD`) as written in the note, never invented.
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String>;

@@ -9,7 +9,8 @@ use crate::services::certificates::{LoadedA1Certificate, XmlSignatureAlgorithm, 
 use crate::services::pdf::Document;
 
 use super::contract::{
-    ClientQuestions, EmissionCheck, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, SplitAuthor, StateText,
+    ClientQuestions, EmissionCheck, NoteDoubt, PreviewLine, PrintableSource, ProviderTexts, SettingsIssue, SplitAuthor,
+    StateText,
 };
 use super::danfse::build_danfse_pdf_document;
 use super::errors::{PlainRejection, explain_rejection, is_duplicate_rejection_code};
@@ -149,8 +150,12 @@ impl NfseProvider for SefinNacionalProvider {
         explain_rejection(code, raw_message)
     }
 
-    fn verify_authorized_note(&self, note: &AuthorizedNote, expected: &ExpectedNoteIdentity<'_>) -> Result<(), String> {
-        verify_authorized_note_matches_doc(note, expected)
+    fn verify_authorized_note(
+        &self,
+        note: &AuthorizedNote,
+        expected: &ExpectedNoteIdentity<'_>,
+    ) -> Result<(), NoteDoubt> {
+        verify_authorized_note_matches_doc(note, expected).map_err(NoteDoubt::NotOurs)
     }
 
     fn issued_on_date_from_xml(&self, xml: &str) -> Option<String> {

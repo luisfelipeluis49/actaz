@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
 
+use super::personal::write_personal_records;
 use super::types::ExportPackage;
 use crate::services::lgpd_requests::zip;
+use crate::services::nfse::ClientDetails;
 
 /// pt-BR label of a client polo for the export text.
 fn polo_label(polo: &str) -> &'static str {
@@ -37,19 +39,8 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     write_signatures(&mut out, pkg);
     write_movements(&mut out, pkg);
     write_watchlist_hits(&mut out, pkg);
-    let _ = writeln!(
-        out,
-        "16. NOTAS FISCAIS ELETRÔNICAS (NFS-e): {}",
-        pkg.nfse_documents.len()
-    );
-    for doc in &pkg.nfse_documents {
-        if let Some(reason) = doc.ending_reason.as_deref() {
-            let _ = writeln!(out, "    Motivo do encerramento ou cancelamento: {reason}");
-        }
-    }
-    if let Some(address) = pkg.nfse_client_details.as_ref().and_then(|d| d.address.as_ref()) {
-        let _ = writeln!(out, "    Endereço para nota fiscal: {}", address.one_line());
-    }
+    write_tax_notes(&mut out, pkg);
+    write_personal_records(&mut out, &pkg.personal);
     let _ = writeln!(out);
     let _ = writeln!(
         out,
@@ -77,6 +68,10 @@ fn write_contact(out: &mut String, pkg: &ExportPackage) {
     }
     if let Some(phone) = &c.phone {
         let _ = writeln!(out, "Telefone: {phone}");
+    }
+    if let Some(document) = &pkg.personal.payer_document {
+        let kind = document.kind.to_uppercase();
+        let _ = writeln!(out, "{kind}: {}", document.number);
     }
     let _ = writeln!(out, "Categoria: {} | Origem: {}", c.contact_type, c.source);
     if let Some(subject) = &c.subject {
@@ -175,6 +170,51 @@ fn write_watchlist_hits(out: &mut String, pkg: &ExportPackage) {
             "- {} ({tribunal}) — termo: {}",
             hit.availability_date, hit.matched_term
         );
+    }
+}
+
+/// The electronic tax notes and the answers kept for them about the client.
+fn write_tax_notes(out: &mut String, pkg: &ExportPackage) {
+    let count = pkg.nfse_documents.len();
+    let _ = writeln!(out, "16. NOTAS FISCAIS ELETRÔNICAS (NFS-e): {count}");
+    for doc in &pkg.nfse_documents {
+        if let Some(reason) = doc.ending_reason.as_deref() {
+            let _ = writeln!(out, "    Motivo do encerramento ou cancelamento: {reason}");
+        }
+    }
+    if let Some(details) = &pkg.nfse_client_details {
+        write_client_answers(out, details);
+    }
+}
+
+fn write_client_answers(out: &mut String, details: &ClientDetails) {
+    let yes_no = |answer: bool| if answer { "sim" } else { "não" };
+    if let Some(address) = &details.address {
+        let _ = writeln!(out, "    Endereço para nota fiscal: {}", address.one_line());
+    }
+    if let Some(answer) = details.personal_use {
+        let _ = writeln!(out, "    Serviço para uso pessoal: {}", yes_no(answer));
+    }
+    if let Some(level) = details.public_body_level.as_deref() {
+        let _ = writeln!(out, "    Órgão público: {}", public_body_label(level));
+    }
+    if let Some(answer) = details.federal_state_company {
+        let _ = writeln!(out, "    Empresa estatal federal: {}", yes_no(answer));
+    }
+    if let Some(answer) = details.csll_agreement {
+        let _ = writeln!(out, "    Convênio com a União para reter a CSLL: {}", yes_no(answer));
+    }
+}
+
+/// pt-BR label of the level of a public-law body (`tpEnteGov`, `0` when the client is none).
+fn public_body_label(level: &str) -> &'static str {
+    match level {
+        "0" => "não",
+        "1" => "sim, da União",
+        "2" => "sim, estadual",
+        "3" => "sim, do Distrito Federal",
+        "4" => "sim, municipal",
+        _ => "outro",
     }
 }
 

@@ -20,6 +20,24 @@ pub(super) const CODE_NOT_FOUND: &str = "NAO_LOCALIZADA";
 /// `nao_localizada` in a test mode that never creates a note, so there was nothing to find.
 pub(super) const CODE_TEST_KEEPS_NOTHING: &str = "TESTE_SEM_REGISTRO";
 
+/// The answer to a validation names a note, which a validation must not create.
+const CODE_TEST_NAMES_NOTE: &str = "TESTE_COM_NOTA";
+
+/// Code and guidance of a validation in test mode.
+pub(super) const fn validated_texts(names_a_note: bool) -> (&'static str, &'static str) {
+    if names_a_note {
+        (
+            CODE_TEST_NAMES_NOTE,
+            "Um teste não deveria criar nota. Confira o número no portal da autoridade fiscal e, se a nota existir, cancele-a por lá.",
+        )
+    } else {
+        (
+            "VALIDADA_TESTE",
+            "Modo de validação em teste (sem valor fiscal): nenhuma nota fiscal foi criada. A emissão de notas reais ainda não está liberada no ActaZ.",
+        )
+    }
+}
+
 pub(super) const LOOKUP_UNANSWERED: &str = "A última consulta não teve uma resposta clara da autoridade fiscal.";
 
 pub(super) const CANCEL_LOOKUP_UNANSWERED: StateText = StateText {

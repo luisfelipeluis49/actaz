@@ -66,6 +66,9 @@ Every table below is tenant-owned (`firm_id`) unless its row says otherwise, so 
 
 - **Erasure of case data** (rows 3, 4, 6, 7): refused while the retention period runs, with the refusal and its reason
   logged (`lgpd.erasure_refused`); fulfilled once it has ended ([retention.md](retention.md) §5).
+- **Access and portability export:** also carries the client's CPF or CNPJ and its tax answers (row 32), bank details
+  for money held for them, follow-up dates and status (row 1) and the list of their own requests (row 17). Built only by
+  the export job of a request whose identity is verified ([ADR 0063](../adr/0063-lgpd-data-subject-requests.md)).
 - **Members** (rows 8–12): removal from the firm pseudonymizes them in the logs and deletes their personal court logins.
 - **Data-subject rights workflow** (Art. 18 LGPD, #76, [ADR 0063](../adr/0063-lgpd-data-subject-requests.md)): staff register (`/adm/lgpd`, `lgpd.gerir`) and Client Portal intake (`/portal/meus-dados`), identity verification, background ZIP export (excluding sealed cases, credentials, other clients, and privileged notes), retention-aware deletion/partial anonymization with SoD, correction tasks, and cross-channel consent revocation.
 

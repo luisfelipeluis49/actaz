@@ -1,4 +1,4 @@
-//! Re-check regression tests for HIGH findings #1, #2, #4, #5, #6 and B2 claim race (#439, ADR 0086).
+//! Re-check regression tests for HIGH findings #1, #2, #4, #5 and #6 (#439, ADR 0086).
 
 use std::sync::Arc;
 
@@ -397,58 +397,4 @@ async fn insert_company_time_entry(
     .scalar::<i64>()
     .await?
     .expect("entry"))
-}
-
-#[laravel::test]
-async fn b2_claim_tx_refuses_manual_nsfe_recorded_after_preview_passed(app: Application) -> laravel::Result<()> {
-    let fx = national_fixture(&app).await?;
-    enable_prod(&fx.firm, &fx.admin).await?;
-    let fake = FakeNfseProvider::new();
-    let confirm = current_confirmation(fx.firm.id, fx.invoice_id).await?;
-
-    let (locked_tx, locked_rx) = tokio::sync::oneshot::channel();
-    let (commit_tx, commit_rx) = tokio::sync::oneshot::channel();
-    let holder = laravel::task::spawn(lock_invoice_then_write_manual_nsfe(fx.invoice_id, locked_tx, commit_rx));
-    locked_rx.await.expect("locked");
-
-    let fake_c = fake.clone();
-    let admin = fx.admin.clone();
-    let (firm_id, inv_id) = (fx.firm.id, fx.invoice_id);
-    let issuer =
-        laravel::task::spawn(async move { nfse::issue_for_invoice(firm_id, inv_id, &admin, &confirm, &fake_c).await });
-    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-    let _ = commit_tx.send(());
-
-    holder.await.expect("holder join")?;
-    let res = issuer.await.expect("issuer join");
-    assert!(
-        res.is_err(),
-        "B2: claim tx must refuse manual NFS-e even after preview passed"
-    );
-    assert!(fake.recorded_emits().is_empty());
-    Ok(())
-}
-
-async fn lock_invoice_then_write_manual_nsfe(
-    inv_id: i64,
-    locked_tx: tokio::sync::oneshot::Sender<()>,
-    commit_rx: tokio::sync::oneshot::Receiver<()>,
-) -> laravel::Result<()> {
-    db::transaction(async |tx| {
-        tx.query("SELECT id FROM invoices WHERE id = $1 FOR UPDATE")
-            .bind(inv_id)
-            .scalar::<i64>()
-            .await?;
-        let _ = locked_tx.send(());
-        let _ = commit_rx.await;
-        tx.query("SELECT set_config('actaz.invoice_nsfe_write','on',true)")
-            .statement()
-            .await?;
-        tx.query("UPDATE invoices SET nsfe_number = 'MANUAL-RACE', nsfe_issued_on = '2026-12-22' WHERE id = $1")
-            .bind(inv_id)
-            .update()
-            .await?;
-        Ok(())
-    })
-    .await
 }

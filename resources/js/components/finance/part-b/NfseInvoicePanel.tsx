@@ -2,7 +2,14 @@ import { invoicingText as text } from '../../../i18n/invoicing';
 import { nfseTaxText } from '../../../i18n/nfse-tax';
 import { Badge, type BadgeTone, buttonClasses, Notice } from '../../ui';
 import { type Invoice, money, type NfseDocumentSummary } from './invoicing-types';
-import { forbidsNewNote, isConflict, isNoteSeen, isTestWithoutRecord, type NoteContext } from './nfse-notes';
+import {
+    forbidsNewNote,
+    isConflict,
+    isNoteSeen,
+    isTestWithoutRecord,
+    type NoteContext,
+    testNamesNote,
+} from './nfse-notes';
 import { isActiveProductionNfse } from './InvoicingForms';
 import { NfseCancelSection } from './NfseCancelDialog';
 import { NfsePreviewSection } from './NfsePreviewDialog';
@@ -76,9 +83,16 @@ function blocksPreview(doc: NfseDocumentSummary | undefined) {
 
 const OPEN = ['preparada', 'enviando', 'incerta', 'nao_localizada', 'cancelando'];
 
+/** The test document that must not disappear behind `doc`: an open one, or one whose answer named a note. */
+function testBeside(doc: NfseDocumentSummary | undefined, testDoc: NfseDocumentSummary | undefined) {
+    if (!doc || !testDoc || testDoc.id === doc.id) return null;
+    const isOpen = doc.environment === 'producao' && OPEN.includes(testDoc.status);
+    return isOpen || testNamesNote(testDoc) ? testDoc : null;
+}
+
 type TestNoteProps = { doc: NfseDocumentSummary; besideActive: boolean; context: NoteContext };
 
-/** A test note still open beside a production one. It never gets the first cancellation or downloads. */
+/** A test note beside a newer or a production one. It never gets the first cancellation or downloads. */
 function TestNote({ doc, besideActive, context }: TestNoteProps) {
     return (
         <section aria-label={t.testNoteTitle} className="grid gap-2 border-t border-border pt-2">
@@ -104,7 +118,7 @@ export function NfseInvoicePanel({
     const { canManage, enabled, environment } = context;
     const target = [doc, testDoc].find((note) => note?.environment === environment);
     const canStart = canManage && invoice.status === 'emitida' && enabled && !blocksPreview(target);
-    const beside = doc?.environment === 'producao' && testDoc && OPEN.includes(testDoc.status) ? testDoc : null;
+    const beside = testBeside(doc, testDoc);
 
     return (
         <div className="grid gap-2">
