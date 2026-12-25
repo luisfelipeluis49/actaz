@@ -29,7 +29,7 @@ pub(super) async fn status(case: &LegalCase) -> laravel::Result<Option<String>> 
     Ok(LegalCase::find_or_fail(case.id).await?.conflict_status)
 }
 
-pub(super) fn address(case: &LegalCase, action: &str) -> String {
+fn address(case: &LegalCase, action: &str) -> String {
     format!("/erp/juridico/cases/{}/{action}", case.id)
 }
 

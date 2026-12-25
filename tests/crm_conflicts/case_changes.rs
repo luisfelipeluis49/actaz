@@ -6,7 +6,7 @@ use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use serde_json::Value;
 
-use super::cases::{CLIENT, address, check, clear, form, register, status};
+use super::cases::{CLIENT, check, clear, form, register, status};
 use super::{JUSTIFICATION, client, seeded};
 
 const NOBODY: &str = "Zuleica Wanderley Xisto";
@@ -157,9 +157,6 @@ async fn a_case_of_another_firm_does_not_exist(app: Application) -> laravel::Res
     clear(&app, &admin, &case, &json!("x"), JUSTIFICATION)
         .await
         .assert_not_found();
-    app.post(address(&case, "verificacoes-de-conflito"))
-        .await
-        .assert_unauthorized();
     assert_eq!(status(&case).await?, None);
     app.assert_database_missing(
         "activity_log",

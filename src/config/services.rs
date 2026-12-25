@@ -222,7 +222,7 @@ pub struct CrmConflicts {
     pub max_rows: i64,
 
     /// The check runs under the lock of the firm: other intakes wait as long as it does.
-    #[env("CRM_CONFLICT_TIME_LIMIT_MS", default = 2_000)]
+    #[env("CRM_CONFLICT_TIME_LIMIT_MS", default = 5_000)]
     pub time_limit_ms: u64,
 }
 

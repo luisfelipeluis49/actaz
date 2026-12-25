@@ -154,7 +154,7 @@ pub(super) fn exact_match(
 /// A normalized name with its trigrams, when similar names are compared and it is long enough for that.
 pub(super) struct Name {
     pub(super) key: String,
-    trigrams: Option<Vec<[char; 3]>>,
+    trigrams: Option<Vec<u64>>,
 }
 
 impl Name {
@@ -179,7 +179,7 @@ impl Name {
 }
 
 /// How many trigrams two sorted lists have in common.
-fn shared_count(left: &[[char; 3]], right: &[[char; 3]]) -> usize {
+fn shared_count(left: &[u64], right: &[u64]) -> usize {
     let (mut i, mut j, mut shared) = (0, 0, 0);
     while i < left.len() && j < right.len() {
         let order = left[i].cmp(&right[j]);
@@ -191,20 +191,25 @@ fn shared_count(left: &[[char; 3]], right: &[[char; 3]]) -> usize {
 }
 
 // pg_trgm pads each word with two leading spaces and one trailing space, then compares trigram sets.
-fn trigrams(name: &str) -> Vec<[char; 3]> {
-    let mut trigrams: Vec<_> = name
-        .split_whitespace()
-        .flat_map(|word| {
-            let chars: Vec<_> = [' ', ' '].into_iter().chain(word.chars()).chain([' ']).collect();
-            chars
-                .windows(3)
-                .map(|window| [window[0], window[1], window[2]])
-                .collect::<Vec<_>>()
-        })
-        .collect();
+fn trigrams(name: &str) -> Vec<u64> {
+    let mut trigrams = Vec::with_capacity(name.len() + 1);
+    for word in name.split_whitespace() {
+        let mut last = [' ', ' '];
+        for char in word.chars().chain([' ']) {
+            trigrams.push(packed([last[0], last[1], char]));
+            last = [last[1], char];
+        }
+    }
     trigrams.sort_unstable();
     trigrams.dedup();
     trigrams
+}
+
+/// Three characters as one number, because a check sorts and compares hundreds of thousands. A character has 21 bits.
+fn packed(trigram: [char; 3]) -> u64 {
+    trigram
+        .into_iter()
+        .fold(0, |number, char| (number << 21) | u64::from(char))
 }
 
 #[cfg(test)]
