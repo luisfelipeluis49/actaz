@@ -166,6 +166,7 @@ async fn assert_nsfe_resubmissions(app: &Application, admin: &User, draft: i64) 
         .patch(format!("/erp/financeiro/faturamento/{draft}/nsfe"))
         .acting_as(admin)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(app).await)
         .json(json!({"nsfe_number":"NFS-45","nsfe_issued_on":"2027-06-02"}))
         .await;
     inertia_noop.assert_ok().assert_inertia();

@@ -181,6 +181,7 @@ async fn cancelling_flagged_package_blocks_new_package_confirmation_until_court_
         .get(format!("/erp/juridico/peticionamento/{}", pkg2.id))
         .acting_as(&fx.lawyer)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .await;
     assert_blocking_package_in_show(&show, flagged.id)?;
 

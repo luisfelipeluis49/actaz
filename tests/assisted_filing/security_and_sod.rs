@@ -212,6 +212,7 @@ async fn sigiloso_attachment_on_unsealed_case_is_encrypted_and_hidden_from_viewe
         .get(format!("/erp/juridico/peticionamento/{}", pkg.id))
         .acting_as(&viewer)
         .header("x-inertia", "true")
+        .header("x-inertia-version", crate::common::inertia::asset_version(&app).await)
         .await
         .assert_ok()
         .text();
