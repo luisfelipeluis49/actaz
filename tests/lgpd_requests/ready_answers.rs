@@ -90,3 +90,48 @@ async fn a_refused_request_is_not_answered_as_an_erasure(app: Application) -> la
     assert_eq!(decided["response_templates"], Value::Null);
     Ok(())
 }
+
+async fn send_answer(app: &Application, f: &LgpdFixture, request_id: i64, revision: &Value) -> TestResponse {
+    app.post(format!("/adm/lgpd/{request_id}/resposta"))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", revision.to_string()),
+            ("response_text", "Seus dados foram eliminados.".to_string()),
+        ])
+        .await
+}
+
+#[laravel::test]
+async fn an_answer_before_the_decision_leaves_the_deletion_request_open(app: Application) -> laravel::Result<()> {
+    let f = setup_fixture().await?;
+    let (request_id, view) = deletion_request(&app, &f, "client").await?;
+
+    send_answer(&app, &f, request_id, &view["revision"])
+        .await
+        .assert_session_has_errors(["response_text"]);
+    let open = request_view(&app, &f, request_id).await;
+    assert_eq!(open["status"], "recebida");
+    assert_eq!(open["revision"], view["revision"]);
+    assert_eq!(open["response_saved"], false);
+    assert_eq!(open["response_sent_at"], Value::Null);
+
+    app.post(format!("/adm/lgpd/{request_id}/decisao-eliminacao"))
+        .acting_as(&f.admin_a)
+        .form([
+            ("expected_revision", open["revision"].to_string()),
+            ("status", "negada".to_string()),
+            ("reason", "Processo em andamento".to_string()),
+        ])
+        .await
+        .assert_redirect_to(format!("/adm/lgpd/{request_id}"));
+    let decided = request_view(&app, &f, request_id).await;
+    send_answer(&app, &f, request_id, &decided["revision"])
+        .await
+        .assert_redirect_to(format!("/adm/lgpd/{request_id}"));
+
+    let answered = request_view(&app, &f, request_id).await;
+    assert_eq!(answered["status"], "negada");
+    assert_eq!(answered["response_text"], "Seus dados foram eliminados.");
+    assert!(answered["response_sent_at"].is_i64());
+    Ok(())
+}

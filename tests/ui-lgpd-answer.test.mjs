@@ -26,13 +26,13 @@ const request = {
 };
 const preview = { can_erase_completely: false, requires_partial_anonymization: true, categories: [] };
 
-async function open() {
+async function open(changes = {}) {
     installDom();
     setPage({ url: '/adm/lgpd/5', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: [] } } });
     const view = await mount(
         React.createElement(Page, {
             firm: { id: 1, name: 'Souza' },
-            request,
+            request: { ...request, ...changes },
             contact: null,
             events: [],
             deletion_preview: preview,
@@ -56,7 +56,7 @@ async function open() {
             [...view.container.querySelectorAll('button')].find((button) => button.textContent === label).click(),
         );
     const posted = () => globalThis.__INERTIA_CALLS__.at(-1)[2];
-    return { answer, choose, type, submit, posted };
+    return { answer, choose, type, submit, posted, container: view.container };
 }
 
 await test('the ready answer changes with the decision and typed text stays', async () => {
@@ -77,4 +77,28 @@ await test('a decision saves a response text only when one was typed', async () 
     await type('Escrito pela equipe');
     await submit('Executar decisão de eliminação');
     assert.equal(posted().response_text, 'Escrito pela equipe');
+});
+
+const sendButton = (container) =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent === 'Registrar e enviar resposta');
+
+await test('without a decision the page says what is missing and offers no way to send', async () => {
+    const { container, answer } = await open();
+    assert.match(container.textContent, /Falta a decisão sobre a eliminação/);
+    assert.equal(sendButton(container), undefined);
+    assert.ok(answer);
+});
+
+await test('who may not decide sees that another member has to, and no text box that nothing would save', async () => {
+    const { container, answer } = await open({ can_decide_deletion: false });
+    assert.match(container.textContent, /Outro membro com a permissão lgpd\.gerir precisa registrar a decisão/);
+    assert.equal(answer, null);
+    assert.equal(sendButton(container), undefined);
+});
+
+await test('after the decision the answer can be sent', async () => {
+    const { container, submit, posted } = await open({ status: 'negada', response_templates: null });
+    assert.doesNotMatch(container.textContent, /Falta a decisão/);
+    await submit('Registrar e enviar resposta');
+    assert.equal(posted().response_text, 'Texto de antes da decisão');
 });

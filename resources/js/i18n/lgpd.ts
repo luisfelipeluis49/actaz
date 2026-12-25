@@ -55,6 +55,11 @@ export const lgpdText = {
         noConfidential: 'Nenhum registro confidencial fica fora da cópia.',
         sealed: 'Registros sob segredo de justiça, se houver, também ficam fora e não são contados aqui.',
     },
+    decisionMissing: {
+        title: 'Falta a decisão sobre a eliminação',
+        decide: 'A solicitação continua aberta até a decisão acima ser executada. Se você escrever a resposta aqui, ela é salva junto com a decisão e só depois pode ser enviada.',
+        other: 'A solicitação continua aberta. Outro membro com a permissão lgpd.gerir precisa registrar a decisão antes de a resposta ser enviada.',
+    },
     exportStatuses: {
         pending: 'Na fila de geração',
         processing: 'Gerando pacote ZIP...',

@@ -4,6 +4,7 @@ use laravel::db::{self, Transaction};
 use super::export::RESTRICTED_RECORDS_NOTICE;
 use super::{RequestAction, find_for_firm, record_event_in, revision_conflict};
 use crate::models::DataSubjectRequest;
+use crate::support::validation::field_error;
 
 pub async fn send_response(
     firm_id: i64,
@@ -52,7 +53,19 @@ fn ensure_respondable(req: &DataSubjectRequest, expected_revision: i64) -> larav
     if req.revision != expected_revision {
         return Err(revision_conflict());
     }
+    if awaits_deletion_decision(req) {
+        return Err(field_error(
+            "response_text",
+            "Falta a decisão sobre a eliminação. Registre a decisão em \"Matriz de decisão de eliminação\" antes de enviar a resposta: sem ela, o pedido continua aberto.",
+        ));
+    }
     Ok(())
+}
+
+/// The answer to a deletion request says what was done. Before the decision nothing was done, and sending an answer
+/// would close the request without the second person who has to decide (ADR 0063 §5).
+fn awaits_deletion_decision(req: &DataSubjectRequest) -> bool {
+    req.is_deletion_type() && req.is_open()
 }
 
 async fn update_response_in(

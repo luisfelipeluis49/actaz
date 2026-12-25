@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { PageFlash, SectionCard, textLink } from '../../../components/adm/AdmUi';
 import { DeletionSection } from '../../../components/adm/lgpd/DeletionSection';
 import {
+    AnswerAfterDecision,
     CorrectionSection,
     ExportSection,
     ResponseSection,
@@ -93,6 +94,8 @@ type Actions = {
     leftOut: RestrictedCount[] | null;
 };
 
+const OPEN = ['recebida', 'em_analise'];
+
 /** The deletion decision and the answer share the choice, so the ready answer always says what will happen. */
 function DeletionActions({ request, preview }: Pick<Actions, 'request' | 'preview'>) {
     const [decision, setDecision] = useState(preview?.can_erase_completely ? 'atendida' : 'negada_parcial');
@@ -101,7 +104,11 @@ function DeletionActions({ request, preview }: Pick<Actions, 'request' | 'previe
     return (
         <>
             <DeletionSection request={request} preview={preview} choice={choice} />
-            <ResponseSection request={request} answer={answer} />
+            {OPEN.includes(request.status) ? (
+                <AnswerAfterDecision request={request} answer={answer} />
+            ) : (
+                <ResponseSection request={request} answer={answer} />
+            )}
         </>
     );
 }
