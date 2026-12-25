@@ -109,7 +109,8 @@ await test('opt-in badge: registered, missing and opted-out states', async () =>
     assert.equal(view.container.querySelector('[data-opt-in-action]').textContent, 'Registrar opt-in');
 
     view = await render({ opted_out: true, opted_out_at: 1_766_100_000 });
-    assert.equal(optInBadge(view.container).textContent, 'Opt-out ativo');
+    assert.equal(optInBadge(view.container).textContent, 'Pediu para não receber mais mensagens');
+    assert.doesNotMatch(view.container.textContent, /Janela de 24h/);
     assert.equal(optInBadge(view.container).dataset.tone, 'danger');
     assert.equal(view.container.querySelector('[data-opt-in-action]').textContent, 'Reativar opt-in');
 });
@@ -276,4 +277,31 @@ await test('WhatsApp sources use semantic tokens only (no slate-*) and no raw HT
     }
     const view = await render({}, [message(1, { media_status: 'failed' })]);
     assert.doesNotMatch(view.container.innerHTML, /\bslate-/);
+});
+
+await test('an empty inbox says that WhatsApp is not connected and links to the page for who may open it', async () => {
+    const empty = async (props) => {
+        installDom();
+        setPage({ url: '/erp/crm/whatsapp', props: { auth: { user: { name: 'Ana' }, permissions: [] } } });
+        return mount(
+            h(CrmWhatsapp, {
+                firm: { id: 1, name: 'Souza Advogados' },
+                threads: [],
+                active_thread: null,
+                messages: [],
+                templates: [],
+                ...props,
+            }),
+        );
+    };
+    let view = await empty({ connected: false, can_configure: true });
+    assert.match(view.container.textContent, /O WhatsApp não está conectado/);
+    assert.ok(view.container.querySelector('a[href="/adm/whatsapp"]'));
+
+    view = await empty({ connected: false, can_configure: false });
+    assert.match(view.container.textContent, /Peça a quem administra o escritório/);
+    assert.equal(view.container.querySelector('a[href="/adm/whatsapp"]'), null);
+
+    view = await empty({ connected: true, can_configure: true });
+    assert.doesNotMatch(view.container.textContent, /não está conectado/);
 });

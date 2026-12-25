@@ -48,6 +48,7 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
         out,
         "Observação: Processos em segredo de justiça, credenciais de tribunais, notas internas privilegiadas e dados de terceiros não integram este arquivo."
     );
+    let _ = writeln!(out, "{}", pkg.restricted_records_notice);
 
     out
 }
@@ -114,7 +115,7 @@ fn write_counts(out: &mut String, pkg: &ExportPackage) {
 }
 
 fn write_legal_cases(out: &mut String, pkg: &ExportPackage) {
-    let _ = writeln!(out, "11. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
+    let _ = writeln!(out, "11. PROCESSOS INCLUÍDOS NESTA CÓPIA: {}", pkg.legal_cases.len());
     for lc in &pkg.legal_cases {
         let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
         let polo = lc

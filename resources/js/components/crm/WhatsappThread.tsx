@@ -74,9 +74,12 @@ function ThreadHeader({ thread }: { thread: ThreadItem }) {
                 )}
             </div>
             <div className="flex min-h-8 flex-wrap items-center gap-2">
-                <Badge tone={window_open ? 'success' : 'neutral'}>
-                    {window_open ? inbox.windowOpen : inbox.windowClosed}
-                </Badge>
+                {/* After an opt-out the server closes the window for replies: saying it expired would be wrong. */}
+                {!thread.opted_out && (
+                    <Badge tone={window_open ? 'success' : 'neutral'}>
+                        {window_open ? inbox.windowOpen : inbox.windowClosed}
+                    </Badge>
+                )}
                 <OptInBadge thread={thread} />
                 <OptInControl thread={thread} />
             </div>
