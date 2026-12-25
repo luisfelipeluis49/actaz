@@ -2,8 +2,19 @@ import type { ReactNode } from 'react';
 
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fund-account-warning.js';
-import { FormField, Select } from '../../../ui';
+import { FormField, Notice, Select } from '../../../ui';
 import { type Account, accountKindLabel, type Case, type Client } from './funds-types';
+
+/** What the server refused and no field of the form shows. */
+export function Refusals({ errors, shown }: { errors: Partial<Record<string, string>>; shown: string[] }) {
+    const others = Object.entries(errors).filter(([field, message]) => message && !shown.includes(field));
+    if (others.length === 0) return null;
+    return (
+        <Notice tone="danger" role="alert" className="col-span-full">
+            {others.map(([, message]) => message).join(' ')}
+        </Notice>
+    );
+}
 
 type SelectFieldProps = {
     label: ReactNode;

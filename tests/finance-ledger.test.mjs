@@ -160,6 +160,7 @@ await test('ledger: a new entry starts at the bank and leaves reserved categorie
                 contact_id: null,
                 legal_case_id: null,
                 income_refund: false,
+                corrects_month: null,
             },
         ],
     ]);

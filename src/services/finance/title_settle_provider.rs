@@ -9,6 +9,8 @@ pub struct ProviderSettlement<'a> {
     pub provider_payment_id: &'a str,
     pub charge_id: i64,
     pub net_cents: i64,
+    /// The day the client paid, when the receipt is booked later because that month is closed.
+    pub paid_on: Option<&'a str>,
 }
 
 pub enum ProviderSettlementOutcome {
@@ -76,16 +78,19 @@ impl Settle<'_, '_> {
             .scalar::<i64>()
             .await?
             .ok_or_else(|| laravel::abort(500))?;
+        // The bank keeps its fee whatever month the title belongs to.
+        let booking = booking_month_tx(tx, firm_id, &loaded.title.competence_month, input.paid_on).await?;
         let fee_description = crypt::encrypt_string("Tarifa bancária — cobrança via provedor")?;
-        tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by) VALUES($1,$2,$3,$4,'saida',$5::date,$6::date,$7,$8) RETURNING id")
+        tx.query("INSERT INTO finance_entries(firm_id,account_id,category_id,amount_cents,direction,occurred_on,competence_month,description,created_by,corrects_month) VALUES($1,$2,$3,$4,'saida',$5::date,$6::date,$7,$8,$9::date) RETURNING id")
             .bind(firm_id)
             .bind(input.account_id)
             .bind(fee_category_id)
             .bind(fee_cents)
             .bind(input.paid_on)
-            .bind(&loaded.title.competence_month)
+            .bind(&booking.month)
             .bind(fee_description)
             .bind(input.created_by)
+            .bind(booking.corrects)
             .insert_returning_id()
             .await?
             .ok_or_else(|| laravel::abort(500))
@@ -99,13 +104,14 @@ async fn link_charge_settlement_tx(
     kind: &str,
     entry_id: i64,
 ) -> laravel::Result<()> {
-    tx.query("INSERT INTO finance_charge_settlements(firm_id,charge_id,provider,provider_payment_id,kind,entry_id) VALUES($1,$2,$3,$4,$5,$6)")
+    tx.query("INSERT INTO finance_charge_settlements(firm_id,charge_id,provider,provider_payment_id,kind,entry_id,provider_paid_on) VALUES($1,$2,$3,$4,$5,$6,$7::date)")
         .bind(firm_id)
         .bind(provider.charge_id)
         .bind(provider.provider)
         .bind(provider.provider_payment_id)
         .bind(kind)
         .bind(entry_id)
+        .bind(provider.paid_on)
         .insert()
         .await?;
     Ok(())

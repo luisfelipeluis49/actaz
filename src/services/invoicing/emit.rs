@@ -81,6 +81,7 @@ pub async fn emit_in_transaction(
     let category_id = category_id.ok_or_else(|| field_error("category_id", "Selecione uma categoria de receita."))?;
     let expense_category = emission.expense_category_tx(tx, category_id).await?;
     let (due_on, issued_on) = valid_dates(due_on, issued_on)?;
+    finance::ensure_emission_open_tx(tx, firm_id, &emission.competence_month, &issued_on).await?;
     let items = emission.items_tx(tx).await?;
     let (gross, expense_total) = item_totals(&items)?;
     emission.snapshot_items_tx(tx).await?;

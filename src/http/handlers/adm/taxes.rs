@@ -13,6 +13,7 @@ use super::tax_settings;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{EXPORT_DATA_PERMISSION, FirmUser, TaxPolicy, User};
 use crate::services::export_guard;
+use crate::services::finance;
 use crate::services::nfse;
 use crate::services::taxes::{self, ProfileUpdate, invalid, parse_percent_bps};
 use crate::support::money::parse_brl_cents;
@@ -87,24 +88,41 @@ fn parse_revision(value: &str) -> laravel::Result<i64> {
         .map_err(|_| laravel::abort_with(409, "Recarregue a página e tente novamente."))
 }
 
-/// Live computation, stored confirmations and profile for the month; none apply without a fiscal regime.
-async fn load_month_figures(
-    firm_id: i64,
-    month: Date,
-    has_regime: bool,
-) -> laravel::Result<(
-    Option<taxes::TaxComputation>,
-    Vec<taxes::ConfirmationRow>,
-    Option<taxes::TaxProfile>,
-)> {
-    if !has_regime {
-        return Ok((None, Vec::new(), None));
+/// What the page shows of a month. Without a fiscal regime only `closed` applies.
+#[derive(Default)]
+struct MonthFigures {
+    computation: Option<taxes::TaxComputation>,
+    /// The amounts are those of the closing of the month.
+    stored: bool,
+    confirmations: Vec<taxes::ConfirmationRow>,
+    profile: Option<taxes::TaxProfile>,
+    closed: bool,
+}
+
+impl MonthFigures {
+    async fn load(firm_id: i64, month: Date, has_regime: bool) -> laravel::Result<Self> {
+        let closed = finance::closed_months(firm_id).await?.contains(&month.to_string());
+        if !has_regime {
+            return Ok(Self {
+                closed,
+                ..Self::default()
+            });
+        }
+        let estimate = taxes::estimate(firm_id, month).await?;
+        Ok(Self {
+            computation: estimate.computation,
+            stored: estimate.stored,
+            confirmations: taxes::confirmations(firm_id, month).await?,
+            profile: Some(taxes::profile(firm_id).await?),
+            closed,
+        })
     }
-    Ok((
-        Some(taxes::compute(firm_id, month).await?),
-        taxes::confirmations(firm_id, month).await?,
-        Some(taxes::profile(firm_id).await?),
-    ))
+
+    /// A month is confirmed once it has ended, while it is open and has an estimate.
+    fn can_confirm(&self, month: Date) -> laravel::Result<bool> {
+        let calculated = self.computation.as_ref().is_some_and(|c| c.not_calculated.is_none());
+        Ok(calculated && !self.closed && month < taxes::current_month()?)
+    }
 }
 
 /// A snapshot opens its own month; a foreign or missing one is a plain 404.
@@ -135,10 +153,8 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
 
     let (month, selected) = resolve_selection(ctx.firm.id, &query).await?;
 
-    let (computation, confirmations, profile) = load_month_figures(ctx.firm.id, month, fiscal.regime.is_some()).await?;
-    let digest = computation.as_ref().map(taxes::TaxComputation::digest);
-    let calculated = computation.as_ref().is_some_and(|c| c.not_calculated.is_none());
-    let can_confirm = can_manage && calculated && month < taxes::current_month()?;
+    let figures = MonthFigures::load(ctx.firm.id, month, fiscal.regime.is_some()).await?;
+    let can_confirm = can_manage && figures.can_confirm(month)?;
 
     Ok(inertia::render(
         "Erp/Adm/Impostos/Index",
@@ -147,14 +163,16 @@ pub async fn index(Authenticated(user): Authenticated<User>, Query(query): Query
             month => taxes::month_label(month),
             current_month => taxes::month_label(taxes::current_month()?),
             fiscal => fiscal,
-            computation => computation,
-            computed_sha256 => digest,
-            profile_revision => profile.map(|p| p.revision),
-            confirmations => confirmations,
+            computed_sha256 => figures.computation.as_ref().map(taxes::TaxComputation::digest),
+            computation => figures.computation,
+            profile_revision => figures.profile.map(|p| p.revision),
+            confirmations => figures.confirmations,
             selected => selected,
             can_manage => can_manage,
             can_export => can_export(&user, ctx.firm.id).await,
             can_confirm => can_confirm,
+            month_closed => figures.closed,
+            stored_estimate => figures.stored,
             can_open_settings => tax_settings::may_open(&user, &ctx.firm).await,
             firm => ctx.firm,
             rules_start => nfse::tax_start().await?.date(),

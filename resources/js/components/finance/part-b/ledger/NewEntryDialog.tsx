@@ -1,6 +1,7 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 
 import { financeText as text } from '../../../../i18n/finance';
+import { closingText, monthName } from '../../../../i18n/month-closing';
 import { Reveal } from '../../../motion';
 import { FormField, Input, Notice, RecordPicker, Segmented, Select, useRecordLabel } from '../../../ui';
 import { today } from '../dates';
@@ -30,6 +31,7 @@ type EntryData = {
     contact_id: string;
     legal_case_id: string;
     income_refund: boolean;
+    corrects_month: string;
 };
 type EntryForm = InertiaFormProps<EntryData>;
 
@@ -48,6 +50,7 @@ function useNewEntry(accounts: LedgerAccount[], onSaved: () => void) {
         contact_id: '',
         legal_case_id: '',
         income_refund: false,
+        corrects_month: '',
     });
     const submit = () => {
         form.transform((data) => ({
@@ -56,6 +59,7 @@ function useNewEntry(accounts: LedgerAccount[], onSaved: () => void) {
             category_id: Number(data.category_id),
             contact_id: numberOrNull(data.contact_id),
             legal_case_id: numberOrNull(data.legal_case_id),
+            corrects_month: data.corrects_month || null,
         }));
         form.post(`${LEDGER_URL}/lancamentos`, { preserveScroll: true, onSuccess: onSaved });
     };
@@ -132,6 +136,27 @@ function Dates({ form }: { form: EntryForm }) {
     );
 }
 
+/** A late correction counts in an open month and says which closed one it belongs to. */
+function Correction({ form, closed = [] }: { form: EntryForm; closed?: string[] }) {
+    if (closed.length === 0) return null;
+    return (
+        <FormField
+            label={closingText.correctsMonth}
+            hint={closingText.correctsHint}
+            error={form.errors.corrects_month}
+            className={WIDE}
+        >
+            <Select
+                {...bind(form, 'corrects_month')}
+                options={[
+                    { value: '', label: closingText.correctsNone },
+                    ...closed.map((month) => ({ value: month, label: monthName(month) })),
+                ]}
+            />
+        </FormField>
+    );
+}
+
 function Links({ form }: { form: EntryForm }) {
     const { data, errors } = form;
     return (
@@ -204,6 +229,7 @@ export function NewEntryDialog({ page, onClose, onSaved }: NewEntryProps) {
                 onChange={(refund) => form.setData('income_refund', refund)}
             />
             <Dates form={form} />
+            <Correction form={form} closed={page.closed_months} />
             <MoreOptions fields={['contact_id', 'legal_case_id']} errors={form.errors} summary="Contato e processo">
                 <Links form={form} />
             </MoreOptions>

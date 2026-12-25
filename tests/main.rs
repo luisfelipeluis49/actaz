@@ -84,6 +84,7 @@ mod llm_redaction_guard;
 mod marketing_site;
 mod mcp;
 mod member_handover;
+mod month_closing;
 mod multimodal_input;
 mod nav_access;
 mod nfse_issuance;

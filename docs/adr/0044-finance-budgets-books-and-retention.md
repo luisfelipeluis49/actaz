@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Issue:** #50
-- **Related decisions:** [Finance core](0035-finance-core.md), [Payables and receivables](0037-finance-payables-receivables.md), [Bank reconciliation](0038-bank-reconciliation.md), [Consolidated invoicing](0039-consolidated-invoicing.md), [Cash flow](0040-finance-cash-flow-and-collection.md), [Case expenses](0041-case-expenses-and-reimbursements.md), [Finance legal rules](../domain/finance-legal-rules.md), rules 8 and 20–23.
+- **Related decisions:** [Finance core](0035-finance-core.md), [Payables and receivables](0037-finance-payables-receivables.md), [Bank reconciliation](0038-bank-reconciliation.md), [Consolidated invoicing](0039-consolidated-invoicing.md), [Cash flow](0040-finance-cash-flow-and-collection.md), [Case expenses](0041-case-expenses-and-reimbursements.md), [Finance legal rules](../domain/finance-legal-rules.md), rules 8 and 20–23, [ADR 0100](0100-closing-a-month.md) (a closed month is read-only).
 
 ## Context
 

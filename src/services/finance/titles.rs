@@ -102,6 +102,8 @@ pub struct TitleSettlement {
     pub desconto_cents: String,
     pub entry_amount_cents: String,
     pub paid_on: String,
+    /// The day that the provider told, when the payment was booked later because its month was closed.
+    pub provider_paid_on: Option<String>,
     pub reversed: bool,
 }
 
@@ -115,15 +117,18 @@ struct StoredTitleSettlement {
     desconto_cents: i64,
     entry_amount_cents: i64,
     paid_on: String,
+    provider_paid_on: Option<String>,
     reversed: bool,
 }
 
 pub async fn title_settlements(firm_id: i64, kind: &str) -> laravel::Result<Vec<TitleSettlement>> {
     let rows = db::query!(
         "SELECT s.id,s.title_id,s.entry_id,s.principal_cents,s.acrescimo_cents,s.desconto_cents,
-        e.amount_cents AS entry_amount_cents,s.paid_on::text AS paid_on,s.reversed_by_entry_id IS NOT NULL AS reversed
+        e.amount_cents AS entry_amount_cents,s.paid_on::text AS paid_on,
+        cs.provider_paid_on::text AS provider_paid_on,s.reversed_by_entry_id IS NOT NULL AS reversed
         FROM finance_title_settlements s JOIN finance_entries e ON e.firm_id=s.firm_id AND e.id=s.entry_id
         JOIN finance_titles t ON t.firm_id=s.firm_id AND t.id=s.title_id
+        LEFT JOIN finance_charge_settlements cs ON cs.firm_id=s.firm_id AND cs.entry_id=s.entry_id AND cs.kind='receipt'
         WHERE s.firm_id={firm_id} AND t.kind={kind} ORDER BY s.paid_on DESC,s.id DESC"
     )
     .select_as::<StoredTitleSettlement>()
@@ -139,6 +144,7 @@ pub async fn title_settlements(firm_id: i64, kind: &str) -> laravel::Result<Vec<
             desconto_cents: row.desconto_cents.to_string(),
             entry_amount_cents: row.entry_amount_cents.to_string(),
             paid_on: row.paid_on,
+            provider_paid_on: row.provider_paid_on,
             reversed: row.reversed,
         })
         .collect())

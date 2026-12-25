@@ -1,5 +1,5 @@
 use laravel::db::{self, FromRow};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::models::{LegalCase, SealedCaseView};
 use crate::services::client_documents;
@@ -44,7 +44,7 @@ pub struct WithholdingTotalRow {
     pub typed: i64,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Clone, Debug, Deserialize, Serialize, FromRow)]
 pub struct AutonomoRow {
     pub month: String,
     pub payer_type: String,
@@ -132,6 +132,19 @@ pub async fn month_result(firm_id: i64, month: &str) -> laravel::Result<MonthRes
         expense_cents: expense.to_string(),
         result_cents: (income - expense).to_string(),
     })
+}
+
+/// Who paid an autônomo in the month, and what was spent; `None` for every other legal form. The closing stores it,
+/// because the type of a payer follows the document of the contact, which may change later.
+pub(crate) async fn payer_split(firm_id: i64, month: &str) -> laravel::Result<Option<Vec<AutonomoRow>>> {
+    let autonomo = db::query!("SELECT legal_form='autonomo_pf' FROM firms WHERE id={firm_id}")
+        .scalar::<bool>()
+        .await?
+        .unwrap_or(false);
+    if !autonomo {
+        return Ok(None);
+    }
+    Ok(Some(autonomo_rows(firm_id, month, month).await?))
 }
 
 fn basis_totals(rows: &[BasisRow]) -> laravel::Result<(i128, i128)> {
@@ -233,9 +246,36 @@ async fn autonomo_sections(
     if legal_form != "autonomo_pf" {
         return Ok((Vec::new(), Vec::new()));
     }
-    let autonomo = autonomo_rows(firm_id, from, until).await?;
+    let live = autonomo_rows(firm_id, from, until).await?;
+    let autonomo = with_closed_splits(live, closed_splits(firm_id, from, until).await?);
     let summary = autonomo_summary(&autonomo);
     Ok((autonomo, summary))
+}
+
+/// The splits that were stored when months of the period were closed.
+async fn closed_splits(firm_id: i64, from: &str, until: &str) -> laravel::Result<Vec<(String, Vec<AutonomoRow>)>> {
+    let rows = db::query!(
+        "SELECT to_char(month,'YYYY-MM'),payer_split::text FROM finance_month_closures
+         WHERE firm_id={firm_id} AND reopened_at IS NULL AND payer_split IS NOT NULL
+           AND month >= ({from}||'-01')::date AND month <= ({until}||'-01')::date"
+    )
+    .select_as::<(String, String)>()
+    .await?;
+    rows.into_iter()
+        .map(|(month, split)| Ok((month, serde_json::from_str(&split).map_err(|_| laravel::abort(500))?)))
+        .collect()
+}
+
+/// A closed month keeps the split of its closing.
+fn with_closed_splits(live: Vec<AutonomoRow>, closed: Vec<(String, Vec<AutonomoRow>)>) -> Vec<AutonomoRow> {
+    let open = live
+        .into_iter()
+        .filter(|row| !closed.iter().any(|(month, _)| *month == row.month));
+    let mut rows: Vec<AutonomoRow> = open.collect();
+    rows.extend(closed.into_iter().flat_map(|(_, split)| split));
+    // Stable: the rows of a month keep the order of the query.
+    rows.sort_by(|a, b| a.month.cmp(&b.month));
+    rows
 }
 
 async fn personal_expenses_total(firm_id: i64, from: &str, until: &str) -> laravel::Result<String> {

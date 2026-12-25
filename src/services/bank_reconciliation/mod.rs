@@ -98,6 +98,8 @@ pub struct StatementLinePage {
 pub struct Suggestion {
     pub entry_id: i64,
     pub occurred_on: String,
+    /// The day of the payment, when the provider told it and the entry was booked later.
+    pub paid_on: Option<String>,
     pub amount_cents: String,
     pub direction: String,
     pub description: String,
@@ -110,6 +112,7 @@ pub struct Suggestion {
 struct StoredSuggestion {
     entry_id: i64,
     occurred_on: String,
+    paid_on: Option<String>,
     amount_cents: String,
     direction: String,
     description: Encrypted<String>,
