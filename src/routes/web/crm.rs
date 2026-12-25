@@ -36,5 +36,6 @@ fn crm_modules(route: &mut Router) {
 
 fn crm_routes(route: &mut Router) {
     erp::capture::routes(route);
+    erp::search::routes(route);
     route.get("/erp/crm/contratos", || async { Redirect::to("/erp/crm/contacts") });
 }

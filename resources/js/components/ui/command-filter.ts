@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 export type CommandItem = {
     id: string;
     label: string;
+    /** A second, smaller line under the label: what tells two records apart. */
+    detail?: string;
     /** Drawn before the label. */
     icon?: ReactNode;
     /** Extra search terms (synonyms, CNJ number, client name…). */
@@ -14,6 +16,15 @@ export type CommandItem = {
 };
 
 export type CommandGroup = { id: string; label: string; items: CommandItem[] };
+
+/** What the server found for the text typed. It is listed as it comes: the server already matched it. */
+export type RemoteResults = {
+    groups: CommandGroup[];
+    /** An answer for the text now in the field is still on its way. */
+    pending: boolean;
+    /** Why there is no answer, in words for the person. */
+    problem: string | null;
+};
 
 /** Lower-case and strip accents, so "acao" finds "Ação" and "prazos" finds "Prazos". */
 export function normalizeSearch(text: string): string {

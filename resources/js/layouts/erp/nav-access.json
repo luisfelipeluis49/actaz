@@ -1,0 +1,555 @@
+[
+    {
+        "menu": "sidebar",
+        "label": "Início",
+        "href": "/erp",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Jurídico",
+        "href": "/erp/juridico/agenda",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "CRM",
+        "href": "/erp/crm/agenda",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Administrativo",
+        "href": "/erp/adm/agenda",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Caixa de entrada",
+        "href": "/erp/notificacoes",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Processos",
+        "href": "/erp/juridico/processos",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Prazos",
+        "href": "/erp/juridico/prazos",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Audiências & Perícias",
+        "href": "/erp/juridico/audiencias-pericias",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Publicações",
+        "href": "/erp/juridico/publicacoes",
+        "permissions": ["law.publications.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Domicílio Eletrônico",
+        "href": "/erp/juridico/domicilio",
+        "permissions": ["law.domicilio.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Processos parados",
+        "href": "/erp/juridico/processos-parados",
+        "permissions": ["law.cases.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Horas",
+        "href": "/erp/horas",
+        "permissions": ["timesheet.log"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Peticionamento",
+        "href": "/erp/juridico/peticionamento",
+        "permissions": ["law.cases.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Certificados (Peticionamento)",
+        "href": "/erp/juridico/certificados",
+        "permissions": ["law.cases.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Credenciais de tribunais",
+        "href": "/erp/juridico/cofre",
+        "permissions": ["law.credentials.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Calendário forense",
+        "href": "/erp/juridico/calendario",
+        "permissions": ["law.calendar.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Monitoramento Público",
+        "href": "/erp/juridico/monitoramento",
+        "permissions": ["monitoramento.gerir"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Cofre de documentos",
+        "href": "/erp/juridico/documentos",
+        "permissions": ["law.vault.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Modelos e cláusulas",
+        "href": "/erp/juridico/modelos",
+        "permissions": ["modelos.usar"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Assinaturas",
+        "href": "/erp/juridico/assinaturas",
+        "permissions": ["assinaturas.gerir"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Arquivos externos",
+        "href": "/erp/juridico/arquivos-externos",
+        "permissions": ["conectores.usar"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Assistente",
+        "href": "/erp/juridico/agentes",
+        "permissions": ["agentes.usar"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Jurisprudência",
+        "href": "/erp/juridico/autoridades",
+        "permissions": ["law.cases.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Legislação",
+        "href": "/erp/juridico/legislacao",
+        "permissions": ["law.cases.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Memória do escritório",
+        "href": "/erp/juridico/memoria",
+        "permissions": ["law.memory.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Calculadoras Jurídicas",
+        "href": "/erp/juridico/calculadoras",
+        "permissions": ["calculadoras.usar"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Analytics & Jurimetria",
+        "href": "/erp/juridico/jurimetria",
+        "permissions": ["jurimetria.ver"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Funil de atendimento",
+        "href": "/erp/crm/funil",
+        "permissions": ["crm.contacts.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Clientes e leads",
+        "href": "/erp/crm/contacts",
+        "permissions": ["crm.contacts.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Follow-ups pendentes",
+        "href": "/erp/crm/follow-ups",
+        "permissions": ["crm.contacts.view"],
+        "administratorOnly": false,
+        "followUps": true
+    },
+    {
+        "menu": "sidebar",
+        "label": "Entradas",
+        "href": "/erp/crm/captura",
+        "permissions": ["crm.contacts.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "WhatsApp",
+        "href": "/erp/crm/whatsapp",
+        "permissions": ["whatsapp.gerir"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Triagem inicial",
+        "href": "/erp/crm/triagem",
+        "permissions": ["crm.contacts.manage"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Modelos de checklist",
+        "href": "/erp/crm/checklist-templates",
+        "permissions": [],
+        "administratorOnly": true,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Registros de conflito",
+        "href": "/erp/crm/registros-de-conflito",
+        "permissions": [],
+        "administratorOnly": true,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Relatórios de conversão",
+        "href": "/erp/crm/relatorios",
+        "permissions": [],
+        "administratorOnly": true,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Visão geral",
+        "href": "/erp/financeiro",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Contas a pagar e receber",
+        "href": "/erp/financeiro/titulos",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Despesas de processos",
+        "href": "/erp/financeiro/despesas",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Faturamento",
+        "href": "/erp/financeiro/faturamento",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Faturamento por processo",
+        "href": "/erp/juridico/faturamento",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Honorários de sucumbência",
+        "href": "/erp/financeiro/honorarios-sucumbencia",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Inadimplência",
+        "href": "/erp/financeiro/inadimplencia",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Fluxo de caixa",
+        "href": "/erp/financeiro/fluxo-de-caixa",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Conciliação bancária",
+        "href": "/erp/financeiro/conciliacao",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Orçamento e realizado",
+        "href": "/erp/financeiro/orcamento",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Valores de terceiros",
+        "href": "/erp/financeiro/valores-de-terceiros",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Finanças",
+        "href": "/erp/adm/financas",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Livros e relatórios",
+        "href": "/erp/financeiro/livros-e-relatorios",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Exportação contábil",
+        "href": "/erp/financeiro/exportacao",
+        "permissions": [],
+        "administratorOnly": true,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Impostos",
+        "href": "/erp/adm/impostos",
+        "permissions": ["impostos.ver"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Índices econômicos",
+        "href": "/erp/financeiro/indices",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Retenção documental",
+        "href": "/erp/financeiro/retencao",
+        "permissions": ["finance.view"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Relatórios",
+        "href": "/erp/relatorios",
+        "permissions": ["relatorios.ver"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Usuários & Perfis",
+        "href": "/adm/users",
+        "permissions": ["adm.users.manage", "equipe.gerir"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Solicitações LGPD",
+        "href": "/adm/lgpd",
+        "permissions": ["lgpd.gerir"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Governança LGPD",
+        "href": "/adm/lgpd/governanca",
+        "permissions": ["lgpd.gerir"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Incidentes de segurança",
+        "href": "/adm/incidentes",
+        "permissions": ["lgpd.gerir"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Política de segurança",
+        "href": "/adm/seguranca",
+        "permissions": [],
+        "administratorOnly": true,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Postura de segurança",
+        "href": "/adm/seguranca/postura",
+        "permissions": [],
+        "administratorOnly": true,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Acesso emergencial",
+        "href": "/adm/acesso-emergencial",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "API & Webhooks",
+        "href": "/adm/api",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "WhatsApp",
+        "href": "/adm/whatsapp",
+        "permissions": [],
+        "administratorOnly": true,
+        "followUps": false
+    },
+    {
+        "menu": "new",
+        "label": "Processo",
+        "href": "/erp/juridico/processos/novo",
+        "permissions": ["law.cases.manage"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "new",
+        "label": "Contato",
+        "href": "/erp/crm/triagem",
+        "permissions": ["crm.contacts.manage"],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "command",
+        "label": "Ir para o painel",
+        "href": "/erp",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "command",
+        "label": "Notificações",
+        "href": "/erp/notificacoes",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "account",
+        "label": "Minha conta",
+        "href": "/seguranca/2fa",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false
+    },
+    {
+        "menu": "sidebar",
+        "label": "Identidade do site",
+        "href": "/adm/site-identity",
+        "permissions": [],
+        "administratorOnly": false,
+        "followUps": false,
+        "siteIdentity": true
+    }
+]
