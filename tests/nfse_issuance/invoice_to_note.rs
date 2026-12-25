@@ -270,7 +270,7 @@ async fn a_typed_amount_never_reaches_a_note(app: Application) -> laravel::Resul
         db::query!("UPDATE invoices SET public_body_payer = true WHERE id = {fx.invoice_id}")
             .update()
             .await?;
-        invoicing::set_typed_withholding(fx.firm.id, fx.invoice_id, Some(typed), fx.admin.id).await?;
+        invoicing::set_typed_withholding(fx.firm.id, fx.invoice_id, Some(typed), None, fx.admin.id).await?;
         emit(&fx, fx.invoice_id, "2027-03-05").await?;
 
         let shown = nfse::preview_for_invoice(fx.firm.id, fx.invoice_id).await?;

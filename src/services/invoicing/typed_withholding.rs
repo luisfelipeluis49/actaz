@@ -134,11 +134,13 @@ pub(super) fn with_typed_amount(
     Ok(tax)
 }
 
-/// Saves the amount typed on a draft. Empty means that nobody answered; zero is an answer.
+/// Saves the amount typed on a draft. Empty means that nobody answered; zero is an answer. `shown_kind` is what the page
+/// said that the amount stands for: a page that is out of date must not give it another meaning.
 pub async fn set_typed_withholding(
     firm_id: i64,
     invoice_id: i64,
     typed_brl: Option<&str>,
+    shown_kind: Option<&str>,
     actor_id: i64,
 ) -> laravel::Result<()> {
     let typed_cents = parse_typed_amount(typed_brl)?;
@@ -165,7 +167,7 @@ pub async fn set_typed_withholding(
             typed: None,
         };
         let previous = TypedAmount::from_stored(cents, kind.as_deref());
-        let typed = acceptable_tx(tx, &fee, typed_cents).await?;
+        let typed = acceptable_tx(tx, &fee, typed_cents, shown_kind).await?;
         if typed != previous {
             store_tx(tx, (firm_id, invoice_id, actor_id), previous, typed).await?;
         }
@@ -191,12 +193,22 @@ async fn acceptable_tx(
     tx: &mut Transaction<'_>,
     fee: &TaxedFee<'_>,
     cents: Option<i64>,
+    shown_kind: Option<&str>,
 ) -> laravel::Result<Option<TypedAmount>> {
     let Some(cents) = cents else {
         return Ok(None);
     };
     let (firm, payer) = load_parties(tx, fee).await?;
     let field = typed_field(&firm, payer.as_ref(), fee).ok_or_else(|| field_error(FIELD, NOT_FOR_THIS_INVOICE))?;
+    if shown_kind.is_some_and(|shown| shown != field.code()) {
+        let now = field.meaning();
+        return Err(field_error(
+            FIELD,
+            &format!(
+                "O cliente ou o escritório mudou depois que esta página abriu. Agora o valor seria {now}. Confira e salve de novo."
+            ),
+        ));
+    }
     let typed = TypedAmount { cents, field };
     // An answer that is still missing is asked for when the invoice is issued. Until then the fee is the only limit.
     let calculated = withholding_for(tx, fee).await?.unwrap_or(Withholding::NONE);

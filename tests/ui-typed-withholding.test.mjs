@@ -41,15 +41,11 @@ const BEFORE = {
 const TYPED = { ...BEFORE, net_cents: '938500', typed_withheld_cents: '46500' };
 const PUBLIC = { ...TYPED, irrf_cents: null, public_body_payer: true, typed_field: 'orgao_publico' };
 
-const draft = (preview, errors) =>
-    show(
-        Invoicing,
-        {
-            firm: { name: 'Escritório' },
-            ...invoicingProps({ invoices: [DRAFT], drafts: { 42: [] }, withholding_previews: { 42: preview } }),
-        },
-        errors,
-    );
+const draftProps = (preview) => ({
+    firm: { name: 'Escritório' },
+    ...invoicingProps({ invoices: [DRAFT], drafts: { 42: [] }, withholding_previews: { 42: preview } }),
+});
+const draft = (preview, errors) => show(Invoicing, draftProps(preview), errors);
 const formOf = (view) => view.container.querySelector('form[aria-label="Valor retido digitado"]');
 const box = (view) => view.container.querySelector('[aria-label^="Prévia das retenções"]').textContent;
 
@@ -68,6 +64,7 @@ await test('the field starts empty, suggests nothing and sends the text as typed
     const call = calls().at(-1);
     assert.match(JSON.stringify(call), /faturamento\/42\/retencao-digitada/);
     assert.match(JSON.stringify(call), /"typed_withheld_brl":"1\.465,00"/);
+    assert.match(JSON.stringify(call), /"typed_withheld_kind":"contribuicoes"/, 'what the label says');
     await view.unmount();
 });
 
@@ -116,6 +113,53 @@ await test('an amount that is not saved stops the issue, at its field', async ()
     assert.equal(input.getAttribute('aria-invalid'), null, 'the saved amount is back');
     await press();
     assert.equal(issued(), before + 1);
+    await view.unmount();
+});
+
+await test('after a stopped issue, the reason of a refused save is still shown', async () => {
+    const view = await draft(TYPED);
+    const input = formOf(view).querySelector('input');
+    const type = (text) =>
+        act(() => {
+            Reflect.set(window.HTMLInputElement.prototype, 'value', text, input);
+            input.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+    const send = (form) =>
+        act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    const said = () => document.getElementById(`${input.id}-error`).textContent;
+    const issue = [...view.container.querySelectorAll('button')].find((b) => b.textContent.startsWith('Emitir'));
+    await type('9.990,00');
+    await send(issue.form);
+    assert.equal(said(), 'Salve ou apague o valor retido antes de emitir.');
+    globalThis.__INERTIA_ERRORS__ = { typed_withheld_brl: 'Precisa ser menor que os honorários' };
+    await send(formOf(view));
+    assert.equal(said(), 'Precisa ser menor que os honorários');
+    await type('600,00');
+    assert.equal(said(), 'Salve ou apague o valor retido antes de emitir.', 'the reason was about the old text');
+    globalThis.__INERTIA_ERRORS__ = undefined;
+    await view.unmount();
+});
+
+/** A refused request keeps the page as it is and only brings the new data, for example after a change in another tab. */
+await test('the issue follows what is saved now, not what was saved when the page opened', async () => {
+    const view = await draft(TYPED);
+    const refresh = (preview) => view.rerender(React.createElement(Invoicing, draftProps(preview)));
+    const press = () => {
+        const issue = [...view.container.querySelectorAll('button')].find((b) => b.textContent.startsWith('Emitir'));
+        return act(() => issue.form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    };
+    const issued = () => calls().filter(([, url]) => url.endsWith('/emissao')).length;
+
+    await refresh({ ...TYPED, typed_withheld_cents: '60000', net_cents: '925000' });
+    assert.equal(formOf(view).querySelector('input').value, '465,00');
+    await press();
+    assert.equal(issued(), 0, 'the page shows 465,00 but 600,00 is saved');
+    assert.match(formOf(view).textContent, /Salve ou apague o valor retido antes de emitir/);
+
+    await refresh({ ...BEFORE, typed_field: null });
+    assert.equal(formOf(view), null);
+    await press();
+    assert.equal(issued(), 1, 'a field that went away does not hold the invoice back');
     await view.unmount();
 });
 

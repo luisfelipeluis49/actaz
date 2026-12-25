@@ -188,6 +188,24 @@ async fn an_amount_for_another_kind_of_client_must_be_confirmed(app: Application
     Ok(())
 }
 
+/// The page still says PIS, COFINS e CSLL, but the client became a public body in the meantime.
+#[laravel::test]
+async fn a_page_out_of_date_does_not_change_what_the_amount_stands_for(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    let draft = s.draft(&[1_000_000], "2027-01-01").await?;
+    set_public_body(&s, true).await?;
+    let save = |kind: &'static str| {
+        app.patch(format!("{PAGE}/{draft}/retencao-digitada"))
+            .acting_as(&s.admin)
+            .form([("typed_withheld_brl", "465,00"), ("typed_withheld_kind", kind)])
+    };
+    save("contribuicoes").await.assert_invalid(&["typed_withheld_brl"]);
+    assert_eq!(stored_kind(draft).await?, None);
+    save("orgao_publico").await.assert_redirect();
+    assert_eq!(stored_kind(draft).await?.as_deref(), Some("orgao_publico"));
+    Ok(())
+}
+
 /// An individual withholds nothing, so the amount of the company that the client was before can only be erased.
 #[laravel::test]
 async fn an_amount_that_nobody_withholds_any_more_must_be_erased(app: Application) -> laravel::Result<()> {

@@ -46,7 +46,7 @@ impl Scene {
     }
 
     pub(super) async fn type_amount(&self, invoice: i64, brl: &str) -> laravel::Result<()> {
-        invoicing::set_typed_withholding(self.firm_id, invoice, Some(brl), self.admin.id).await
+        invoicing::set_typed_withholding(self.firm_id, invoice, Some(brl), None, self.admin.id).await
     }
 
     pub(super) async fn emit(&self, invoice: i64, day: &str) -> laravel::Result<String> {
@@ -253,8 +253,28 @@ async fn a_wrong_amount_is_refused_and_nothing_changes(app: Application) -> lara
     assert_eq!(s.preview(draft).await?.typed_withheld_cents.as_deref(), Some("984999"));
 
     let other_firm = Firm::factory().create().await?;
-    let foreign = invoicing::set_typed_withholding(other_firm.id, draft, Some("1,00"), s.admin.id).await;
+    let foreign = invoicing::set_typed_withholding(other_firm.id, draft, Some("1,00"), None, s.admin.id).await;
     assert_eq!(foreign.expect_err("another firm").status(), 404);
+    // At the limit, one cent is left to pay.
+    s.emit(draft, "2027-01-20").await?;
+    assert_eq!(stored(draft).await?, (15_000, 0, 0, Some(984_999), 1));
+    Ok(())
+}
+
+/// The city tax that the client withholds comes off as well, and it lowers the most that can be typed.
+#[laravel::test]
+async fn withheld_iss_and_the_typed_amount_come_off_together(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    query!("UPDATE firms SET iss_rate_bps=500,iss_withheld=true,iss_fixo=false WHERE id={s.firm_id}")
+        .update()
+        .await?;
+    let draft = s.draft(&[1_000_000], "2027-01-01").await?;
+    // R$ 150,00 of IRRF and R$ 500,00 of ISS leave R$ 9.350,00.
+    let refused = s.type_amount(draft, "9.350,00").await.expect_err("nothing left");
+    assert!(message(&refused).contains("menor que os honorários"));
+    s.type_amount(draft, "465,00").await?;
+    s.emit(draft, "2027-01-20").await?;
+    assert_eq!(stored(draft).await?, (15_000, 0, 50_000, Some(46_500), 888_500));
     Ok(())
 }
 

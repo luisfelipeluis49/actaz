@@ -114,7 +114,7 @@ async fn a_typed_amount_is_revenue_but_never_a_credit(app: Application) -> larav
     app.travel_to("2027-01-20T15:00:00Z".parse::<Timestamp>()?);
     let entry = approved_entry(f.firm.id, f.admin.id, f.case.id, 1_000_000).await?;
     let draft = draft_of(&f, entry, "2027-01-01").await?;
-    invoicing::set_typed_withholding(f.firm.id, draft, Some("465,00"), f.admin.id).await?;
+    invoicing::set_typed_withholding(f.firm.id, draft, Some("465,00"), None, f.admin.id).await?;
     let fees = category(f.firm.id, "honorarios_contratuais").await?;
     invoicing::emit(f.firm.id, draft, fees, "2027-12-31", "2027-01-20", f.admin.id).await?;
     let title = query!("SELECT receivable_title_id FROM invoices WHERE id = {draft}")
