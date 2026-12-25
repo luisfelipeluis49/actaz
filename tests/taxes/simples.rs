@@ -231,7 +231,7 @@ async fn membership(f: &super::Fixture) -> laravel::Result<i64> {
 
 async fn assert_notice(app: &Application, f: &super::Fixture, month: &str, expected: Option<(&str, bool)>) {
     let page = app
-        .get(&format!("/erp/adm/impostos?month={month}"))
+        .get(format!("/erp/adm/impostos?month={month}"))
         .acting_as(&f.admin)
         .await
         .assert_ok()
