@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use super::filings::write_court_filings;
 use super::personal::write_personal_records;
 use super::types::ExportPackage;
 use crate::services::lgpd_requests::zip;
@@ -41,11 +42,13 @@ pub fn render_readable_summary(pkg: &ExportPackage) -> String {
     write_watchlist_hits(&mut out, pkg);
     write_tax_notes(&mut out, pkg);
     write_personal_records(&mut out, &pkg.personal);
+    write_court_filings(&mut out, &pkg.court_filings);
     let _ = writeln!(out);
     let _ = writeln!(
         out,
         "Observação: Processos em segredo de justiça, credenciais de tribunais, notas internas privilegiadas e dados de terceiros não integram este arquivo."
     );
+    let _ = writeln!(out, "{}", pkg.restricted_records_notice);
 
     out
 }
@@ -112,7 +115,7 @@ fn write_counts(out: &mut String, pkg: &ExportPackage) {
 }
 
 fn write_legal_cases(out: &mut String, pkg: &ExportPackage) {
-    let _ = writeln!(out, "11. PROCESSOS NÃO SIGILOSOS: {}", pkg.legal_cases.len());
+    let _ = writeln!(out, "11. PROCESSOS INCLUÍDOS NESTA CÓPIA: {}", pkg.legal_cases.len());
     for lc in &pkg.legal_cases {
         let number = lc.case_number.as_deref().unwrap_or("sem número CNJ");
         let polo = lc

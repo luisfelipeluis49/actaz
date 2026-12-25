@@ -7,6 +7,8 @@ import { courtUnitStrings } from '../../../i18n/publications';
 import { formatPlainDateBR } from '../CalculationTrail';
 import { CourtUnitField, type CourtUnits } from '../CourtUnitField';
 import { legendClass, PreviewBody } from '../DeadlineFields';
+import { HandDateGivesWay } from '../HandDateGivesWay';
+import { AwaitsCheck } from '../PendingReviews';
 import { choiceClass, InlineError } from '../surface';
 import { previewFatalDate, useCalculationPreview } from '../useCalculationPreview';
 import { type DeadlineView, type ReviewView, TRIGGER_LABEL } from './types';
@@ -133,9 +135,29 @@ function DecisionRadios({
     );
 }
 
-function RecalculateFields({ d, deadline }: { d: ReturnType<typeof useDecisionForm>; deadline: DeadlineView }) {
-    const { data, setData, errors } = d.form;
+type FormState = ReturnType<typeof useDecisionForm>;
+
+function NewCount({ d, deadline }: { d: FormState; deadline: DeadlineView }) {
     const fatal = d.previewFatal;
+    return (
+        <section aria-labelledby="preview-title" aria-live="polite">
+            <h3 id="preview-title" className="mb-2 text-sm font-semibold text-foreground">
+                Novo cálculo
+            </h3>
+            {fatal && (
+                <p className="mb-2 text-sm">
+                    Prazo fatal: {formatPlainDateBR(deadline.fatal_deadline)} →{' '}
+                    <strong className="tabular-nums">{formatPlainDateBR(fatal)}</strong>
+                </p>
+            )}
+            {deadline.set_by_hand && <HandDateGivesWay className="mb-2 text-sm font-medium" saving="o novo cálculo" />}
+            <PreviewBody preview={d.preview} idle="Informe a data para calcular." />
+        </section>
+    );
+}
+
+function RecalculateFields({ d, deadline }: { d: FormState; deadline: DeadlineView }) {
+    const { data, setData, errors } = d.form;
     return (
         <div className="space-y-4">
             <FormField
@@ -157,18 +179,7 @@ function RecalculateFields({ d, deadline }: { d: ReturnType<typeof useDecisionFo
                     onChange={(value) => setData('court_ref', value)}
                 />
             )}
-            <section aria-labelledby="preview-title" aria-live="polite">
-                <h3 id="preview-title" className="mb-2 text-sm font-semibold text-foreground">
-                    Novo cálculo
-                </h3>
-                {fatal && (
-                    <p className="mb-2 text-sm">
-                        Prazo fatal: {formatPlainDateBR(deadline.fatal_deadline)} →{' '}
-                        <strong className="tabular-nums">{formatPlainDateBR(fatal)}</strong>
-                    </p>
-                )}
-                <PreviewBody preview={d.preview} idle="Informe a data para calcular." />
-            </section>
+            <NewCount d={d} deadline={deadline} />
         </div>
     );
 }
@@ -180,7 +191,7 @@ function submitLabel(decision: Decision, previewFatal: string | null) {
     return decision === 'cancel' ? 'Cancelar o prazo' : 'Manter o prazo';
 }
 
-function ReasonField({ d }: { d: ReturnType<typeof useDecisionForm> }) {
+function ReasonField({ d }: { d: FormState }) {
     const { data, setData, errors } = d.form;
     return (
         <FormField
@@ -212,6 +223,7 @@ export function DecisionForm({
     courtUnits: CourtUnits;
 }) {
     const d = useDecisionForm(review, deadline, suggestedTriggerDate, courtUnits);
+    if (deadline.awaits_check) return <AwaitsCheck />;
     const { data, setData, errors, processing } = d.form;
     return (
         <form onSubmit={d.submit} className="space-y-5" noValidate>

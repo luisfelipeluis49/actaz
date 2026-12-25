@@ -1,6 +1,7 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
+import { type ClientCase, ClientCases } from '../../../components/crm/contact/ClientCases';
 import {
     type Consent,
     type Contact,
@@ -25,7 +26,7 @@ import { ContactFollowUps } from '../../../components/crm/followups/ContactFollo
 import type { FollowUp } from '../../../components/crm/followups/types';
 import { Button, Menu, Notice } from '../../../components/ui';
 import { contactSources, contactTypes, retentionText } from '../../../i18n/crm';
-import { contactMergeText, contactText as text, interactionText } from '../../../i18n/crm-contact';
+import { clientCasesText, contactMergeText, contactText as text, interactionText } from '../../../i18n/crm-contact';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Props {
@@ -34,6 +35,9 @@ interface Props {
     subject: string | null;
     description: string | null;
     consents: Consent[];
+    can_view_cases?: boolean;
+    client_cases?: ClientCase[];
+    can_generate_documents?: boolean;
     can_revoke: boolean;
     can_erase: boolean;
     retention_due: RetentionDue;
@@ -78,6 +82,10 @@ function Actions({ props, log, onTask }: { props: Props; log: InteractionLog; on
                 label={text.moreLabel}
                 trigger={<Button variant="secondary">{text.more}</Button>}
                 items={[
+                    props.can_generate_documents && {
+                        label: clientCasesText.generate,
+                        onSelect: () => router.visit(`/erp/juridico/modelos?contact_id=${props.contact.id}`),
+                    },
                     props.assisted_ids.length > 0 &&
                         active && { label: text.editTriage, onSelect: () => onTask('triage') },
                     erasable && { label: contactMergeText.open, onSelect: () => onTask('merge') },
@@ -195,6 +203,13 @@ export default function ContactDetail(props: Props) {
                         canLog={props.can_log_interactions}
                         linked={props.opportunities}
                     />
+                    {props.can_view_cases && (
+                        <ClientCases
+                            contact={contact}
+                            cases={props.client_cases ?? []}
+                            canCreate={props.can_create_cases}
+                        />
+                    )}
                     <Opportunities props={props} />
                 </div>
                 <Aside props={props} log={log} />

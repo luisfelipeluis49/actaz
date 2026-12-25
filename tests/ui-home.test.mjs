@@ -66,6 +66,7 @@ const PROPS = {
     firm: { id: 1, name: 'Escritório Exemplo', slug: 'exemplo' },
     today: { date: TODAY, period: 'manha', first_name: 'Helena', recess: false },
     kpis: KPIS,
+    deadlines_waiting: 0,
     deadlines: [
         deadline(1, { state: 'overdue', days_left: -3, fatal_date: '2027-03-07' }),
         deadline(2, { case: { id: 9, label: 'Caso sigiloso', is_sealed: true } }),
@@ -297,4 +298,12 @@ await test('blocks without permission or without news are not there', async () =
     }
     const quiet = { publication_ops: { my_pending_reviews: 0, my_reviews: [], stale_tribunals: [] } };
     assert.equal(section(await home(quiet), 'Prazos para revisar'), undefined);
+});
+
+await test('the start page counts every deadline without a responsible person, not only the listed ones', async () => {
+    const page = await home({ deadlines_waiting: 9 });
+    const link = page.querySelector('a[href="/erp/juridico/prazos?needs_assignee=true"]');
+    assert.equal(link.textContent, '9 prazos em aberto precisam de responsável');
+    const quiet = await home();
+    assert.equal(quiet.querySelector('a[href="/erp/juridico/prazos?needs_assignee=true"]') === null, true);
 });

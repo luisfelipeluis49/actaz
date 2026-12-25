@@ -75,7 +75,7 @@ async fn impossible_dates_are_refused(app: Application) -> laravel::Result<()> {
         ("fatal_deadline", "2062-10-09", "fatal_deadline"),
         ("basis", "", "basis"),
         ("reason", "ok", "reason"),
-        ("current_fatal_deadline", "2026-09-28", "workflow"),
+        ("seen_revision", "of-an-older-page", "workflow"),
     ] {
         let form = with(new_date(), field, value);
         set_date(&app, &w.admin, &deadline, form).await.assert_invalid(&[error]);
@@ -118,8 +118,7 @@ async fn a_correction_replaces_the_date_set_by_hand(app: Application) -> laravel
     let w = world(&app).await?;
     let deadline = counted(&app, &w, None).await?;
     set_date(&app, &w.admin, &deadline, new_date()).await.assert_redirect();
-    let form = with(correction(&w), "current_fatal_deadline", "2026-10-09");
-    correct(&app, &w.admin, &deadline, form)
+    correct(&app, &w.admin, &deadline, correction(&w))
         .await
         .assert_redirect_to(page(&deadline));
 

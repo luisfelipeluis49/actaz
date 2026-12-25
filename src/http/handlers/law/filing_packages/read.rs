@@ -13,13 +13,13 @@ use crate::models::filing_package::{
     SEALED_ATTACHMENT_PLACEHOLDER, attachment_role_label, petition_kind_label, status_label,
 };
 use crate::models::{
-    Deadline, FilingAttempt, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, LegalCase, User,
-    VaultDocument,
+    Deadline, FilingPackage, FilingPackageAttachment, FilingPackagePolicy, LegalCase, User, VaultDocument,
 };
 use crate::services::court_filing::checklist::profile_for_code;
 use crate::services::court_filing::{ChannelCapabilitySource, UnresolvedCaseHandoff, find_unresolved_case_handoff};
 use crate::services::vault;
 
+use super::attempts::{PackageAttempts, load_attempts};
 use super::{
     attachment_role_options, load_bot_filing, load_user_names, petition_kind_options, receipt_download_url,
     status_options, summary_row,
@@ -57,7 +57,11 @@ struct PackageAuditFields {
     filed_at: Option<Timestamp>,
     protocol_number: Option<String>,
     secondary_protocol_number: Option<String>,
+    /// Numbers a court gave after the package was already filed, or that nobody could settle.
+    other_court_numbers: Vec<String>,
     protocol_unconfirmed: bool,
+    /// The court's own time for `protocol_number`, to register it by hand.
+    court_filed_at: Option<Timestamp>,
     filing_proof_id: Option<i64>,
     receipt_vault_document_id: Option<i64>,
     receipt_download_url: Option<String>,
@@ -65,6 +69,7 @@ struct PackageAuditFields {
     court_checked_by_user_id: Option<i64>,
     court_checked_by_name: Option<String>,
     court_checked_at: Option<Timestamp>,
+    court_check_reason: Option<String>,
     case_unresolved_handoff: Option<UnresolvedCaseHandoff>,
     revision: i64,
     created_at: Timestamp,
@@ -106,6 +111,8 @@ struct LinkedDeadlineView {
     soft_deadline: civil::Date,
     workflow_status: &'static str,
     workflow_label: &'static str,
+    /// The filing will not be recorded on it (#519).
+    cancelled: bool,
 }
 
 #[derive(Serialize)]
@@ -129,18 +136,6 @@ struct AvailableDocumentView {
     kind: String,
     mime_type: String,
     size_bytes: i64,
-}
-
-#[derive(Serialize)]
-struct AttemptView {
-    id: i64,
-    filer_channel: String,
-    actor_user_id: Option<i64>,
-    actor_name: Option<String>,
-    status: String,
-    error_code: Option<String>,
-    receipt_sha256: Option<String>,
-    created_at: Timestamp,
 }
 
 pub async fn index(
@@ -206,7 +201,7 @@ pub async fn show(
     user.authorize(FilingPackagePolicy::view, &package).await?;
 
     let attachments = load_attachments(&user, ctx.firm.id, package.id).await?;
-    let attempts = load_attempts(ctx.firm.id, package.id).await?;
+    let attempts = load_attempts(&package).await?;
     let linked_deadline = load_linked_deadline(ctx.firm.id, legal_case.id, package.deadline_id).await?;
     let available_documents = load_available_documents(&user, &legal_case).await?;
     let court_profile = profile_for_code(&package.court_code);
@@ -225,7 +220,7 @@ pub async fn show(
             linked_deadline => linked_deadline,
             attachments => attachments,
             available_documents => available_documents,
-            attempts => attempts,
+            attempts => attempts.views,
             attachment_roles => attachment_role_options(),
             can_manage => can_manage,
             can_double_check => can_double_check,
@@ -265,7 +260,7 @@ async fn load_visible_cases(
 async fn build_detail_view(
     pkg: &FilingPackage,
     legal_case: &LegalCase,
-    attempts: &[AttemptView],
+    attempts: &PackageAttempts,
 ) -> laravel::Result<PackageDetailView> {
     let case_unresolved_handoff = find_unresolved_case_handoff(pkg.firm_id, legal_case.id, pkg.id).await?;
     let ids = [
@@ -276,10 +271,15 @@ async fn build_detail_view(
         pkg.court_checked_by_user_id,
     ]
     .into_iter()
-    .flatten()
-    .chain(attempts.iter().filter_map(|a| a.actor_user_id));
+    .flatten();
     let names = load_user_names(ids).await?;
-    assemble_detail_view(pkg, legal_case, &names, case_unresolved_handoff)
+    let mut detail = assemble_detail_view(pkg, legal_case, &names, case_unresolved_handoff)?;
+    detail
+        .audit
+        .other_court_numbers
+        .clone_from(&attempts.other_court_numbers);
+    detail.audit.court_filed_at = attempts.court_filed_at;
+    Ok(detail)
 }
 
 fn assemble_detail_view(
@@ -338,7 +338,9 @@ fn build_audit_fields(
         filed_at: pkg.filed_at,
         protocol_number: pkg.protocol_number_text(),
         secondary_protocol_number: pkg.secondary_protocol_text(),
+        other_court_numbers: Vec::new(),
         protocol_unconfirmed: pkg.protocol_unconfirmed,
+        court_filed_at: None,
         filing_proof_id: pkg.filing_proof_id,
         receipt_vault_document_id: pkg.receipt_vault_document_id,
         receipt_download_url: receipt_download_url(pkg),
@@ -346,6 +348,7 @@ fn build_audit_fields(
         court_checked_by_user_id: pkg.court_checked_by_user_id,
         court_checked_by_name: lookup(pkg.court_checked_by_user_id),
         court_checked_at: pkg.court_checked_at,
+        court_check_reason: pkg.court_check_reason_text(),
         case_unresolved_handoff,
         revision: pkg.revision,
         created_at: pkg.created_at,
@@ -414,29 +417,6 @@ async fn load_attachment_docs(
     Ok(docs.into_iter().map(|d| (d.id, d)).collect())
 }
 
-async fn load_attempts(firm_id: i64, package_id: i64) -> laravel::Result<Vec<AttemptView>> {
-    let rows = FilingAttempt::query()
-        .filter(FilingAttempt::firm_id.eq(firm_id) & FilingAttempt::filing_package_id.eq(package_id))
-        .order_by(FilingAttempt::created_at.desc())
-        .order_by(FilingAttempt::id.desc())
-        .get()
-        .await?;
-    let names = load_user_names(rows.iter().filter_map(|r| r.actor_user_id)).await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| AttemptView {
-            id: row.id,
-            filer_channel: row.filer_channel,
-            actor_name: row.actor_user_id.and_then(|id| names.get(&id).cloned()),
-            actor_user_id: row.actor_user_id,
-            status: row.status,
-            error_code: row.error_code,
-            receipt_sha256: row.receipt_sha256,
-            created_at: row.created_at,
-        })
-        .collect())
-}
-
 async fn load_linked_deadline(
     firm_id: i64,
     case_id: i64,
@@ -457,7 +437,12 @@ async fn load_linked_deadline(
             fatal_deadline: d.fatal_deadline,
             soft_deadline: d.soft_deadline,
             workflow_status: wf.as_str(),
-            workflow_label: wf.label(),
+            workflow_label: if d.cancelled_at.is_some() {
+                "Cancelado"
+            } else {
+                wf.label()
+            },
+            cancelled: d.cancelled_at.is_some(),
         }
     }))
 }

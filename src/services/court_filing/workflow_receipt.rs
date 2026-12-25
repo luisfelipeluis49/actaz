@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::models::deadline_workflow::{self, WorkflowStatus};
 use crate::models::filing_package::{ATTEMPT_STATUS_SUBMITTED, STATUS_FILED, STATUS_SUBMITTING};
 use crate::models::{Deadline, FilingAttempt, FilingPackage, LegalCase};
+use crate::services::court_filing::workflow_attempts::{NewAttempt, insert_attempt_tx};
 use crate::services::court_filing::workflow_claim::MANIFEST_V1_NOT_COMPARABLE;
 use crate::services::court_filing::workflow_helpers::{
     check_revision, conflicting_protocol_sha256, insert_activity_tx, lock_package, reject_terminal,
@@ -28,7 +29,7 @@ pub(super) struct FiledRecord<'a> {
 pub(super) struct DeadlinePrecheck {
     pub deadline_id: i64,
     pub legal_case_id: i64,
-    pub late: bool,
+    pub filed_at: Timestamp,
     pub time_zone: String,
 }
 
@@ -38,7 +39,7 @@ impl DeadlinePrecheck {
             deadline_id: self.deadline_id,
             legal_case_id: self.legal_case_id,
             filing_proof_id,
-            late: self.late,
+            filed_at: self.filed_at,
             time_zone: self.time_zone,
         }
     }
@@ -48,7 +49,7 @@ pub(super) struct DeadlineFilingPlan {
     pub deadline_id: i64,
     pub legal_case_id: i64,
     pub filing_proof_id: i64,
-    pub late: bool,
+    pub filed_at: Timestamp,
     pub time_zone: String,
 }
 
@@ -85,11 +86,10 @@ pub(super) async fn prepare_deadline_precheck(
         return Ok(None);
     }
     let time_zone = deadline_workflow::court_time_zone(&deadline, legal_case).await?;
-    let late = deadline_workflow::filed_after(filed_at, deadline.fatal_deadline, &time_zone)?;
     Ok(Some(DeadlinePrecheck {
         deadline_id: deadline.id,
         legal_case_id: legal_case.id,
-        late,
+        filed_at,
         time_zone,
     }))
 }
@@ -108,17 +108,17 @@ pub(super) async fn finalize_filed_tx(
     let locked = lock_claimed_for_finalize_tx(tx, firm_id, package_id, claimed_revision).await?;
     let replaced_unconfirmed_sha = replaced_unconfirmed_protocol_sha256(&locked, record.protocol_plain);
     let conflict_sha = finalize_conflict_sha(&locked, record.protocol_plain);
-    let attempt = insert_attempt_returning(
-        tx,
-        locked.firm_id,
-        locked.id,
-        record.channel,
-        actor_id,
-        ATTEMPT_STATUS_SUBMITTED,
-        None,
-        Some(record.receipt_sha256),
-    )
-    .await?;
+    let new_attempt = NewAttempt {
+        channel: record.channel,
+        actor_user_id: actor_id,
+        status: ATTEMPT_STATUS_SUBMITTED,
+        receipt_sha256: Some(record.receipt_sha256),
+        protocol_plain: Some(record.protocol_plain),
+        // A date typed by a person is not the court's word.
+        court_filed_at: (record.channel != "manual").then_some(record.filed_at),
+        ..NewAttempt::default()
+    };
+    let attempt = insert_attempt_tx(tx, &locked, new_attempt).await?;
     let package = update_package_filed(tx, locked.firm_id, locked.id, actor_id, record).await?;
     let advanced_deadline = maybe_advance_deadline_tx(tx, locked.firm_id, actor_id, deadline_plan).await?;
     let audit = FiledAuditMeta {
@@ -219,7 +219,9 @@ async fn maybe_advance_deadline_tx(
         return Ok(None);
     }
     let updated = update_deadline_filed_tx(tx, locked_dl.id, firm_id).await?;
-    log_deadline_filed_tx(tx, firm_id, actor_id, plan).await?;
+    // By the date in force now: it may have changed since the package was sent (#519).
+    let late = deadline_workflow::filed_after(plan.filed_at, updated.fatal_deadline, &plan.time_zone)?;
+    log_deadline_filed_tx(tx, firm_id, actor_id, plan, late).await?;
     Ok(Some(updated))
 }
 
@@ -248,6 +250,7 @@ async fn log_deadline_filed_tx(
     firm_id: i64,
     actor_id: i64,
     plan: &DeadlineFilingPlan,
+    late: bool,
 ) -> laravel::Result<()> {
     insert_activity_tx(
         tx,
@@ -261,7 +264,7 @@ async fn log_deadline_filed_tx(
             "from": WorkflowStatus::InProgress.as_str(),
             "to": WorkflowStatus::Filed.as_str(),
             "filing_proof_id": plan.filing_proof_id,
-            "after_fatal_deadline": plan.late,
+            "after_fatal_deadline": late,
             "time_zone": plan.time_zone,
         }),
     )
@@ -299,37 +302,6 @@ async fn update_package_filed(
     .bind(firm_id)
     .bind(package_id)
     .select_as::<FilingPackage>()
-    .await?
-    .into_iter()
-    .next()
-    .ok_or_else(|| laravel::abort(500))
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn insert_attempt_returning(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    package_id: i64,
-    channel: &str,
-    actor_user_id: i64,
-    status: &str,
-    error_code: Option<&str>,
-    receipt_sha256: Option<&str>,
-) -> laravel::Result<FilingAttempt> {
-    tx.query(
-        "INSERT INTO filing_attempts (
-            firm_id, filing_package_id, filer_channel, actor_user_id, status, error_code, receipt_sha256, created_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())
-        RETURNING *",
-    )
-    .bind(firm_id)
-    .bind(package_id)
-    .bind(channel)
-    .bind(actor_user_id)
-    .bind(status)
-    .bind(error_code)
-    .bind(receipt_sha256)
-    .select_as::<FilingAttempt>()
     .await?
     .into_iter()
     .next()

@@ -28,14 +28,26 @@ the history, the notice to the responsible person, and the double check, which s
 When: only while the deadline is in triage, assigned or in progress. A filed, completed or cancelled one is refused. A
 returned filing goes back to in progress, and can change again.
 
+While a filing waits for the double check, the open reviews of its deadline wait too: neither a calendar proposal nor a
+publication review can be decided, not even discarded. If the filing is returned, the new date matters again. So the review
+stays and says why it can't be decided yet.
+
 A deadline never moves to another case. Its proofs, its publication and its history belong to the case. The wrong one is
 cancelled and a new one is made.
 
 ### 2. The date on the screen is the date that is saved
 
-Each request carries the fatal date the person saw (`current_fatal_deadline`). If someone else changed the deadline
-meanwhile, it is refused. A correction also carries the new date of the preview (`confirmed_fatal_deadline`). If the engine
-now gives another one, it is refused. The change runs in a transaction that locks the deadline.
+Each request carries the revision of the deadline the person opened (`seen_revision`, `Deadline::revision`: a hash of the
+dates and of all facts of the count). If anything of it changed meanwhile, the request is refused, also when the fatal date
+is the same. The page keeps the revision from the moment it was opened. A refusal brings fresh dates but keeps what was typed for
+the old ones, so a second press is refused again until the page is reloaded.
+
+A correction also carries the new date of the preview (`confirmed_fatal_deadline`). If the engine now gives another one, it is
+refused. The change runs in a transaction that locks the deadline.
+
+The steps of the work (assign, start, file, approve, return) lock the deadline too and check their rule on the locked row.
+A filing can't land on a deadline cancelled a moment before, and "late" is judged by the date in force. The proof is
+uploaded before the lock. If the filing is refused, its file is deleted and no row is written.
 
 ### 3. A date set by hand is not a count
 
@@ -46,7 +58,12 @@ parties (191), or another one explained in the reason. A substantive deadline ta
 The trail keeps the steps of the count, marks the former due date as replaced and adds the new one with its article. The
 date is never moved to the next working day: the decision may name that very day, so ActaZ shows a warning and keeps the
 earlier date. A calendar change proposes nothing for such a deadline, because there is no count to repeat. Correcting it
-later puts the count back.
+later, or recalculating it in a publication review, puts the count back. Both pages say so before the person saves.
+
+A ciência in the Domicílio for the same act does not move a date set by hand, nor the date of a filed deadline. It also makes no
+second deadline, because two open deadlines for one act are two chances to work on the wrong one. The communication is
+linked to the deadline that exists, the portal date is stored as a fact, the history gets a row, and the people who can decide get a notice with
+the date the portal would give. If the person corrects the deadline later, the portal date is part of the count.
 
 ### 4. Nothing is erased
 
@@ -57,25 +74,35 @@ act. The reason is encrypted, because it may describe a sealed case. It is never
 Agenda, reminders, start page and lists read the deadline itself, so they follow the new date without a copy. A pending
 proposal for the old dates is closed. Reminders repeat for the new date, because their key holds the date.
 
+When a deadline is cancelled by hand and no other live deadline came from its publication, the publication goes back to the inbox:
+the wrong deadline is gone, but the act still needs one. A publication the court itself cancelled stays closed. A cancelled
+deadline is shown as cancelled in the Domicílio and in a filing package, and a new package can't be made for it.
+
 ### 5. One rule for the responsible person
 
 `services::deadline_assignees` is the only place that says who may answer for a deadline: an active member with
 `law.cases.view` and `law.cases.manage` who may see the case. The forms (`GET /erp/juridico/prazos/responsaveis`), creation in all
-its ways and "Trocar" use it.
+its ways and "Trocar" use it. Hearings and examinations need less: `can_open`, an active member who may see the case.
 
 If the chosen person only lacks access to a case that is not sealed, and the user may change the case, the form offers to
 put them on the team in the same step. This is a box to tick, never automatic, because it shows them the whole case. For a sealed case the
-form offers nobody else, and the refusal has the same words for a member without access and for an unknown id.
+form offers nobody else, and the refusal has the same words for a member without access and for an unknown id. Whoever sees the
+case only by an emergency access can't add anybody (`LegalCasePolicy::manage_access`, ADR 0064), so a visit of some hours never
+becomes a permanent access of someone else.
 
 ### 6. Lost access is read, not stored
 
 A person can lose access in many ways: off the team, a higher level, a seal, another profile. A stored mark would miss one
-of them. So "needs a new responsible person" is worked out each time from the current rules. It shows on top of
-Prazos, on the start page, on the deadline and in its row. An hourly job (`notifications.stranded_deadlines.sweep`) tells the
-people who can act, once per person and fatal date. The daily reminders go to them as well.
+of them. So "needs a responsible person" is worked out each time from the current rules. It is true for an open deadline whose
+person can no longer do the work, and for one that never had a person. It shows on top of Prazos (the nearest five, with a link
+to all of them, `?needs_assignee=true`), on the start page (the number of all, not only of the listed ones), on the deadline and in
+its row. An hourly job (`notifications.stranded_deadlines.sweep`) tells the people who can act, once per person and fatal date. The
+daily reminders go to them as well. A deadline the Domicílio makes without a person is announced at once.
 
-They are the case's lawyer, else the administrators, else anyone who works on cases, always only if they may see the case. The words are
-"precisa de novo responsável", without the reason, because on a sealed case the reason would tell who has access.
+The people who can act are chosen by what they can do, not by what they can see: the case's lawyer, else the
+administrators, else anyone else, each only if they could take the deadline themselves. A person who still sees the case but may no longer
+work on deadlines keeps hearing of it, but never alone. Only if nobody in the firm could take it, it goes to whoever sees the case. The
+words are "precisa de responsável", without the reason, because on a sealed case the reason would tell who has access.
 
 ### 7. No case is presumed
 
@@ -86,5 +113,7 @@ Other forms that took the first case, client or person of a list now start empty
 
 - No new webhook event: `deadline.created` now also goes out for deadlines made from a publication, a hearing or an
   examination. An integration that needs changed dates has to read the deadline again.
-- "Precisa de novo responsável" costs one access check per responsible person when a list is opened.
+- "Precisa de responsável" costs one access check per responsible person when a list is opened.
+- Lists that are cut (the public API, 100 rows, and the assistant's tool, 30) give the open deadlines first, the nearest on top, and say
+  how many there are (`services::deadline_listing`). Before, they gave the oldest rows, so a busy firm saw only closed work.
 - A deadline of a case nobody may see is told to nobody. The seal rules keep at least one member on the list.

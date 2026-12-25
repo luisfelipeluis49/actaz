@@ -11,10 +11,11 @@ use crate::models::filing_credential::{
     PROVIDER_A1_VAULT, STATUS_ACTIVE, STATUS_REVOKED,
 };
 use crate::models::{FilingCredential, FilingCredentialPolicy, Firm, User, record_activity};
-use crate::services::court_filing::credentials::a1_inspect::{InspectedA1Certificate, inspect_a1_for_member};
+use crate::services::court_filing::credentials::a1_inspect::{InspectedA1Certificate, inspect_own_a1};
 use crate::services::court_filing::credentials::crypto::{
     PURPOSE_A1_PFX, PURPOSE_A1_PIN, SecretBytes, aad, encrypt_field, generate_dek, wrap_dek,
 };
+use crate::services::court_filing::credentials::member_cpf::require_recorded_cpf_tx;
 use crate::services::court_filing::credentials::usage::{append_usage_log, append_usage_log_tx};
 use crate::services::retention::with_erasure;
 
@@ -148,11 +149,12 @@ pub async fn enroll_a1_certificate(
         ));
     }
     validate_a1_consent_and_label(&input)?;
-    let inspected = inspect_a1_for_member(firm.id, actor.id, &input.pfx_bytes, &input.pin).await?;
+    let (inspected, holder_cpf) = inspect_own_a1(firm.id, actor.id, &input.pfx_bytes, &input.pin).await?;
     verify_confirmed_fingerprint(input.confirmed_fingerprint.as_deref(), &inspected)?;
 
     let cred_id = db::transaction(async |tx| {
         ensure_a1_custody_enabled_tx(tx, firm.id).await?;
+        require_recorded_cpf_tx(tx, firm.id, actor.id, &holder_cpf).await?;
         let id = insert_a1_tx(tx, firm.id, actor.id, &input, &inspected).await?;
         log_enrolled_tx(tx, firm.id, id, actor.id).await?;
         Ok(id)

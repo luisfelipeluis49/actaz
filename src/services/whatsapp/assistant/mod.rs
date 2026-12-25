@@ -1,9 +1,11 @@
 mod inbound;
 mod intake;
 mod replies;
+mod waiting;
 
 pub use inbound::{claim_privacy_notice, handle_inbound};
 pub use replies::{deterministic_fallback_message, deterministic_privacy_notice, flag_post_opt_out_inbound};
+pub(crate) use waiting::{claim_window_answer, release_window_answer};
 
 use serde::{Deserialize, Serialize};
 

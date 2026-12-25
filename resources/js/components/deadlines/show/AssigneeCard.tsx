@@ -94,7 +94,9 @@ export function AssigneeCard({ canAssign, ...reassign }: AssigneeCardProps) {
             </div>
             {needs_assignee && (
                 <p className="mt-3 text-sm font-medium text-warning-emphasis">
-                    Este prazo precisa de novo responsável: esta pessoa não pode mais cuidar dele.
+                    {name
+                        ? 'Este prazo precisa de novo responsável: esta pessoa não pode mais cuidar dele.'
+                        : 'Ninguém responde por este prazo ainda: escolha uma pessoa.'}
                 </p>
             )}
         </Section>

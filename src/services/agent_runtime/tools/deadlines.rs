@@ -8,6 +8,7 @@ use laravel::time::civil::Date;
 use crate::models::deadline::kind_name;
 use crate::models::{Deadline, DeadlinePolicy, LegalCase, PublicationReview};
 use crate::services::agent_runtime::case_context::{open_case_ids, visible_case_titles};
+use crate::services::deadline_listing::open_first;
 use crate::support::deadlines::DeadlineKind;
 use crate::support::legal_notes::shown_citation;
 use crate::support::local_time::local_today;
@@ -18,14 +19,19 @@ use super::*;
 const DEFAULT_DAYS: i64 = 7;
 const MAX_DAYS: i64 = 60;
 const MAX_LISTED: u64 = 30;
+/// Never a date of the assistant's own, and never "calculated" for one that a person set (#519).
+const DATES_NOTE: &str = "Repita as datas como estão. Elas vêm do motor de prazos, exceto quando date_set_by_hand é \
+                          true: essas foram informadas por uma pessoa, com base em decisão ou acordo.";
 
 pub(super) const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "list_case_deadlines",
         title: "Consultando os prazos do processo",
-        description: "Lista prazos processuais civis, processuais penais e materiais já calculados deterministicamente pelo \
-                      sistema. civil_count_in_criminal_case = true é um prazo de processo penal contado em dias úteis: \
-                      avise que a data pode ser tarde demais e que precisa ser corrigida em Prazos.",
+        description: "Lista os prazos processuais civis, processuais penais e materiais do processo como estão no \
+                      sistema: primeiro os em aberto, do mais próximo ao mais distante, depois os encerrados. truncated \
+                      diz se a lista foi cortada. civil_count_in_criminal_case = true é um prazo de processo penal \
+                      contado em dias úteis: avise que a data pode ser tarde demais e que precisa ser corrigida em \
+                      Prazos.",
         input_schema: cases::case_id_schema,
         effect: ToolEffect::Read,
         permission: Some("law.cases.view"),
@@ -36,7 +42,7 @@ pub(super) const TOOLS: &[ToolSpec] = &[
         name: "listar_prazos_abertos",
         title: "Consultando os prazos em aberto",
         description: "Lista os prazos em aberto dos processos visíveis ao usuário que vencem nos próximos dias, e \
-                      também os já vencidos. As datas interna e fatal são as calculadas pelo sistema.",
+                      também os já vencidos. As datas interna e fatal são as registradas no sistema.",
         input_schema: open_deadlines_schema,
         effect: ToolEffect::Read,
         permission: Some("law.cases.view"),
@@ -63,16 +69,13 @@ async fn case_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     let open_case = cases::require_open_case(ctx, args, allowed, denial).await?;
     let case_id = open_case.id;
 
-    let deadlines = Deadline::query()
-        .filter(Deadline::firm_id.eq(ctx.firm_id) & Deadline::legal_case_id.eq(case_id))
-        .order_by(Deadline::fatal_deadline.asc())
-        .limit(30)
-        .get()
-        .await?;
+    let scope = Deadline::firm_id.eq(ctx.firm_id) & Deadline::legal_case_id.eq(case_id);
+    let listed = open_first(scope, MAX_LISTED).await?;
+    let (total, truncated) = (listed.total, listed.truncated());
     let criminal = !criminal_case_ids(ctx.firm_id, vec![case_id]).await?.is_empty();
     let mut citations = Vec::new();
     let mut items = Vec::new();
-    for deadline in deadlines {
+    for deadline in listed.deadlines {
         if !DeadlinePolicy::view(ctx.user, &deadline).await {
             continue;
         }
@@ -81,7 +84,13 @@ async fn case_deadlines(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     }
     citations.push(cases::citation_of(open_case.id, &open_case.title));
     Ok(ToolExecutionOutput::for_case(
-        json!({ "legal_case_id": case_id, "deadlines": items }),
+        json!({
+            "legal_case_id": case_id,
+            "total": total,
+            "truncated": truncated,
+            "deadlines": items,
+            "note": DATES_NOTE,
+        }),
         citations,
         case_id,
     ))
@@ -145,10 +154,11 @@ fn open_deadlines_output(
         "truncated": total > MAX_LISTED,
         "deadlines": deadlines.iter().map(|deadline| listing.entry(deadline)).collect::<Vec<_>>(),
         "restricted_count": restricted,
-        "note": "As datas vêm do motor de prazos: repita-as como estão. restricted_count são prazos de processos \
-                 restritos, que devem ser consultados no módulo Prazos. civil_count_in_criminal_case = true é um prazo \
-                 de processo penal contado em dias úteis: avise que a data pode ser tarde demais e que precisa ser \
-                 corrigida em Prazos.",
+        "note": format!(
+            "{DATES_NOTE} restricted_count são prazos de processos restritos, que devem ser consultados no módulo \
+             Prazos. civil_count_in_criminal_case = true é um prazo de processo penal contado em dias úteis: avise que \
+             a data pode ser tarde demais e que precisa ser corrigida em Prazos."
+        ),
     });
     output
 }
@@ -186,6 +196,7 @@ impl Listing {
                 && counted_as_civil(deadline),
             "soft_deadline": deadline.soft_deadline.to_string(),
             "fatal_deadline": deadline.fatal_deadline.to_string(),
+            "date_set_by_hand": deadline.hand_basis.is_some(),
             "overdue": deadline.fatal_deadline < self.today,
             "workflow_status": deadline.workflow(),
             "assigned_to_user": deadline.assignee_id == Some(self.user_id),
@@ -236,6 +247,7 @@ fn deadline_entry(deadline: &Deadline, criminal_case: bool) -> Value {
         "publication_date": deadline.publication_date.map(|v| v.to_string()),
         "soft_deadline": deadline.soft_deadline.to_string(),
         "fatal_deadline": deadline.fatal_deadline.to_string(),
+        "date_set_by_hand": deadline.hand_basis.is_some(),
         "workflow_status": deadline.workflow_status,
         "completed_at": deadline.completed_at.map(|v| v.to_string()),
         "cancelled_at": deadline.cancelled_at.map(|v| v.to_string()),

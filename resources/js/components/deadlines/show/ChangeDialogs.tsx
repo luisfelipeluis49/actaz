@@ -1,4 +1,5 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
+import { useState } from 'react';
 
 import { FormField, Input, Notice, Select, Textarea } from '../../ui';
 import { CalculationWarnings } from '../CalculationTrail';
@@ -98,7 +99,11 @@ function DatePreview({ deadline, data }: { deadline: DeadlineDetail; data: DateD
     );
 }
 
+/** The revision when the dialog opened: a refusal brings a fresh deadline and keeps what was typed for the old one. */
+const useOpenedRevision = ({ revision }: DeadlineDetail) => useState(revision)[0];
+
 function useSetDate({ deadline, onClose }: ChangeDialogProps) {
+    const seen_revision = useOpenedRevision(deadline);
     const form = useForm<DateData>({
         fatal_deadline: '',
         basis: '',
@@ -109,7 +114,7 @@ function useSetDate({ deadline, onClose }: ChangeDialogProps) {
         form.transform((data) => ({
             ...data,
             soft_offset_days: data.soft_offset_days === '' ? null : Number(data.soft_offset_days),
-            current_fatal_deadline: deadline.fatal_deadline,
+            seen_revision,
         }));
         form.put(`${deadlinePath(deadline.id)}/data`, { preserveScroll: true, onSuccess: onClose });
     };
@@ -141,9 +146,10 @@ export function SetDateDialog({ bases, ...change }: ChangeDialogProps & { bases:
 }
 
 export function CancelDialog({ deadline, onClose }: ChangeDialogProps) {
+    const seen_revision = useOpenedRevision(deadline);
     const form = useForm({ reason: '' });
     const save = () => {
-        form.transform((data) => ({ ...data, current_fatal_deadline: deadline.fatal_deadline }));
+        form.transform((data) => ({ ...data, seen_revision }));
         form.post(`${deadlinePath(deadline.id)}/cancelamento`, { preserveScroll: true, onSuccess: onClose });
     };
     return (

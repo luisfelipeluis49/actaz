@@ -24,14 +24,15 @@ async fn a_deadline_whose_person_lost_access_comes_up_for_someone_else(app: Appl
         .acting_as(&w.admin)
         .await
         .assert_inertia()
-        .has_count("needs_assignee", 1)
-        .equals("needs_assignee.0.id", deadline.id)
+        .equals("needs_assignee.total", 1)
+        .equals("needs_assignee.nearest.0.id", deadline.id)
         .equals("deadlines.0.needs_assignee", true);
     app.get("/erp")
         .acting_as(&w.admin)
         .await
         .assert_inertia()
-        .equals("deadlines.0.needs_assignee", true);
+        .equals("deadlines.0.needs_assignee", true)
+        .equals("deadlines_waiting", 1);
     app.get(page(&deadline))
         .acting_as(&w.admin)
         .await
@@ -41,7 +42,7 @@ async fn a_deadline_whose_person_lost_access_comes_up_for_someone_else(app: Appl
         .acting_as(&w.lawyer)
         .await
         .assert_inertia()
-        .has_count("needs_assignee", 0);
+        .equals("needs_assignee.total", 0);
 
     app.post(format!("{}/atribuicao", page(&deadline)))
         .acting_as(&w.admin)
@@ -52,7 +53,7 @@ async fn a_deadline_whose_person_lost_access_comes_up_for_someone_else(app: Appl
         .acting_as(&w.admin)
         .await
         .assert_inertia()
-        .has_count("needs_assignee", 0);
+        .equals("needs_assignee.total", 0);
     Ok(())
 }
 

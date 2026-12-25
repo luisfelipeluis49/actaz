@@ -56,6 +56,9 @@ Rules worth spelling out:
 - **Older rows** (before the migration) were backfilled: `completed` when `completed_at` was set, `assigned` with an
   assignee, `triage` otherwise. Rows created by factories or other code with a NULL column are read the same way by
   `Deadline::workflow()` and by the list filter (`deadline_workflow::status_condition`).
+- **Two people at once (#519).** Every action reads the deadline again, locked, and checks the table above on that row.
+  A page opened before a cancellation or a filing changes nothing. "Late" is judged by the fatal date in force. The proof
+  file is uploaded first and deleted when the filing is refused, so no proof stays without its filing.
 - **Cancelled deadlines (#91)** are closed: a deadline is open when `completed_at IS NULL AND cancelled_at IS NULL`.
   Every action on a cancelled deadline is refused.
 
@@ -168,7 +171,12 @@ Decisions and reasons: [ADR 0097](../adr/0097-changing-a-deadline.md).
 - The double check shows the changes of the dates beside the proof, so the second person knows that the date is not the
   first one.
 - The responsible person gets a notice, unless they made the change.
-- **Lost access:** when the responsible person can no longer see the case or work on deadlines, the deadline asks for someone
-  else on Prazos, on the start page and on its own page. An hourly check sends one notice to the people who can act. A
-  filed deadline waits for the double check and does not ask.
-- **From the Domicílio:** the lawyer of the case is responsible if they can do the work. If not, the deadline is made in triage.
+- Each form carries the revision of the deadline it was opened on (`seen_revision`). If the dates or any fact changed meanwhile,
+  it is refused until the page is reloaded.
+- **Nobody responsible, or lost access:** a deadline without a responsible person, or whose person can no longer see the case or work
+  on deadlines, asks for someone on Prazos, on the start page and on its own page. An hourly check sends one notice to the
+  people who can take it or give it to someone. A filed deadline waits for the double check and does not ask.
+- **Reviews of a filed deadline** (calendar or publication) wait for the double check. They can be decided after it was
+  returned.
+- **A cancelled deadline** sends its publication back to the inbox when no other live deadline came from it.
+- **From the Domicílio:** the lawyer of the case is responsible if they can do the work. If not, the deadline is made in triage and the people who can take it get a notice at once.

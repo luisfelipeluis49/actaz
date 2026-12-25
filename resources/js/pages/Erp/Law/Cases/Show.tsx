@@ -6,6 +6,7 @@ import { buttonClasses, cn } from '@/components/ui';
 import CaseCourtEvents from '../../../../components/hearings/CaseCourtEvents';
 import type { CourtEventsSection } from '../../../../components/hearings/types';
 import AccessLog from '../../../../components/law/cases/AccessLog';
+import CaseAccessPanel, { type CaseAccess } from '../../../../components/law/cases/CaseAccessPanel';
 import CaseActivity, { type ActivityRow } from '../../../../components/law/cases/CaseActivity';
 import {
     CaseActions,
@@ -66,6 +67,9 @@ interface Props {
     tasks: TaskRow[];
     activity: ActivityRow[];
     confidentiality: Confidentiality;
+    /** Who sees the case; absent for a sealed one, which has `confidentiality`. */
+    access?: CaseAccess | null;
+    can_generate_documents?: boolean;
     can_manage_portal: boolean;
     portal_enabled: boolean;
     portal_status_summary: string | null;
@@ -165,7 +169,8 @@ function Documents(props: Props) {
 
 /** What the client sees, and who may see the case. Secrecy leads when the case is sealed. */
 function PortalAndSecrecy(props: Props) {
-    const { legal_case: c, confidentiality } = props;
+    const { legal_case: c, confidentiality, access } = props;
+    const { auth } = usePage<{ auth?: { user?: { id?: number } | null } }>().props;
     const portal = (
         <CasePortalPanel
             caseId={c.id}
@@ -182,8 +187,11 @@ function PortalAndSecrecy(props: Props) {
     if (!confidentiality.is_sealed) {
         return (
             <SideBySide stacked={props.portal_enabled}>
-                {portal}
-                {secrecy}
+                {access && <CaseAccessPanel caseId={c.id} access={access} userId={auth?.user?.id} />}
+                <div className="min-w-0 space-y-6">
+                    {portal}
+                    {secrecy}
+                </div>
             </SideBySide>
         );
     }
@@ -251,27 +259,39 @@ function usePartsOf(props: Props): CasePart[] {
     ];
 }
 
+function Identity({ legal_case, client, confidentiality, access }: Props) {
+    return (
+        <CaseIdentity
+            legalCase={legal_case}
+            sealed={confidentiality.is_sealed}
+            level={access?.level}
+            client={
+                client && (
+                    <span>
+                        Cliente: <ClientName client={client} />
+                    </span>
+                )
+            }
+        />
+    );
+}
+
 export default function Show(props: Props) {
-    const { firm, legal_case: c, client, confidentiality } = props;
+    const { firm, legal_case: c, confidentiality } = props;
     const parts = usePartsOf(props);
     return (
         <ErpLayout
             firmName={firm.name}
             title={c.title}
-            description={
-                <CaseIdentity
+            description={<Identity {...props} />}
+            actions={
+                <CaseActions
                     legalCase={c}
-                    sealed={confidentiality.is_sealed}
-                    client={
-                        client && (
-                            <span>
-                                Cliente: <ClientName client={client} />
-                            </span>
-                        )
-                    }
+                    canManage={props.can_manage}
+                    canGenerate={props.can_generate_documents}
+                    confidentiality={confidentiality}
                 />
             }
-            actions={<CaseActions legalCase={c} canManage={props.can_manage} confidentiality={confidentiality} />}
         >
             <Head title={`${c.title} — ActaZ`} />
             <FlashToast />

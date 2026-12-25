@@ -33,6 +33,8 @@ pub struct DeadlineFilters {
     pub legal_case_id: Option<i64>,
     /// Work workflow status (#29).
     pub workflow_status: Option<WorkflowStatus>,
+    /// Only the deadlines nobody can answer for (#519).
+    pub needs_assignee: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -49,7 +51,7 @@ struct DeadlineRow {
     urgency: Urgency,
     calculation: Option<serde_json::Value>,
     workflow_status: WorkflowStatus,
-    /// The responsible person can no longer do the work (#519).
+    /// Nobody answers for it, or a person who can no longer do the work (#519).
     needs_assignee: bool,
 }
 
@@ -72,7 +74,12 @@ pub struct MemberOption {
     pub name: String,
 }
 
-async fn open_deadlines(user: &User, firm_id: i64, filters: &DeadlineFilters) -> laravel::Result<Vec<Deadline>> {
+async fn open_deadlines(
+    user: &User,
+    firm_id: i64,
+    filters: &DeadlineFilters,
+    waiting: &[Deadline],
+) -> laravel::Result<Vec<Deadline>> {
     let mut query = Deadline::query().filter(Deadline::open_visible_to(user.id, firm_id));
     if let Some(assignee_id) = filters.assignee_id {
         query = query.filter(Deadline::assignee_id.eq(assignee_id));
@@ -82,6 +89,10 @@ async fn open_deadlines(user: &User, firm_id: i64, filters: &DeadlineFilters) ->
     }
     if let Some(status) = filters.workflow_status {
         query = query.filter(workflow_status_condition(status));
+    }
+    if filters.needs_assignee == Some(true) {
+        let ids: Vec<i64> = waiting.iter().map(|deadline| deadline.id).collect();
+        query = query.filter(Deadline::id.is_in(ids));
     }
     query
         .order_by(Deadline::fatal_deadline.asc())
@@ -145,11 +156,11 @@ pub async fn index(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DeadlinePolicy::view_any, ctx.firm.id).await?;
 
-    let deadlines = open_deadlines(&user, ctx.firm.id, &filters).await?;
+    let waiting = stranded(ctx.firm.id, Deadline::open_visible_to(user.id, ctx.firm.id)).await?;
+    let deadlines = open_deadlines(&user, ctx.firm.id, &filters, &waiting).await?;
     let cases = firm_cases(&user, ctx.firm.id).await?;
     let members = firm_members(ctx.firm.id).await?;
     let today = laravel::now().in_tz(FIRM_TIMEZONE)?.date();
-    let waiting = stranded(ctx.firm.id, Deadline::open_visible_to(user.id, ctx.firm.id)).await?;
     let rows = deadline_rows(ctx.firm.id, deadlines, &cases, &members, today, &waiting).await?;
     let reviews = review_rows(&user, ctx.firm.id, &cases).await?;
     let civil = civil_counts_in_criminal_cases(user.id, ctx.firm.id).await?;
@@ -292,7 +303,16 @@ pub async fn firm_members(firm_id: i64) -> laravel::Result<Vec<MemberOption>> {
     Ok(members)
 }
 
-/// A deadline whose responsible person can no longer do its work, whatever the filters of the list (#519).
+/// How many waiting deadlines the notice names; the others are one link away.
+const WAITING_NAMED: usize = 5;
+
+/// The deadlines that need a responsible person, whatever the filters of the list (#519).
+#[derive(Serialize)]
+struct Waiting {
+    total: usize,
+    nearest: Vec<WaitingRow>,
+}
+
 #[derive(Serialize)]
 struct WaitingRow {
     id: i64,
@@ -301,17 +321,20 @@ struct WaitingRow {
     fatal_deadline: civil::Date,
 }
 
-fn waiting_rows(waiting: Vec<Deadline>, cases: &[CaseOption]) -> Vec<WaitingRow> {
+fn waiting_rows(waiting: Vec<Deadline>, cases: &[CaseOption]) -> Waiting {
     let label = |id: i64| cases.iter().find(|c| c.id == id).map(case_label).unwrap_or_default();
-    waiting
+    let total = waiting.len();
+    let nearest = waiting
         .into_iter()
+        .take(WAITING_NAMED)
         .map(|deadline| WaitingRow {
             id: deadline.id,
             case_label: label(deadline.legal_case_id),
             title: deadline.title,
             fatal_deadline: deadline.fatal_deadline,
         })
-        .collect()
+        .collect();
+    Waiting { total, nearest }
 }
 
 /// An open deadline of a criminal case that was counted as civil, with the date of the criminal count (#519).
@@ -355,6 +378,8 @@ struct ReviewRow {
     proposed_soft_deadline: civil::Date,
     reason: String,
     calculation: serde_json::Value,
+    /// Filed: the review waits for the double check (#519).
+    awaits_check: bool,
 }
 
 /// The pending proposals of the cases the user may see, and only those (#399).
@@ -383,6 +408,7 @@ async fn review_rows(user: &User, firm_id: i64, cases: &[CaseOption]) -> laravel
             proposed_soft_deadline: review.proposed_soft_deadline,
             calculation: shown_calculation(review.proposed_calculation),
             reason: shown_citation(&review.reason),
+            awaits_check: deadline.awaits_double_check(),
         });
     }
     Ok(rows)

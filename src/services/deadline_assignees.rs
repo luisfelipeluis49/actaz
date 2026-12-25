@@ -65,7 +65,7 @@ pub async fn candidates(actor: &User, legal_case: &LegalCase) -> laravel::Result
     Ok(found)
 }
 
-/// The members who may answer for a hearing or an examination: they see the case, whatever their role.
+/// The members who may answer for a hearing or an examination: they can open the case, whatever their role.
 pub async fn members_who_see(legal_case: &LegalCase) -> laravel::Result<Vec<Person>> {
     let mut people = Vec::new();
     for person in members_with(legal_case.firm_id, VIEW_PERMISSION).await? {
@@ -76,8 +76,16 @@ pub async fn members_who_see(legal_case: &LegalCase) -> laravel::Result<Vec<Pers
     Ok(people)
 }
 
+/// The rule of [`members_who_see`] for one person.
+pub async fn can_open(user_id: i64, legal_case: &LegalCase) -> laravel::Result<bool> {
+    let firm_id = legal_case.firm_id;
+    Ok(FirmUser::user_has_permission(user_id, firm_id, VIEW_PERMISSION).await?
+        && LegalCase::can_view_id(user_id, firm_id, Some(legal_case.id)).await?)
+}
+
+/// Whoever sees the case only by an emergency access may not give access to anybody (#519, ADR 0064).
 async fn may_add_to_team(actor: &User, legal_case: &LegalCase) -> bool {
-    !legal_case.is_sealed && LegalCasePolicy::update(actor, legal_case).await
+    LegalCasePolicy::manage_access(actor, legal_case).await
 }
 
 /// Refuses a person who could not do the work. With `add_to_team`, a member who only lacks access to a case that is
@@ -117,33 +125,39 @@ pub async fn settle(actor: &User, legal_case: &LegalCase, choice: Choice) -> lar
     Ok(())
 }
 
-/// Whether the deadline has a responsible person who can no longer do its work. A filed deadline waits for the double
-/// check, not for them; if it is returned, it needs someone again.
+/// Whether the deadline waits for someone to answer for it: it has nobody, or a person who can no longer do its work.
+/// A filed deadline waits for the double check, not for them; if it is returned, it needs someone again.
 pub async fn needs_new_assignee(deadline: &Deadline) -> laravel::Result<bool> {
     let open = deadline.cancelled_at.is_none()
         && !matches!(deadline.workflow(), WorkflowStatus::Filed | WorkflowStatus::Completed);
-    match deadline.assignee_id.filter(|_| open) {
+    if !open {
+        return Ok(false);
+    }
+    match deadline.assignee_id {
         Some(assignee_id) => Ok(!can_take(assignee_id, deadline.firm_id, deadline.legal_case_id).await?),
-        None => Ok(false),
+        None => Ok(true),
     }
 }
 
-/// The firm's deadlines in `scope` that need a new responsible person, the nearest fatal date first.
+/// The firm's deadlines in `scope` that need a responsible person ([`needs_new_assignee`]), the nearest fatal date
+/// first.
 pub async fn stranded(firm_id: i64, scope: Condition) -> laravel::Result<Vec<Deadline>> {
     let waiting = Deadline::firm_id.eq(firm_id)
         & Deadline::completed_at.is_null()
         & Deadline::cancelled_at.is_null()
-        & Deadline::assignee_id.is_not_null()
         & (Deadline::workflow_status.is_null() | Deadline::workflow_status.ne(WorkflowStatus::Filed))
         & scope;
+    let mut found = Deadline::query()
+        .filter(waiting.clone() & Deadline::assignee_id.is_null())
+        .get()
+        .await?;
     let assignees: BTreeSet<i64> = Deadline::query()
-        .filter(waiting.clone())
+        .filter(waiting.clone() & Deadline::assignee_id.is_not_null())
         .pluck(Deadline::assignee_id)
         .await?
         .into_iter()
         .flatten()
         .collect();
-    let mut found = Vec::new();
     for assignee_id in assignees {
         let mut theirs = waiting.clone() & Deadline::assignee_id.eq(assignee_id);
         if may_work(assignee_id, firm_id).await? {
@@ -155,21 +169,48 @@ pub async fn stranded(firm_id: i64, scope: Condition) -> laravel::Result<Vec<Dea
     Ok(found)
 }
 
-/// Who hears about a deadline: its responsible person while they see the case and, when they can't do the work, the
-/// people who can find someone else.
+/// Who hears about a deadline: its responsible person and, when they can't do the work or nobody is responsible, the
+/// people who can take it or give it to someone. Someone who can only read about it never hears it alone.
 pub async fn recipients(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
-    let Some(assignee_id) = deadline.assignee_id else {
-        return who_hears(None, legal_case).await;
-    };
-    let mut people = who_hears(Some(assignee_id), legal_case).await?;
-    if people == [assignee_id] && !can_take(assignee_id, deadline.firm_id, legal_case.id).await? {
-        people.extend(who_hears(None, legal_case).await?);
+    let mut people = Vec::new();
+    if let Some(assignee_id) = deadline.assignee_id {
+        if can_take(assignee_id, legal_case.firm_id, legal_case.id).await? {
+            return Ok(vec![assignee_id]);
+        }
+        if sees(assignee_id, legal_case).await? {
+            people.push(assignee_id);
+        }
     }
+    let others = who_can_decide(legal_case).await?;
+    people.extend(others.into_iter().filter(|id| deadline.assignee_id != Some(*id)));
     Ok(people)
 }
 
-/// `person` while they see the case, else its lawyer, else the administrators, else anyone who works on cases. Never
-/// nobody while someone may see the case.
+/// The people who can take a deadline of this case or give it to someone, which needs the same rights: the lawyer of
+/// the case, else the administrators, else everybody who can. When nobody can, those who see the case hear it.
+async fn who_can_decide(legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
+    let (firm_id, case_id) = (legal_case.firm_id, legal_case.id);
+    if let Some(lawyer_id) = legal_case.responsible_user_id
+        && can_take(lawyer_id, firm_id, case_id).await?
+    {
+        return Ok(vec![lawyer_id]);
+    }
+    for permission in [ADMIN_PERMISSION, MANAGE_PERMISSION] {
+        let mut people = Vec::new();
+        for member in members_with(firm_id, permission).await? {
+            if can_take(member.id, firm_id, case_id).await? {
+                people.push(member.id);
+            }
+        }
+        if !people.is_empty() {
+            return Ok(people);
+        }
+    }
+    who_hears(None, legal_case).await
+}
+
+/// Who hears about a hearing or an examination: `person` while they see the case, else its lawyer, else the
+/// administrators, else anyone who works on cases. Never nobody while someone may see the case.
 pub async fn who_hears(person: Option<i64>, legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
     for user_id in [person, legal_case.responsible_user_id].into_iter().flatten() {
         if sees(user_id, legal_case).await? {

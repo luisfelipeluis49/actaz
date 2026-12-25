@@ -5,7 +5,7 @@ use app::services::court_filing::{
     BrowserFilingOutcome, ChannelCapabilities, CourtFilerError, CourtFilingRateLimiter, FakeBrowserFilingRunner,
     FakeClock, FakeCloudA3Signer, FakeMniCertificateProvider, FakeMniTransport, MniResponse, MniTransportError,
     PJE_MNI_CHANNEL, PjeBrowserCourtFiler, PjeMniCourtFiler, SubmitOutcome, credentials, evaluate_availability,
-    mni_endpoint_for_court, pje_mni, runnable_channels_for, submit_filing,
+    map_transport_error, mni_endpoint_for_court, runnable_channels_for, submit_filing,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -169,7 +169,7 @@ async fn post_send_unclear_mni_errors_become_handoff_required_never_retryable(
         assert_unclear_mni_error_hands_off(&case_fx, err, expected_code).await?;
     }
 
-    let pre_send = pje_mni::map_transport_error(MniTransportError::PreSend {
+    let pre_send = map_transport_error(MniTransportError::PreSend {
         code: "dns_failed_before_send",
         retryable: true,
     });
@@ -183,7 +183,7 @@ async fn assert_unclear_mni_error_hands_off(
     err: MniTransportError,
     expected_code: &str,
 ) -> laravel::Result<()> {
-    let mapped = pje_mni::map_transport_error(err.clone());
+    let mapped = map_transport_error(err.clone());
     assert!(mapped.handoff_required, "{expected_code} must require handoff");
     assert!(!mapped.retryable, "{expected_code} must never be retryable");
     let pkg = prepare_confirmed_package(fx, &fx.lawyer, expected_code).await?;

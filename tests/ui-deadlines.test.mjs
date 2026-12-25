@@ -63,10 +63,10 @@ const LIST = {
     deadlines: [deadline(1, 'overdue'), deadline(2, 'today'), deadline(3, 'upcoming'), deadline(4, 'later')],
     cases: [{ id: 71, title: 'Souza x Banco Azul', case_number: '0008123-89.2025.8.26.9999' }],
     members: [{ id: 5, name: 'Helena Duarte' }],
-    filters: { assignee_id: null, legal_case_id: null, workflow_status: null },
+    filters: { assignee_id: null, legal_case_id: null, workflow_status: null, needs_assignee: null },
     today: '2026-12-14',
     can_manage: true,
-    needs_assignee: [],
+    needs_assignee: { total: 0, nearest: [] },
     civil_in_criminal: [],
     reviews: [],
     publication_reviews: [],
@@ -183,6 +183,7 @@ const REVIEW = {
     proposed_soft_deadline: '2026-12-10',
     reason: 'Expediente normal em 15/12/2026.',
     calculation: null,
+    awaits_check: false,
 };
 
 await test('a proposed date asks before it is accepted or dismissed', async () => {
@@ -237,6 +238,7 @@ function renderShow(workflow_status, allowed = {}, { proofs = [], changes = [], 
             ...deadline(1, 'later'),
             assignee_id: 5,
             soft_offset_days: 2,
+            revision: 'rev-1',
             cancelled_on: null,
             workflow_status,
             ...extra,
@@ -484,7 +486,7 @@ const chooseItem = async (page, label) => {
     await press(item);
 };
 
-await test('a date by hand and a cancellation send the reason and the date on the screen', async () => {
+await test('a date by hand and a cancellation send the reason and the revision on the screen', async () => {
     let page = await renderShow('assigned', { change: true });
     await chooseItem(page, 'Alterar data por decisão…');
     await choose(openDialog().querySelector('#fatal_deadline'), '2027-02-10');
@@ -496,7 +498,7 @@ await test('a date by hand and a cancellation send the reason and the date on th
         basis: 'judge_extension',
         soft_offset_days: 2,
         reason: 'Decisão de 11/12.',
-        current_fatal_deadline: '2026-12-14',
+        seen_revision: 'rev-1',
     };
     assert.deepEqual(calls(), [['put', '/erp/juridico/prazos/1/data', sent]]);
 
@@ -504,7 +506,7 @@ await test('a date by hand and a cancellation send the reason and the date on th
     await chooseItem(page, 'Cancelar prazo…');
     await choose(openDialog().querySelector('#reason'), 'Processo errado.');
     await answer('Cancelar prazo');
-    const cancelled = { reason: 'Processo errado.', current_fatal_deadline: '2026-12-14' };
+    const cancelled = { reason: 'Processo errado.', seen_revision: 'rev-1' };
     assert.deepEqual(calls(), [['post', '/erp/juridico/prazos/1/cancelamento', cancelled]]);
     const reader = await renderShow('filed');
     assert.equal(buttonNamed(reader, 'Alterar'), undefined);
@@ -512,7 +514,13 @@ await test('a date by hand and a cancellation send the reason and the date on th
 
 const CORRECT = {
     firm: LIST.firm,
-    current: { id: 1, fatal_deadline: '2026-12-16', soft_deadline: '2026-12-14', set_by_hand: true },
+    current: {
+        id: 1,
+        fatal_deadline: '2026-12-16',
+        soft_deadline: '2026-12-14',
+        set_by_hand: true,
+        revision: 'rev-1',
+    },
     refusal: null,
     criminal_count: false,
     facts: {
@@ -550,8 +558,8 @@ await test('a correction starts from the stored facts and saves only the date on
     const [method, url, sent] = calls()[1];
     assert.deepEqual([method, url], ['put', '/erp/juridico/prazos/1/correcao']);
     assert.deepEqual(
-        [sent.current_fatal_deadline, sent.confirmed_fatal_deadline, sent.legal_case_id, sent.soft_offset_days],
-        ['2026-12-16', '2026-12-14', 71, 1],
+        [sent.seen_revision, sent.confirmed_fatal_deadline, sent.legal_case_id, sent.soft_offset_days],
+        ['rev-1', '2026-12-14', 71, 1],
     );
     const filed = await renderCreate({}, h(CorrectPage, { ...CORRECT, refusal: 'Este prazo já foi protocolado.' }));
     assert.equal(filed.page.querySelector('form') === null, true);
@@ -560,10 +568,10 @@ await test('a correction starts from the stored facts and saves only the date on
 await test('deadlines without a person who can do the work are named first', async () => {
     const waiting = { id: 4, title: 'Prazo 4', case_label: 'Souza x Banco Azul', fatal_deadline: '2026-12-14' };
     const page = await renderList({
-        needs_assignee: [waiting],
+        needs_assignee: { total: 1, nearest: [waiting] },
         deadlines: [deadline(4, 'later', { needs_assignee: true })],
     });
-    assert.match(textOf(page), /1 prazo precisa de novo responsável/);
+    assert.match(textOf(page), /1 prazo precisa de responsável/);
     assert.equal(page.querySelectorAll('a[href="/erp/juridico/prazos/4"]').length, 2);
     const shown = await renderShow('assigned', { assign: true }, { needs_assignee: true });
     await press(buttonNamed(shown, 'Trocar'));

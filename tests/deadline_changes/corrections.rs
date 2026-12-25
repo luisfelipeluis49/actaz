@@ -65,6 +65,7 @@ async fn the_form_holds_the_stored_facts(app: Application) -> laravel::Result<()
         .equals("facts.trigger_date", "2026-09-04")
         .equals("facts.length", 15)
         .equals("current.fatal_deadline", "2026-09-29")
+        .equals("current.revision", deadline.revision().as_str())
         .equals("refusal", Value::Null)
         .equals("legal_case.id", w.case.id);
     Ok(())
@@ -82,7 +83,7 @@ async fn a_correction_needs_a_reason_the_date_on_screen_and_a_change(app: Applic
             "confirmed_fatal_deadline",
         ),
         // Someone else changed it after this person opened the page.
-        (with(correction(&w), "current_fatal_deadline", "2026-09-28"), "workflow"),
+        (with(correction(&w), "seen_revision", "of-an-older-page"), "workflow"),
         // The same facts again.
         (
             with(

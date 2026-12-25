@@ -110,6 +110,7 @@ export const BACKWARD_TRIGGER = { value: 'backward_from_event', label: 'Dia da a
 export const PORTAL_TRIGGERS = [
     { value: 'intimation', label: 'Consulta eletrônica' },
     { value: 'tacit_electronic', label: 'Tácita (envio + 10 dias)' },
+    { value: 'electronic_citation_confirmed', label: 'Citação eletrônica confirmada' },
 ];
 export const GAZETTE = ['availability', 'publication'];
 export const PORTAL = ['intimation', 'tacit_electronic', 'electronic_citation_confirmed'];
@@ -182,8 +183,10 @@ const LIST = new Intl.ListFormat('pt-BR', { type: 'conjunction' });
 export function missingForPreview(data: CreateData): string | null {
     const missing = [
         data.legal_case_id === '' && 'o processo',
+        data.trigger_kind === '' && 'o marco inicial',
         data.trigger_date === '' && 'a data do marco inicial',
         data.length === '' && 'a duração',
+        data.unit === '' && 'a unidade',
     ].filter((name) => name !== false);
     return missing.length > 0 ? `Informe ${LIST.format(missing)}.` : null;
 }

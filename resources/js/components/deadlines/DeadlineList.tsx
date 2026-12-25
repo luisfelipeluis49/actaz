@@ -130,7 +130,9 @@ function DeadlineItem({ deadline, review }: { deadline: DeadlineRow; review?: Pu
                 <>
                     <CaseLine deadline={deadline} />
                     {deadline.needs_assignee && (
-                        <p className="font-medium text-warning-emphasis">Precisa de novo responsável</p>
+                        <p className="font-medium text-warning-emphasis">
+                            {deadline.assignee_name ? 'Precisa de novo responsável' : 'Precisa de responsável'}
+                        </p>
                     )}
                     <PublicationReviewWarning reviewId={review?.id} kind={review?.kind} />
                 </>

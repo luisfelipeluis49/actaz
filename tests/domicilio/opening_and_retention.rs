@@ -162,7 +162,7 @@ async fn assert_removed_member_keeps_a_pseudonymous_record(w: &World) -> laravel
 /// The same act published in the DJEN, made available Mon 08/03/2027, with its deadline: published Tue 09/03
 /// (first business day after availability), counting from Wed 10/03: 10–12 (3), 15–19 (8), 22, 23, 24 (11); 25
 /// and 26/03 holidays; 29, 30, 31/03, 01/04 (15). Fatal Thu 01/04/2027.
-async fn seed_djen_deadline(w: &World) -> laravel::Result<Deadline> {
+pub(super) async fn seed_djen_deadline(w: &World) -> laravel::Result<Deadline> {
     let publication = create!(Publication::factory() {
         firm_id: w.firm_a.id,
         legal_case_id: Some(w.case_a.id),

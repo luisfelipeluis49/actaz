@@ -5,8 +5,8 @@ use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{ActivityLog, Deadline, FilingPackage, FilingProof, LegalCase, User, VaultDocument};
 use app::services::court_filing::{
     BoxFuture, CourtFiler, CourtFilerError, FilingRequest, FilingSubmissionResult, ManualCourtFiler,
-    ManualReceiptInput, PJE_MNI_CHANNEL, SubmitOutcome, cancel_package, confirm_package, record_handoff_court_check,
-    recover_stale_submitting_packages, submit_filing, submit_filing_with_storage,
+    ManualReceiptInput, PJE_MNI_CHANNEL, SubmitOutcome, cancel_package, confirm_package, other_court_numbers,
+    record_handoff_court_check, recover_stale_submitting_packages, submit_filing, submit_filing_with_storage,
 };
 use laravel::db;
 use laravel::testing::prelude::*;
@@ -253,6 +253,7 @@ async fn assert_already_filed_conflict(
         attempt,
         error_code,
         matches_existing,
+        other_protocol,
     } = submit_filing(pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, filer).await?
     else {
         panic!("expected AlreadyFiledLateReply conflict");
@@ -262,6 +263,12 @@ async fn assert_already_filed_conflict(
     assert_eq!(attempt.status, "handoff_required");
     assert_eq!(package.status, "filed");
     assert_eq!(package.protocol_number_text().as_deref(), Some(orig_proto));
+    assert_eq!(other_protocol.as_deref(), Some(second_plain));
+    assert_eq!(attempt.court_numbers(), [second_plain]);
+    assert_eq!(
+        other_court_numbers(&package, std::slice::from_ref(&attempt)),
+        [second_plain]
+    );
     assert_already_filed_side_effects(fx, deadline_id, pkg.id, second_plain).await
 }
 
@@ -277,11 +284,14 @@ async fn assert_already_filed_confirmed(
         attempt,
         error_code,
         matches_existing,
+        other_protocol,
     } = submit_filing(pkg, &fx.legal_case, &fx.lawyer, pkg.revision, None, filer).await?
     else {
         panic!("expected AlreadyFiledLateReply confirmed");
     };
     assert!(matches_existing);
+    assert_eq!(other_protocol, None);
+    assert!(other_court_numbers(&package, std::slice::from_ref(&attempt)).is_empty());
     assert_eq!(error_code, "late_reply_confirmed_filed_protocol");
     assert_eq!(attempt.status, "submitted");
     assert_eq!(package.status, "filed");

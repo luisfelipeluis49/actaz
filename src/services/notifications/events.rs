@@ -11,7 +11,9 @@ use crate::support::deadlines::format_date_br;
 use super::{NotificationCategory, NotifyPayload, notify_users};
 
 mod deadline_changes;
-pub use deadline_changes::{notify_deadline_cancelled, notify_deadline_date_changed, notify_needs_assignee};
+pub use deadline_changes::{
+    notify_deadline_cancelled, notify_deadline_date_changed, notify_needs_assignee, notify_portal_date_kept,
+};
 
 fn others(mut people: Vec<i64>, actor_id: i64) -> Vec<i64> {
     people.retain(|&id| id != actor_id);
@@ -41,7 +43,7 @@ async fn find_case(firm_id: i64, case_id: i64) -> laravel::Result<Option<LegalCa
         .await
 }
 
-async fn active_users_with_permission(firm_id: i64, permission: &str) -> laravel::Result<Vec<i64>> {
+pub(crate) async fn active_users_with_permission(firm_id: i64, permission: &str) -> laravel::Result<Vec<i64>> {
     let rows = db::query!(
         "SELECT DISTINCT fu.user_id
          FROM firm_user fu

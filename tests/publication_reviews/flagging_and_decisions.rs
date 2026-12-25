@@ -303,7 +303,7 @@ async fn cancelling_the_deadline_closes_its_pending_review(app: Application) -> 
     app.post(format!("/erp/juridico/prazos/{}/cancelamento", w.deadline.id))
         .acting_as(&w.admin_a)
         .form([
-            ("current_fatal_deadline", w.deadline.fatal_deadline.to_string()),
+            ("seen_revision", Deadline::find_or_fail(w.deadline.id).await?.revision()),
             ("reason", "Publicação cancelada pelo tribunal.".to_string()),
         ])
         .await

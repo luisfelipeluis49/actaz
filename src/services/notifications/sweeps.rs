@@ -70,8 +70,8 @@ async fn remind_of_deadline(
     Ok(sent)
 }
 
-/// (g) Tells who can choose someone else about deadlines whose responsible person lost access to the case or may no
-/// longer work on deadlines (#519). Read from the current rules, so every way of losing access is covered.
+/// (g) Tells who can choose a person about deadlines without a responsible person, or with one who lost access to the
+/// case or may no longer work on deadlines (#519). Read from the current rules, so every way of losing access is covered.
 pub async fn sweep_stranded_deadlines() -> laravel::Result<u64> {
     let mut sent = 0_u64;
     for firm_id in Firm::query().order_by(Firm::id.asc()).pluck(Firm::id).await? {

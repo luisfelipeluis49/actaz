@@ -1,3 +1,5 @@
+mod view;
+
 use laravel::auth::Authenticated;
 use laravel::db::{self, FromRow};
 use laravel::http::Download;
@@ -204,56 +206,12 @@ async fn load_request_events(firm_id: i64, request_id: i64) -> laravel::Result<V
     Ok(events)
 }
 
-/// Serialises the request for the detail page; `response_text` and `reason` are resolved by the caller.
-fn build_request_view(
-    req: &DataSubjectRequest,
-    reason: Option<String>,
-    response_text: String,
-    is_overdue: bool,
-    can_decide_deletion: bool,
-) -> serde_json::Value {
-    serde_json::json!({
-        "id": req.id,
-        "contact_id": req.contact_id,
-        "request_type": req.request_type,
-        "channel": req.channel,
-        "received_on": req.received_on,
-        "due_on": req.due_on,
-        "simplified_replied_at": req.simplified_replied_at.map(|t| t.as_second()),
-        "status": req.status,
-        "is_overdue": is_overdue,
-        "identity_verified_at": req.identity_verified_at.map(|t| t.as_second()),
-        "identity_verification_method": req.identity_verification_method_encrypted.as_ref().map(|m| m.as_str().to_string()),
-        "decision_reason": reason,
-        "response_text": response_text,
-        "response_sent_at": req.response_sent_at.map(|t| t.as_second()),
-        "response_channel": req.response_channel,
-        "export_status": req.export_status,
-        "export_expires_at": req.export_expires_at.map(|t| t.as_second()),
-        "export_error_code": req.export_error_code,
-        "correction_task_id": req.correction_task_id,
-        "revision": req.revision,
-        "can_decide_deletion": can_decide_deletion,
-    })
-}
-
 async fn load_request(firm_id: i64, id: i64) -> laravel::Result<DataSubjectRequest> {
     DataSubjectRequest::query()
         .filter(DataSubjectRequest::firm_id.eq(firm_id) & DataSubjectRequest::id.eq(id))
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))
-}
-
-/// The decision reason and the response text shown to the subject (the stored text, or the default template).
-fn resolve_response_text(req: &DataSubjectRequest) -> (Option<String>, String) {
-    let reason = req.decision_reason_encrypted.as_ref().map(|r| r.as_str().to_string());
-    let response_text = req
-        .response_text_encrypted
-        .as_ref()
-        .map(|r| r.as_str().to_string())
-        .unwrap_or_else(|| lgpd_requests::default_response_template(&req.request_type, &req.status, reason.as_deref()));
-    (reason, response_text)
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
@@ -272,15 +230,13 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         None
     };
 
-    let (reason, response_text) = resolve_response_text(&req);
-
-    let request_view = build_request_view(
+    let request_view = view::request_view(
         &req,
-        reason,
-        response_text,
+        deletion_preview.as_ref(),
         req.due_on < today && req.is_open(),
         req.created_by_user_id != Some(user.id),
     );
+    let restricted_records = view::restricted_records(&req).await?;
 
     Ok(inertia::render(
         "Erp/Adm/LgpdRequestShow",
@@ -290,6 +246,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             contact,
             events,
             deletion_preview,
+            restricted_records,
         },
     )
     .without_ssr()

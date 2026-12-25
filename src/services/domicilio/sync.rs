@@ -163,7 +163,9 @@ async fn apply_pending(client: &DomicilioClient, summary: &mut SyncSummary) -> l
     for communication in pending {
         match outcomes::apply(client, communication, None).await? {
             Applied::DeadlineCreated(_) | Applied::DeadlineUpdated(_) => summary.deadlines += 1,
-            Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed => summary.alerts += 1,
+            Applied::CitationNotConfirmed | Applied::NeedsCase | Applied::DeadlineFailed | Applied::DeadlineKept(_) => {
+                summary.alerts += 1
+            }
             Applied::Unchanged | Applied::Waiting | Applied::Cancelled => {}
         }
     }

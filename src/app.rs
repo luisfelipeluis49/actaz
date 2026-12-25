@@ -11,8 +11,8 @@ use crate::config::deployment::Deployment;
 use crate::config::services::Pdf;
 use crate::http::middleware::resolve_firm::redirect_marketing_www;
 use crate::http::middleware::{
-    HandleInertiaRequests, cache_build_assets, ensure_active_membership, refuse_remember_me_under_limits,
-    refuse_unknown_hosts,
+    HandleInertiaRequests, cache_build_assets, deliver_last_word, ensure_active_membership,
+    refuse_remember_me_under_limits, refuse_unknown_hosts,
 };
 use crate::models::User;
 use crate::routes;
@@ -184,7 +184,8 @@ pub fn without_start_checks() -> ApplicationBuilder {
                 .append(refuse_unknown_hosts)
                 .append(redirect_marketing_www)
                 .append(cache_build_assets)
-                .append(layer(CompressionLayer::new()));
+                .append(layer(CompressionLayer::new()))
+                .append(deliver_last_word);
             middleware.replace(PreventRequestForgery::new().except(CSRF_EXEMPT));
             middleware.web(web_middleware);
         })

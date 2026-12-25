@@ -7,7 +7,7 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{
     ATTACHMENT_ROLES, STATUS_CANCELLED, STATUS_CONFIRMED, STATUS_DRAFT, STATUS_READY_FOR_CONFIRMATION,
 };
-use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, LegalCase, User};
+use crate::models::{Deadline, FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, LegalCase, User};
 use crate::services::court_filing::checklist::{compute_confirmed_manifest_sha256, evaluate_preflight};
 
 use super::workflow_guards::{load_confirmed_attachments_tx, lock_case_and_package_checking_blockers_tx};
@@ -18,13 +18,15 @@ use super::workflow_helpers::{
     reject_submitting, reject_terminal, resolve_attachment_label, resolve_cnj_input, validate_create_input,
 };
 
+pub use super::workflow_attempts::{court_time_for, court_time_of, other_court_numbers};
 pub use super::workflow_detached::{submit_filing_detached, submit_filing_detached_with_storage};
+pub use super::workflow_entry::{
+    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, SubmitLimits, submit_filing, submit_filing_with_limits,
+    submit_filing_with_storage, submit_filing_with_timeout,
+};
 pub use super::workflow_outcome::SubmitOutcome;
 pub use super::workflow_storage::{ReceiptStorage, VaultReceiptStorage};
-pub use super::workflow_submit::{
-    RECEIPT_STORAGE_TIMEOUT_SECS, SUBMIT_TIMEOUT_SECS, submit_filing, submit_filing_with_storage,
-    submit_filing_with_timeout, submit_filing_with_timeouts,
-};
+pub use super::workflow_unsaved::{UnsavedAnswer, recover_unsaved_answers};
 
 pub struct CreatePackageInput {
     pub title: String,
@@ -170,18 +172,25 @@ pub async fn run_preflight(package: &FilingPackage, actor: &User) -> laravel::Re
     FilingPackage::find_or_fail(package.id).await
 }
 
+/// A cancelled deadline gets no receipt (#519), so the report must not promise it.
+async fn linked_deadline_stands(package: &FilingPackage) -> laravel::Result<bool> {
+    let Some(deadline_id) = package.deadline_id else {
+        return Ok(false);
+    };
+    Deadline::query()
+        .filter(Deadline::id.eq(deadline_id) & Deadline::firm_id.eq(package.firm_id) & Deadline::cancelled_at.is_null())
+        .exists()
+        .await
+}
+
 async fn run_preflight_tx(tx: &mut Transaction<'_>, firm_id: i64, package_id: i64) -> laravel::Result<bool> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     reject_terminal(&locked)?;
     reject_submitting(&locked)?;
     let meta = locked.resolved_metadata()?;
     let attachments = load_preflight_attachments(tx, locked.firm_id, locked.id).await?;
-    let report = evaluate_preflight(
-        &meta.cnj_number,
-        &locked.petition_kind,
-        &attachments,
-        locked.deadline_id.is_some(),
-    );
+    let has_deadline = linked_deadline_stands(&locked).await?;
+    let report = evaluate_preflight(&meta.cnj_number, &locked.petition_kind, &attachments, has_deadline);
     let next_status = if report.passed {
         STATUS_READY_FOR_CONFIRMATION
     } else {

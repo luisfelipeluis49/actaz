@@ -113,6 +113,9 @@ pub struct LegalCase {
 /// visibility helper shows this rather than the real title.
 pub const SEALED_TITLE: &str = "Processo sigiloso";
 
+/// See the cases of the firm that are not restricted, and the restricted ones the person has access to.
+pub const VIEW_CASES_PERMISSION: &str = "law.cases.view";
+
 /// Manage the allow-list and the sealed flag of cases (#28).
 pub const SEALED_MANAGE_PERMISSION: &str = "law.cases.sealed.manage";
 
@@ -262,7 +265,7 @@ impl LegalCase {
     /// signed-in user and the firm resolved for them.
     pub fn disclosure_visibility(user_id: i64, firm_id: i64) -> Condition {
         Self::visible_to(user_id, firm_id)
-            & Self::firm_id.is_in(firms_with_permission(user_id, firm_id, "law.cases.view"))
+            & Self::firm_id.is_in(firms_with_permission(user_id, firm_id, VIEW_CASES_PERMISSION))
     }
 
     /// Subquery of the IDs of [`LegalCase::visible_to`], for `<linked>::legal_case_id.is_in(...)`.
@@ -276,6 +279,16 @@ impl LegalCase {
     pub async fn find_visible(user_id: i64, firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
         LegalCase::query()
             .filter(LegalCase::id.eq(case_id) & LegalCase::visible_to(user_id, firm_id))
+            .first()
+            .await?
+            .ok_or_else(|| laravel::abort(404))
+    }
+
+    /// The case as it is now, locked until the transaction ends.
+    pub async fn lock(firm_id: i64, case_id: i64) -> laravel::Result<LegalCase> {
+        LegalCase::query()
+            .filter(LegalCase::firm_id.eq(firm_id) & LegalCase::id.eq(case_id))
+            .lock_for_update()
             .first()
             .await?
             .ok_or_else(|| laravel::abort(404))

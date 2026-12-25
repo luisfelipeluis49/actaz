@@ -7,9 +7,6 @@ export const CREDENTIALS_BASE = '/erp/juridico/certificados';
 /** Version of the consent term the lawyer accepts on enrollment (sent as `consent_version`). */
 export const CONSENT_VERSION = '2026-12-19.v1';
 
-/** Largest `.pfx`/`.p12` the server accepts (`services::certificates::MAX_PFX_BYTES`, 64 KB). */
-export const MAX_PFX_BYTES = 64 * 1024;
-
 export const CLOUD_A3_PROVIDERS = [
     { value: 'birdid', label: 'BirdID' },
     { value: 'vidaas', label: 'VIDaaS' },
@@ -106,6 +103,8 @@ const enroll = {
     a1Open: 'Cadastrar certificado A1',
     a1Disabled:
         'A custódia de certificado A1 está desabilitada. O administrador do escritório precisa habilitá-la antes do cadastro.',
+    a1CpfMissing:
+        'O seu CPF ainda não está registrado neste escritório. Peça a um administrador que o registre em “CPF dos titulares”, nesta página, antes de cadastrar o certificado.',
     a1Consent:
         'Declaro que sou o titular deste certificado A1 (e-CPF pessoal) e consinto com a sua guarda criptografada pelo ActaZ, exclusivamente para protocolos que eu mesmo confirmar. Sei que posso revogar a qualquer momento, com eliminação imediata do arquivo e da senha.',
     consentRequired: 'É obrigatório aceitar o termo de consentimento para cadastrar a credencial.',
@@ -115,7 +114,6 @@ const enroll = {
     refRequired: 'Informe a referência da credencial Cloud A3.',
     pinRequired: 'Informe a senha/PIN do certificado.',
     pfxRequired: 'Selecione o arquivo .pfx ou .p12.',
-    pfxTooLarge: 'O arquivo excede 64 KB.',
     inspectAction: 'Ler dados do certificado',
     inspectLoading: 'Lendo certificado…',
     inspectRequired: 'Leia e confira os dados do certificado antes de confirmar o cadastro.',
@@ -128,7 +126,7 @@ const enroll = {
     inspectedSerial: 'Número de série',
     inspectedValidity: 'Vigência',
     inspectedOwnership:
-        'Confira se o titular e o CPF são os seus. O ActaZ só consegue comparar o CPF quando ele já consta do seu cadastro no escritório.',
+        'O CPF do certificado é o mesmo que o administrador registrou para você neste escritório. Confira o titular e a vigência antes de cadastrar.',
     noPermission: 'Seu perfil não permite cadastrar certificados.',
     cancel: 'Cancelar',
     submit: 'Cadastrar',
@@ -216,7 +214,7 @@ const bot = {
     courtCheckRequired: 'Marque a confirmação de que conferiu no tribunal antes de registrar.',
     courtCheckReasonLabel: 'Justificativa para descartar o número não confirmado',
     courtCheckReasonHint:
-        'Obrigatório quando o tribunal citou um número em resposta inconclusiva (5 a 500 caracteres).',
+        'Obrigatório quando o tribunal citou um número em resposta inconclusiva (5 a 500 caracteres). Fica visível no pacote e, em processo sem sigilo, entra na cópia de dados que o cliente pode pedir (LGPD).',
     courtCheckReasonRequired:
         'Informe a justificativa por escrito (entre 5 e 500 caracteres) para descartar o número não confirmado.',
     courtCheckSubmit: 'Registrar conferência no tribunal',
@@ -235,6 +233,20 @@ const bot = {
     notConfirmer: 'Somente o advogado que confirmou o pacote pode executar o protocolo automatizado (Súmula 115 STJ).',
     expires: 'validade',
     submit: 'Protocolar automaticamente',
+};
+
+const memberCpf = {
+    title: 'CPF dos titulares',
+    description:
+        'Cada pessoa só pode guardar o próprio certificado. O ActaZ compara o CPF do arquivo com o CPF que um administrador registrou aqui.',
+    caption: 'CPF registrado de cada membro do escritório',
+    member: 'Membro',
+    memberPlaceholder: 'Selecione o membro',
+    cpf: 'CPF',
+    cpfHint: 'Confira em um documento oficial. É gravado criptografado e depois mostra só os dois últimos dígitos.',
+    recorded: 'CPF registrado',
+    missing: 'Não registrado',
+    submit: 'Registrar CPF',
 };
 
 const homologation = {
@@ -265,6 +277,7 @@ export const credentialsText = {
     usage,
     bot,
     homologation,
+    memberCpf,
 };
 
 export function credentialStatusTone(status: string): BadgeTone {

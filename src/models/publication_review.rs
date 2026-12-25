@@ -19,7 +19,7 @@ use serde_json::json;
 use crate::models::court::choose_unit;
 use crate::models::deadline::{calculate_or_invalid, request_for};
 use crate::models::deadline_change::{DeadlineChange, DeadlineChangeKind};
-use crate::models::deadline_review::supersede_pending;
+use crate::models::deadline_review::{REVIEW_WAITS, supersede_pending};
 use crate::models::{Deadline, FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::{Calculation, CourtRef, DeadlineRequest, HandBasis, TriggerKind};
 
@@ -168,7 +168,7 @@ impl PublicationReview {
         let reason = reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
 
         match decision {
-            ReviewDecision::Keep => self.keep(actor, reason).await,
+            ReviewDecision::Keep => db::transaction(async |_| Box::pin(self.keep(actor, reason)).await).await,
             ReviewDecision::Recalculate => {
                 let Some(trigger_date) = trigger_date else {
                     return Err(invalid("trigger_date", "Informe a data do marco inicial."));
@@ -192,7 +192,7 @@ impl PublicationReview {
     }
 
     async fn keep(mut self, actor: &User, reason: Option<String>) -> laravel::Result<PublicationReview> {
-        let deadline = self.deadline().await?;
+        let deadline = self.locked_deadline().await?;
         self.resolve(STATUS_KEPT, actor, reason, None, None).await?;
 
         record_activity(
@@ -316,18 +316,33 @@ impl PublicationReview {
         Ok(self)
     }
 
-    /// The deadline, locked, if it may still change. Recalculating or cancelling a deadline closed or filed in the
-    /// meantime is refused.
-    async fn open_deadline(&self) -> laravel::Result<Deadline> {
+    /// The deadline, locked, while this review still waits for a decision. A filed deadline waits for its double check
+    /// first: if the filing is returned, the review matters again (#519).
+    async fn locked_deadline(&self) -> laravel::Result<Deadline> {
         let deadline = Deadline::locked(self.firm_id, self.deadline_id).await?;
-        let message = if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() {
-            "O prazo já foi encerrado; só é possível mantê-lo como está."
-        } else if deadline.change_refusal().is_some() {
-            "O prazo já foi protocolado; só é possível mantê-lo como está."
-        } else {
-            return Ok(deadline);
-        };
-        Err(invalid("decision", message))
+        let still_pending = PublicationReview::query()
+            .filter(PublicationReview::id.eq(self.id) & PublicationReview::status.eq(STATUS_PENDING))
+            .exists()
+            .await?;
+        if !still_pending {
+            return Err(invalid("decision", "Esta revisão já foi decidida."));
+        }
+        if deadline.awaits_double_check() {
+            return Err(invalid("decision", REVIEW_WAITS));
+        }
+        Ok(deadline)
+    }
+
+    /// [`Self::locked_deadline`], if it may still change: one closed in the meantime can only stay as it is.
+    async fn open_deadline(&self) -> laravel::Result<Deadline> {
+        let deadline = self.locked_deadline().await?;
+        if deadline.completed_at.is_some() || deadline.cancelled_at.is_some() {
+            return Err(invalid(
+                "decision",
+                "O prazo já foi encerrado; só é possível mantê-lo como está.",
+            ));
+        }
+        Ok(deadline)
     }
 
     /// Closes the pending review of a deadline someone cancelled on its own page (#519): nothing is left to decide.

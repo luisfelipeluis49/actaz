@@ -30,6 +30,10 @@ export interface DeadlineView {
     completed: boolean;
     cancelled: boolean;
     can_recalculate: boolean;
+    /** Its date was informed by hand; a recalculation replaces it. */
+    set_by_hand: boolean;
+    /** Filed: the review waits for the double check. */
+    awaits_check: boolean;
     court_ref: string | null;
     calculation: Calculation | null;
 }

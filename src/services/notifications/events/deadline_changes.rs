@@ -1,5 +1,7 @@
 //! Notices about a deadline that changed after it was given to someone (#519). The reason of a change is never in them.
 
+use laravel::time::civil::Date;
+
 use crate::models::legal_case::SEALED_TITLE;
 use crate::models::{Deadline, LegalCase};
 use crate::services::deadline_assignees::recipients;
@@ -44,20 +46,28 @@ pub async fn notify_deadline_cancelled(
     send(&people, deadline, legal_case, "deadline_cancelled", what, None).await
 }
 
-/// The responsible person can no longer do the work. Once for each person and fatal date; the reminders go on.
+/// Nobody answers for the deadline, or a person who can no longer do the work. Once for each person and fatal date; the
+/// reminders go on.
 pub async fn notify_needs_assignee(deadline: &Deadline, legal_case: &LegalCase) -> laravel::Result<u64> {
     let people = recipients(deadline, legal_case).await?;
-    let change = format!(
-        "Quem respondia por ele não pode mais atendê-lo. Prazo fatal em {}.",
-        format_date_br(deadline.fatal_deadline)
-    );
+    let (title, why) = match deadline.assignee_id {
+        Some(_) => (
+            "prazo precisa de novo responsável",
+            "Quem respondia por ele não pode mais atendê-lo.",
+        ),
+        None => (
+            "prazo sem responsável",
+            "Ninguém responde por ele ainda: escolha uma pessoa.",
+        ),
+    };
+    let change = format!("{why} Prazo fatal em {}.", format_date_br(deadline.fatal_deadline));
     let once = format!(
         "deadline_needs_assignee:{}:{}:{}",
         deadline.id,
         deadline.assignee_id.unwrap_or(0),
         deadline.fatal_deadline
     );
-    let what = ("prazo precisa de novo responsável", change.as_str());
+    let what = (title, change.as_str());
     send(
         &people,
         deadline,
@@ -67,6 +77,37 @@ pub async fn notify_needs_assignee(deadline: &Deadline, legal_case: &LegalCase) 
         Some(once),
     )
     .await
+}
+
+/// A portal date of the same act arrived for a deadline whose date stays as it is: set by hand, or already filed.
+/// `counted` is the fatal date the engine gives with the portal date.
+pub async fn notify_portal_date_kept(
+    deadline: &Deadline,
+    legal_case: &LegalCase,
+    communication_id: i64,
+    counted: Option<Date>,
+) -> laravel::Result<u64> {
+    let people = recipients(deadline, legal_case).await?;
+    let fatal = format_date_br(deadline.fatal_deadline);
+    let why = if deadline.hand_basis.is_some() {
+        format!("A data informada manualmente ({fatal}) foi mantida.")
+    } else {
+        format!("O prazo já foi protocolado e a data ({fatal}) foi mantida; se ele for devolvido, corrija a data.")
+    };
+    let count = counted
+        .filter(|date| *date != deadline.fatal_deadline)
+        .map(|date| {
+            format!(
+                " Contado também pela ciência no portal, o prazo fatal seria {}.",
+                format_date_br(date)
+            )
+        })
+        .unwrap_or_default();
+    let change =
+        format!("O Domicílio Judicial Eletrônico registrou ciência do mesmo ato. {why}{count} Confira a data.");
+    let what = ("ciência no portal: confira o prazo", change.as_str());
+    let once = format!("deadline_portal_kept:{}:{communication_id}", deadline.id);
+    send(&people, deadline, legal_case, "deadline_portal_kept", what, Some(once)).await
 }
 
 /// `what` is the title in lower case and one sentence. A sealed case gives neither its name nor the deadline's.
@@ -81,7 +122,7 @@ async fn send(
     let (title, body) = if is_case_sealed(legal_case) {
         (
             format!("{SEALED_TITLE} — {what}"),
-            format!("Um prazo em processo sigiloso mudou. {sentence}"),
+            format!("Prazo em processo sigiloso. {sentence}"),
         )
     } else {
         let label = safe_case_label(legal_case);

@@ -118,7 +118,8 @@ that doesn't exist.
 | Area | Call site | How |
 | --- | --- | --- |
 | Cases | `law::cases::index` (list, filters, counts) | `visible_to` |
-| Cases | `law::cases::index` search (`search_condition`) | plain columns plus the CNJ blind index; under `visible_to` |
+| Cases | `law::cases::index` search (`search_condition`) | plain columns of unsealed cases, the client's name and the CNJ blind index; under `visible_to` |
+| Search | `erp::search::store` (`POST /erp/busca`, command menu) | cases: `LegalCasePolicy::view_any`, `visible_to`, `search_condition`; documents: `disclosure_visibility`, `VaultDocument::is_visible_to`, and a shown document of a sealed case logs `SURFACE_VAULT` ([ADR 0095](../adr/0095-finding-records.md)) |
 | Cases | `law::cases::show` (dossier: summary, deadlines, tasks, activity) | `find_visible` |
 | Cases | `law::cases::edit`, `law::cases::update` | `find_visible` (replaces `find_in_firm`) |
 | Cases | `LegalCasePolicy::view`, `LegalCasePolicy::update` | also require `can_view` |
@@ -170,7 +171,7 @@ anyone outside the allow-list can see the case. Who: `LegalCasePolicy::lift_secr
    strict secrecy is turned off, and `legal_case.unsealed`, `legal_case.released` (and
    `legal_case.strict_seal_disabled` if it was strict) are logged with `{}`.
 
-The allow-list rows are **kept** but have no effect while the case is unsealed; sealing again restores the same members
+The allow-list rows are **kept**. While the case is `normal` they have no effect; while it is `confidencial` they are its team (ADR 0064, #519); sealing again restores the same members
 (plus the actor and responsible lawyer) and clears the previous lifting. After the release the panel shows
 "Segredo de justiça levantado por decisão de dd/MM/yyyy".
 
@@ -235,7 +236,7 @@ relaxes it.
 
 - Nobody without access can become responsible for a deadline, a hearing or an examination of a sealed case, and no form adds
   anyone to the allow-list on the way. The refusal has the same words for a member and for an unknown id.
-- When the responsible person of a deadline loses access, the people who may see the case are asked for someone else. The
+- When the responsible person of a deadline loses access, the people who may see the case and can take it are asked for someone else. The
   notice does not say why, and the person who lost access gets none.
 
 ## Allow-list
@@ -250,8 +251,9 @@ remove members.
 | POST | `/erp/juridico/cases/{id}/membros` | `law::case_members::store` | `CaseMemberPolicy::manage`; `user_id` must be an active member of the firm |
 | DELETE | `/erp/juridico/cases/{id}/membros/{user_id}` | `law::case_members::destroy` | same; the last member can't be removed ("O processo sigiloso precisa de pelo menos um membro autorizado.") |
 
-Both routes 404 for unsealed cases and for users who can't see the case. Activity: `legal_case.member_added` and
-`legal_case.member_removed` with `{ "user_id": ... }`.
+The same routes change the team of a confidential case (`cases.md`). They 404 for normal cases and for users who can't see the case. Activity: `legal_case.member_added` and
+`legal_case.member_removed` with `{ "user_id": ... }`. Sealing a case in the form logs `member_added` for the people it puts on the
+list, and needs standing access: with emergency access only, it is refused (ADR 0064).
 
 ## Encryption at rest
 

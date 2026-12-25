@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { type FormEvent, useRef } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 
 import { CountsFrom, Group, InternalOffsetField, WhatItIs } from '../../../../components/deadlines/create/CreateFields';
 import {
@@ -13,6 +13,7 @@ import { PreviewPanel } from '../../../../components/deadlines/create/PreviewPan
 import { useDeadlineFacts } from '../../../../components/deadlines/create/useDeadlineCreateForm';
 import { formatPlainDateBR } from '../../../../components/deadlines/calculation';
 import { Refusal, useFocusOnError, WIDE } from '../../../../components/deadlines/FormDialog';
+import { HandDateGivesWay } from '../../../../components/deadlines/HandDateGivesWay';
 import { ReasonField } from '../../../../components/deadlines/show/ChangeDialogs';
 import { deadlinePath } from '../../../../components/deadlines/show/types';
 import { LeadLink, Notice } from '../../../../components/deadlines/surface';
@@ -34,13 +35,15 @@ interface Props {
 
 function useCorrection({ current, facts, criminal_count, legal_case }: Props) {
     const f = useDeadlineFacts([legal_case], correctionData(legal_case.id, facts, criminal_count));
+    // The revision this form was opened on. A refusal brings fresh props but keeps what was typed for the old deadline.
+    const [opened] = useState(current.revision);
     // The date on the screen is the date that is saved: an old preview confirms nothing.
     const confirmed = f.live.busy ? null : previewFatalDate(f.live.preview);
     const submit = (event: FormEvent) => {
         event.preventDefault();
         f.form.transform((values) => ({
             ...f.payload(values),
-            current_fatal_deadline: current.fatal_deadline,
+            seen_revision: opened,
             confirmed_fatal_deadline: confirmed,
         }));
         f.form.put(`${deadlinePath(current.id)}/correcao`);
@@ -74,11 +77,7 @@ function CurrentDate({ current, confirmed }: { current: CurrentDates; confirmed:
                 )}
                 {confirmed === current.fatal_deadline && <> A nova contagem dá a mesma data.</>}
             </p>
-            {current.set_by_hand && (
-                <p className="mt-1">
-                    Essa data foi informada manualmente. Ao salvar a correção, ela é substituída pela data calculada.
-                </p>
-            )}
+            {current.set_by_hand && <HandDateGivesWay className="mt-1" saving="a correção" />}
         </Notice>
     );
 }

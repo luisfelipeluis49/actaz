@@ -10,6 +10,7 @@ use app::services::agents::{
     FakeLlmProvider, LlmError, LlmProvider, ToolCall,
 };
 use app::services::rag;
+use app::support::deadlines::HandBasis;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use serde_json::json;
@@ -252,6 +253,46 @@ async fn the_deadline_tool_marks_a_civil_count_in_a_criminal_case(_: Application
             "{area}"
         );
     }
+    Ok(())
+}
+
+/// A list that is cut keeps the open deadlines, says so, and tells a date set by hand from a counted one (#519).
+#[laravel::test]
+async fn the_deadline_tool_says_when_its_list_is_cut(_: Application) -> laravel::Result<()> {
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    let case = create!(LegalCase::factory() { firm_id: firm.id }).await?;
+    for _ in 0..30 {
+        create!(Deadline::factory() {
+            firm_id: firm.id,
+            legal_case_id: case.id,
+            completed_at: Some(laravel::now().timestamp()),
+        })
+        .await?;
+    }
+    let open = create!(Deadline::factory() {
+        firm_id: firm.id,
+        legal_case_id: case.id,
+        title: "Réplica".to_string(),
+        hand_basis: Some(HandBasis::JudgeExtension),
+    })
+    .await?;
+    let (run, subtask) = seed_running_subtask(&firm, &admin, case.id).await?;
+    let ctx = ToolCtx {
+        user: &admin,
+        firm_id: firm.id,
+        run_id: run.id,
+        subtask_id: subtask.id,
+        default_case_id: Some(case.id),
+    };
+    let args = json!({ "legal_case_id": case.id });
+    let out = run_tool(&ctx, SubagentType::Prazos, "cut", "list_case_deadlines", args)
+        .await?
+        .result;
+    assert_eq!((&out["total"], &out["truncated"]), (&json!(31), &json!(true)));
+    assert_eq!(out["deadlines"].as_array().map(Vec::len), Some(30));
+    assert_eq!(out["deadlines"][0]["title"], open.title.as_str());
+    assert_eq!(out["deadlines"][0]["date_set_by_hand"], true);
+    assert_eq!(out["deadlines"][1]["date_set_by_hand"], false);
     Ok(())
 }
 

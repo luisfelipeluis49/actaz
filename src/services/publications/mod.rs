@@ -11,6 +11,7 @@ pub mod import;
 pub mod inbox;
 pub mod rate_limiter;
 pub mod reconciliation;
+pub mod reopening;
 pub mod watchlist;
 
 use std::fmt;

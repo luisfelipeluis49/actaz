@@ -27,13 +27,7 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
     let case_id = seed_confidential_case(&f, contact_id).await?;
     let template_id = seed_contract_template(&f).await?;
 
-    // Preview renders for a user who may see the case.
-    app.get(format!(
-        "/erp/juridico/modelos/{template_id}/gerar?legal_case_id={case_id}&contact_id={contact_id}"
-    ))
-    .acting_as(&f.admin)
-    .await
-    .assert_status(200);
+    assert_preview_names_the_records(&app, &f, template_id, case_id, contact_id).await;
 
     // A confidencial case the user may see: the draft is rascunho with the case's level and links both.
     let request = "req-contrato-0001";
@@ -52,6 +46,20 @@ async fn generation_resolves_gates_sealed_cases_records_versions_and_is_idempote
     assert_outsiders_are_refused(&app, &f, template_id, request, contact_id).await?;
     assert_restricted_template_is_closed(&app, &f).await?;
     Ok(())
+}
+
+/// The review page opens for a user who may see the case, and its pickers show the chosen records (#519).
+async fn assert_preview_names_the_records(app: &Application, f: &Fixture, template: i64, case: i64, contact: i64) {
+    app.get(format!(
+        "/erp/juridico/modelos/{template}/gerar?legal_case_id={case}&contact_id={contact}"
+    ))
+    .acting_as(&f.admin)
+    .await
+    .assert_status(200)
+    .assert_inertia()
+    .equals("legal_case.id", case)
+    .equals("contact.label", "Maria Teste")
+    .equals("case_has_client", true);
 }
 
 fn assert_drawn_with_case_data(renderer: &FakePdfRenderer) {

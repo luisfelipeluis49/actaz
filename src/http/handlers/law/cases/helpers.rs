@@ -14,17 +14,7 @@ pub(super) async fn render_form(
         .get::<PersonSummary>()
         .await?;
 
-    let mut members = firm_members(ctx.firm.id).await?;
-    if let Some(current) = legal_case.as_ref().and_then(|c| c.responsible_user_id)
-        && !members.iter().any(|m| m.id == current)
-        && let Some(user) = User::find(current).await?
-    {
-        members.push(PersonSummary {
-            id: user.id,
-            name: format!("{} (inativo)", user.name),
-        });
-    }
-
+    let members = form_members(ctx.firm.id, legal_case.as_ref()).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/Form",
         props! {
@@ -36,9 +26,51 @@ pub(super) async fn render_form(
             practice_areas => practice_area_options(),
             client_polos => CLIENT_POLOS,
             can_manage_sealed => LegalCasePolicy::manage_sealed(user, ctx.firm.id).await,
+            default_level => FirmSecurityPolicy::default_case_level(ctx.firm.id).await?,
+            team_candidates => team_candidates(user, ctx.firm.id).await?,
         },
     )
     .without_ssr())
+}
+
+/// The active members, and the stored responsible member of the case even when they left since.
+async fn form_members(firm_id: i64, legal_case: Option<&LegalCase>) -> laravel::Result<Vec<PersonSummary>> {
+    let mut members = firm_members(firm_id).await?;
+    if let Some(current) = legal_case.and_then(|c| c.responsible_user_id)
+        && !members.iter().any(|m| m.id == current)
+        && let Some(user) = User::find(current).await?
+    {
+        members.push(PersonSummary {
+            id: user.id,
+            name: format!("{} (inativo)", user.name),
+        });
+    }
+    Ok(members)
+}
+
+/// Whom a new confidential case may be shared with. Whoever creates it is on the team anyway.
+async fn team_candidates(user: &User, firm_id: i64) -> laravel::Result<Vec<PersonSummary>> {
+    Ok(FirmUser::active_with_permission(firm_id, VIEW_CASES_PERMISSION)
+        .await?
+        .into_iter()
+        .filter(|(id, _)| *id != user.id)
+        .map(|(id, name)| PersonSummary { id, name })
+        .collect())
+}
+
+/// The client whose page the person comes from. A lead has no case yet: winning its opportunity runs the conflict check.
+pub(super) async fn suggestion_for_client(
+    user: &User,
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<Option<CaseSuggestion>> {
+    let contact = find_contact(firm_id, contact_id).await?;
+    user.authorize(ContactPolicy::view, &contact).await?;
+    let is_client = contact.contact_type == "client" && contact.anonymized_at.is_none();
+    Ok(is_client.then_some(CaseSuggestion {
+        contact_id,
+        practice_area: None,
+    }))
 }
 
 /// The client and the area of a won opportunity, for the form of a new case. Winning runs the conflict check, so an open

@@ -1,5 +1,6 @@
 //! Recalculations proposed after a calendar change, for a member who may not see the case (#399).
 
+use app::models::deadline_workflow::WorkflowStatus;
 use app::models::{CaseMember, Deadline, DeadlineReview, LegalCase, User};
 use laravel::model::{create, update};
 use laravel::testing::TestResponse;
@@ -164,5 +165,35 @@ async fn a_recalculation_of_a_deadline_already_met_is_listed_until_dismissed(app
             .assert_inertia()
             .has_count("reviews", listed);
     }
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_recalculation_waits_while_a_filing_is_checked(app: Application) -> laravel::Result<()> {
+    let w = recalculations().await?;
+    let mut deadline = Deadline::find_or_fail(w.open.deadline_id).await?;
+    update!(deadline {
+        workflow_status: Some(WorkflowStatus::Filed)
+    })
+    .await?;
+    app.get(PAGE)
+        .acting_as(&w.colleague)
+        .await
+        .assert_inertia()
+        .equals("reviews.0.awaits_check", true);
+    for action in ["aceite", "descarte"] {
+        decide(&app, &w.colleague, &w.open, action)
+            .await
+            .assert_invalid(&["review"]);
+        assert_eq!(outcome(&w.open).await?, ("pending".to_string(), date(STORED)));
+    }
+
+    // The filing was returned: the new date matters again and was not lost.
+    update!(deadline {
+        workflow_status: Some(WorkflowStatus::InProgress)
+    })
+    .await?;
+    decide(&app, &w.colleague, &w.open, "aceite").await.assert_redirect();
+    assert_eq!(outcome(&w.open).await?, ("accepted".to_string(), date(PROPOSED)));
     Ok(())
 }
