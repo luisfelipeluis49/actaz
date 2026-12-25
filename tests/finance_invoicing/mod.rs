@@ -59,8 +59,10 @@ async fn approved_entry_with_snapshot(
         .await?
         .expect("seeded firm membership");
     let description = timesheets::encrypt_description("Nota interna não incluída na fatura")?;
+    // A day has 24 hours for one person.
     Ok(query!("INSERT INTO time_entries (firm_id,membership_id,legal_case_id,worked_on,minutes,description,billable,status,rate_cents_snapshot,band_code_snapshot)
-        VALUES ({firm_id},{member_id},{case_id},'2027-02-01',60,{description},{billable},'aprovado',{rate_cents},{band_code}) RETURNING id")
+        VALUES ({firm_id},{member_id},{case_id},
+          '2027-02-01'::date+(SELECT count(*)/24 FROM time_entries WHERE firm_id={firm_id} AND membership_id={member_id})::int,60,{description},{billable},'aprovado',{rate_cents},{band_code}) RETURNING id")
         .scalar::<i64>().await?.expect("time entry inserted"))
 }
 

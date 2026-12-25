@@ -251,10 +251,7 @@ async fn a_long_list_has_pages_and_drafts_come_first(app: Application) -> larave
     // A page that no longer exists is the last one, not an empty one.
     assert_eq!(books.listed(&app, "page=9").await, second);
     assert_eq!(books.page(&app, "page=x").await.prop("pages.page").unwrap(), 1);
-    let csv = app
-        .get(format!("{LIST}.csv?page=2"))
-        .acting_as(&books.admin)
-        .await;
+    let csv = app.get(format!("{LIST}.csv?page=2")).acting_as(&books.admin).await;
     assert_eq!(csv.assert_ok().text().lines().count(), 27, "the export has every page");
     Ok(())
 }
