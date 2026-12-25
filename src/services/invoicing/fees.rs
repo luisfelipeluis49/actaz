@@ -91,7 +91,6 @@ impl AgreedFees {
 struct CaseRow {
     id: i64,
     label: String,
-    active: bool,
     client_id: Option<i64>,
 }
 
@@ -131,12 +130,7 @@ pub async fn agreed_fees(firm_id: i64) -> laravel::Result<AgreedFees> {
     for case in &cases {
         let Some(book) = books.get(&case.id) else { continue };
         let own = case.client_id.and_then(|id| clients.get(&id));
-        // Nobody is asked to plan the fee of an old closed case. What somebody planned is never dropped.
-        for (missing, cents) in book
-            .missing(today)
-            .into_iter()
-            .filter(|_| case.active || book.revision > 0)
-        {
+        for (missing, cents) in book.missing(today) {
             fees.blocked
                 .push(blocked(case, own, missing, (today.to_string(), cents)));
         }
@@ -183,8 +177,7 @@ fn place(fees: &mut AgreedFees, case: &CaseRow, (due, clients): (Due, &BTreeMap<
 
 async fn cases_with_fees(firm_id: i64) -> laravel::Result<Vec<CaseRow>> {
     db::query!(
-        "SELECT lc.id, COALESCE(lc.case_number, lc.title) AS label, lc.status IN ('active','suspended') AS active,
-           lc.contact_id AS client_id
+        "SELECT lc.id, COALESCE(lc.case_number, lc.title) AS label, lc.contact_id AS client_id
          FROM legal_cases lc LEFT JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
          WHERE lc.firm_id={firm_id}
            AND EXISTS(SELECT 1 FROM case_fee_agreements a WHERE a.firm_id=lc.firm_id AND a.legal_case_id=lc.id)

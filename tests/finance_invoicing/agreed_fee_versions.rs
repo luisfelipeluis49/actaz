@@ -53,6 +53,48 @@ async fn a_closed_case_bills_until_the_month_of_its_closing(app: Application) ->
     Ok(())
 }
 
+/// Nobody planned the fee before the case was closed: its months still wait for somebody.
+#[laravel::test]
+async fn closing_a_case_does_not_hide_a_fee_that_nobody_planned(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    s.agree("contratual_mensal", 150_000, "2027-01-01").await?;
+    query!("UPDATE legal_cases SET status='closed',closed_on='2027-02-10' WHERE id={s.case.id}")
+        .update()
+        .await?;
+    assert_eq!(s.missing().await?, missing("sem_cobranca", 150_000));
+    // Nothing is owed: a first month after the closing says so.
+    let nothing = PlanInput {
+        first_month: Some("2027-03"),
+        ..s.plan(0)
+    };
+    s.save(nothing).await?;
+    assert_eq!((s.missing().await?, s.due().await?), (vec![], vec![]));
+    Ok(())
+}
+
+/// A fixed fee, then hours, then a fixed fee again from 5 March.
+#[laravel::test]
+async fn a_fixed_fee_that_begins_again_has_no_instalment_from_before(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    s.fixed(&[("2027-01-20", 600_000)]).await?;
+    s.draft(&[&s.due().await?[0].0]).await?;
+    s.agree("hora", 0, "2027-02-01").await?;
+    s.agree("contratual_fixo", 500_000, "2027-03-05").await?;
+    assert_eq!(s.missing().await?, missing("sem_cobranca", 500_000));
+    let from = |due_on| PlanInput {
+        instalments: planned(&[(due_on, 500_000)]),
+        ..s.plan(1)
+    };
+    assert!(
+        s.save(from("2027-03-04")).await.is_err(),
+        "once billed, nothing would count it"
+    );
+    s.save(from("2027-03-05")).await?;
+    s.draft(&[&s.due().await?[0].0]).await?;
+    assert_eq!((s.missing().await?, s.due().await?), (vec![], vec![]));
+    Ok(())
+}
+
 #[laravel::test]
 async fn a_success_fee_comes_on_top_of_the_monthly_one(app: Application) -> laravel::Result<()> {
     let s = scene(&app).await?;

@@ -137,6 +137,7 @@ async fn save_plan_tx(
     }
     let agreed = book.agreed(today);
     check_months(&book, agreed, plan)?;
+    check_restart(agreed, plan)?;
     check_total(&book, today, input, plan)?;
     store_plan_tx(tx, firm_id, input, plan).await?;
     replace_pauses_tx(tx, firm_id, input, plan).await?;
@@ -176,6 +177,21 @@ fn check_months(book: &FeeBook, agreed: InForce, plan: &Checked) -> laravel::Res
         ));
     }
     Ok(())
+}
+
+/// Instalments from before a fixed fee began again belong to the old one, so nothing would count them for the new one.
+fn check_restart(agreed: InForce, plan: &Checked) -> laravel::Result<()> {
+    let Some(since) = agreed.fixed_since.filter(|_| agreed.fixed) else {
+        return Ok(());
+    };
+    if plan.instalments.iter().all(|(due_on, _)| *due_on >= since) {
+        return Ok(());
+    }
+    let text = format!(
+        "O valor fixo em vigor começou em {}. Nenhuma parcela pode vencer antes desse dia.",
+        since.strftime("%d/%m/%Y")
+    );
+    Err(field_error("instalments", &text))
 }
 
 /// The open instalments of a fixed fee are all that is left of it. When another fee has taken its place, they can only

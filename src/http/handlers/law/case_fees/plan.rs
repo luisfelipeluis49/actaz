@@ -2,6 +2,7 @@
 use super::*;
 use crate::services::fee_billing::{self, FeeBook, Month, PlanInput};
 use serde_json::json;
+use std::collections::BTreeSet;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -96,7 +97,8 @@ pub(super) async fn plan_view(firm_id: i64, case_id: i64) -> laravel::Result<Opt
     }
     let today = laravel::now().in_tz("America/Sao_Paulo")?.date();
     let agreed = book.agreed(today);
-    let missing = book.missing(today).into_iter().map(|(code, _)| code);
+    // The months and the instalments can lack the same thing.
+    let missing: BTreeSet<&str> = book.missing(today).into_iter().map(|(code, _)| code).collect();
     Ok(Some(json!({
         "revision":book.revision,
         "bills_months":book.bills_months(),
@@ -113,7 +115,7 @@ pub(super) async fn plan_view(firm_id: i64, case_id: i64) -> laravel::Result<Opt
         "charged_before_cents":book.charged_before_cents.to_string(),
         "billed_cents":book.billed_cents(today).to_string(),
         "left_cents":agreed.fixed.then(|| book.left_to_plan(today).to_string()),
-        "missing":missing.collect::<Vec<_>>(),
+        "missing":missing,
         "unanswered_version":book.unanswered(today).map(|terms| terms.version),
         "open_sources":open_sources(&book, today),
     })))

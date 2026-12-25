@@ -5,7 +5,6 @@ use super::*;
 use crate::common::finance::category;
 use crate::common::members::member_with_permissions;
 use crate::common::pdf::fake_renderer;
-use app::services::case_sealing;
 
 const NUMBER: &str = "0001234-55.2027.8.26.0100";
 const TITLE: &str = "Dossiê Aurora";
@@ -17,10 +16,10 @@ async fn name_case(s: &Scene, number: Option<&str>) -> laravel::Result<()> {
     Ok(())
 }
 
+/// What follows a sealing runs in the transaction that writes the case, by its event.
 async fn seal(s: &Scene) -> laravel::Result<()> {
     let mut case = LegalCase::find_or_fail(s.case.id).await?;
-    case.seal(s.admin.id).await?;
-    case_sealing::follow(s.firm.id, s.case.id, true).await
+    case.seal(s.admin.id).await
 }
 
 /// A draft with an hour, an expense and a month of the case.

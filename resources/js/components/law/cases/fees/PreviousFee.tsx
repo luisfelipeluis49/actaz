@@ -10,7 +10,7 @@ import { bigControl, FormErrors, WarningNote } from './ui';
 /** Whether a new fee takes the place of the one before it or comes on top. Nobody guesses it (#519). */
 export function PreviousFeeField({ wide }: { wide?: boolean }) {
     return (
-        <FormField label={text.previousFee} hint={text.previousFeeHint} className={wide ? 'sm:col-span-2' : 'flex-1'}>
+        <FormField label={text.previousFee} hint={text.previousFeeHint} className={wide ? 'sm:col-span-2' : undefined}>
             <Select name="previous_fee" required defaultValue="" className={bigControl}>
                 <option value="" disabled>
                     {text.previousFeeRequired}
@@ -35,13 +35,13 @@ export function PreviousFeeForm({ caseId, agreement, canManage }: FormProps) {
                     action={`/erp/juridico/cases/${caseId}/honorarios/acordos/${agreement.id}/valor-anterior`}
                     method="put"
                     options={{ preserveScroll: true }}
-                    className="mt-3 flex flex-wrap items-end gap-3"
+                    className="mt-3 grid gap-3"
                 >
                     {({ errors, processing }) => (
                         <>
                             <PreviousFeeField />
                             <FormErrors errors={errors} />
-                            <Button type="submit" disabled={processing}>
+                            <Button type="submit" className="justify-self-start" disabled={processing}>
                                 {text.saveEvent}
                             </Button>
                         </>

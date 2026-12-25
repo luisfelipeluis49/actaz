@@ -21,7 +21,7 @@ function FeeRow({ row, selected, toggle }: { row: FeeQueueItem } & Omit<FeeTable
                     onChange={(event) => toggle(row.fee, event.target.checked)}
                 />
             </TableCell>
-            <TableCell>
+            <TableCell className="min-w-56">
                 {row.description}
                 <span className="block text-foreground-muted">{row.case_label}</span>
                 {row.notes.map((note) => (
