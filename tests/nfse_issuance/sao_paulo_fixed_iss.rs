@@ -223,6 +223,8 @@ async fn a_later_225_forgets_the_accepted_form(app: Application) -> laravel::Res
     Ok(())
 }
 
+type StoredChange = fn(&mut FirmNfseSettings);
+
 /// The settings can change while a request is on its way. Its answer is about the firm of the request.
 #[laravel::test]
 async fn an_answer_counts_only_for_the_settings_of_its_request(app: Application) -> laravel::Result<()> {
@@ -232,7 +234,7 @@ async fn an_answer_counts_only_for_the_settings_of_its_request(app: Application)
     let settings = nfse::get_settings(fx.firm.id).await?;
     let same = city.fixed_iss_lesson(&lot, &settings, &answer);
     assert_eq!(same, Some(FixedIssLesson::Accepted(FixedIssForm::Zero)));
-    let changes: [(&str, fn(&mut FirmNfseSettings)); 4] = [
+    let changes: [(&str, StoredChange); 4] = [
         ("CNPJ", |s| s.cnpj = Some("11444777000161".to_owned())),
         ("registration", |s| {
             s.municipal_registration = Some("87654321".to_owned())
