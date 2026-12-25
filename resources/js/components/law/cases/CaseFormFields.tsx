@@ -28,6 +28,12 @@ export interface CaseView {
     is_sealed: boolean;
 }
 
+/** What the won opportunity that a new case comes from already tells. Nothing is saved before the person saves. */
+export interface CaseSuggestion {
+    contact_id: number;
+    practice_area: string | null;
+}
+
 export type Errors = Record<string, string>;
 
 interface FieldProps {

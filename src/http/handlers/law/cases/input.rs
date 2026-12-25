@@ -1,5 +1,11 @@
 use super::*;
 
+/// `?oportunidade=` on the form of a new case: the won opportunity that becomes the case.
+#[laravel::query]
+pub struct NewCaseQuery {
+    pub oportunidade: Option<i64>,
+}
+
 #[laravel::query]
 #[derive(Serialize)]
 pub struct CaseFilters {

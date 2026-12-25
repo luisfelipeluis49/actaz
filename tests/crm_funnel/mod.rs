@@ -5,6 +5,7 @@ use laravel::{db, model::create};
 use crate::common::crm::stage;
 
 mod board;
+mod case;
 mod distribution;
 mod intake;
 mod reopen;

@@ -47,6 +47,7 @@ interface Props {
     assistant_manager_id: number;
     opportunity_members: Member[];
     can_edit_opportunities: boolean;
+    can_create_cases: boolean;
     follow_ups: FollowUp[];
     can_manage_conflicts: boolean;
     checklists: IntakeChecklist[];
@@ -122,6 +123,7 @@ function Opportunities({ props }: { props: Props }) {
             assistantManagerId={props.assistant_manager_id}
             isAdministrator={Boolean(auth?.is_administrator)}
             showProposalLinks={!props.is_supervised}
+            canCreateCases={props.can_create_cases}
             canManageConflicts={props.can_manage_conflicts}
             checklists={props.checklists}
             checklistTemplates={props.checklist_templates}

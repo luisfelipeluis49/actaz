@@ -35,7 +35,7 @@ async fn an_administrator_saves_the_content_and_the_demo_look_stays(app: Applica
     assert_eq!(content.phone.as_deref(), Some("+551134567890"));
     assert_eq!(content.address.as_deref(), Some("Rua Nova, 10 São Paulo/SP"));
     assert_eq!(content.office_hours, None);
-    assert_eq!(content.practice_areas, ["direito-empresarial", "direito-do-trabalho"]);
+    assert_eq!(content.practice_areas, ["direito-do-trabalho", "direito-empresarial"]);
     let lawyers: Vec<_> = content
         .lawyers
         .iter()

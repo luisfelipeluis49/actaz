@@ -21,6 +21,7 @@ type OpportunitiesProps = {
     assistantManagerId: number;
     isAdministrator: boolean;
     showProposalLinks: boolean;
+    canCreateCases: boolean;
     canManageConflicts: boolean;
     checklists: IntakeChecklist[];
     checklistTemplates: ChecklistTemplateOption[];
@@ -115,6 +116,11 @@ function OpportunityItem(item: ItemProps) {
                             label: proposalText.title,
                             href: `/erp/crm/oportunidades/${opportunity.id}/propostas`,
                         },
+                        props.canCreateCases &&
+                            opportunity.status === 'won' && {
+                                label: text.createCase,
+                                href: `/erp/juridico/processos/novo?oportunidade=${opportunity.id}`,
+                            },
                         props.canEdit && { label: text.editOpportunity, onSelect: onEdit },
                     ]}
                 />

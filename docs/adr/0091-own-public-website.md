@@ -75,8 +75,9 @@ a refusal the form keeps the old revision together with what was typed, so a sec
 ## Consequences
 
 - A new firm shows nothing to the public by accident.
-- A firm can only choose from the eight areas of `support::practice_areas`, which come from the demo firm. A firm for
-  family or criminal law has no area to choose until the list grows.
+- A firm chooses its areas from the list of `support::practice_areas`, the same as for its cases. Each area has a
+  definition written by ActaZ, so no firm types a text about itself there. The website shows the areas by title. The demo
+  firm keeps the order of its design (#498).
 - There is no editor for free text. ADR 0026 ties one to a warning about the ethics rules.
 - Rust does not draw the pages. `tests/own_website` walks through every public address of the router and keeps the props
   of the pages in a file; `tests/own-website.test.mjs` draws them and searches the result.

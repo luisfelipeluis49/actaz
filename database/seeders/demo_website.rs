@@ -2,7 +2,6 @@
 //! are in `resources/js/components/site/demo/`. No other firm gets any of it (ADR 0091).
 
 use crate::models::{DemoWebsite, PublicSiteContent};
-use crate::support::practice_areas::PRACTICE_AREAS;
 
 const TEAM_INTRO: &str = "\
 Nossa equipe de advogados é preparada para oferecer o melhor para os clientes, trabalhando de forma coordenada entre as \
@@ -25,6 +24,18 @@ SERVIÇOS E DIFERENCIAIS
 - Processos digitais; cópias podem ser solicitadas por e-mail.
 - Boletins diários com notícias e decisões judiciais relevantes para empresas.";
 
+/// In the order of the design: its home page and footer show the first four.
+const PRACTICE_AREAS: [&str; 8] = [
+    "direito-empresarial",
+    "direito-do-trabalho",
+    "direito-tributario",
+    "direito-societario",
+    "recuperacao-judicial-e-falencia",
+    "direito-do-consumidor",
+    "direito-imobiliario",
+    "direito-administrativo",
+];
+
 pub(super) fn content() -> PublicSiteContent {
     PublicSiteContent {
         revision: 0,
@@ -32,7 +43,7 @@ pub(super) fn content() -> PublicSiteContent {
         email: Some("contato@gammaroegoncalves.com.br".to_owned()),
         address: Some("Av. Ibirapuera, 2907 Conj. 1315 | São Paulo/SP 04029-200".to_owned()),
         office_hours: Some("09:00 - 18:00".to_owned()),
-        practice_areas: PRACTICE_AREAS.iter().map(|(slug, _)| (*slug).to_owned()).collect(),
+        practice_areas: PRACTICE_AREAS.map(str::to_owned).to_vec(),
         lawyers: Vec::new(),
         demo: Some(DemoWebsite {
             legal_name: "Gammaro & Gonçalves Sociedade de Advogados".to_owned(),

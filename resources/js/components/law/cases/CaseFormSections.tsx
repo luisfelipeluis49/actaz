@@ -10,6 +10,7 @@ import {
 } from '../../../i18n/cases';
 import {
     CaseField,
+    type CaseSuggestion,
     type CaseView,
     type Errors,
     Fieldset,
@@ -25,6 +26,7 @@ const people = (list: { id: number; name: string }[]): Option[] =>
 
 interface SectionProps {
     legalCase: CaseView | null;
+    suggestion?: CaseSuggestion | null;
     errors: Errors;
 }
 
@@ -109,6 +111,7 @@ function StatusAndTitle({ legalCase: c, errors }: SectionProps) {
 
 function AreaAndResponsible({
     legalCase: c,
+    suggestion,
     errors,
     practiceAreas,
     members,
@@ -119,9 +122,14 @@ function AreaAndResponsible({
                 name="practice_area"
                 label="Área de atuação"
                 errors={errors}
+                hint={
+                    suggestion?.practice_area
+                        ? 'Sugerida pela área da oportunidade. Confira antes de salvar.'
+                        : undefined
+                }
                 placeholder="Não informada"
                 options={practiceAreas}
-                defaultValue={c?.practice_area ?? ''}
+                defaultValue={c?.practice_area ?? suggestion?.practice_area ?? ''}
             />
             <SelectField
                 name="responsible_user_id"
@@ -137,6 +145,7 @@ function AreaAndResponsible({
 
 export function IdentificationSection({
     legalCase: c,
+    suggestion,
     errors,
     caseType,
     onCaseType,
@@ -149,7 +158,13 @@ export function IdentificationSection({
                 <CaseTypeField errors={errors} caseType={caseType} onCaseType={onCaseType} />
                 <StatusAndTitle legalCase={c} errors={errors} />
                 <NumberOrSubject legalCase={c} errors={errors} judicial={caseType === 'judicial'} />
-                <AreaAndResponsible legalCase={c} errors={errors} practiceAreas={practiceAreas} members={members} />
+                <AreaAndResponsible
+                    legalCase={c}
+                    suggestion={suggestion}
+                    errors={errors}
+                    practiceAreas={practiceAreas}
+                    members={members}
+                />
             </div>
         </Fieldset>
     );
@@ -219,7 +234,13 @@ interface PartiesProps extends SectionProps {
 }
 
 /** Client, their side (polo, #198) and the opposing party. */
-function ClientAndSides({ legalCase: c, errors, clients, clientPolos }: SectionProps & Omit<PartiesProps, 'judicial'>) {
+function ClientAndSides({
+    legalCase: c,
+    suggestion,
+    errors,
+    clients,
+    clientPolos,
+}: SectionProps & Omit<PartiesProps, 'judicial'>) {
     return (
         <>
             <SelectField
@@ -228,7 +249,7 @@ function ClientAndSides({ legalCase: c, errors, clients, clientPolos }: SectionP
                 errors={errors}
                 placeholder="Não vinculado"
                 options={people(clients)}
-                defaultValue={c?.contact_id ?? ''}
+                defaultValue={c?.contact_id ?? suggestion?.contact_id ?? ''}
             />
             <SelectField
                 name="client_polo"
@@ -278,11 +299,17 @@ function DatesAndNotes({ legalCase: c, errors }: SectionProps) {
     );
 }
 
-export function PartiesSection({ legalCase: c, errors, judicial, clients, clientPolos }: PartiesProps) {
+export function PartiesSection({ legalCase: c, suggestion, errors, judicial, clients, clientPolos }: PartiesProps) {
     return (
         <Fieldset legend="Partes e valores">
             <div className="grid gap-4 md:grid-cols-2">
-                <ClientAndSides legalCase={c} errors={errors} clients={clients} clientPolos={clientPolos} />
+                <ClientAndSides
+                    legalCase={c}
+                    suggestion={suggestion}
+                    errors={errors}
+                    clients={clients}
+                    clientPolos={clientPolos}
+                />
                 <TextField
                     name="cause_value"
                     label={judicial ? 'Valor da causa (R$)' : 'Valor envolvido (R$)'}

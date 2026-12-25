@@ -46,7 +46,7 @@ async fn funnel_moves_validate_loss_convert_and_reopen(app: Application) -> lara
     Ok(())
 }
 
-async fn move_to_stage(app: &Application, admin: &User, path: &str, stage_id: i64) {
+pub(super) async fn move_to_stage(app: &Application, admin: &User, path: &str, stage_id: i64) {
     app.patch(path)
         .acting_as(admin)
         .form([("stage_id", stage_id.to_string())])

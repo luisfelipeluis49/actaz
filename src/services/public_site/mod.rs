@@ -160,11 +160,11 @@ impl From<PublishedLawyer> for PublicLawyer {
     }
 }
 
-/// In the order of the list of areas, whatever the order of the choice.
+/// In the order in which they were saved: by title from the settings page, as designed for the demo firm.
 fn areas(chosen: &[String]) -> Vec<PublicArea> {
-    PRACTICE_AREAS
+    chosen
         .iter()
-        .filter(|(slug, _)| chosen.iter().any(|chosen| chosen == slug))
+        .filter_map(|chosen| PRACTICE_AREAS.iter().find(|(slug, _)| chosen == slug))
         .map(|(slug, title)| PublicArea {
             slug,
             title,
