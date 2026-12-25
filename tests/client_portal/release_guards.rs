@@ -1,6 +1,6 @@
 //! Who may release and take back, which version goes out, and what another firm's address gives (#519).
 
-use app::models::{Contact, LegalCase, User};
+use app::models::{Contact, Firm, LegalCase, User};
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::queue;
@@ -162,6 +162,71 @@ async fn a_release_takes_the_firm_before_the_case(app: Application) -> laravel::
     finance?;
     released.assert_redirect();
     assert!(is_released(document_id).await?);
+    Ok(())
+}
+
+/// A client of another firm, signed in at the address of their own firm, gets the uniform answer.
+#[laravel::test]
+async fn a_client_of_another_firm_gets_the_same_404(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let g = Box::pin(given(&app)).await?;
+    let id = public_id(g.released(&app).await?).await?;
+    let admin = User::query()
+        .filter(User::email.eq("admin-b@escritoriob.com.br"))
+        .first_or_fail()
+        .await?;
+    let firm = Firm::query()
+        .filter(Firm::slug.eq("escritorio-b"))
+        .first_or_fail()
+        .await?;
+    let email = "caio@cliente.com.br";
+    let client = create!(Contact::factory() { firm_id: firm.id, email: Some(email.to_string()) }).await?;
+    super::invite_contact(&app, &admin, &client).await;
+    let host = "firm-b.test";
+    app.post("/portal/entrar")
+        .header("host", host)
+        .form([("email", email)])
+        .await;
+    super::deliver_outbox().await?;
+    let code = super::extract_otp_from_body(super::login_mail_bodies(&g.mail).last().expect("login mail"));
+    let login = app
+        .post("/portal/codigo")
+        .header("host", host)
+        .form([("email", email), ("code", code.as_str())])
+        .await;
+    let open = async |path: String| app.get(path).header("host", host).with_cookies_from(&login).await;
+    open("/portal".to_owned()).await.assert_ok();
+    open(format!("/portal/processos/{}", g.legal_case.id))
+        .await
+        .assert_status(404);
+    open(format!("/portal/arquivos/{id}/download")).await.assert_status(404);
+    Ok(())
+}
+
+/// The outbox refuses the e-mail after the release is saved: staff read that the client was not told, and no error page.
+#[laravel::test]
+async fn a_release_stands_when_its_notice_cannot_be_queued(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let g = Box::pin(given(&app)).await?;
+    let document_id = g.store(Some(g.legal_case.id)).await?;
+    db::query!("SET CONSTRAINTS ALL IMMEDIATE").statement().await?;
+    db::query!("ALTER TABLE mail_outbox ADD CONSTRAINT no_news CHECK (category <> 'portal_news') NOT VALID")
+        .statement()
+        .await?;
+    let released = g.release_as(&app, document_id, NAME).await;
+    released.assert_redirect_to(g.case_path());
+    assert!(is_released(document_id).await?);
+    let page = app
+        .get(g.case_path())
+        .acting_as(&g.admin)
+        .with_cookies_from(&released)
+        .await;
+    let status = page.assert_inertia().prop("status").cloned().unwrap_or_default();
+    let status = status.as_str().unwrap_or_default();
+    assert!(
+        status.contains("Documento liberado. O cliente ainda não foi avisado"),
+        "{status:?}"
+    );
     Ok(())
 }
 
