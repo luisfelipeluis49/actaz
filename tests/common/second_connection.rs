@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use laravel::db::{self, Connection};
+use laravel::db::{self, AssertSqlSafe, Connection};
 
 /// Frees the locks and shows the rows to other connections. The savepoint is the one the framework expects.
 const COMMIT: &str = "COMMIT AND CHAIN; SAVEPOINT laravel_checkout";
@@ -17,6 +17,19 @@ pub fn second() -> laravel::Result<Connection> {
 /// Commits what the connection has done so far.
 pub async fn commit(connection: Connection) -> laravel::Result<()> {
     connection.query(COMMIT).unprepared().await?;
+    Ok(())
+}
+
+/// Locks a row on the second connection until its [`commit`]. Fails at once when somebody else holds the row.
+pub async fn hold(table: &'static str, id: i64) -> laravel::Result<()> {
+    second()?
+        .query(AssertSqlSafe(format!(
+            "SELECT id FROM {table} WHERE id = $1 FOR UPDATE NOWAIT"
+        )))
+        .bind(id)
+        .scalar::<i64>()
+        .await?
+        .expect("row");
     Ok(())
 }
 

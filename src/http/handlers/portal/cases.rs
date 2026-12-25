@@ -6,6 +6,7 @@ use laravel::prelude::*;
 use serde_json::json;
 
 use super::own_files::{PortalOwnFileView, own_files};
+use super::released_files::released_files;
 use super::{
     PortalCaseActExplanationView, PortalCaseSummary, PortalClient, PortalDeadlineView, PortalDocumentRequestView,
     PortalFirmView, PortalMovementView, case_status_label_pt, deadline_kind_label_pt, request_ip, request_ua,
@@ -26,7 +27,7 @@ fn case_summary(c: LegalCase, open_requests_count: i64) -> PortalCaseSummary {
     }
 }
 
-fn portal_page(component: &'static str, props: impl inertia::IntoProps) -> Page {
+pub(super) fn portal_page(component: &'static str, props: impl inertia::IntoProps) -> Page {
     inertia::render(component, props)
         .without_ssr()
         .encrypt_history(true)
@@ -238,6 +239,7 @@ pub async fn show_case(
     let act_explanations = portal_explanations(&client, legal_case.id).await?;
     let deadlines = portal_deadlines(&client, legal_case.id).await?;
     let requests = portal_requests(&client, legal_case.id).await?;
+    let documents = released_files(&client, legal_case.id).await?;
     record_case_view_audit(&client, legal_case.id, &request).await?;
 
     let open_requests = requests.iter().filter(|r| r.can_upload).count() as i64;
@@ -253,6 +255,7 @@ pub async fn show_case(
             act_explanations => act_explanations,
             deadlines => deadlines,
             document_requests => requests,
+            documents => documents,
         },
     ))
 }

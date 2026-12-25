@@ -58,6 +58,7 @@ pub async fn scrub_for_contact(
     db::query!("DELETE FROM portal_accesses WHERE firm_id = {firm_id} AND contact_id = {contact_id}")
         .delete()
         .await?;
+    super::end_releases_of_contact(firm_id, contact_id).await?;
     mail_outbox::erase_for_contact(firm_id, contact_id).await?;
 
     scrub_audit_logs_for_contact(firm_id, contact_id, erase_completely).await?;
@@ -102,6 +103,7 @@ pub async fn rotate_encrypted_fields() -> laravel::Result<u64> {
     rotated += rotate_legal_case_summaries().await?;
     rotated += rotate_publication_summaries().await?;
     rotated += rotate_document_requirement_texts().await?;
+    rotated += rotate_release_names().await?;
     Ok(rotated)
 }
 
@@ -182,6 +184,19 @@ async fn rotate_publication_summaries() -> laravel::Result<u64> {
         )
         .await?;
         Ok(rotated)
+    })
+    .await
+}
+
+async fn rotate_release_names() -> laravel::Result<u64> {
+    db::transaction(async |tx| {
+        rotate_column(
+            tx,
+            "portal_document_releases",
+            "SELECT id, firm_id, name_encrypted FROM portal_document_releases ORDER BY id FOR UPDATE",
+            "UPDATE portal_document_releases SET name_encrypted = $1 WHERE firm_id = $2 AND id = $3",
+        )
+        .await
     })
     .await
 }

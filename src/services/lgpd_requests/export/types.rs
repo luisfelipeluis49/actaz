@@ -149,10 +149,30 @@ pub struct ExportedPortalAudit {
     pub created_at: i64,
 }
 
+/// A document of the firm that is released to the client in the portal. The name is the one they read there.
+#[derive(Serialize)]
+pub struct ExportedPortalDocument {
+    pub name: String,
+    pub legal_case_id: i64,
+    pub released_at: i64,
+}
+
+/// An invoice as the client's list in the portal shows it.
+#[derive(Serialize)]
+pub struct ExportedPortalInvoice {
+    pub number: Option<String>,
+    pub issued_on: Option<String>,
+    pub due_on: Option<String>,
+    pub net_cents: String,
+    pub state: &'static str,
+}
+
 #[derive(Serialize)]
 pub struct ExportedPortal {
     pub access: Option<ExportedPortalAccess>,
     pub audit_logs: Vec<ExportedPortalAudit>,
+    pub documents: Vec<ExportedPortalDocument>,
+    pub invoices: Vec<ExportedPortalInvoice>,
 }
 
 #[derive(Serialize)]

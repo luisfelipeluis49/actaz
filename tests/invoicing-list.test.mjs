@@ -13,9 +13,9 @@ const { default: Invoicing } = await bundle('resources/js/pages/Erp/Finance/Invo
 
 const URL = '/erp/financeiro/faturamento';
 
-async function open(props = {}) {
+async function open(props = {}, shared = {}) {
     installDom();
-    signIn(URL, ['finance.view', 'finance.manage']);
+    signIn(URL, ['finance.view', 'finance.manage'], { props: shared });
     const { container } = await mount(
         React.createElement(Invoicing, invoicingProps({ firm: { name: 'Souza Advogados' }, ...props })),
     );
@@ -106,4 +106,14 @@ await test('invoicing: a client is searched by name', async () => {
     search.form?.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     const [method, url, data] = takeCalls().at(-1);
     assert.deepEqual([method, url, data.q], ['get', URL, 'Prado']);
+});
+
+await test('invoicing: what the server says after an issue is announced on the page', async () => {
+    const status = 'Fatura emitida e liberada no portal. O cliente ainda não foi avisado.';
+    const container = await open({}, { status });
+    const said = [...container.ownerDocument.querySelectorAll('[role="status"]')].map(plain);
+    assert.ok(
+        said.some((words) => words.includes(status)),
+        JSON.stringify(said),
+    );
 });

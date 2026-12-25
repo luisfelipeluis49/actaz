@@ -8,15 +8,16 @@ use laravel::db;
 use laravel::queue;
 
 use super::login_tx::lock_portal_access_tx;
+use super::news::withdraw_notice_without_news;
 use super::normalize_email;
 
 /// States of a requested document in which the client still has something to send.
 pub const OPEN_REQUEST_STATUSES: [&str; 3] = ["pendente", "requer_atencao", "recusado"];
 
-/// What becomes of the e-mail about the requests a client has not heard of yet.
+/// What becomes of the e-mail about the requests, or the releases, a client has not heard of yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestNotice {
-    /// No e-mail: nothing new to tell, or the client cannot be told now. The requests stay unannounced.
+    /// No e-mail: nothing new to tell, or the client cannot be told now. What is new stays unannounced.
     None,
     /// It leaves with the next run of the outbox.
     Queued,
@@ -45,7 +46,8 @@ pub async fn notify_open_requests(firm: &Firm, contact_id: i64, portal_origin: &
             return Ok(RequestNotice::None);
         }
         mark_announced(firm.id, waiting).await?;
-        queue_notice(contact_id, request_mail(firm, client, portal_origin)).await
+        let (notice, _) = queue_notice(contact_id, request_mail(firm, client, portal_origin)).await?;
+        Ok(notice)
     })
     .await?;
     if notice != RequestNotice::None {
@@ -71,23 +73,29 @@ fn request_mail(firm: &Firm, (contact_name, email): (String, String), portal_ori
     }
 }
 
-/// The text names no request, so an e-mail that has not left yet speaks for a newer request too.
-async fn queue_notice(contact_id: i64, mail: NewOutboxMail) -> laravel::Result<RequestNotice> {
+/// Queues an e-mail, or finds the one of its kind that has not left yet: the text says nothing particular, so that one
+/// speaks for newer things too. Returns the e-mail that tells the client.
+pub(super) async fn queue_notice(
+    contact_id: i64,
+    mail: NewOutboxMail,
+) -> laravel::Result<(RequestNotice, Option<i64>)> {
     let now = laravel::now().timestamp();
-    let recent = mail_outbox::recent_for_contact(mail.firm_id, contact_id, CATEGORY_PORTAL_DOCUMENT_REQUEST).await?;
-    let (leaves_at, already_queued) = match &recent {
-        None => (now, false),
-        Some(recent) if recent.is_waiting() => (recent.next_attempt_at, true),
-        Some(recent) => (recent.next_allowed_at(), false),
+    let recent = mail_outbox::recent_for_contact(mail.firm_id, contact_id, &mail.category).await?;
+    let (leaves_at, waiting) = match &recent {
+        None => (now, None),
+        Some(recent) if recent.is_waiting() => (recent.next_attempt_at, Some(recent.id)),
+        Some(recent) => (recent.next_allowed_at(), None),
     };
-    if !already_queued {
-        mail_outbox::enqueue_for_contact(mail, contact_id, leaves_at).await?;
-    }
-    Ok(if leaves_at > now {
+    let mail_id = match waiting {
+        Some(id) => Some(id),
+        None => mail_outbox::enqueue_for_contact(mail, contact_id, leaves_at).await?,
+    };
+    let notice = if leaves_at > now {
         RequestNotice::QueuedForLater
     } else {
         RequestNotice::Queued
-    })
+    };
+    Ok((notice, mail_id))
 }
 
 pub(super) struct OpenRequest {
@@ -143,9 +151,14 @@ pub(super) async fn forget_announcements(firm_id: i64, contact_id: i64) -> larav
     Ok(())
 }
 
-/// Stops the e-mail about requests that no longer exist for this client: the release or the request was withdrawn, or
-/// the case has another client now.
-pub async fn withdraw_notice_without_requests(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+/// Stops the e-mails that would tell this client about nothing: the request or the release was withdrawn, or the case
+/// has another client now.
+pub async fn withdraw_empty_notices(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+    withdraw_notice_without_requests(firm_id, contact_id).await?;
+    withdraw_notice_without_news(firm_id, contact_id).await
+}
+
+async fn withdraw_notice_without_requests(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     if !open_requests(firm_id, contact_id).await?.is_empty() {
         return Ok(());
     }
@@ -157,7 +170,7 @@ pub async fn withdraw_notice_without_requests(firm_id: i64, contact_id: i64) -> 
 }
 
 /// The client's name and address, if they may sign in.
-async fn reachable_client(firm_id: i64, contact_id: i64) -> laravel::Result<Option<(String, String)>> {
+pub(super) async fn reachable_client(firm_id: i64, contact_id: i64) -> laravel::Result<Option<(String, String)>> {
     let access = PortalAccess::find_for_contact(firm_id, contact_id).await?;
     if !access.is_some_and(|access| access.is_login_allowed()) {
         return Ok(None);

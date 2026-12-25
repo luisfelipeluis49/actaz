@@ -88,6 +88,14 @@ fn site_routes(route: &mut Router) {
     });
 }
 
+/// What the firm released to the client (#519).
+fn portal_releases(route: &mut Router) {
+    route.get("/arquivos/{id}/download", portal::download_released_file);
+    route.get("/faturas", portal::list_invoices);
+    route.get("/faturas/{id}", portal::show_invoice);
+    route.get("/faturas/{id}/pdf", portal::download_invoice);
+}
+
 fn portal_routes(route: &mut Router) {
     // Client portal (#62, ADR 0058): isolated auth realm, noindex, no-store, encrypted history.
     route
@@ -115,6 +123,7 @@ fn portal_routes(route: &mut Router) {
                 route.get("/meus-dados/{id}/download", portal::download_my_data_export);
                 route.get("/processos/{id}", portal::show_case);
                 route.get("/documentos/{id}/download", portal::download_own_file);
+                portal_releases(route);
                 route
                     .post("/solicitacoes/{id}/upload", portal::upload_document)
                     .middleware(limit_secure_upload(11))

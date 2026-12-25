@@ -6,7 +6,7 @@ use crate::common::pdf::fake_renderer;
 use app::services::client_documents;
 
 /// Written by the firm for itself: the note of an hour, the free text of a draft, and the reminders of the old page.
-const INTERNAL: [&str; 7] = [
+pub(super) const INTERNAL: [&str; 7] = [
     "Nota interna",
     "Combinar desconto com o sócio",
     "Administrador Demo",
@@ -16,7 +16,7 @@ const INTERNAL: [&str; 7] = [
     "registrar a NFS-e",
 ];
 
-async fn issued_hour(s: &Scene, text: Option<&str>) -> laravel::Result<i64> {
+pub(super) async fn issued_hour(s: &Scene, text: Option<&str>) -> laravel::Result<i64> {
     let entry = approved_entry(s.firm.id, s.admin.id, s.case.id, 35_000).await?;
     let note = Some("Combinar desconto com o sócio");
     let draft = invoicing::create_draft(
@@ -53,7 +53,7 @@ async fn both(app: &Application, user: &User, invoice: i64) -> [String; 2] {
     [Value::Object(props).to_string(), renderer.pages().remove(0).html]
 }
 
-async fn choose_account(s: &Scene) -> laravel::Result<i64> {
+pub(super) async fn choose_account(s: &Scene) -> laravel::Result<i64> {
     let account = bank_account(s.firm.id, s.admin.id).await?;
     let input = finance::ReceivingInput {
         bank_code: Some("001"),

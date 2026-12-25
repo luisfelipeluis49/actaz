@@ -47,7 +47,8 @@ pub(super) fn month_ref(value: &str) -> String {
     let month = parts.next().unwrap_or("01");
     format!("{month}/{year}")
 }
-pub(super) async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
+/// Takes the firm alone, before any other row. Finance numbers and books one thing at a time.
+pub async fn lock_firm(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<()> {
     tx.query("SELECT id FROM firms WHERE id=$1 FOR UPDATE")
         .bind(firm_id)
         .select_as::<(i64,)>()

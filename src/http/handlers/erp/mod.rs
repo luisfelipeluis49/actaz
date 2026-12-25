@@ -26,6 +26,7 @@ pub mod notifications;
 mod opportunity_conflicts;
 pub mod payment_charges;
 pub mod portal;
+pub mod portal_releases;
 mod proposal_settings;
 pub mod proposals;
 pub mod report_schedules;

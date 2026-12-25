@@ -12,6 +12,7 @@ import {
     type NfseDocumentSummary,
     type WithholdingPreview,
 } from './invoicing-types';
+import { ShowInPortalField } from '../InvoicePortalChoice';
 import { CancelInvoiceSection, NsfeRecordSection } from './InvoiceRecordDialogs';
 import { isConflict, isLateConflictClosed, isNoteSeen } from './nfse-notes';
 import { useSimplesHint } from './useSimplesHint';
@@ -272,16 +273,35 @@ function CategoryField({
     );
 }
 
+type DateFieldProps = { label: string; error?: string; value: string; onChange: (value: string) => void };
+
+function DateField({ label, error, value, onChange }: DateFieldProps) {
+    return (
+        <FormField label={label} error={error}>
+            <Input required type="date" value={value} onChange={(event) => onChange(event.target.value)} />
+        </FormField>
+    );
+}
+
 export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, today, isReady }: EmitProps) {
-    const form = useForm({ category_id: defaultCategory ? String(defaultCategory) : '', issued_on: today, due_on: '' });
+    const form = useForm({
+        category_id: defaultCategory ? String(defaultCategory) : '',
+        issued_on: today,
+        due_on: '',
+        show_in_portal: false,
+    });
     function submit(event: FormEvent) {
         event.preventDefault();
         if (isReady?.() === false) return;
-        form.post(`/erp/financeiro/faturamento/${invoiceId}/emissao`, {
-            preserveScroll: true,
-            preserveState: 'errors',
-        });
+        const url = `/erp/financeiro/faturamento/${invoiceId}/emissao`;
+        form.post(url, { preserveScroll: true, preserveState: 'errors' });
     }
+    const day = (name: 'issued_on' | 'due_on') => ({
+        error: form.errors[name],
+        value: form.data[name],
+        onChange: (value: string) => form.setData(name, value),
+    });
+    const showInPortal = (value: boolean) => form.setData('show_in_portal', value);
     return (
         <form className="grid gap-2" onSubmit={submit}>
             <CategoryField
@@ -289,22 +309,13 @@ export function EmitForm({ invoiceId, categories, defaultCategory, legalForm, to
                 value={form.data.category_id}
                 onChange={(value) => form.setData('category_id', value)}
             />
-            <FormField label={text.issueDate} error={form.errors.issued_on}>
-                <Input
-                    required
-                    type="date"
-                    value={form.data.issued_on}
-                    onChange={(event) => form.setData('issued_on', event.target.value)}
-                />
-            </FormField>
-            <FormField label={text.dueDate} error={form.errors.due_on}>
-                <Input
-                    required
-                    type="date"
-                    value={form.data.due_on}
-                    onChange={(event) => form.setData('due_on', event.target.value)}
-                />
-            </FormField>
+            <DateField label={text.issueDate} {...day('issued_on')} />
+            <DateField label={text.dueDate} {...day('due_on')} />
+            <ShowInPortalField
+                value={form.data.show_in_portal}
+                error={form.errors.show_in_portal}
+                onChange={showInPortal}
+            />
             <MissingAnswer errors={form.errors} />
             <Button type="submit" disabled={form.processing}>
                 {legalForm === 'autonomo_pf' ? text.emitReceipt : text.emitInvoice}

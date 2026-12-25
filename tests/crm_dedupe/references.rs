@@ -193,6 +193,52 @@ async fn merging_stops_the_waiting_emails_of_the_contact_that_ends(app: Applicat
     Ok(())
 }
 
+/// What was released to the contact that ends is not passed on: the firm decides again for the one that stays.
+#[laravel::test]
+async fn merging_ends_the_documents_released_to_the_contact_that_ends(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = member("admin").await?;
+    let source = client(firm_id, "Cliente em dobro").await?;
+    let target = client(firm_id, "Cliente que fica").await?;
+    let requirement = seed_portal_client(firm_id, source, &admin).await?;
+    seed_release(firm_id, source, requirement).await?;
+
+    Box::pin(async { merge(&app, &admin, source, target).await })
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+    app.assert_database_missing("portal_document_releases", json!({ "firm_id": firm_id }))
+        .await;
+    app.assert_database_has(
+        "portal_audit_logs",
+        json!({ "contact_id": target, "action": "portal.document.release_ended" }),
+    )
+    .await;
+    Ok(())
+}
+
+/// A document of the case of `requirement`, released to `contact_id`.
+async fn seed_release(firm_id: i64, contact_id: i64, requirement: i64) -> laravel::Result<()> {
+    query!(
+        "WITH document AS (
+            INSERT INTO vault_documents (firm_id, legal_case_id, title_encrypted, kind, disk, storage_path,
+                data_key_encrypted, mime_type, size_bytes, sha256)
+            SELECT firm_id, legal_case_id, 't', 'other', 'vault', 'merge/release', 'k', 'application/pdf', 1,
+                repeat('a', 64)
+            FROM document_requirements WHERE id = {requirement} RETURNING *),
+        version AS (
+            INSERT INTO vault_document_versions (firm_id, document_id, version_number, disk, storage_path,
+                data_key_encrypted, mime_type, size_bytes, sha256)
+            SELECT firm_id, id, 1, disk, storage_path, data_key_encrypted, mime_type, size_bytes, sha256 FROM document
+            RETURNING document_id)
+        INSERT INTO portal_document_releases (firm_id, public_id, legal_case_id, contact_id, vault_document_id,
+            version_number, name_encrypted, released_at)
+        SELECT {firm_id}, repeat('b', 32), legal_case_id, {contact_id}, id, 1, 'n', now() FROM document, version"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
+
 /// No column of the list still holds the contact that went away.
 async fn assert_nothing_points_at(contact_id: i64) -> laravel::Result<()> {
     for (table, column, _) in CONTACT_REFERENCES {

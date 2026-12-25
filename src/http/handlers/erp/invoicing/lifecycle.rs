@@ -1,13 +1,14 @@
 use crate::http::handlers::adm::tax_settings;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, User};
-use crate::services::invoicing;
+use crate::services::{invoicing, portal};
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::http::{Download, UploadedFile};
 use laravel::prelude::*;
 use serde_json::{Value, json};
 
+use super::portal::{is_checked, tell_client};
 use super::{field_error, index, parse_optional_rate, value_i64};
 
 #[laravel::input]
@@ -42,8 +43,21 @@ pub(super) async fn emit(
     let category_id = input.get("category_id").and_then(value_i64);
     let due_on = input.get("due_on").and_then(Value::as_str);
     let issued_on = input.get("issued_on").and_then(Value::as_str);
-    invoicing::emit_with_input(ctx.firm.id, id, category_id, due_on, issued_on, user.id).await?;
-    Ok(Redirect::back())
+    if !input.get("show_in_portal").is_some_and(is_checked) {
+        invoicing::emit_with_input(ctx.firm.id, id, category_id, due_on, issued_on, user.id).await?;
+        return Ok(Redirect::back());
+    }
+    // Issued and shown together: an invoice that cannot be shown is not issued by this form either.
+    let client_id = db::transaction(async |tx| {
+        // The firm before the cases, as a save of a case does.
+        invoicing::lock_firm(tx, ctx.firm.id).await?;
+        portal::lock_cases_of_invoice(tx, ctx.firm.id, id).await?;
+        invoicing::emit_in_transaction(tx, ctx.firm.id, id, category_id, due_on, issued_on, user.id).await?;
+        portal::show_invoice_in(tx, (ctx.firm.id, id), user.id, portal::SECRET_CASE_AT_ISSUE).await
+    })
+    .await?;
+    let status = tell_client(&request, &ctx.firm, client_id, "Fatura emitida e liberada no portal").await;
+    Ok(Redirect::back().with("status", status))
 }
 
 pub(super) async fn cancel(

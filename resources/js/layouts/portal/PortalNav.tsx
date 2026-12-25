@@ -66,6 +66,7 @@ export function PortalNav({ id, open, onEscape, authenticated, contactName }: Po
             <ul className="flex flex-col gap-1 md:flex-row md:flex-wrap md:items-center md:gap-3">
                 {authenticated && contactName && <li className="px-2.5 py-1.5 text-foreground-muted">{contactName}</li>}
                 {authenticated && <NavLink href="/portal">{portalStrings.nav.cases}</NavLink>}
+                {authenticated && <NavLink href="/portal/faturas">{portalStrings.nav.invoices}</NavLink>}
                 {authenticated && <NavLink href="/portal/meus-dados">Meus dados</NavLink>}
                 <NavLink href="/portal/privacidade">{portalStrings.nav.privacy}</NavLink>
                 {authenticated && <LogoutForms />}

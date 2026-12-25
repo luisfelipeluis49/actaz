@@ -67,6 +67,35 @@ impl Mailable for PortalDocumentRequestMail {
     }
 }
 
+/// Something was released in the portal. It says neither what, nor in which case, nor to whom: anybody may read an e-mail.
+#[derive(Clone)]
+pub struct PortalNewsMail {
+    pub firm_name: String,
+    pub portal_url: String,
+}
+
+impl PortalNewsMail {
+    pub fn subject(&self) -> String {
+        format!("Novidade no Portal do Cliente — {}", self.firm_name)
+    }
+
+    pub fn text_body(&self) -> String {
+        format!(
+            "Olá.\n\n\
+             O escritório {firm} colocou algo novo para você no Portal do Cliente.\n\n\
+             Entre no portal para ver: {url}",
+            firm = self.firm_name,
+            url = self.portal_url,
+        )
+    }
+}
+
+impl Mailable for PortalNewsMail {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(Message::new().subject(self.subject()).text(self.text_body()))
+    }
+}
+
 /// Invites a client to the portal. It carries the address only: the client signs in with a link or code of their own.
 #[derive(Clone)]
 pub struct PortalInvitationMail {
@@ -75,6 +104,8 @@ pub struct PortalInvitationMail {
     pub login_url: String,
     /// Documents already wait for the client; the e-mail does not say which.
     pub documents_requested: bool,
+    /// Documents or invoices are already there to read; the e-mail does not say which.
+    pub has_news: bool,
 }
 
 impl PortalInvitationMail {
@@ -88,13 +119,18 @@ impl PortalInvitationMail {
         } else {
             ""
         };
+        let news = if self.has_news {
+            "O escritório já colocou algo para você ler no portal.\n\n"
+        } else {
+            ""
+        };
         format!(
             "Olá, {contact}.\n\n\
              O escritório {firm} convidou você para o Portal do Cliente. Nele você acompanha os seus processos e envia \
              os documentos que o escritório pedir.\n\n\
              Para entrar, abra {url} e informe este endereço de e-mail. Você receberá um link e um código de acesso; \
              não há senha.\n\n\
-             {requests}\
+             {requests}{news}\
              Se você não conhece este escritório, ignore esta mensagem.",
             contact = self.contact_name,
             firm = self.firm_name,

@@ -6,8 +6,8 @@ mod job;
 mod rotation;
 
 pub use clients::{
-    CLIENT_MAIL_INTERVAL_MINUTES, cancel_for_contact, enqueue_for_contact, erase_for_contact, lock_contact,
-    recent_for_contact,
+    CLIENT_MAIL_INTERVAL_MINUTES, cancel_for_contact, cancel_one, contact_of, enqueue_for_contact, erase_for_contact,
+    lock_contact, recent_for_contact,
 };
 pub use delivery::{ClaimedRow, DeliveryReport, claim_rows, deliver_batch, deliver_one};
 pub use job::DeliverMailOutbox;
@@ -29,6 +29,8 @@ pub const CATEGORY_NOTIFICATION_DIGEST: &str = "notification_digest";
 pub const CATEGORY_PORTAL_LOGIN: &str = "portal_login";
 pub const CATEGORY_PORTAL_INVITATION: &str = "portal_invitation";
 pub const CATEGORY_PORTAL_DOCUMENT_REQUEST: &str = "portal_document_request";
+/// Something was released to the client in the portal.
+pub const CATEGORY_PORTAL_NEWS: &str = "portal_news";
 pub const CATEGORY_SCHEDULED_REPORT: &str = "scheduled_report";
 pub const CATEGORY_COLLECTION_REMINDER: &str = "collection_reminder";
 /// Carries the link that sets a new password. `password_recovery::sweep_expired` deletes these rows after a day.

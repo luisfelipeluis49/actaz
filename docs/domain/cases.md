@@ -197,6 +197,8 @@ see the case again when that changes.
   A case released to the client portal stays released when it becomes `confidencial`: the level is about people of the firm,
   not about the client of the case (ADR 0064). Only sealing ends the release. The WhatsApp assistant speaks only about
   released cases of the level `normal` (ADR 0060); the form, this panel and the portal form say so.
+- **Documents for the client (#519):** in the portal panel of the case, one Vault document of the case at a time, with a name for the
+  client. The client keeps that version; [ADR 0058](../adr/0058-client-portal.md), section 5, says what ends a release.
 - **Activity log:** `legal_case.member_added` and `legal_case.member_removed` with `user_id`, also for each person who joins when
   a case is created, raised to confidential or sealed; `legal_case.responsible_changed` and `legal_case.confidentiality_changed`
   with `from` and `to`. The log holds ids. The history on the case page, which only people who may see the case can open, shows

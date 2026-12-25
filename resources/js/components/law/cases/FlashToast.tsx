@@ -1,15 +1,22 @@
 import { usePage } from '@inertiajs/react';
 import { useEffect } from 'react';
 
-import { useToast } from '@/components/ui';
+import { DEFAULT_TOAST_DURATION, type ToastTone, useToast } from '@/components/ui';
 
-/** What the server says about a save, where the person is looking: at the top of a long page nobody would see it. */
-export default function FlashToast() {
+/** A slow reader needs about this long for each character. */
+const READING_MS = 60;
+
+/**
+ * What the server says about a save, where the person is looking: at the top of a long page nobody would see it. A
+ * page whose answers are not all good news gives another `tone`.
+ */
+export default function FlashToast({ tone = 'success' }: { tone?: ToastTone }) {
     const page = usePage<{ status?: string }>();
     const { notify } = useToast();
     useEffect(() => {
         const { status } = page.props;
-        if (status) notify({ title: status, tone: 'success' });
-    }, [page, notify]);
+        if (!status) return;
+        notify({ title: status, tone, duration: Math.max(DEFAULT_TOAST_DURATION, status.length * READING_MS) });
+    }, [page, notify, tone]);
     return null;
 }

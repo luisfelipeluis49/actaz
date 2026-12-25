@@ -5,9 +5,9 @@ use laravel::prelude::*;
 use super::{PATH, find_document, visible_case_for_document};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::confidentiality::level_rank;
-use crate::models::{User, VaultDocumentPolicy, record_activity};
+use crate::models::{User, VaultDocument, VaultDocumentPolicy, record_activity};
 use crate::services::crm_funnel::field_error;
-use crate::services::vault;
+use crate::services::{portal, vault};
 
 pub(super) async fn destroy(
     Authenticated(user): Authenticated<User>,
@@ -27,7 +27,17 @@ pub(super) async fn destroy(
     }
     user.authorize(VaultDocumentPolicy::delete, &document).await?;
     vault::soft_delete(user.id, &mut document).await?;
+    stop_empty_notices(&document).await?;
     Ok(Redirect::to(PATH).with("status", "Documento removido do Cofre."))
+}
+
+/// The database ends the release of a document that is removed or restricted (ADR 0058). The e-mail about it may still
+/// wait.
+async fn stop_empty_notices(document: &VaultDocument) -> laravel::Result<()> {
+    match document.legal_case_id {
+        Some(case_id) => portal::withdraw_empty_notices_of_case(document.firm_id, case_id).await,
+        None => Ok(()),
+    }
 }
 
 #[laravel::input]
@@ -76,6 +86,7 @@ pub(super) async fn update_confidentiality(
         reason,
     };
     save_confidentiality(ctx.firm.id, user.id, document.id, change).await?;
+    stop_empty_notices(&document).await?;
     Ok(Redirect::to(PATH).with("status", "Confidencialidade do documento atualizada."))
 }
 

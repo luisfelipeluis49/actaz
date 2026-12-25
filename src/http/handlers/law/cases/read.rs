@@ -105,6 +105,7 @@ pub async fn show(
     insert_records(&mut props, ctx.firm.id, &legal_case).await?;
     insert_permissions(&mut props, &user, &ctx.firm, &legal_case).await;
     insert_portal(&mut props, ctx.firm.id, &legal_case).await?;
+    props.insert("portal_releases", case_releases(&user, &legal_case).await?);
     insert_sections(&mut props, &user, &legal_case).await?;
     insert_dossier_extras(&mut props, &user, &legal_case, &process_config, &process_override).await?;
     props.insert("practice_areas", practice_area_options());

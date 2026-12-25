@@ -14,6 +14,7 @@ mod nfse;
 mod nfse_exits;
 mod nfse_messages;
 mod nfse_settings_form;
+mod portal;
 use client::*;
 use client_pdf::client_pdf;
 use draft::*;
@@ -21,6 +22,11 @@ use helpers::*;
 use items::*;
 use lifecycle::*;
 use list::*;
+
+// The portal shows the same document to the client (ADR 0058).
+pub(in crate::http::handlers) use client::{client_document, invoice_data};
+pub(in crate::http::handlers) use client_lines::Reader;
+pub(in crate::http::handlers) use client_pdf::{draw_pdf, pdf_response};
 
 pub(super) const PATH: &str = "/erp/financeiro/faturamento";
 
@@ -60,6 +66,7 @@ pub fn routes(route: &mut Router) {
     route.get("/erp/financeiro/faturamento/{id}/nsfe.xml", download_nsfe_xml);
     route.get("/erp/financeiro/faturamento/{id}/cliente", client_view);
     route.get("/erp/financeiro/faturamento/{id}/cliente.pdf", client_pdf);
+    route.put("/erp/financeiro/faturamento/{id}/portal", portal::update_portal);
     nfse::routes(route);
     nfse_exits::routes(route);
 }

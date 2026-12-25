@@ -1,19 +1,24 @@
 mod auth;
+mod document_releases;
 mod invitation;
 mod lifecycle;
 mod login_race;
 mod logout;
 mod moved_publication;
+mod news;
 mod notices;
 mod outbox_and_hardening;
 mod own_files;
 mod release;
+mod release_ends;
+mod release_guards;
 mod shared_email;
 mod visibility;
 
+use crate::common::second_firm::create_firm_b_with_admin;
 use app::jobs::DeliverMailOutbox;
 use app::mail::OutboxPlainMail;
-use app::models::{Contact, DocumentRequirement, Firm, FirmUser, LegalCase, Profile, User};
+use app::models::{Contact, DocumentRequirement, Firm, LegalCase, User};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, LlmError, LlmProvider, TokenUsage,
 };
@@ -120,36 +125,6 @@ async fn setup_fixture() -> laravel::Result<(Firm, User, User, Firm, User, Conta
     .await?;
 
     Ok((firm_a, admin_a, collaborator, firm_b, admin_b, contact, legal_case))
-}
-
-/// The second firm used for cross-tenant checks, with its administrator.
-async fn create_firm_b_with_admin() -> laravel::Result<(Firm, User)> {
-    let mut firm_b = create!(Firm::factory() {
-        name: "Escritório B",
-        slug: "escritorio-b",
-    })
-    .await?;
-    laravel::model::update!(firm_b {
-        domain: Some("firm-b.test".to_string()),
-    })
-    .await?;
-    let admin_b = create!(User::factory() {
-        email: "admin-b@escritoriob.com.br",
-    })
-    .await?;
-    let admin_profile = Profile::query()
-        .filter(Profile::name.eq("Administrator"))
-        .first()
-        .await?
-        .expect("admin profile");
-    create!(FirmUser {
-        firm_id: firm_b.id,
-        user_id: admin_b.id,
-        profile_id: admin_profile.id,
-        active: true,
-    })
-    .await?;
-    Ok((firm_b, admin_b))
 }
 
 /// Invites `contact` to the portal as `admin`.

@@ -112,8 +112,10 @@ fn write_counts(out: &mut String, pkg: &ExportPackage) {
     let _ = writeln!(out, "7. ENTRADAS DE CAPTURA: {}", pkg.channel_capture.len());
     let _ = writeln!(
         out,
-        "8. PORTAL DO CLIENTE: {} registros de auditoria",
-        pkg.portal.audit_logs.len()
+        "8. PORTAL DO CLIENTE: {} registros de auditoria, {} documentos liberados, {} faturas liberadas",
+        pkg.portal.audit_logs.len(),
+        pkg.portal.documents.len(),
+        pkg.portal.invoices.len()
     );
     let _ = writeln!(out, "9. DOCUMENTOS EXIGIDOS: {}", pkg.document_requirements.len());
     let _ = writeln!(

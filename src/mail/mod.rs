@@ -7,5 +7,5 @@ pub mod two_factor_reset;
 pub use invite_member::MemberInviteMail;
 pub use outbox::OutboxPlainMail;
 pub use password_recovery::{PasswordChangedMail, PasswordResetLinkMail};
-pub use portal::{PortalDocumentRequestMail, PortalInvitationMail, PortalLoginCodeMail};
+pub use portal::{PortalDocumentRequestMail, PortalInvitationMail, PortalLoginCodeMail, PortalNewsMail};
 pub use two_factor_reset::TwoFactorResetMail;
