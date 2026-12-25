@@ -80,7 +80,7 @@ async fn rotate_credential_row(tx: &mut Transaction<'_>, row: CredentialRotation
 }
 
 /// Called inside `actaz.erasure = 'on'` when a firm member is removed:
-/// immediately revokes & purges all credentials of `(firm_id, user_id)`, nulls actor FKs,
+/// immediately revokes & purges all credentials and the recorded CPF of `(firm_id, user_id)`, nulls actor FKs,
 /// and pseudonymizes `certificate_usage_logs`.
 pub async fn purge_and_pseudonymize_member(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
     db::query!(
@@ -105,6 +105,11 @@ pub async fn purge_and_pseudonymize_member(firm_id: i64, user_id: i64, pseudonym
     .update()
     .await?;
 
+    forget_member_cpf(firm_id, user_id).await?;
+    pseudonymize_member_traces(firm_id, user_id, pseudonym).await
+}
+
+async fn pseudonymize_member_traces(firm_id: i64, user_id: i64, pseudonym: &str) -> laravel::Result<()> {
     db::query!(
         "UPDATE firms
          SET court_filing_a1_opted_in_by = NULL, updated_at = NOW()
@@ -117,6 +122,20 @@ pub async fn purge_and_pseudonymize_member(firm_id: i64, user_id: i64, pseudonym
         "UPDATE certificate_usage_logs
          SET user_id = NULL, actor_pseudonym = {pseudonym}
          WHERE firm_id = {firm_id} AND user_id = {user_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
+}
+
+/// The CPF of a removed member goes; the CPFs they recorded for others stay without their id.
+async fn forget_member_cpf(firm_id: i64, user_id: i64) -> laravel::Result<()> {
+    db::query!("DELETE FROM filing_member_cpfs WHERE firm_id = {firm_id} AND user_id = {user_id}")
+        .delete()
+        .await?;
+    db::query!(
+        "UPDATE filing_member_cpfs SET recorded_by_user_id = NULL
+         WHERE firm_id = {firm_id} AND recorded_by_user_id = {user_id}"
     )
     .update()
     .await?;

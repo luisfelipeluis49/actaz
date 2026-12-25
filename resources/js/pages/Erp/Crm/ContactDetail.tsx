@@ -1,12 +1,14 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
+import { type ClientCase, ClientCases } from '../../../components/crm/contact/ClientCases';
 import {
     type Consent,
     type Contact,
     ContactData,
     ContactPortal,
     ContactPrivacy,
+    type Identity,
     type PortalAccess,
     type RetentionDue,
 } from '../../../components/crm/contact/ContactAside';
@@ -23,17 +25,22 @@ import { useTimeline } from '../../../components/crm/contact/useTimeline';
 import { monthOf } from '../../../components/crm/dates';
 import { ContactFollowUps } from '../../../components/crm/followups/ContactFollowUps';
 import type { FollowUp } from '../../../components/crm/followups/types';
-import { Button, Menu, Notice } from '../../../components/ui';
+import FlashStatus from '../../../components/law/cases/FlashStatus';
+import { Button, buttonClasses, Menu, Notice } from '../../../components/ui';
 import { contactSources, contactTypes, retentionText } from '../../../i18n/crm';
-import { contactMergeText, contactText as text, interactionText } from '../../../i18n/crm-contact';
+import { clientCasesText, contactMergeText, contactText as text, interactionText } from '../../../i18n/crm-contact';
 import ErpLayout from '../../../layouts/ErpLayout';
 
-interface Props {
+interface Props extends Identity {
     firm: { name: string };
+    can_edit: boolean;
     contact: Contact;
     subject: string | null;
     description: string | null;
     consents: Consent[];
+    can_view_cases?: boolean;
+    client_cases?: ClientCase[];
+    can_generate_documents?: boolean;
     can_revoke: boolean;
     can_erase: boolean;
     retention_due: RetentionDue;
@@ -78,6 +85,10 @@ function Actions({ props, log, onTask }: { props: Props; log: InteractionLog; on
                 label={text.moreLabel}
                 trigger={<Button variant="secondary">{text.more}</Button>}
                 items={[
+                    props.can_generate_documents && {
+                        label: clientCasesText.generate,
+                        onSelect: () => router.visit(`/erp/juridico/modelos?contact_id=${props.contact.id}`),
+                    },
                     props.assisted_ids.length > 0 &&
                         active && { label: text.editTriage, onSelect: () => onTask('triage') },
                     erasable && { label: contactMergeText.open, onSelect: () => onTask('merge') },
@@ -89,6 +100,11 @@ function Actions({ props, log, onTask }: { props: Props; log: InteractionLog; on
                     },
                 ]}
             />
+            {props.can_edit && (
+                <Link href={`/erp/crm/contacts/${props.contact.id}/editar`} className={buttonClasses('secondary')}>
+                    {text.edit}
+                </Link>
+            )}
             {props.can_log_interactions && <Button onClick={() => log.open('dialog')}>{interactionText.add}</Button>}
         </>
     );
@@ -136,7 +152,7 @@ function Aside({ props, log }: { props: Props; log: InteractionLog }) {
     const { contact } = props;
     return (
         <div className="min-w-0 space-y-6">
-            <ContactData contact={contact} subject={props.subject} description={props.description} />
+            <ContactData contact={contact} identity={props} subject={props.subject} description={props.description} />
             {props.follow_ups.length > 0 && (
                 <ContactFollowUps followUps={props.follow_ups} onInteraction={() => log.open('dialog')} />
             )}
@@ -186,6 +202,7 @@ export default function ContactDetail(props: Props) {
             actions={<Actions props={props} log={log} onTask={setTask} />}
         >
             <Head title={contact.name} />
+            <FlashStatus className="mb-6" />
             {contact.anonymized_at && <Notice className="mb-6">{retentionText.anonymized}</Notice>}
             <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <div className="min-w-0 space-y-6">
@@ -195,6 +212,13 @@ export default function ContactDetail(props: Props) {
                         canLog={props.can_log_interactions}
                         linked={props.opportunities}
                     />
+                    {props.can_view_cases && (
+                        <ClientCases
+                            contact={contact}
+                            cases={props.client_cases ?? []}
+                            canCreate={props.can_create_cases}
+                        />
+                    )}
                     <Opportunities props={props} />
                 </div>
                 <Aside props={props} log={log} />

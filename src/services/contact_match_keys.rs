@@ -5,12 +5,12 @@
 //! scanning every contact in a firm. Callers always re-apply their exact Rust predicate on the
 //! small set of returned contact IDs.
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::Timestamp;
 
 use crate::models::contact_consent::normalize_email;
 use crate::services::channel_capture::matching::normalize_document;
+use crate::services::client_documents::readable;
 use crate::services::whatsapp::webhook::normalize_whatsapp_phone;
 use crate::support::blind_index::{ContactMatchKind, contact_match_index};
 use crate::support::br_phone::normalize_phone;
@@ -21,13 +21,13 @@ const BATCH_SIZE: i64 = 100;
 struct ContactIdentifiers {
     email: Option<String>,
     phone: Option<String>,
-    tax_document_encrypted: Option<Encrypted<String>>,
+    tax_document_encrypted: Option<String>,
     anonymized_at: Option<Timestamp>,
 }
 
 #[derive(FromRow)]
 struct FinanceDocRow {
-    document_encrypted: Encrypted<String>,
+    document_encrypted: String,
 }
 
 fn push_unique_key(
@@ -46,7 +46,7 @@ fn push_unique_key(
 fn build_keys(
     firm_id: i64,
     contact: &ContactIdentifiers,
-    finance_doc: Option<&Encrypted<String>>,
+    finance_doc: Option<&str>,
 ) -> laravel::Result<Vec<(ContactMatchKind, String)>> {
     if contact.anonymized_at.is_some() {
         return Ok(Vec::new());
@@ -64,11 +64,11 @@ fn build_keys(
             push_unique_key(&mut keys, firm_id, ContactMatchKind::PhoneWa, &wa)?;
         }
     }
-    for doc in [contact.tax_document_encrypted.as_ref(), finance_doc]
+    for doc in [contact.tax_document_encrypted.as_deref(), finance_doc]
         .into_iter()
         .flatten()
     {
-        if let Some(digits) = normalize_document(doc.as_str()) {
+        if let Some(digits) = readable(doc).as_deref().and_then(normalize_document) {
             push_unique_key(&mut keys, firm_id, ContactMatchKind::Document, &digits)?;
         }
     }
@@ -85,7 +85,7 @@ pub async fn recompute_for_contact(tx: &mut Transaction<'_>, firm_id: i64, conta
         return Ok(());
     };
     let finance_doc = load_finance_doc(tx, firm_id, contact_id).await?;
-    let keys = build_keys(firm_id, &contact, finance_doc.as_ref())?;
+    let keys = build_keys(firm_id, &contact, finance_doc.as_deref())?;
     insert_keys(tx, firm_id, contact_id, &keys).await
 }
 
@@ -106,11 +106,7 @@ async fn load_contact_identifiers(
     .await
 }
 
-async fn load_finance_doc(
-    tx: &mut Transaction<'_>,
-    firm_id: i64,
-    contact_id: i64,
-) -> laravel::Result<Option<Encrypted<String>>> {
+async fn load_finance_doc(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {
     Ok(tx
         .query(
             "SELECT document_encrypted

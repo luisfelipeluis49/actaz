@@ -51,15 +51,20 @@ function DeletionMatrix({ preview }: { preview: DeletionPreview }) {
     );
 }
 
-function DeletionForm({ request, preview }: { request: LgpdRequestDetail; preview: DeletionPreview | null }) {
-    const form = useForm({
-        expected_revision: request.revision,
-        status: preview?.can_erase_completely ? 'atendida' : 'negada_parcial',
-        reason: request.decision_reason ?? '',
-        response_text: request.response_text,
-    });
+/** The decision being prepared, and the answer text the person typed (`null` while they typed none). */
+type Choice = { decision: string; onDecision: (decision: string) => void; typedAnswer: string | null };
+
+function DeletionForm({ request, choice }: { request: LgpdRequestDetail; choice: Choice }) {
+    const form = useForm({ reason: request.decision_reason ?? '' });
     const submit = (e: FormEvent) => {
         e.preventDefault();
+        // A ready text the person did not touch is not saved: the server writes the one that fits the outcome.
+        form.transform((data) => ({
+            expected_revision: request.revision,
+            status: choice.decision,
+            reason: data.reason,
+            response_text: choice.typedAnswer,
+        }));
         form.post(`/adm/lgpd/${request.id}/decisao-eliminacao`, { preserveScroll: true });
     };
     return (
@@ -67,8 +72,8 @@ function DeletionForm({ request, preview }: { request: LgpdRequestDetail; previe
             <div className="grid gap-3 sm:grid-cols-2">
                 <FormField id="del-status" label="Decisão">
                     <Select
-                        value={form.data.status}
-                        onChange={(e) => form.setData('status', e.target.value)}
+                        value={choice.decision}
+                        onChange={(e) => choice.onDecision(e.target.value)}
                         options={DECISIONS}
                     />
                 </FormField>
@@ -88,13 +93,21 @@ function DeletionForm({ request, preview }: { request: LgpdRequestDetail; previe
 }
 
 /** Erasure decision matrix (what is deleted, anonymised or retained by law) and the decision form. */
-export function DeletionSection({ request, preview }: { request: LgpdRequestDetail; preview: DeletionPreview | null }) {
+export function DeletionSection({
+    request,
+    preview,
+    choice,
+}: {
+    request: LgpdRequestDetail;
+    preview: DeletionPreview | null;
+    choice: Choice;
+}) {
     return (
         <SectionCard title="Matriz de decisão de eliminação">
             <div className="space-y-4">
                 {preview && <DeletionMatrix preview={preview} />}
                 {request.can_decide_deletion ? (
-                    <DeletionForm request={request} preview={preview} />
+                    <DeletionForm request={request} choice={choice} />
                 ) : (
                     <Notice tone="warning">
                         Segregação de funções: outro membro com permissão lgpd.gerir deve decidir esta eliminação.

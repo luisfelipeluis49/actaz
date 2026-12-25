@@ -160,16 +160,20 @@ impl LegalCase {
     pub async fn seal(&mut self, actor_id: i64) -> laravel::Result<()> {
         let text = self.text();
         self.write_text(text, true).await?;
-        self.add_initial_members(actor_id).await
+        self.add_initial_members(actor_id).await?;
+        Ok(())
     }
 
-    /// Puts whoever sealed the case and its responsible lawyer on the allow-list (#28).
-    pub async fn add_initial_members(&self, actor_id: i64) -> laravel::Result<()> {
-        CaseMember::add(self.firm_id, self.id, actor_id, Some(actor_id)).await?;
-        if let Some(responsible) = self.responsible_user_id {
-            CaseMember::add(self.firm_id, self.id, responsible, Some(actor_id)).await?;
+    /// Puts whoever restricted the case and its responsible lawyer on the allow-list (#28). Returns who was not on it
+    /// before, for the activity log.
+    pub async fn add_initial_members(&self, actor_id: i64) -> laravel::Result<Vec<i64>> {
+        let mut added = Vec::new();
+        for person in [Some(actor_id), self.responsible_user_id].into_iter().flatten() {
+            if CaseMember::add(self.firm_id, self.id, person, Some(actor_id)).await? {
+                added.push(person);
+            }
         }
-        Ok(())
+        Ok(added)
     }
 
     /// Unseals the case: the text goes back to the plain columns. The allow-list rows are kept (unused while

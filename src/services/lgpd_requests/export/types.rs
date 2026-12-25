@@ -2,6 +2,7 @@ use laravel::db::FromRow;
 use laravel::time::civil::Date;
 use serde::Serialize;
 
+use super::filings::ExportedCourtFiling;
 use super::personal::PersonalRecords;
 use crate::services::channel_capture::ExportedCaptureEntry;
 use crate::services::whatsapp::retention::ExportedWhatsappThread;
@@ -10,6 +11,8 @@ use crate::services::whatsapp::retention::ExportedWhatsappThread;
 pub struct ExportPackage {
     pub generated_at: i64,
     pub firm_name: String,
+    /// That records under restricted access may exist and are not in this copy (#519).
+    pub restricted_records_notice: &'static str,
     pub contact: Option<ExportedContact>,
     pub consents: Vec<ExportedConsent>,
     pub interactions: Vec<ExportedInteraction>,
@@ -28,6 +31,7 @@ pub struct ExportPackage {
     pub watchlist_hits: Vec<crate::services::publications::watchlist::lifecycle::ExportedWatchlistHit>,
     pub case_act_explanations: Vec<crate::services::case_act_explanations::ExportedCaseActExplanation>,
     pub nfse_documents: Vec<ExportedNfseDocument>,
+    pub court_filings: Vec<ExportedCourtFiling>,
     /// Billing address and personal-use answer kept for the client's tax notes.
     pub nfse_client_details: Option<crate::services::nfse::ClientDetails>,
     #[serde(flatten)]
@@ -69,13 +73,15 @@ pub struct ExportedDocumentGeneration {
     pub created_at: i64,
 }
 
-#[derive(Serialize, FromRow)]
+#[derive(Serialize)]
 pub struct ExportedContact {
     pub id: i64,
     pub name: String,
     pub email: Option<String>,
     pub phone: Option<String>,
+    pub contact_person: Option<String>,
     pub contact_type: String,
+    pub is_company: bool,
     pub is_simples_nacional: Option<bool>,
     pub source: String,
     pub subject: Option<String>,

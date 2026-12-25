@@ -1,6 +1,7 @@
 mod active_membership;
 mod handle_inertia_requests;
 mod known_host;
+mod last_word;
 mod payment_webhook_throttle;
 pub mod public_api_auth;
 mod remember_me_limit;
@@ -18,6 +19,7 @@ use subtle::ConstantTimeEq;
 pub use active_membership::ensure_active_membership;
 pub use handle_inertia_requests::HandleInertiaRequests;
 pub use known_host::{is_served_host, refuse_unknown_hosts};
+pub use last_word::{LastWord, deliver_last_word};
 pub use payment_webhook_throttle::throttle_payment_webhook;
 pub use public_api_auth::require_public_api_token;
 pub use remember_me_limit::refuse_remember_me_under_limits;

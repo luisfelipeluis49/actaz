@@ -327,9 +327,10 @@ async fn archive_case_with_new_title(app: &Application, f: &Fixture, legal_case:
     assert_eq!(updated.title, "Depois");
     assert_eq!(updated.status, "archived");
     assert_eq!(updated.case_number.as_deref(), Some("1000123-35.2024.8.26.0100"));
-    assert!(
-        updated.closed_on.is_none(),
-        "archiving without a date leaves closed_on empty"
+    assert_eq!(
+        updated.closed_on,
+        Some(today()?),
+        "archiving fills in today's date (#519)"
     );
     Ok(())
 }

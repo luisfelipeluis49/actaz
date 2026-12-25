@@ -7,8 +7,8 @@ use app::services::court_filing::{
     CourtFilingRateLimiter, DisabledCloudA3Signer, FakeClock, FakeMniCertificateProvider, FakeMniTransport,
     LiveMniTransport, MAX_MNI_RESPONSE_BYTES, ManualCourtFiler, ManualReceiptInput, MniClientAuth, MniTransport,
     MniTransportError, NS_XOP, PjeMniCourtFiler, SubmitOutcome, cancel_package, credentials,
-    parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply, record_handoff_court_check,
-    record_handoff_court_check_with_reason, submit_filing,
+    parse_entregar_manifestacao_http_reply, parse_entregar_manifestacao_reply, parse_mni_datetime,
+    record_handoff_court_check, record_handoff_court_check_with_reason, submit_filing,
 };
 use base64::Engine;
 use laravel::http::client;
@@ -171,6 +171,7 @@ async fn salvages_protocol_from_cut_tcp_connection_and_oversized_reply(_app: App
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 
@@ -188,6 +189,7 @@ async fn salvages_protocol_from_cut_tcp_connection_and_oversized_reply(_app: App
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
     Ok(())
@@ -244,6 +246,7 @@ fn assert_latin1_mislabelled_and_utf16() {
             protocol_unconfirmed: true,
             secondary_protocol: None,
             court_message: None,
+            filed_at: None,
         }
     );
 
@@ -287,6 +290,7 @@ fn assert_cdata_html_and_dual_protocols() {
             protocol_unconfirmed: true,
             secondary_protocol: Some("PROT-SECOND-22".to_string()),
             court_message: None,
+            filed_at: None,
         }
     );
 }
@@ -313,6 +317,7 @@ fn assert_mtom_quoted_printable_and_midline_boundary() {
             protocol_unconfirmed: false,
             secondary_protocol: None,
             court_message: None,
+            filed_at: Some(parse_mni_datetime("20261222143948").expect("date")),
         }
     );
 

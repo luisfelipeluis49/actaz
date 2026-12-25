@@ -70,8 +70,8 @@ The catalogue is fixed and documented in the UI (`FIELDS`):
 | Field | Source | Visibility rule |
 | --- | --- | --- |
 | `cliente.nome` | contact | `ContactPolicy::view`; anonymized contacts yield nothing |
-| `cliente.documento` | `contacts.tax_document_encrypted` | Masked to the last four digits unless the user has `modelos.gerir` |
-| `cliente.endereco` | none stored | Always manual (see gaps) |
+| `cliente.documento` | `finance_contact_documents` ([ADR 0096](0096-client-registration-and-document.md)) | Masked to the last four digits unless the user has `modelos.gerir` or `crm.contacts.manage` |
+| `cliente.endereco` | `finance_contact_documents` | Missing, so manual, unless the user has `modelos.gerir` or `crm.contacts.manage` |
 | `processo.numero`, `processo.tribunal`, `processo.area`, `processo.parte_contraria`, `honorarios.contratados` | legal case | Only when `case_data_visible` holds (below) |
 | `advogado.nome`, `advogado.oab` | responsible lawyer and their active principal OAB registration | Same gate as the case |
 | `escritorio.nome`, `escritorio.endereco`, `escritorio.oab` | firm | Always |
@@ -93,8 +93,7 @@ is filled. Users fill them ad hoc, but only for fields the template uses that no
 a resolved value. The review page (`GET …/gerar`) shows each field as `preenchido`, `ausente`, or `opcional`
 (only inside a conditional block).
 
-**Gaps.** The contact model stores no structured address and the firm stores no CNPJ. Those two fields are always
-manual until the data exists. This is a known limitation, not a silent blank.
+**Gaps.** The firm stores no CNPJ here, so that field is always manual until the data exists. This is a known limitation, not a silent blank.
 
 ### 5. Generation (`services/document_templates/generation.rs`)
 
@@ -156,7 +155,7 @@ manual until the data exists. This is a known limitation, not a silent blank.
 - Clause and template history is append-only, enforced by the database. Edits never overwrite a version.
 - Drafts enter the Vault as `rascunho` with the case's confidentiality. Lawyers edit them offline and upload a new
   version through [ADR 0065](0065-ged-document-lifecycle-retention.md), since there is no in-browser editor in this issue.
-- Known limitations: no structured client address or firm CNPJ yet (manual entry); no `.docx` output (Vault limitation);
+- Known limitations: no firm CNPJ yet (manual entry); no `.docx` output (Vault limitation);
   template authors are staff user ids, which are kept (not pseudonymized on member removal, as with other firm work
   product), and this is a follow-up; no e-signature ([#67](https://github.com/luisfelipeluis49/actaz/issues/67)); no
   alerts ([#68](https://github.com/luisfelipeluis49/actaz/issues/68)).

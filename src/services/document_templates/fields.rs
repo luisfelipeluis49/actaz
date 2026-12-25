@@ -4,7 +4,6 @@
 //! confidencial case yields data only to the people who may see its confidencial documents. Unresolvable fields
 //! are reported as missing, and the user may fill them ad hoc.
 
-use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::db::FromRow;
 
@@ -14,8 +13,10 @@ use crate::models::{
     LegalCase, MemberOabRegistration, User,
 };
 use crate::services::document_templates::grammar::Values;
+use crate::services::{client_documents, nfse};
 use crate::support::i18n::format_date_br;
 use crate::support::money::Money;
+use crate::support::practice_areas::practice_area_title;
 
 pub const CLIENT_NAME: &str = "cliente.nome";
 pub const CLIENT_DOCUMENT: &str = "cliente.documento";
@@ -43,8 +44,8 @@ pub const FIELDS: &[(&str, &str, &str)] = &[
     ),
     (
         CLIENT_ADDRESS,
-        "Endereço do cliente",
-        "não armazenado: preencher manualmente",
+        "Endereço do cliente (em branco sem permissão)",
+        "contato",
     ),
     (CASE_NUMBER, "Número do processo", "processo visível"),
     (CASE_COURT, "Tribunal", "processo visível"),
@@ -65,7 +66,7 @@ pub fn is_known(name: &str) -> bool {
 }
 
 /// Fields that no source stores yet. They are always missing and must be filled in by the user.
-pub const MANUAL_ONLY: &[&str] = &[CLIENT_ADDRESS, FIRM_CNPJ];
+pub const MANUAL_ONLY: &[&str] = &[FIRM_CNPJ];
 
 /// Whether the user may see this case's own data (not just the case row). Sealed and sigiloso cases return
 /// nothing, and confidencial cases follow the Vault's confidencial rules.
@@ -99,11 +100,6 @@ pub struct Resolved {
 }
 
 #[derive(FromRow)]
-struct DocumentRow {
-    tax_document_encrypted: Option<Encrypted<String>>,
-}
-
-#[derive(FromRow)]
 struct UserNameRow {
     name: String,
 }
@@ -123,7 +119,8 @@ pub async fn resolve(
     values.insert(TODAY.to_string(), format_date_br(crate::services::retention::today()?));
     insert_firm_values(&mut values, firm_id).await?;
     if let Some(contact) = contact.as_ref().filter(|c| c.anonymized_at.is_none()) {
-        insert_contact_values(&mut values, firm_id, contact, can_see_full_document).await?;
+        let whole = can_see_full_document || ContactPolicy::see_document(user, firm_id).await;
+        insert_contact_values(&mut values, firm_id, contact, whole).await?;
     }
     if let Some(case) = &case
         && case_data_visible(user, case).await?
@@ -196,18 +193,18 @@ async fn insert_contact_values(
     can_see_full_document: bool,
 ) -> laravel::Result<()> {
     values.insert(CLIENT_NAME.to_string(), contact.name.clone());
-    let contact_row_id = contact.id;
-    let docs =
-        db::query!("SELECT tax_document_encrypted FROM contacts WHERE firm_id = {firm_id} AND id = {contact_row_id}")
-            .select_as::<DocumentRow>()
-            .await?;
-    if let Some(doc) = docs.into_iter().next().and_then(|row| row.tax_document_encrypted) {
+    if let Some(document) = client_documents::find(firm_id, contact.id).await? {
         let shown = if can_see_full_document {
-            doc.as_str().to_string()
+            document.formatted()
         } else {
-            mask_document(doc.as_str())
+            document.masked()
         };
         values.insert(CLIENT_DOCUMENT.to_string(), shown);
+    }
+    // An address cannot be shortened like a number, so it stays missing for the others.
+    if can_see_full_document {
+        let address = nfse::client_address(firm_id, contact.id).await?;
+        insert_opt(values, CLIENT_ADDRESS, address.map(|address| address.postal_line()));
     }
     Ok(())
 }
@@ -215,7 +212,8 @@ async fn insert_contact_values(
 async fn insert_case_values(values: &mut Values, firm_id: i64, case: &LegalCase) -> laravel::Result<()> {
     insert_opt(values, CASE_NUMBER, case.case_number.clone());
     insert_opt(values, CASE_COURT, case.court.clone());
-    insert_opt(values, CASE_AREA, case.practice_area.clone());
+    let area = case.practice_area.as_deref().and_then(practice_area_title);
+    insert_opt(values, CASE_AREA, area.map(str::to_owned));
     insert_opt(values, CASE_OPPOSING_PARTY, case.opposing_party.clone());
     if let Some(cents) = case.contracted_fee_cents {
         values.insert(FEE_CONTRACTED.to_string(), Money::brl(cents).format_pt_br());
@@ -248,19 +246,6 @@ async fn insert_lawyer_values(values: &mut Values, firm_id: i64, lawyer_id: i64)
     Ok(())
 }
 
-/// Masks a CPF/CNPJ to its last four digits, the same way the finance views do.
-pub fn mask_document(document: &str) -> String {
-    let tail: String = document
-        .chars()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    format!("••••{tail}")
-}
-
 fn insert_opt(values: &mut Values, field: &str, value: Option<String>) {
     if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
         values.insert(field.to_string(), value);
@@ -277,11 +262,6 @@ struct FirmRow {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn masks_documents_to_last_four() {
-        assert_eq!(mask_document("12345678901"), "••••8901");
-    }
 
     #[test]
     fn catalogue_names_are_unique_and_known() {

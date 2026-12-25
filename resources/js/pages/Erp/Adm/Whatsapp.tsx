@@ -3,6 +3,7 @@ import type { ComponentProps, FormEvent } from 'react';
 
 import { Notice, PageFlash } from '../../../components/adm/AdmUi';
 import { useGuardedVisit } from '../../../components/adm/useGuardedVisit';
+import { SetupSteps, WebhookAddress } from '../../../components/adm/whatsapp/SetupSteps';
 import { Badge, Button, Facts, FormField, Input, Section } from '../../../components/ui';
 import { whatsappText } from '../../../i18n/whatsapp';
 import ErpLayout from '../../../layouts/ErpLayout';
@@ -31,6 +32,8 @@ interface Props {
     firm: FirmProp;
     connection: ConnectionProp | null;
     provider_configured?: boolean;
+    webhook_url: string;
+    app_secret_configured?: boolean;
 }
 
 function formatTs(ts: number | null): string {
@@ -71,13 +74,14 @@ function Field({
     form,
     name,
     label,
+    hint,
     ...input
-}: { form: ConnectionForm; name: FieldKey; label: string } & Omit<
+}: { form: ConnectionForm; name: FieldKey; label: string; hint?: string } & Omit<
     ComponentProps<typeof Input>,
     'form' | 'name' | 'value' | 'onChange'
 >) {
     return (
-        <FormField id={name} label={label} error={form.errors[name]} required={input.required}>
+        <FormField id={name} label={label} hint={hint} error={form.errors[name]} required={input.required}>
             <Input {...input} value={form.data[name]} onChange={(e) => form.setData(name, e.target.value)} />
         </FormField>
     );
@@ -150,6 +154,7 @@ function TokenFields({ form, connection }: { form: ConnectionForm; connection: C
                 form={form}
                 name="verify_token"
                 label={whatsappText.fields.verifyToken}
+                hint={whatsappText.setup.verifyTokenHint}
                 type="password"
                 autoComplete="new-password"
                 placeholder={connection?.has_verify_token ? saved : ''}
@@ -186,7 +191,8 @@ function ConnectionFormView({ firmId, connection }: { firmId: number; connection
     );
 }
 
-export default function AdmWhatsapp({ firm, connection, provider_configured = true }: Props) {
+export default function AdmWhatsapp(props: Props) {
+    const { firm, connection, provider_configured = true, webhook_url, app_secret_configured = true } = props;
     const connected = connection?.status === 'connected';
     return (
         <ErpLayout firmName={firm.name} title={whatsappText.admTitle} description={whatsappText.admSubtitle}>
@@ -194,6 +200,9 @@ export default function AdmWhatsapp({ firm, connection, provider_configured = tr
             <div className="space-y-6">
                 <PageFlash errors="none" className="" />
                 {!provider_configured && <Notice tone="warning">{whatsappText.hints.providerNotConfigured}</Notice>}
+                {!app_secret_configured && <Notice tone="warning">{whatsappText.setup.secretMissing}</Notice>}
+                <WebhookAddress url={webhook_url} />
+                <SetupSteps />
                 <Section
                     title="Status da conexão"
                     actions={connected && <Disconnect firmId={firm.id} />}

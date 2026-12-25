@@ -4,7 +4,7 @@ import { Lively } from '../../../components/motion';
 import { Notice } from '../../../components/law/tools/Notice';
 import { ClauseSection } from '../../../components/law/tools/templates/ClauseSection';
 import { NewTemplateForm } from '../../../components/law/tools/templates/NewTemplateForm';
-import { type ClauseRow, send, type TemplateRow } from '../../../components/law/tools/templates/shared';
+import { type ClauseRow, send, subjectOf, type TemplateRow } from '../../../components/law/tools/templates/shared';
 import { TemplateCard, type TemplatePerms } from '../../../components/law/tools/templates/TemplateCard';
 import { Button, EmptyState, Section } from '../../../components/ui';
 import { documentTemplatesPtBR as t } from '../../../i18n/document-templates';
@@ -97,8 +97,43 @@ function TemplateSection({
     );
 }
 
+/** Choosing a template for a case or a client: only what can be filled in, without the tools that edit templates. */
+function ChooseTemplate({ templates, subject }: { templates: TemplateRow[]; subject: string }) {
+    const ready = templates.filter((template) => template.published_version_id !== null);
+    return (
+        <>
+            <Notice>{t.choose.hint}</Notice>
+            {ready.length === 0 ? (
+                <EmptyState title={t.choose.none}>{t.choose.noneHint}</EmptyState>
+            ) : (
+                <div className="space-y-4">
+                    {ready.map((template) => (
+                        <TemplateCard
+                            key={template.id}
+                            template={template}
+                            perms={{ canManage: false, canGenerate: true, subject }}
+                        />
+                    ))}
+                </div>
+            )}
+        </>
+    );
+}
+
 export default function DocumentTemplates(props: Props) {
     const { firm, can_manage } = props;
+    const subject = subjectOf(usePage().url);
+    if (subject !== '' && props.can_generate) {
+        return (
+            <ErpLayout firmName={firm.name} title={t.choose.title} description={t.choose.description}>
+                <Head title={`${t.choose.title} — ActaZ`} />
+                <div className="space-y-6">
+                    <PageNotices />
+                    <ChooseTemplate templates={props.templates} subject={subject} />
+                </div>
+            </ErpLayout>
+        );
+    }
     const perms = { canManage: can_manage, canGenerate: props.can_generate };
     return (
         <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.pageDescription}>
