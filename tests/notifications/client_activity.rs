@@ -1,7 +1,7 @@
 //! Notices about what clients and visitors did (#519): the right people hear of it, and the text names nobody.
 
 use app::mail::OutboxPlainMail;
-use app::models::{Contact, DataSubjectRequest, InAppNotification, User};
+use app::models::{CaseMember, Contact, DataSubjectRequest, InAppNotification, User};
 use app::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use app::services::lgpd_requests;
 use app::services::mail_outbox::DeliverMailOutbox;
@@ -64,6 +64,39 @@ async fn a_client_upload_reaches_the_responsible_lawyer_without_naming_the_case(
     .await?;
     notify_client_upload(&legal_case, 72).await;
     assert_eq!(notices(firm.id, &admin, "client_upload").await?.len(), 1);
+    Ok(())
+}
+
+/// Administrators may not see a confidential case, so its team hears of the file when nobody is responsible for it.
+#[laravel::test(app = app::testing::create)]
+async fn without_a_responsible_lawyer_the_team_hears_of_an_upload(_app: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let (lawyer, admin) = (seeded_user(LAWYER_EMAIL).await?, seeded_user(ADMIN_EMAIL).await?);
+    let colleague = member_with_permissions(&firm, &["law.cases.view"]).await?;
+    let mut legal_case = create_unsealed_case(&firm, &lawyer, SECRET).await?;
+    update!(legal_case {
+        confidentiality_level: "confidencial".to_owned(),
+        responsible_user_id: None::<i64>,
+    })
+    .await?;
+    CaseMember::add(firm.id, legal_case.id, colleague.id, Some(lawyer.id)).await?;
+
+    notify_client_upload(&legal_case, 73).await;
+    assert_eq!(notices(firm.id, &colleague, "client_upload").await?.len(), 1);
+    for other in [&lawyer, &admin] {
+        assert!(notices(firm.id, other, "client_upload").await?.is_empty());
+    }
+
+    // A responsible lawyer who left the firm does not keep the notice from the team.
+    update!(legal_case {
+        responsible_user_id: Some(lawyer.id)
+    })
+    .await?;
+    db::query!("UPDATE firm_user SET active = false WHERE firm_id = {firm.id} AND user_id = {lawyer.id}")
+        .update()
+        .await?;
+    notify_client_upload(&legal_case, 74).await;
+    assert_eq!(notices(firm.id, &colleague, "client_upload").await?.len(), 2);
     Ok(())
 }
 

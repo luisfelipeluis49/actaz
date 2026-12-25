@@ -94,7 +94,11 @@ pub(super) async fn lock_address_tx(
     Ok(access.filter(PortalAccess::is_login_allowed))
 }
 
-async fn lock_portal_access_tx(tx: &mut Transaction<'_>, firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+pub(super) async fn lock_portal_access_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    contact_id: i64,
+) -> laravel::Result<()> {
     tx.query("SELECT id FROM portal_accesses WHERE firm_id = $1 AND contact_id = $2 FOR UPDATE")
         .bind(firm_id)
         .bind(contact_id)

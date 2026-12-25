@@ -7,6 +7,7 @@ use crate::services::mail_outbox::{self, CATEGORY_PORTAL_DOCUMENT_REQUEST, Deliv
 use laravel::db;
 use laravel::queue;
 
+use super::login_tx::lock_portal_access_tx;
 use super::normalize_email;
 
 /// States of a requested document in which the client still has something to send.
@@ -31,15 +32,35 @@ pub async fn notify_open_requests(firm: &Firm, contact_id: i64, portal_origin: &
     if mail_goes_to_the_log(&laravel::config()) {
         return Ok(RequestNotice::None);
     }
-    let Some((contact_name, email)) = reachable_client(firm.id, contact_id).await? else {
-        return Ok(RequestNotice::None);
-    };
+    let notice = db::transaction(async |tx| {
+        mail_outbox::lock_contact(firm.id, contact_id).await?;
+        // A suspension or a new address waits for this lock and then stops the e-mail, or is already read here.
+        lock_portal_access_tx(tx, firm.id, contact_id).await?;
+        let Some(client) = reachable_client(firm.id, contact_id).await? else {
+            return Ok(RequestNotice::None);
+        };
+        let waiting = open_requests(firm.id, contact_id).await?;
+        let waiting: Vec<i64> = waiting.iter().filter(|r| !r.announced).map(|r| r.id).collect();
+        if waiting.is_empty() {
+            return Ok(RequestNotice::None);
+        }
+        mark_announced(firm.id, waiting).await?;
+        queue_notice(contact_id, request_mail(firm, client, portal_origin)).await
+    })
+    .await?;
+    if notice != RequestNotice::None {
+        let _ = queue::dispatch(DeliverMailOutbox::default()).await;
+    }
+    Ok(notice)
+}
+
+fn request_mail(firm: &Firm, (contact_name, email): (String, String), portal_origin: &str) -> NewOutboxMail {
     let message = PortalDocumentRequestMail {
         firm_name: firm.name.clone(),
         contact_name,
         portal_url: format!("{portal_origin}/portal"),
     };
-    let mail = NewOutboxMail {
+    NewOutboxMail {
         firm_id: firm.id,
         recipient_user_id: None,
         recipient_email: email,
@@ -47,20 +68,7 @@ pub async fn notify_open_requests(firm: &Firm, contact_id: i64, portal_origin: &
         text_body: message.text_body(),
         category: CATEGORY_PORTAL_DOCUMENT_REQUEST.to_string(),
         dedupe_key: None,
-    };
-    let notice = db::transaction(async |_| {
-        mail_outbox::lock_contact(firm.id, contact_id).await?;
-        let waiting = open_requests(firm.id, contact_id).await?;
-        let waiting: Vec<i64> = waiting.iter().filter(|r| !r.announced).map(|r| r.id).collect();
-        if waiting.is_empty() {
-            return Ok(RequestNotice::None);
-        }
-        mark_announced(firm.id, waiting).await?;
-        queue_notice(contact_id, mail).await
-    })
-    .await?;
-    let _ = queue::dispatch(DeliverMailOutbox::default()).await;
-    Ok(notice)
+    }
 }
 
 /// The text names no request, so an e-mail that has not left yet speaks for a newer request too.

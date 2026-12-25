@@ -5,8 +5,8 @@
 use laravel::db;
 
 use super::events::active_users_with_permission;
-use super::{NotificationCategory, NotifyPayload, is_active_member, notify_users};
-use crate::models::{DataSubjectRequest, LGPD_MANAGE_PERMISSION, LegalCase};
+use super::{NotificationCategory, NotifyPayload, notify_users};
+use crate::models::{CaseMember, DataSubjectRequest, LGPD_MANAGE_PERMISSION, LegalCase};
 
 /// Who hears about something nobody is responsible for.
 const ADMINISTRATION_PERMISSION: &str = "adm.users.manage";
@@ -14,9 +14,9 @@ const ADMINISTRATION_PERMISSION: &str = "adm.users.manage";
 /// The kind of a contact from the website. Anybody can cause these, so their e-mails are limited (`emailed_recently`).
 pub(super) const KIND_WEBSITE_CONTACT: &str = "website_contact";
 
-/// The client sent a requested document. The case's responsible lawyer hears of it.
+/// The client sent a requested document. The case's responsible lawyer hears of it (`upload_recipients`).
 pub async fn notify_client_upload(legal_case: &LegalCase, vault_document_id: i64) {
-    let recipients = responsible_or_administrators(legal_case.firm_id, legal_case.responsible_user_id).await;
+    let recipients = upload_recipients(legal_case).await;
     let notice = NotifyPayload {
         firm_id: legal_case.firm_id,
         legal_case_id: Some(legal_case.id),
@@ -74,13 +74,17 @@ async fn send(recipients: laravel::Result<Vec<i64>>, notice: NotifyPayload) {
     }
 }
 
-async fn responsible_or_administrators(firm_id: i64, responsible: Option<i64>) -> laravel::Result<Vec<i64>> {
-    if let Some(user_id) = responsible
-        && is_active_member(user_id, firm_id).await?
-    {
-        return Ok(vec![user_id]);
+/// The responsible lawyer; without one who can open the case, its team; without a team, the administrators. The team
+/// comes first because administrators may not see a confidential case, and then nobody would hear of the file.
+async fn upload_recipients(legal_case: &LegalCase) -> laravel::Result<Vec<i64>> {
+    let with_access = CaseMember::with_access(legal_case).await?;
+    if let Some(responsible) = legal_case.responsible_user_id.filter(|id| with_access.contains(id)) {
+        return Ok(vec![responsible]);
     }
-    active_users_with_permission(firm_id, ADMINISTRATION_PERMISSION).await
+    if !with_access.is_empty() {
+        return Ok(with_access);
+    }
+    active_users_with_permission(legal_case.firm_id, ADMINISTRATION_PERMISSION).await
 }
 
 /// The responsible member and the assistant of the contact's open matters, as for a due follow-up.

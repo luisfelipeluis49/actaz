@@ -3,6 +3,7 @@ use laravel::crypt;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
+use laravel::time::civil;
 
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{
@@ -154,6 +155,13 @@ pub(super) async fn update_requirement(
     })
     .await?;
     if !same_person {
+        // What staff wrote to the former person is not for the new one.
+        update!(req {
+            portal_instruction_encrypted: None::<String>,
+            portal_client_message_encrypted: None::<String>,
+            portal_due_on: None::<civil::Date>,
+        })
+        .await?;
         portal::withdraw_notice_without_requests(ctx.firm.id, former_person).await?;
     }
 

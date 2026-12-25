@@ -2,6 +2,7 @@ mod client_change;
 mod generation;
 mod guard;
 mod lifecycle;
+mod moved_publication;
 mod workflow;
 
 use std::sync::Arc;

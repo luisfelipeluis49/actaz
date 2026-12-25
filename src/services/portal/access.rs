@@ -7,13 +7,15 @@ use serde_json::json;
 use super::document_requests::{forget_announcements, withdraw_notice_without_requests};
 use super::record_audit;
 
-/// Disables portal visibility on a case and its child items when the case is sealed (Art. 189 CPC).
+/// Disables portal visibility on a case and its child items when the case is sealed (Art. 189 CPC) or gets another
+/// client. A text that is saved but not shown was written for the same client, so it goes too.
 pub async fn disable_for_sealed_case(firm_id: i64, legal_case_id: i64) -> laravel::Result<()> {
     db::query!(
         "UPDATE publications SET portal_visible = false, portal_summary_encrypted = NULL,
          portal_summary_draft_encrypted = NULL, portal_summary_approved_by_id = NULL,
          portal_summary_approved_at = NULL
-         WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id} AND portal_visible = true"
+         WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id}
+           AND (portal_visible OR portal_summary_encrypted IS NOT NULL OR portal_summary_draft_encrypted IS NOT NULL)"
     )
     .update()
     .await?;
@@ -26,7 +28,9 @@ pub async fn disable_for_sealed_case(firm_id: i64, legal_case_id: i64) -> larave
     db::query!(
         "UPDATE document_requirements SET portal_requested = false, portal_instruction_encrypted = NULL,
          portal_due_on = NULL, portal_client_message_encrypted = NULL, portal_notified_at = NULL
-         WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id} AND portal_requested = true"
+         WHERE firm_id = {firm_id} AND legal_case_id = {legal_case_id}
+           AND (portal_requested OR portal_instruction_encrypted IS NOT NULL
+                OR portal_client_message_encrypted IS NOT NULL)"
     )
     .update()
     .await?;
@@ -121,7 +125,7 @@ pub async fn revoke_all_for_contact(firm_id: i64, contact_id: i64) -> laravel::R
 
 /// Nothing goes out to a client who may no longer sign in, or to an address that is no longer theirs. Requests whose
 /// e-mail is stopped count as unannounced, so the next invitation, release or request tells the client.
-pub(super) async fn cancel_waiting_mails(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
+pub async fn cancel_waiting_mails(firm_id: i64, contact_id: i64) -> laravel::Result<()> {
     if mail_outbox::cancel_for_contact(firm_id, contact_id, None).await? > 0 {
         forget_announcements(firm_id, contact_id).await?;
     }

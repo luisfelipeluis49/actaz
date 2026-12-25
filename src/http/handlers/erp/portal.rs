@@ -1,4 +1,5 @@
 use laravel::auth::Authenticated;
+use laravel::db::{self, Transaction};
 use laravel::model::update;
 use laravel::prelude::*;
 use serde_json::json;
@@ -284,7 +285,18 @@ async fn update_case_portal(
     Ok(Redirect::to(format!("/erp/juridico/cases/{}", legal_case.id)).with("status", case_portal_status(notice)))
 }
 
-async fn find_publication(firm_id: i64, legal_case_id: i64, pub_id: i64) -> laravel::Result<Publication> {
+/// Locked until the summary is saved, so it cannot land on a publication that is just moving to another case.
+async fn lock_publication(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    legal_case_id: i64,
+    pub_id: i64,
+) -> laravel::Result<Publication> {
+    tx.query("SELECT id FROM publications WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(pub_id)
+        .scalar::<i64>()
+        .await?;
     Publication::query()
         .filter(
             Publication::firm_id.eq(firm_id)
@@ -307,6 +319,24 @@ fn require_summary(portal_visible: bool, summary: Option<&str>) -> laravel::Resu
     Ok(())
 }
 
+async fn save_publication_portal(
+    mut publication: Publication,
+    input: &PublicationPortalInput,
+    user_id: i64,
+) -> laravel::Result<()> {
+    let summary = non_blank(input.portal_summary.as_deref());
+    require_summary(input.portal_visible, summary.as_deref())?;
+    let approved_at = summary.as_ref().map(|_| laravel::now().timestamp());
+    update!(publication {
+        portal_visible: input.portal_visible,
+        portal_summary_approved_by_id: approved_at.map(|_| user_id),
+        portal_summary_approved_at: approved_at,
+        portal_summary_encrypted: summary,
+    })
+    .await?;
+    Ok(())
+}
+
 async fn update_publication_portal(
     Authenticated(user): Authenticated<User>,
     Params((case_id, pub_id)): Params<(i64, i64)>,
@@ -324,22 +354,9 @@ async fn update_publication_portal(
         ));
     }
 
-    let mut pub_row = find_publication(ctx.firm.id, legal_case.id, pub_id).await?;
-    let summary = input.portal_summary.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    require_summary(input.portal_visible, summary)?;
-
-    let summary_encrypted = summary.map(str::to_owned);
-    let (approved_by, approved_at) = if summary_encrypted.is_some() {
-        (Some(user.id), Some(laravel::now().timestamp()))
-    } else {
-        (None, None)
-    };
-
-    update!(pub_row {
-        portal_visible: input.portal_visible,
-        portal_summary_encrypted: summary_encrypted,
-        portal_summary_approved_by_id: approved_by,
-        portal_summary_approved_at: approved_at,
+    db::transaction(async |tx| {
+        let publication = lock_publication(tx, ctx.firm.id, legal_case.id, pub_id).await?;
+        save_publication_portal(publication, &input, user.id).await
     })
     .await?;
 

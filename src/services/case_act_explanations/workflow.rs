@@ -103,6 +103,9 @@ async fn apply_approval_tx(
 ) -> laravel::Result<()> {
     let locked = lock_explanation(tx, input.firm_id, input.case_id, input.explanation_id).await?;
     ensure_mutable_revision(&locked, input.expected_revision)?;
+    if locked.source_kind == SOURCE_PUBLICATION {
+        lock_publication_in_case(tx, input.firm_id, input.case_id, locked.source_id).await?;
+    }
     update_approved_row(tx, input, contact_id, approved_enc).await?;
     if locked.source_kind == SOURCE_PUBLICATION {
         if input.publish_to_portal {
@@ -274,6 +277,29 @@ async fn sync_publication_portal_summary(
     .update()
     .await?;
     Ok(())
+}
+
+/// Holds the publication in its case until the transaction ends. An explanation of a publication that was moved to another
+/// case must not reach the client of this one.
+pub(super) async fn lock_publication_in_case(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    case_id: i64,
+    publication_id: i64,
+) -> laravel::Result<()> {
+    tx.query("SELECT id FROM publications WHERE firm_id = $1 AND id = $2 AND legal_case_id = $3 FOR UPDATE")
+        .bind(firm_id)
+        .bind(publication_id)
+        .bind(case_id)
+        .scalar::<i64>()
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| {
+            laravel::abort_with(
+                409,
+                "A publicação desta explicação não pertence mais a este processo. Recarregue a página.",
+            )
+        })
 }
 
 pub(super) async fn clear_publication_portal_summary(

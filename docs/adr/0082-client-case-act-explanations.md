@@ -68,6 +68,7 @@ Drafts are never auto-approved or auto-sent. Approval requires `LegalCasePolicy:
 - Contact merge moves `contact_id` to the surviving contact.
 - LGPD data-subject export includes the approved explanations of `normal` cases, and those of any other case that the client can read in the portal now: released case, published explanation. Never those of a case in secrecy.
 - When a case gets another client, its explanations leave the portal and their revision grows. The portal shows an explanation only to the contact it belongs to. A lawyer can approve one again: it then belongs to the case's client of that moment.
+- When a publication moves to another case, its explanation leaves the portal of the old case and its revision grows. It can no longer be approved there (409). A new draft in the new case takes the row over, with that case and its client. One that is already sent or rejected stays final; staff can still write the summary of the publication by hand.
 - Member removal nullifies `generated_by_user_id`, `approved_by_user_id`, and `rejected_by_user_id`.
 
 ## Consequences

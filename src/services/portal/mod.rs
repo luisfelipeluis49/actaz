@@ -8,7 +8,9 @@ mod login_tx;
 mod maintenance;
 mod session;
 
-pub use access::{disable_for_sealed_case, revoke_access, revoke_all_for_contact, suspend_access};
+pub use access::{
+    cancel_waiting_mails, disable_for_sealed_case, revoke_access, revoke_all_for_contact, suspend_access,
+};
 pub use document_requests::{
     OPEN_REQUEST_STATUSES, RequestNotice, notify_open_requests, withdraw_notice_without_requests,
 };

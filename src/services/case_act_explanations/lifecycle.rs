@@ -6,7 +6,7 @@ use laravel::time::civil::Date;
 use serde::Serialize;
 
 use crate::models::LegalCase;
-use crate::models::case_act_explanation::STATUS_REJECTED;
+use crate::models::case_act_explanation::{SOURCE_PUBLICATION, STATUS_REJECTED};
 use crate::models::confidentiality::LEVEL_NORMAL;
 
 #[derive(Serialize)]
@@ -83,6 +83,32 @@ pub async fn hide_after_client_change(firm_id: i64, case_id: i64) -> laravel::Re
     )
     .update()
     .await
+}
+
+/// What was written about a publication for the client of its case never follows it to another case (#519). Call it before
+/// the link changes, in the same transaction. A publication that already belongs to `new_case_id` keeps its release. One
+/// whose case is gone has no link, but may still hold a summary: that goes too.
+///
+/// The explanations come first, as in an approval, so an approval at the same moment is either undone here or finds a
+/// newer revision.
+pub async fn withdraw_moved_publication(firm_id: i64, publication_id: i64, new_case_id: i64) -> laravel::Result<()> {
+    db::query!(
+        "UPDATE case_act_explanations
+         SET portal_visible = FALSE, revision = revision + 1, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND source_kind = {SOURCE_PUBLICATION} AND source_id = {publication_id}
+           AND legal_case_id <> {new_case_id}"
+    )
+    .update()
+    .await?;
+    db::query!(
+        "UPDATE publications
+         SET portal_visible = FALSE, portal_summary_encrypted = NULL, portal_summary_draft_encrypted = NULL,
+             portal_summary_approved_by_id = NULL, portal_summary_approved_at = NULL, updated_at = NOW()
+         WHERE firm_id = {firm_id} AND id = {publication_id} AND legal_case_id IS DISTINCT FROM {new_case_id}"
+    )
+    .update()
+    .await?;
+    Ok(())
 }
 
 /// Re-encrypts all 3 encrypted columns still under `APP_PREVIOUS_KEYS` (`sealed:rotate-keys`).

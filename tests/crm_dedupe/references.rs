@@ -145,6 +145,54 @@ async fn merging_a_portal_client_moves_requests_and_log_and_ends_sign_ins(app: A
     assert_nothing_points_at(source).await
 }
 
+async fn seed_waiting_mail(firm_id: i64, contact_id: i64, category: &str) -> laravel::Result<()> {
+    query!(
+        "INSERT INTO mail_outbox
+             (firm_id, contact_id, recipient_email_encrypted, subject_encrypted, body_encrypted, category, status)
+         VALUES ({firm_id}, {contact_id}, 'e', 's', 'b', {category}, 'pending')"
+    )
+    .insert()
+    .await?;
+    Ok(())
+}
+
+/// The e-mail that waits has the address of the contact that ends, so it stops. The request in it is unannounced again.
+#[laravel::test]
+async fn merging_stops_the_waiting_emails_of_the_contact_that_ends(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = member("admin").await?;
+    let source = client(firm_id, "Cliente em dobro").await?;
+    let target = client(firm_id, "Cliente que fica").await?;
+    let requirement = seed_portal_client(firm_id, source, &admin).await?;
+    query!(
+        "UPDATE document_requirements SET portal_requested = true, portal_notified_at = now() WHERE id = {requirement}"
+    )
+    .update()
+    .await?;
+    seed_waiting_mail(firm_id, source, "portal_document_request").await?;
+    seed_waiting_mail(firm_id, target, "portal_invitation").await?;
+
+    Box::pin(async { merge(&app, &admin, source, target).await })
+        .await
+        .assert_redirect_to(format!("/erp/crm/contacts/{target}"));
+
+    for (category, status) in [
+        ("portal_document_request", "cancelled"),
+        ("portal_invitation", "pending"),
+        ("portal_invitation", "sent"),
+    ] {
+        app.assert_database_has(
+            "mail_outbox",
+            json!({ "contact_id": target, "category": category, "status": status }),
+        )
+        .await;
+    }
+    let moved = DocumentRequirement::find_or_fail(requirement).await?;
+    assert_eq!(moved.contact_id, target);
+    assert!(moved.portal_requested && moved.portal_notified_at.is_none());
+    Ok(())
+}
+
 /// No column of the list still holds the contact that went away.
 async fn assert_nothing_points_at(contact_id: i64) -> laravel::Result<()> {
     for (table, column, _) in CONTACT_REFERENCES {

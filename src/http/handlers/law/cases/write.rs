@@ -321,8 +321,9 @@ async fn reset_portal_on_client_change(
     .await?;
     legal_case.portal_enabled = false;
     legal_case.portal_status_summary_encrypted = None;
-    crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id).await?;
+    // The explanations first, as in an approval: one that ends before this is undone here, a later one gets a 409.
     crate::services::case_act_explanations::hide_after_client_change(firm_id, legal_case.id).await?;
+    crate::services::portal::disable_for_sealed_case(firm_id, legal_case.id).await?;
     if let Some(former_client) = before.contact_id {
         crate::services::portal::withdraw_notice_without_requests(firm_id, former_client).await?;
     }

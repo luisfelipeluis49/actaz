@@ -22,7 +22,7 @@ use super::eligibility::{
     BackfillDecision, load_source_facts, skip_if_initial_backfill, text_may_leave, verify_case_eligibility,
 };
 use super::guard::{GuardVerdict, StructuredActFacts, static_fallback_explanation, verify_numeric_facts};
-use super::workflow::clear_publication_portal_summary;
+use super::workflow::{clear_publication_portal_summary, lock_publication_in_case};
 
 pub struct GenerateDraftInput<'a> {
     pub firm: &'a Firm,
@@ -196,7 +196,7 @@ const DRAFT_UPSERT_SQL: &str = "INSERT INTO case_act_explanations
          guard_rejected_tokens_json, model_name, generated_by_user_id)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
      ON CONFLICT (firm_id, source_kind, source_id) DO UPDATE SET
-        contact_id = EXCLUDED.contact_id, act_kind = EXCLUDED.act_kind, act_date = EXCLUDED.act_date,
+        legal_case_id = EXCLUDED.legal_case_id, contact_id = EXCLUDED.contact_id, act_kind = EXCLUDED.act_kind, act_date = EXCLUDED.act_date,
         structured_facts_json_encrypted = EXCLUDED.structured_facts_json_encrypted,
         draft_text_encrypted = EXCLUDED.draft_text_encrypted, approved_text_encrypted = NULL,
         status = 'draft', used_fallback = EXCLUDED.used_fallback,
@@ -248,6 +248,8 @@ async fn persist_draft_tx(u: &DraftUpsert<'_>) -> laravel::Result<i64> {
     db::transaction(async |tx| {
         let id = execute_draft_upsert(tx, u).await?;
         if u.source_kind == SOURCE_PUBLICATION {
+            // The model took its time: the publication may be in another case by now.
+            lock_publication_in_case(tx, u.firm_id, u.case_id, u.source_id).await?;
             clear_publication_portal_summary(tx, u.firm_id, u.case_id, u.source_id).await?;
         }
         Ok(id)

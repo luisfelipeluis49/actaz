@@ -93,6 +93,27 @@ async fn a_withdrawn_release_or_a_suspension_stops_the_notice_until_it_is_true_a
     Ok(())
 }
 
+#[laravel::test]
+async fn revoking_the_access_stops_the_waiting_notice(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let at = Box::pin(released_case(&app)).await?;
+    let requirement_id = Box::pin(request_document(&app, &at.admin, &at.legal_case)).await?;
+    let announced = async || {
+        DocumentRequirement::find_or_fail(requirement_id)
+            .await
+            .map(|requirement| requirement.portal_notified_at.is_some())
+    };
+    assert!(announced().await?, "its e-mail waits in the outbox");
+    app.post(format!("/erp/crm/contacts/{}/portal/revogar", at.contact.id))
+        .acting_as(&at.admin)
+        .await
+        .assert_redirect();
+    assert!(!announced().await?);
+    deliver_outbox().await?;
+    assert!(request_mails(&at.mail).is_empty());
+    Ok(())
+}
+
 /// The request is gone in both ways, so the e-mail about it must be too.
 #[laravel::test]
 async fn sealing_the_case_or_deleting_the_request_stops_the_notice(app: Application) -> laravel::Result<()> {
