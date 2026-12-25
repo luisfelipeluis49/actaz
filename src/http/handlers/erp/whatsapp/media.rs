@@ -2,6 +2,7 @@ use laravel::auth::Authenticated;
 use laravel::http::Download;
 use laravel::prelude::*;
 
+use crate::http::handlers::law::vault::download_name;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::sealed_case_view::SURFACE_VAULT;
 use crate::models::{
@@ -24,16 +25,15 @@ pub async fn download_media(
     }
     let bytes = vault::contents(&document).await?;
     vault::record_download(user.id, &document).await?;
+    let name = download_name(&document, legal_case.as_ref(), &document.mime_type, None)?;
     record_media_download_access(&user, ctx.firm.id, &document, legal_case).await?;
-    Ok(
-        Download::new(media_download_name(document.id, &document.mime_type), bytes)
-            .content_type(document.mime_type)
-            .with_headers([
-                ("x-content-type-options", "nosniff"),
-                ("cache-control", "private, no-store"),
-            ])
-            .into_response(),
-    )
+    Ok(Download::new(name, bytes)
+        .content_type(document.mime_type)
+        .with_headers([
+            ("x-content-type-options", "nosniff"),
+            ("cache-control", "private, no-store"),
+        ])
+        .into_response())
 }
 
 async fn visible_case_for_document(
@@ -99,23 +99,4 @@ async fn load_media_document(firm_id: i64, thread_id: i64, message_id: i64) -> l
         .first()
         .await?
         .ok_or_else(|| laravel::abort(404))
-}
-
-fn media_download_name(id: i64, mime: &str) -> String {
-    let ext = match mime {
-        "application/pdf" => "pdf",
-        "image/jpeg" => "jpg",
-        "image/png" => "png",
-        "image/webp" => "webp",
-        "image/heic" => "heic",
-        "image/heif" => "heif",
-        "audio/wav" => "wav",
-        "audio/ogg" => "ogg",
-        "audio/mp3" | "audio/mpeg" => "mp3",
-        "audio/m4a" => "m4a",
-        "audio/webm" | "video/webm" => "webm",
-        "video/mp4" => "mp4",
-        _ => "bin",
-    };
-    format!("whatsapp-midia-{id}.{ext}")
 }

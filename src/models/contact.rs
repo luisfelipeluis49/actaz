@@ -8,6 +8,7 @@ use laravel::time::Timestamp;
 
 use crate::models::firm_context::FirmContext;
 use crate::models::{FirmUser, Profile, User};
+use crate::support::search::{digits_of, like_literal, words};
 
 #[model]
 pub struct Contact {
@@ -98,6 +99,24 @@ impl ContactPolicy {
     pub async fn see_document(user: &User, firm_id: i64) -> bool {
         Self::create(user, firm_id).await
     }
+}
+
+/// Contacts with every typed word in the name, the e-mail or the phone, without regard to case and accents. Never by CPF
+/// or CNPJ. The expression is the one of the search index (ADR 0095).
+pub fn search_condition(typed: &str) -> db::Condition {
+    db::all(words(typed).iter().map(|word| contact_word(word)))
+}
+
+fn contact_word(word: &str) -> db::Condition {
+    let text = like_literal(word);
+    let number = digits_of(word).map_or_else(|| text.clone(), |digits| like_literal(&digits));
+    db::raw!(
+        "(contact_search_key(contacts.name, contacts.email, contacts.phone)
+              LIKE '%' || funnel_stage_name_key({text}) || '%'
+          OR contact_search_key(contacts.name, contacts.email, contacts.phone)
+              LIKE '%' || funnel_stage_name_key({number}) || '%')"
+    )
+    .into()
 }
 
 #[factory(Contact)]

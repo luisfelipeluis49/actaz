@@ -1,6 +1,7 @@
 use app::config::filesystems::VAULT_DISK;
 use app::models::{LEVEL_SIGILOSO, LegalCase, VaultDocument, VaultDocumentVersion};
 use app::services::vault::{self, NewDocument};
+use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::model::{create, update};
 use laravel::storage;
@@ -84,5 +85,34 @@ async fn a_version_takes_the_title_and_its_number(app: Application) -> laravel::
         .await
         .assert_ok()
         .assert_download("Contrato de honorários-v2.pdf");
+    Ok(())
+}
+
+/// WhatsApp gives pictures and voice messages no name; their stored title is the ID of the message (#519).
+#[laravel::test]
+async fn media_without_a_name_is_called_after_its_type_and_its_day(app: Application) -> laravel::Result<()> {
+    let fixture = fixture().await?;
+    let input = new_document("Anexo WhatsApp (wamid.HBgLNTUxMQ)", fixture.admin.id);
+    let id = vault::store_bytes(fixture.firm.id, input, PDF.to_vec()).await?.id;
+    db::query!("UPDATE vault_documents SET created_at = '2026-12-25T01:30:00Z' WHERE id = {id}")
+        .update()
+        .await?;
+    let path = format!("/erp/juridico/documentos/arquivos/{id}");
+
+    app.get(&path)
+        .acting_as(&fixture.admin)
+        .await
+        .assert_ok()
+        .assert_download("Arquivo do WhatsApp 24-12-2026 22h30.pdf");
+
+    let mut document = VaultDocument::find_or_fail(id).await?;
+    update!(document {
+        confidentiality_level: LEVEL_SIGILOSO.to_string(),
+    })
+    .await?;
+    app.get(&path)
+        .acting_as(&fixture.admin)
+        .await
+        .assert_download(&format!("documento-{id}.pdf"));
     Ok(())
 }

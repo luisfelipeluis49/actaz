@@ -1,3 +1,5 @@
+use app::models::sealed_case_view::SURFACE_VAULT;
+
 use super::*;
 
 #[laravel::test]
@@ -21,26 +23,80 @@ async fn contacts_are_found_by_name_email_or_phone(app: Application) -> laravel:
     Ok(())
 }
 
+/// The list and its CSV export find what the menu finds, also without accents and with the words in another order.
 #[laravel::test]
-async fn documents_are_found_by_title_and_the_disclosure_is_logged(app: Application) -> laravel::Result<()> {
+async fn the_contact_list_searches_without_accents(app: Application) -> laravel::Result<()> {
     let office = office().await?;
-    let id = document(&office.firm, &office.admin, "Procuração da Maria", None).await?;
+    contact(
+        &office.firm,
+        "João Araújo",
+        Some("ja@exemplo.test"),
+        Some("(11) 98765-4321"),
+    )
+    .await?;
+    contact(&office.firm, "Joana Prado", None, None).await?;
+
+    for typed in ["joao", "ARAUJO+João", "ja@exemplo", "11987654321"] {
+        let page = app
+            .get(format!("/erp/crm/contacts?q={typed}"))
+            .acting_as(&office.admin)
+            .await;
+        let page = page.assert_ok().assert_inertia();
+        let names: Vec<_> = page
+            .prop("contacts.data")
+            .and_then(|rows| rows.as_array())
+            .expect("contacts")
+            .iter()
+            .map(|row| row["name"].clone())
+            .collect();
+        assert_eq!(names, ["João Araújo"], "typed: {typed}");
+    }
+    app.get("/erp/crm/contacts.csv?q=joao")
+        .acting_as(&office.admin)
+        .await
+        .assert_ok()
+        .assert_see("João Araújo")
+        .assert_dont_see("Joana Prado");
+    app.get("/erp/crm/contacts?q=100%25")
+        .acting_as(&office.admin)
+        .await
+        .assert_inertia()
+        .equals("contacts.data", json!([]));
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_document_found_by_title_is_logged_as_viewed_only_when_it_is_opened(app: Application) -> laravel::Result<()> {
+    let office = office().await?;
+    let mut sealed = case(&office.firm, "Inventário Prado", None, None).await?;
+    sealed.seal(office.admin.id).await?;
+    let id = document(&office.firm, &office.admin, "Procuração da Maria", Some(sealed.id)).await?;
 
     assert_eq!(
         found(&app, &office.admin, "documentos", "procuracao").await,
         ["Procuração da Maria"]
     );
-    let views = VaultAccessLog::query()
-        .filter(VaultAccessLog::document_id.eq(id) & VaultAccessLog::action.eq("view"))
-        .get()
-        .await?;
-    assert_eq!(views.len(), 1);
+    assert_eq!(views(id, sealed.id).await?, (0, 0));
     app.get(format!("/erp/juridico/documentos?documento={id}"))
         .acting_as(&office.admin)
         .await
         .assert_ok()
         .assert_see("Procuração da Maria");
+    assert_eq!(views(id, sealed.id).await?, (1, 1));
     Ok(())
+}
+
+/// How often the log has the document as viewed, and the sealed case as disclosed in the Vault.
+async fn views(document_id: i64, case_id: i64) -> laravel::Result<(usize, usize)> {
+    let documents = VaultAccessLog::query()
+        .filter(VaultAccessLog::document_id.eq(document_id) & VaultAccessLog::action.eq("view"))
+        .get()
+        .await?;
+    let cases = SealedCaseView::query()
+        .filter(SealedCaseView::legal_case_id.eq(case_id) & SealedCaseView::surface.eq(SURFACE_VAULT))
+        .get()
+        .await?;
+    Ok((documents.len(), cases.len()))
 }
 
 #[laravel::test]

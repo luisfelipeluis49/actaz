@@ -2,7 +2,6 @@
 //! The text typed travels in the body, so that it is in no address or access log, and nothing here writes it.
 
 use laravel::auth::Authenticated;
-use laravel::db;
 use laravel::http::middleware::Throttle;
 use laravel::prelude::*;
 use serde::Serialize;
@@ -10,10 +9,10 @@ use serde_json::json;
 
 use crate::http::handlers::law::vault::find_by_title;
 use crate::http::middleware::resolve_firm::FirmContext;
-use crate::models::contact::contact_names;
+use crate::models::contact::{self, contact_names};
 use crate::models::legal_case::search_condition;
 use crate::models::{Contact, ContactPolicy, LegalCase, LegalCasePolicy, User};
-use crate::support::search::{digits_of, like_literal, words};
+use crate::support::search::words;
 
 const PER_GROUP: usize = 5;
 const MIN_LETTERS: usize = 2;
@@ -65,11 +64,14 @@ pub async fn search(
 
 /// The groups with something in them. A person without a module's permission just gets no group for it.
 async fn groups(user: &User, firm_id: i64, typed: &str) -> laravel::Result<Vec<Group>> {
-    let words = words(typed);
     let groups = [
         ("processos", "Processos", cases(user, firm_id, typed).await?),
-        ("contatos", "Contatos", contacts(user, firm_id, &words).await?),
-        ("documentos", "Documentos", documents(user, firm_id, &words).await?),
+        ("contatos", "Contatos", contacts(user, firm_id, typed).await?),
+        (
+            "documentos",
+            "Documentos",
+            documents(user, firm_id, &words(typed)).await?,
+        ),
     ];
     Ok(groups
         .into_iter()
@@ -106,15 +108,14 @@ async fn cases(user: &User, firm_id: i64, typed: &str) -> laravel::Result<Vec<Hi
     Ok(cases.into_iter().map(hit).collect())
 }
 
-/// By name, e-mail and phone. Never by CPF or CNPJ, and an anonymised contact is not offered.
-async fn contacts(user: &User, firm_id: i64, words: &[String]) -> laravel::Result<Vec<Hit>> {
+/// What the contact list would find, without the anonymised ones.
+async fn contacts(user: &User, firm_id: i64, typed: &str) -> laravel::Result<Vec<Hit>> {
     if !ContactPolicy::view_any(user, firm_id).await {
         return Ok(Vec::new());
     }
-    let every_word = db::all(words.iter().map(|word| contact_word(word)));
     let contacts = Contact::query()
         .filter(Contact::firm_id.eq(firm_id) & Contact::anonymized_at.is_null())
-        .filter(every_word)
+        .filter(contact::search_condition(typed))
         .order_by(Contact::updated_at.desc())
         .order_by(Contact::id.desc())
         .limit(PER_GROUP as u64)
@@ -127,18 +128,6 @@ async fn contacts(user: &User, firm_id: i64, words: &[String]) -> laravel::Resul
         is_sealed: false,
     };
     Ok(contacts.into_iter().map(hit).collect())
-}
-
-fn contact_word(word: &str) -> db::Condition {
-    let text = like_literal(word);
-    let number = digits_of(word).map_or_else(|| text.clone(), |digits| like_literal(&digits));
-    db::raw!(
-        "(contact_search_key(contacts.name, contacts.email, contacts.phone)
-              LIKE '%' || funnel_stage_name_key({text}) || '%'
-          OR contact_search_key(contacts.name, contacts.email, contacts.phone)
-              LIKE '%' || funnel_stage_name_key({number}) || '%')"
-    )
-    .into()
 }
 
 async fn documents(user: &User, firm_id: i64, words: &[String]) -> laravel::Result<Vec<Hit>> {

@@ -5,6 +5,7 @@ use crate::http::middleware::{limit_secure_upload, secure_upload_csrf};
 use crate::models::{LEVEL_SIGILOSO, LegalCase, LegalCasePolicy, User, VaultDocument};
 use crate::services::crm_funnel::field_error;
 use crate::services::vault;
+use crate::services::whatsapp::webhook::UNNAMED_MEDIA_TITLE;
 use crate::support::file_name::file_stem;
 
 mod download;
@@ -82,7 +83,7 @@ async fn visible_case_for_document(
 
 /// The document's title as the name of the file, with its accents. A secret document (a sealed case, or marked
 /// "sigiloso") keeps a neutral name, so that its title does not stay in a downloads folder.
-fn download_name(
+pub(in crate::http::handlers) fn download_name(
     document: &VaultDocument,
     legal_case: Option<&LegalCase>,
     mime: &str,
@@ -93,11 +94,28 @@ fn download_name(
     let title = if secret {
         None
     } else {
-        file_stem(&vault::title(document)?, extension)
+        file_stem(&title_for_file(document)?, extension)
     };
     let stem = title.unwrap_or_else(|| format!("documento-{}", document.id));
     let version = version.map_or_else(String::new, |number| format!("-v{number}"));
     Ok(format!("{stem}{version}.{extension}"))
+}
+
+/// WhatsApp sends pictures and voice messages without a name. Their stored title is the ID of the message, so what they
+/// are and when they came says more.
+fn title_for_file(document: &VaultDocument) -> laravel::Result<String> {
+    let title = vault::title(document)?;
+    if !title.starts_with(UNNAMED_MEDIA_TITLE) {
+        return Ok(title);
+    }
+    let kind = match document.mime_type.split('/').next() {
+        Some("image") => "Imagem",
+        Some("audio") => "Áudio",
+        Some("video") => "Vídeo",
+        _ => "Arquivo",
+    };
+    let received = document.created_at.in_tz("America/Sao_Paulo")?;
+    Ok(format!("{kind} do WhatsApp {}", received.strftime("%d-%m-%Y %Hh%M")))
 }
 
 fn extension_of(mime: &str) -> &'static str {

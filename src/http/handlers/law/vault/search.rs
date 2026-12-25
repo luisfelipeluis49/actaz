@@ -1,10 +1,11 @@
 //! The documents that the Ctrl+K search offers (#519). Titles are ciphertext, so they are decrypted here and
-//! compared in memory. Who sees which document, and what is logged, is the rule of the Vault's list.
+//! compared in memory. Who sees which document is the rule of the Vault's list. A hit is not logged as a view: opening it
+//! goes to the Vault page, and that is logged there (ADR 0095).
 
 use laravel::db;
 
 use super::document_row_is_visible;
-use super::index::{Disclosures, load_viewable_case};
+use super::index::load_viewable_case;
 use crate::models::{LegalCase, User, VaultDocument, VaultDocumentPolicy};
 use crate::services::vault;
 use crate::support::search::search_key;
@@ -38,7 +39,6 @@ pub(crate) async fn find_by_title(
         return Ok(hits);
     }
     let keys: Vec<String> = words.iter().map(|word| search_key(word)).collect();
-    let mut disclosures = Disclosures::default();
     let mut before = i64::MAX;
     while hits.len() < limit {
         let rows = titles_before(user, firm_id, before).await?;
@@ -50,10 +50,9 @@ pub(crate) async fn find_by_title(
             if hits.len() == limit {
                 break;
             }
-            hits.extend(hit(user, firm_id, id, title, &mut disclosures).await?);
+            hits.extend(hit(user, firm_id, id, title).await?);
         }
     }
-    disclosures.record(firm_id, user.id).await?;
     Ok(hits)
 }
 
@@ -89,13 +88,7 @@ fn matching(firm_id: i64, rows: Vec<TitleRow>, keys: &[String]) -> laravel::Resu
 }
 
 /// The document as a result, if this person may see it.
-async fn hit(
-    user: &User,
-    firm_id: i64,
-    id: i64,
-    title: String,
-    disclosures: &mut Disclosures,
-) -> laravel::Result<Option<DocumentHit>> {
+async fn hit(user: &User, firm_id: i64, id: i64, title: String) -> laravel::Result<Option<DocumentHit>> {
     let document = VaultDocument::query()
         .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(id))
         .first()
@@ -107,7 +100,6 @@ async fn hit(
     if !document_row_is_visible(document.legal_case_id, legal_case.as_ref()) || !document.is_visible_to(user).await? {
         return Ok(None);
     }
-    disclosures.add(document.id, legal_case.as_ref());
     let case_label = legal_case.map(|legal_case| {
         let text = legal_case.text();
         text.case_number.unwrap_or(text.title)

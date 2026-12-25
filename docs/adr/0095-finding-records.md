@@ -22,10 +22,17 @@ did not find "Ação" when "acao" was typed.
 - **No new visibility rule.** Each group asks the policy and the query of its own list (`LegalCase::visible_to`,
   `VaultDocument::is_visible_to`, …). A sealed case is found as the case list finds it: by CNJ number or client name.
 - **Vault titles are encrypted** (a key per document), so their search decrypts the titles the person may see, in
-  memory, newest first. A document shown in a result is logged as viewed, as on the Vault page.
+  memory, newest first.
+- **A hit is not a view** (changed on 2026-12-25, #519). The search used to log every document it showed as viewed, and
+  the sealed case of it too, as the Vault page does. The menu searches while the person types, so one search for
+  "contrato" left many entries for documents nobody had opened, and the log no longer answered who had read what. Now
+  the search writes nothing. Opening a hit leads to the Vault page of that document, which logs the view and, for a
+  sealed case, the disclosure. The Vault's own list goes on logging what it shows
+  ([ADR 0047](0047-vault.md)): the person went there to read the documents. The case list never logged its rows.
+- **The contact list searches the same way** as the menu (`contact::search_condition`): words in any order, without
+  accents. So do its CSV export and the search for the target of a merge.
 
 ## Consequences
 
 - A firm with very many documents waits longer for the document group, because every title is decrypted until 5
   match. A search index of the titles would leak what the encryption protects; revisit only with that trade-off.
-- The contact list's own search still compares accents (not part of this change).
