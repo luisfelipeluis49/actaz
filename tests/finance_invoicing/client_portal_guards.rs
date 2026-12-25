@@ -1,11 +1,12 @@
 //! Invoices in the portal: what staff read, several cases on one invoice, and what another firm's address gives (#519).
 use super::agreed_fees::{LIST, Scene, scene};
 use super::client_document::issued_hour;
-use super::client_portal::{EMAIL, choose, draft_of_an_hour, open, public_id, rows, shown, sign_in};
+use super::client_portal::{EMAIL, choose, draft_of_an_hour, open, public_id, rows, shown, sign_in, sign_in_at};
 use super::*;
 use crate::common::finance::category;
 use crate::common::pdf::fake_renderer;
 use crate::common::second_connection::{commit, hold, own_pid, second, until_it_waits};
+use crate::common::second_firm::create_firm_b_with_admin;
 use app::models::PortalAccess;
 use app::services::lgpd_requests::export::build_contact_export_package;
 use app::services::portal;
@@ -157,6 +158,27 @@ async fn the_address_of_another_firm_shows_no_invoice(app: Application) -> larav
             .await
             .assert_redirect_to("/portal/entrar");
         app.get(&path).with_cookies_from(&login).await.assert_ok();
+    }
+    Ok(())
+}
+
+/// A client of another firm, signed in at the address of their own firm, gets the uniform answer.
+#[laravel::test]
+async fn a_client_of_another_firm_gets_the_same_404_for_an_invoice(app: Application) -> laravel::Result<()> {
+    let (s, _, _, id) = Box::pin(shown(&app)).await?;
+    let (firm, admin) = create_firm_b_with_admin().await?;
+    assert_ne!(firm.id, s.firm.id);
+    let host = "firm-b.test";
+    let contact = create!(Contact::factory() { firm_id: firm.id }).await?;
+    let client = (contact.id, "cliente.b@exemplo.com.br");
+    let login = Box::pin(sign_in_at(&app, &admin, client, host)).await?;
+    let _renderer = fake_renderer(&app);
+    let open = async |path: String| app.get(path).header("host", host).with_cookies_from(&login).await;
+    let list = open("/portal/faturas".to_owned()).await;
+    list.assert_ok();
+    assert_eq!(list.assert_inertia().prop("invoices"), Some(&json!([])));
+    for path in [format!("/portal/faturas/{id}"), format!("/portal/faturas/{id}/pdf")] {
+        open(path).await.assert_status(404);
     }
     Ok(())
 }

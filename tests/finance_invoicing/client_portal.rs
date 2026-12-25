@@ -21,6 +21,15 @@ pub(super) async fn sign_in(
     contact_id: i64,
     email: &str,
 ) -> laravel::Result<TestResponse> {
+    sign_in_at(app, admin, (contact_id, email), "localhost").await
+}
+
+pub(super) async fn sign_in_at(
+    app: &Application,
+    admin: &User,
+    (contact_id, email): (i64, &str),
+    host: &str,
+) -> laravel::Result<TestResponse> {
     let mut contact = Contact::find_or_fail(contact_id).await?;
     laravel::model::update!(contact {
         email: Some(email.to_owned())
@@ -31,11 +40,15 @@ pub(super) async fn sign_in(
         .acting_as(admin)
         .await
         .assert_redirect();
-    app.post("/portal/entrar").form([("email", email)]).await;
+    app.post("/portal/entrar")
+        .header("host", host)
+        .form([("email", email)])
+        .await;
     DeliverMailOutbox::default().handle().await?;
     let code = login_code(&mail);
     Ok(app
         .post("/portal/codigo")
+        .header("host", host)
         .form([("email", email), ("code", code.as_str())])
         .await)
 }
