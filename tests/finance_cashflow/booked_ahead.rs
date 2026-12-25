@@ -39,10 +39,14 @@ async fn balance_today(office: &Office, account_id: Option<i64>) -> laravel::Res
     finance_collection::current_account_balance(office.firm.id, account_id, finance::today()?).await
 }
 
-/// The last running balance of March: what the firm has at the end of the period.
+/// The last running balance of March: what the firm has at the end of the period. An account with nothing but transfers
+/// between accounts of the firm has no rows, and keeps the balance of today.
 async fn balance_at_the_end(office: &Office, account_id: Option<i64>) -> laravel::Result<String> {
     let rows = finance_collection::cash_flow(office.firm.id, "2027-03-01", "2027-03-31", "day", account_id).await?;
-    Ok(rows.last().expect("a day in March").running_balance_cents.clone())
+    match rows.last() {
+        Some(row) => Ok(row.running_balance_cents.clone()),
+        None => Ok(balance_today(office, account_id).await?.to_string()),
+    }
 }
 
 #[laravel::test]

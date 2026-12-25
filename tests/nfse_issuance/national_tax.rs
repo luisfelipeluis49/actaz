@@ -189,7 +189,11 @@ async fn an_invoice_that_withheld_another_iss_rate_than_the_settings_is_refused(
     let fx = national_firm(&app, reduced).await?;
     set_iss(fx.firm.id, Some(200), true).await?;
     let issues = issues_of(&fx).await?;
-    for part in ["a fatura reteve 5,00%", "faturamento usa 2,00%", "cancele a fatura"] {
+    for part in [
+        "a fatura reteve 5,00%",
+        "Configurações fiscais, usa 2,00%",
+        "cancele a fatura",
+    ] {
         assert!(issues.contains(part), "{part}: {issues}");
     }
     let fake = FakeNfseProvider::new();
