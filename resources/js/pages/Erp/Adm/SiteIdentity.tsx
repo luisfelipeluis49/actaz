@@ -11,6 +11,7 @@ import {
 } from '../../../components/adm/site-identity/ToggleForms';
 import { WebsiteContentForm, WebsiteSwitch } from '../../../components/adm/site-identity/WebsiteForms';
 import type { SiteIdentityProps, Website } from '../../../components/adm/site-identity/types';
+import FlashToast from '../../../components/law/cases/FlashToast';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
 import ErpLayout from '../../../layouts/ErpLayout';
 
@@ -22,11 +23,6 @@ function Publication() {
             {siteIdentity.missing.length === 0 && website?.enabled !== false && <p>{text.publicationReady}</p>}
         </>
     );
-}
-
-function Saved() {
-    const { status } = usePage<{ status?: string | null }>().props;
-    return <div role="status">{status && <p className="text-sm font-medium text-success">{status}</p>}</div>;
 }
 
 /** /adm/site-identity: public-site identity, AI and connector settings, and the website theme. */
@@ -44,8 +40,8 @@ export default function SiteIdentity({
     return (
         <ErpLayout firmName={firm_name} title={text.settings} description={<Publication />}>
             <Head title={text.settings} />
+            <FlashToast />
             <div className="space-y-6">
-                <Saved />
                 {/* The key drops the refusal of the switch once the identity is complete. */}
                 {website && <WebsiteSwitch key={missing.length} base={base} website={website} />}
                 <IdentityForm firmId={firm_id} identity={identity} />

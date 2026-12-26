@@ -70,7 +70,7 @@ pub async fn set_microsoft_connector(
     })
     .await?;
 
-    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_SETTING_SAVED_PT_BR))
 }
 
 /// Confirms the connector as enabled today by the acting user and bumps the connector revision.

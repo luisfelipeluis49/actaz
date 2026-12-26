@@ -20,7 +20,8 @@ export const siteIdentityText = {
         enabledStatus: 'Opt-in do escritório ativo.',
         disabledStatus: 'Opt-in do escritório inativo.',
         confirmed: 'Confirmação de transferência registrada em',
-        notConfirmed: 'A confirmação da base de transferência ainda não foi registrada.',
+        notConfirmed:
+            'Ao salvar, estes dados ficam guardados. A confirmação é registrada quando você ativa o assistente do site.',
         missingForPrivacyPage:
             'Os países de destino e o mecanismo de transferência ainda não foram salvos. A Política de Privacidade do site não os informa até lá.',
         processorTermsLink: 'Termos de processamento de dados do Google',
@@ -87,7 +88,7 @@ export const siteIdentityText = {
         contentHelp:
             'O site e o assistente usam só estes dados e a identificação pública. O que ficar em branco não aparece.',
         contentUnsaved:
-            'Nada foi salvo ainda. O telefone e o endereço vieram do cadastro do escritório: confira antes de salvar.',
+            'O conteúdo do site ainda não foi preenchido. O telefone e o endereço abaixo vieram do cadastro do escritório: confira antes de salvar.',
         phone: 'Telefone do escritório com DDD',
         email: 'E-mail do escritório',
         address: 'Endereço do escritório',

@@ -67,7 +67,7 @@ pub async fn set_ai_limits(
     }))
     .await?;
 
-    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_SETTING_SAVED_PT_BR))
 }
 
 /// Validated AI limits, applied to the firm's site identity as one unit.

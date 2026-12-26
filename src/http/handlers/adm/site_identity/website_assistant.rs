@@ -68,7 +68,7 @@ pub async fn set_website_assistant(
     })
     .await?;
 
-    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_SETTING_SAVED_PT_BR))
 }
 
 /// Opting in needs a published identity, a transfer mechanism and destination countries, and a current

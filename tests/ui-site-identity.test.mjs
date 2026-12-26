@@ -53,6 +53,27 @@ await test('the identity form sends its revision', async (t) => {
     assert.equal(sent(), '8');
 });
 
+await test('a save is answered next to the reader, and nothing on the page says that it was not saved', async (t) => {
+    const siteIdentity = { missing: ['responsible_name'], website_enabled: false };
+    const props = { status: 'Identificação pública salva.', siteIdentity, auth: { user: null, permissions: [] } };
+    setPage({ url: '/adm/site-identity', props });
+    const { default: SiteIdentity } = await bundle(
+        'resources/js/pages/Erp/Adm/SiteIdentity.tsx',
+        'ui-site-page',
+        alias,
+    );
+    const website = { revision: 0, saved: false, enabled: false, practice_areas: [], lawyers: [], area_options: [] };
+    const identity = { revision: 1, registrations: [], transfer_settings_revision: 1, ai_monthly_tokens_used: 0 };
+    const colors = { primary: '#103b32', accent: '#c8f25a', surface: '#ffffff', text: '#10201c' };
+    const theme = { palette_key: 'custom', font_pair_key: 'a', colors, revision: 0 };
+    const presets = { theme, theme_presets: [], font_pair_presets: [] };
+    await draw(t, h(SiteIdentity, { firm_id: 1, firm_name: 'Souza', identity, website, ...presets }));
+    const answers = [...document.querySelectorAll('[role=status]')].filter((e) => /pública salva/.test(e.textContent));
+    assert.equal(answers.length, 1);
+    assert.ok(!document.querySelector('main').contains(answers[0]), 'not at the top of a page that is scrolled down');
+    assert.doesNotMatch(document.body.textContent, /Nada foi salvo|não foi registrada/);
+});
+
 await test('the notice of the portal names the published contact, or the one that the person has', async (t) => {
     setPage({ url: '/portal/privacidade', props: {} });
     const { default: Privacy } = await bundle('resources/js/pages/Portal/Privacy.tsx', 'ui-portal-privacy', alias);
