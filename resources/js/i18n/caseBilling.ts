@@ -36,6 +36,7 @@ export const caseBillingText = {
     success: (percent: string) => `${percent} do êxito`,
     minimum: (amount: string) => `mínimo de ${amount}`,
     hourly: 'Por hora',
+    severalFees: (count: number) => `${count} honorários em vigor`,
     noClient: 'Sem cliente vinculado',
     restricted: 'Processo restrito',
     restrictedCount: cases,

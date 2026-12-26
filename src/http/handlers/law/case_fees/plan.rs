@@ -1,6 +1,6 @@
 //! How a case bills its agreed fee: months or instalments (#519, ADR 0099).
 use super::*;
-use crate::services::fee_billing::{self, FeeBook, FixedBook, FixedFee, Hold, Month, PlanInput};
+use crate::services::fee_billing::{FeeBook, FixedBook, FixedFee, Hold, Month, PlanInput};
 use laravel::time::civil::Date;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,6 +109,11 @@ pub(super) async fn plan_view(firm_id: i64, case_id: i64) -> laravel::Result<Opt
     let names = fee_billing::contact_names(firm_id, others.collect()).await?;
     // The months and the instalments can lack the same thing.
     let missing: BTreeSet<&str> = book.missing(today).into_iter().map(|(code, _)| code).collect();
+    let unanswered = book.unanswered(today).map(|terms| terms.version);
+    let earlier_fees = match unanswered {
+        Some(version) => pages::standing_views(firm_id, case_id, Some(version)).await?,
+        None => Vec::new(),
+    };
     let mut plan = months(&book, today);
     plan.extend(fixed_fee(&book.fixed(today), &names));
     plan.extend(fields(json!({
@@ -116,7 +121,8 @@ pub(super) async fn plan_view(firm_id: i64, case_id: i64) -> laravel::Result<Opt
         "bills_instalments":book.bills_instalments(),
         "instalments":instalments(&book, today, &names),
         "missing":missing,
-        "unanswered_version":book.unanswered(today).map(|terms| terms.version),
+        "unanswered_version":unanswered,
+        "earlier_fees":earlier_fees,
         "open_sources":sources,
     })));
     Ok(Some(Value::Object(plan)))

@@ -6,7 +6,7 @@ import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fu
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { useConfirm } from '../../../ui';
 import { optionalCents, UNCLEAR_AMOUNT } from '../../part-b/money';
-import { type ClientFundsProps, path } from './funds-types';
+import { type ClientFundsProps, path, type RetentionAgreement } from './funds-types';
 import { answerOf, type FeeChoice } from './StatementFee';
 
 type StatementData = {
@@ -94,15 +94,18 @@ function useStatementMoney(
     return { eligibleExpenses, gross, expenses, fees, tax, net, retentionBasisMissing };
 }
 
+const inForceOn = (day: string) => (agreement: RetentionAgreement) =>
+    agreement.valid_from <= day && (agreement.valid_until === null || day < agreement.valid_until);
+
 /** Retention bases (authorizations, case fee agreements, fee titles) valid for the picked receipts. */
 function useRetentionOptions(props: ClientFundsProps, form: StatementForm, picked: ReturnType<typeof usePicked>) {
     const { pickedClient, pickedCaseId, pickedSameCase } = picked;
     const authorizationsForClient = props.authorizations.filter(
         (authorization) => authorization.contact_id === pickedClient && !authorization.revoked,
     );
-    const retentionAgreementsForSelection = props.retention_agreements.filter(
-        (agreement) => agreement.contact_id === pickedClient && agreement.legal_case_id === pickedCaseId,
-    );
+    const retentionAgreementsForSelection = props.retention_agreements
+        .filter((agreement) => agreement.contact_id === pickedClient && agreement.legal_case_id === pickedCaseId)
+        .filter(inForceOn(form.data.transferred_on));
     const feeTitlesForSelection = props.fee_titles.filter(
         (title) =>
             pickedSameCase &&
@@ -198,12 +201,18 @@ function useStatementActions(props: ClientFundsProps, form: StatementForm, selec
         form.setData('confirm_free_standing_fee_retention', false);
         form.setData('fee_answer', '');
     }
+    /** The agreement that was picked can be out of force on the new day. */
+    function setTransferDay(day: string) {
+        const picked = props.retention_agreements.find(({ id }) => id === Number(form.data.case_fee_agreement_id));
+        form.setData('transferred_on', day);
+        if (picked && !inForceOn(day)(picked)) form.setData('case_fee_agreement_id', '');
+    }
     function toggleExpense(id: number, checked: boolean) {
         const next = checked ? [...selectedExpenses, id] : selectedExpenses.filter((item) => item !== id);
         setSelectedExpenses(next);
         form.setData('expense_ids', next);
     }
-    return { ...submit, toggleReceipt, toggleExpense };
+    return { ...submit, toggleReceipt, toggleExpense, setTransferDay };
 }
 
 /**

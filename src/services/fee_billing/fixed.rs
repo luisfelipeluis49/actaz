@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use laravel::time::civil::Date;
 
-use super::terms::{FIXED, Terms, begun};
+use super::terms::{FIXED, Period, Terms, periods, same_client, takeovers};
 
 /// One fixed fee of a case on a day.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,25 +36,14 @@ struct Track {
     version: i32,
     client_id: Option<i64>,
     begins: Date,
-    ends: Option<Date>,
 }
 
-impl Track {
-    /// A price in the place of others goes on with the fee that it still finds, or that it replaces from its beginning.
-    /// One that adds needs a fee that has no end.
-    fn goes_on_with(&self, terms: &Terms) -> bool {
-        let found = |end: Date| !terms.adds_up() && end.max(self.begins) >= terms.effective_on;
-        same_client(self.client_id, terms.client_id) && self.ends.is_none_or(found)
-    }
-
-    fn end(&mut self, on: Date) {
-        self.ends = Some(self.ends.map_or(on, |end| end.min(on)));
-    }
-}
-
-/// Nobody named on one of the sides is no other client.
-fn same_client(one: Option<i64>, other: Option<i64>) -> bool {
-    one.zip(other).is_none_or(|(one, other)| one == other)
+/// A fixed version that is read, and what the ones before it came to.
+struct Reading<'a> {
+    terms: &'a Terms,
+    before: Vec<Period<'a>>,
+    /// Which of them it takes the place of.
+    takes: &'a [bool],
 }
 
 /// The fixed fees of a case, and to which of them each version belongs.
@@ -68,26 +57,29 @@ impl FixedFees {
     /// `terms` by version; `day` as [`super::terms::in_force`] takes it.
     pub fn on(terms: &[Terms], day: Date) -> Self {
         let mut found = Self::default();
-        let tracks = found.read(terms);
-        let (in_force, mut ended) = found.standing(terms, day);
-        let had_force: Vec<i32> = in_force.keys().chain(ended.keys()).copied().collect();
-        found.end_overtaken(terms, day, &in_force, &mut ended);
-        for track in tracks {
-            let version = track.version;
-            let (price, standing) = match (in_force.get(&version), ended.get(&version)) {
-                (Some(price), _) => (*price, Standing::InForce),
-                (None, Some((on, price))) => (*price, Standing::Ended(*on)),
-                (None, None) => (found.whole_price(terms, version), Standing::Waiting),
-            };
+        let periods = periods(terms);
+        for track in found.read(terms) {
+            let own = |period: &&Period<'_>| found.fee_of.get(&period.terms.version) == Some(&track.version);
+            let own: Vec<Period<'_>> = periods.iter().filter(own).copied().collect();
+            let begun = own.iter().filter(|period| period.has_begun(day));
+            let newest = begun.map(|period| period.terms.version).max();
+            let (total_cents, standing) = standing(&own, day);
             found.fees.push(FixedFee {
-                version,
+                version: track.version,
                 client_id: track.client_id,
-                total_cents: price,
-                newest_version: found.newest(terms, day, version),
-                was_in_force: had_force.contains(&version),
+                total_cents,
+                newest_version: newest.unwrap_or(track.version),
+                was_in_force: newest.is_some(),
                 standing,
             });
         }
+        found
+    }
+
+    /// Only to which fee each version belongs.
+    pub fn by_version(terms: &[Terms]) -> Self {
+        let mut found = Self::default();
+        found.read(terms);
         found
     }
 
@@ -103,23 +95,50 @@ impl FixedFees {
     /// Gives each version its fee. This does not depend on the day, so an instalment never changes its fee by itself.
     fn read(&mut self, terms: &[Terms]) -> Vec<Track> {
         let mut tracks: Vec<Track> = Vec::new();
-        for version in terms {
-            let own = (version.fee_kind == FIXED).then(|| self.take(&mut tracks, version));
-            if !version.adds_up() {
-                tracks.iter_mut().for_each(|track| track.end(version.effective_on));
-            }
-            tracks.extend(own);
+        let taken = takeovers(terms);
+        for (index, version) in terms.iter().enumerate().filter(|(_, terms)| terms.fee_kind == FIXED) {
+            let reading = Reading {
+                terms: version,
+                before: periods(&terms[..index]),
+                takes: &taken[index],
+            };
+            let own = self.take(&mut tracks, &reading);
+            tracks.push(own);
             tracks.sort_by_key(|track| track.version);
         }
         tracks
     }
 
+    /// A fee without an end takes any price of the same client: one that adds, one in its place, and one that takes the
+    /// place of something else. A fee that ended goes on only with a price in its place that still finds it, or that
+    /// replaces it from its beginning.
+    fn goes_on(&self, track: &Track, reading: &Reading<'_>) -> bool {
+        let own = |period: &Period<'_>| self.fee_of.get(&period.terms.version) == Some(&track.version);
+        let ends: Vec<Option<Date>> = reading
+            .before
+            .iter()
+            .filter(|period| own(period))
+            .map(|own| own.end)
+            .collect();
+        let still_found = || {
+            let mut taken = reading.before.iter().zip(reading.takes);
+            let end = ends
+                .iter()
+                .flatten()
+                .max()
+                .is_some_and(|end| *end.max(&track.begins) >= reading.terms.effective_on);
+            end && taken.any(|(period, taken)| *taken && own(period))
+        };
+        same_client(track.client_id, reading.terms.client_id) && (ends.contains(&None) || still_found())
+    }
+
     /// The fees that this version goes on with, as one. Without a client it goes on with the last one only.
-    fn take(&mut self, tracks: &mut Vec<Track>, terms: &Terms) -> Track {
-        let last = tracks.iter().rposition(|track| track.goes_on_with(terms));
+    fn take(&mut self, tracks: &mut Vec<Track>, reading: &Reading<'_>) -> Track {
+        let terms = reading.terms;
+        let last = tracks.iter().rposition(|track| self.goes_on(track, reading));
         let mut same = Vec::new();
         for (index, track) in std::mem::take(tracks).into_iter().enumerate() {
-            let goes_on = track.goes_on_with(terms) && (terms.client_id.is_some() || Some(index) == last);
+            let goes_on = self.goes_on(&track, reading) && (terms.client_id.is_some() || Some(index) == last);
             if goes_on { &mut same } else { &mut *tracks }.push(track);
         }
         let version = same.first().map_or(terms.version, |track| track.version);
@@ -135,63 +154,38 @@ impl FixedFees {
             version,
             client_id: terms.client_id.or(known),
             begins: begins.map_or(terms.effective_on, |begins| begins.min(terms.effective_on)),
-            ends: None,
         }
     }
+}
 
-    /// The fees in force on the day, and those that were and are not any more.
-    fn standing(&self, terms: &[Terms], day: Date) -> (BTreeMap<i32, i64>, BTreeMap<i32, (Date, i64)>) {
-        let (mut in_force, mut ended) = (BTreeMap::new(), BTreeMap::new());
-        for version in begun(terms, day) {
-            let own = (version.fee_kind == FIXED).then(|| self.version_of(version.version));
-            if !version.adds_up() {
-                let gone = std::mem::take(&mut in_force);
-                ended.extend(
-                    gone.into_iter()
-                        .map(|(fee, price)| (fee, (version.effective_on, price))),
-                );
-            }
-            if let Some(own) = own {
-                ended.remove(&own);
-                *in_force.entry(own).or_insert(0) += version.amount_cents;
-            }
-        }
-        (in_force, ended)
-    }
+fn price<'a>(periods: impl Iterator<Item = &'a Period<'a>>) -> i64 {
+    periods.map(|period| period.terms.amount_cents).sum()
+}
 
-    /// A version that was replaced before it began was never in force, and its instalments may be planned or billed.
-    fn end_overtaken(
-        &self,
-        terms: &[Terms],
-        day: Date,
-        in_force: &BTreeMap<i32, i64>,
-        ended: &mut BTreeMap<i32, (Date, i64)>,
-    ) {
-        for own in terms.iter().filter(|own| own.fee_kind == FIXED) {
-            let fee = self.version_of(own.version);
-            let over = terms
-                .iter()
-                .filter(|later| later.overtakes(own))
-                .map(|later| later.effective_on);
-            let Some(on) = over.min().filter(|on| *on <= day) else {
-                continue;
-            };
-            if !in_force.contains_key(&fee) && !ended.contains_key(&fee) {
-                ended.insert(fee, (on, self.whole_price(terms, fee)));
-            }
-        }
+/// The price of a fee on the day, or its last one, from the periods of its own versions.
+fn standing(own: &[Period<'_>], day: Date) -> (i64, Standing) {
+    if own.iter().any(|period| period.covers(day)) {
+        return (price(own.iter().filter(|period| period.covers(day))), Standing::InForce);
     }
+    let begun = || own.iter().filter(|period| period.has_begun(day));
+    if let Some(end) = begun().filter_map(|period| period.end).max() {
+        return (
+            price(begun().filter(|period| period.end == Some(end))),
+            Standing::Ended(end),
+        );
+    }
+    // A version that was replaced before it began was never in force, and its instalments may be planned or billed.
+    let mut void = own
+        .iter()
+        .filter(|period| period.is_void())
+        .filter_map(|period| period.end);
+    let standing = void.find(|end| *end <= day).map_or(Standing::Waiting, Standing::Ended);
+    (whole_price(own), standing)
+}
 
-    /// The last version of the fee that had begun on the day.
-    fn newest(&self, terms: &[Terms], day: Date, fee: i32) -> i32 {
-        let own = begun(terms, day).map(|terms| terms.version);
-        let own = own.filter(|version| self.fee_of.get(version) == Some(&fee));
-        own.max().unwrap_or(fee)
-    }
-
-    /// Of all versions of the fee, whatever their day.
-    fn whole_price(&self, terms: &[Terms], fee: i32) -> i64 {
-        let own = terms.iter().filter(|own| self.fee_of.get(&own.version) == Some(&fee));
-        own.fold(0, |price, own| if own.adds_up() { price } else { 0 } + own.amount_cents)
-    }
+/// Of all versions of the fee, whatever their day.
+fn whole_price(own: &[Period<'_>]) -> i64 {
+    let own: Vec<Terms> = own.iter().map(|period| period.terms.clone()).collect();
+    let last = periods(&own);
+    price(last.iter().filter(|period| period.end.is_none()))
 }

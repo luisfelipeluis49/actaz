@@ -80,7 +80,10 @@ async fn seed_foreign_case(other_id: i64, admin: &User, other_member: i64) -> la
             contract_filed_on: Some("2027-05-02"),
             retention_clause: Some("Cláusula estrangeira"),
             effective_on: "2027-05-01",
-            adds_to_previous: Some(false),
+            previous_fee: case_fees::PreviousFee {
+                adds: Some(false),
+                replaced: &[],
+            },
             membership_id: other_member,
             actor_id: admin.id,
         },

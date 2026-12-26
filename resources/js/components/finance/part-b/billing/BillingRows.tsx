@@ -7,7 +7,7 @@ import { CaseReference } from '../CaseReference';
 import { money } from '../money';
 import { FLEXIBLE, NameCell } from '../NameCell';
 import { Amount } from './cells';
-import { caseTitlesHref, expensesHref, hoursOf, INVOICING_URL, receivablesHref, termsText } from './figures';
+import { caseTitlesHref, expensesHref, hoursOf, INVOICING_URL, receivablesHref, feesText } from './figures';
 import type { Amounts, Line, Listing } from './types';
 
 /** The case keeps a readable width when the table scrolls on a narrow screen. */
@@ -18,10 +18,10 @@ type Shared = { canManage: boolean; canLog: boolean };
 
 function TermsCell({ line, canManage }: { line: Line; canManage: boolean }) {
     const href = `/erp/juridico/cases/${line.case_id}/honorarios`;
-    if (!line.terms && !canManage) {
+    if (line.terms.length === 0 && !canManage) {
         return <TableCell className="text-right text-foreground-muted">{text.nothing}</TableCell>;
     }
-    if (!line.terms) {
+    if (line.terms.length === 0) {
         return (
             <TableCell className="text-right whitespace-nowrap">
                 <Link
@@ -34,13 +34,17 @@ function TermsCell({ line, canManage }: { line: Line; canManage: boolean }) {
             </TableCell>
         );
     }
-    const { main, note } = termsText(line.terms);
+    const { main, notes, spoken } = feesText(line.terms);
     return (
         <TableCell className="text-right whitespace-nowrap tabular-nums">
-            <Link href={href} aria-label={text.figureOf(text.columns.terms, line.title, main)} className={LINK}>
+            <Link href={href} aria-label={text.figureOf(text.columns.terms, line.title, spoken)} className={LINK}>
                 {main}
             </Link>
-            {note && <p className="mt-0.5 text-xs text-foreground-muted">{note}</p>}
+            {notes.map((note, index) => (
+                <p key={index} className="mt-0.5 text-xs text-foreground-muted">
+                    {note}
+                </p>
+            ))}
         </TableCell>
     );
 }

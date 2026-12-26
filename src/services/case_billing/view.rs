@@ -45,7 +45,8 @@ pub struct Line {
     case_number: Option<String>,
     client_id: Option<i64>,
     client_name: Option<String>,
-    terms: Option<Terms>,
+    /// Every fee in force; none when nobody registered one.
+    terms: Vec<Terms>,
     figures: Amounts,
 }
 
@@ -170,7 +171,7 @@ fn totals_of(cases: &[CasePosition], restricted: Option<Figures>, unassigned: Op
 fn fixed_fees(cases: &[CasePosition]) -> i128 {
     cases
         .iter()
-        .filter_map(|case| case.terms.as_ref())
+        .flat_map(|case| &case.terms)
         .filter(|terms| terms.fee_kind == "contratual_fixo")
         .filter_map(|terms| terms.amount_cents)
         .map(i128::from)
@@ -197,7 +198,7 @@ fn line(case: CasePosition, unbilled: bool) -> Line {
         case_number: case.case_number,
         client_id: case.client_id,
         client_name: case.client_name,
-        terms: case.terms.map(terms_of),
+        terms: case.terms.into_iter().map(terms_of).collect(),
         figures: amounts(&case.figures, unbilled),
     }
 }

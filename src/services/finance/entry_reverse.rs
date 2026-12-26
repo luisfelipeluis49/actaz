@@ -3,6 +3,7 @@ use laravel::db::{self, Transaction};
 use serde_json::json;
 
 use super::*;
+use crate::services::case_expenses;
 
 pub async fn reverse_entry(
     firm_id: i64,
@@ -89,6 +90,7 @@ pub(crate) async fn reverse_entry_tx_with_text(
         reason: crypt::encrypt_string(text.reason)?,
     };
     let reversal_id = insert_reversals_tx(tx, &reversal, originals, reversal_group.as_deref()).await?;
+    case_expenses::reopen_refunded_expense_tx(tx, firm_id, case_expenses::UndoneRefund::Entry(id)).await?;
     audit_reversed_tx(tx, firm_id, audit_user_id, (id, reversal_id)).await?;
     Ok(reversal_id)
 }

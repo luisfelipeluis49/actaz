@@ -18,12 +18,39 @@ mod expenses;
 mod expenses_invoice;
 mod fee_retention;
 mod fee_retention_cases;
+mod fees_in_force;
 mod reversals;
 mod rotation;
 
 const PATH: &str = "/erp/financeiro/valores-de-terceiros";
 
 const OLD_KEY: &str = "0123456789abcdef0123456789abcdef";
+
+struct Ctx<'a> {
+    firm_id: i64,
+    admin: &'a User,
+    member_id: i64,
+    contact: i64,
+    holding: i64,
+    office: i64,
+    destination: i64,
+}
+
+impl Ctx<'_> {
+    async fn fund(&self, case_id: Option<i64>, cleared_on: &str, amount: i64) -> laravel::Result<i64> {
+        receipt(
+            self.firm_id,
+            self.admin,
+            self.member_id,
+            self.contact,
+            self.holding,
+            case_id,
+            cleared_on,
+            amount,
+        )
+        .await
+    }
+}
 
 fn app_with_previous_key() -> Application {
     app::testing::configure()

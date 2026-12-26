@@ -1,4 +1,7 @@
 /** Agreed fees in the billing queue, on a draft, and how a case bills them (#519, ADR 0099). */
+const joined = (versions: number[]) =>
+    new Intl.ListFormat('pt-BR', { type: 'conjunction' }).format(versions.map(String));
+
 export const agreedFeesText = {
     title: 'Honorários combinados',
     include: (description: string, label: string) => `Incluir ${description}, ${label}`,
@@ -44,9 +47,21 @@ export const agreedFeesText = {
     /** Fixed after fixed. `charged`: of the fee before, if any. */
     previousFixedHint: (charged: string | null) =>
         `“Substitui” corrige ou troca o valor fixo: o que já foi cobrado deste cliente pelo anterior conta como parte do novo${charged ? ` (já cobrado: ${charged})` : ''}. Para um honorário a mais, como o de um recurso, escolha “Soma ao anterior”.`,
+    previousSeveralHint:
+        'Há mais de um honorário combinado neste processo. “Substitui” encerra só os que você marcar, quando o novo começa a valer. “Soma” mantém todos.',
     previousFeeRequired: 'Escolha uma opção',
     replaces: 'Substitui o valor anterior',
     adds: 'Soma ao anterior',
+    /** With more than one fee before. */
+    replacesSome: 'Substitui um ou mais deles',
+    addsToAll: 'Soma a todos eles',
+    replacedFees: 'Quais honorários este substitui?',
+    replacedFeesHint: 'Os que você não marcar continuam valendo junto com o novo.',
+    replacedFixedHint: (charged: string) =>
+        `Se marcar o valor fixo e o novo também for fixo, o que já foi cobrado dele (${charged}) conta como parte do novo.`,
+    ofVersions: (versions: number[]) => `${versions.length > 1 ? 'versões' : 'versão'} ${joined(versions)}`,
+    replacesVersions: (versions: number[]) =>
+        versions.length > 1 ? `Substitui as versões ${joined(versions)}` : `Substitui a versão ${joined(versions)}`,
     unanswered: (version: number, value: string) =>
         `A versão ${version} do acordo (${value}) não diz se substitui o valor anterior ou se soma a ele. Enquanto ninguém responder, as parcelas não entram na fila.`,
 

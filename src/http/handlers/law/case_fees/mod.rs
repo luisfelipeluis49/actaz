@@ -2,7 +2,7 @@
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, FirmUser, FirmUserPolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::crm_funnel::field_error;
-use crate::services::{case_fees, finance, nfse};
+use crate::services::{case_fees, fee_billing, finance, nfse};
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::http::Json;
@@ -88,6 +88,8 @@ struct AgreementInput {
     effective_on: String,
     /// `substitui` or `soma`.
     previous_fee: Option<String>,
+    /// With `substitui`, when more than one fee stands: the newest version of each one that it replaces.
+    replaced_versions: Option<Vec<i32>>,
 }
 
 #[laravel::input]

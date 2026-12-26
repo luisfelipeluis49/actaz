@@ -36,11 +36,11 @@ async fn each_case_shows_its_hand_worked_position(app: Application) -> laravel::
 
     let a = row(&listing, books.case_a);
     assert_eq!(figures(&a["figures"]), all(60, [35_000, 0, 595_000, 70_000, 525_000]));
-    assert_eq!(a["terms"]["amount_cents"], "500000");
+    assert_eq!(a["terms"][0]["amount_cents"], "500000");
     assert_eq!(a["client_name"], "Empresa Alfa");
     let b = row(&listing, books.case_b);
     assert_eq!(figures(&b["figures"]), all(0, [0, 7_000, 20_000, 5_000, 15_000]));
-    assert_eq!(b["terms"], Value::Null);
+    assert_eq!(b["terms"], json!([]));
     let c = row(&listing, books.case_c);
     assert_eq!(figures(&c["figures"]), all(0, [0, 0, 390_000, 40_000, 350_000]));
     assert_eq!(listing["restricted"]["count"], 1);

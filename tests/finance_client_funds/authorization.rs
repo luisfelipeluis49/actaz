@@ -1,31 +1,5 @@
 use super::*;
 
-struct Ctx<'a> {
-    firm_id: i64,
-    admin: &'a User,
-    member_id: i64,
-    contact: i64,
-    holding: i64,
-    office: i64,
-    destination: i64,
-}
-
-impl Ctx<'_> {
-    async fn fund(&self, case_id: Option<i64>, cleared_on: &str, amount: i64) -> laravel::Result<i64> {
-        receipt(
-            self.firm_id,
-            self.admin,
-            self.member_id,
-            self.contact,
-            self.holding,
-            case_id,
-            cleared_on,
-            amount,
-        )
-        .await
-    }
-}
-
 async fn fee_agreement(
     c: &Ctx<'_>,
     case_id: i64,
@@ -50,7 +24,10 @@ async fn fee_agreement(
             contract_filed_on: Some(filed_on),
             retention_clause: Some(clause),
             effective_on: date,
-            adds_to_previous: Some(false),
+            previous_fee: case_fees::PreviousFee {
+                adds: Some(false),
+                replaced: &[],
+            },
             membership_id: c.member_id,
             actor_id: c.admin.id,
         },
@@ -91,7 +68,7 @@ async fn create_with_agreement(
     .await
 }
 
-async fn create_with_agreement_and_titles(
+pub(super) async fn create_with_agreement_and_titles(
     c: &Ctx<'_>,
     agreement_id: i64,
     receipt_ids: &[i64],

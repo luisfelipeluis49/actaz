@@ -268,18 +268,14 @@ impl Statement<'_> {
         receipts: &[ReceiptSnapshot],
         contact_id: i64,
     ) -> laravel::Result<()> {
-        let agreement = tx.query("SELECT a.legal_case_id,COALESCE(a.client_contact_id,lc.contact_id),a.retention_clause_encrypted IS NOT NULL,
-                a.effective_on <= $3::date AND NOT EXISTS(SELECT 1 FROM case_fee_agreements newer
-                    WHERE newer.firm_id=a.firm_id AND newer.legal_case_id=a.legal_case_id
-                      AND newer.version>a.version AND newer.effective_on <= $3::date)
+        let agreement = tx.query("SELECT a.legal_case_id,COALESCE(a.client_contact_id,lc.contact_id),a.retention_clause_encrypted IS NOT NULL
             FROM case_fee_agreements a JOIN legal_cases lc ON lc.firm_id=a.firm_id AND lc.id=a.legal_case_id
             WHERE a.firm_id=$1 AND a.id=$2 FOR SHARE OF a")
-            .bind(self.firm_id).bind(agreement_id).bind(self.input.transferred_on)
-            .select_one_as::<(i64,Option<i64>,bool,bool)>().await?
+            .bind(self.firm_id).bind(agreement_id)
+            .select_one_as::<(i64,Option<i64>,bool)>().await?
             .ok_or_else(|| laravel::abort(404))?;
         let mismatch = agreement.1 != Some(contact_id)
             || !agreement.2
-            || !agreement.3
             || receipts
                 .iter()
                 .any(|receipt| receipt.legal_case_id != Some(agreement.0));
@@ -287,6 +283,18 @@ impl Statement<'_> {
             return Err(field_error(
                 "case_fee_agreement_id",
                 "O acordo ou os recibos não correspondem ao cliente e processo selecionados.",
+            ));
+        }
+        self.ensure_in_force_tx(tx, (agreement.0, agreement_id)).await
+    }
+
+    /// Several fees can be in force on the day of the transfer; the clause may be of any of them.
+    async fn ensure_in_force_tx(&self, tx: &mut Transaction<'_>, agreement: (i64, i64)) -> laravel::Result<()> {
+        let day = self.input.transferred_on.parse().map_err(|_| laravel::abort(422))?;
+        if !case_fees::is_in_force_tx(tx, self.firm_id, agreement, day).await? {
+            return Err(field_error(
+                "case_fee_agreement_id",
+                "Este acordo não está em vigor na data do repasse. Escolha um que esteja.",
             ));
         }
         Ok(())

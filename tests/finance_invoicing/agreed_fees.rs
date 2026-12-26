@@ -42,6 +42,18 @@ impl Scene {
         from: &str,
         adds_to_previous: Option<bool>,
     ) -> laravel::Result<i64> {
+        self.agree_in_place_of(kind, amount_cents, from, (adds_to_previous, &[]))
+            .await
+    }
+
+    /// `replaced`: the newest version of each fee that it takes the place of.
+    pub(super) async fn agree_in_place_of(
+        &self,
+        kind: &str,
+        amount_cents: i64,
+        from: &str,
+        (adds_to_previous, replaced): (Option<bool>, &[i32]),
+    ) -> laravel::Result<i64> {
         let hourly_config_id = match kind {
             "hora" => Some(self.hourly_config().await?),
             _ => None,
@@ -59,7 +71,10 @@ impl Scene {
             contract_filed_on: None,
             retention_clause: None,
             effective_on: from,
-            adds_to_previous,
+            previous_fee: case_fees::PreviousFee {
+                adds: adds_to_previous,
+                replaced,
+            },
             membership_id: self.member,
             actor_id: self.admin.id,
         };

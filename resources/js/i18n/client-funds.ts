@@ -101,6 +101,8 @@ export const clientFundsText = {
     changeFeeAnswer: 'Alterar resposta',
     authorizationUsed: 'Autorização registrada (alternativa)',
     caseFeeAgreementUsed: 'Acordo com cláusula de retenção (alternativa)',
+    severalFeeAgreements:
+        'Há mais de um acordo com esta cláusula em vigor na data do repasse. Escolha o que autoriza esta retenção.',
     caseFeeAgreementExplanation: 'A cláusula de retenção do acordo escolhido será registrada como base da retenção.',
     selectIfRetained: 'Selecione se houver retenção',
     taxRetained: 'Tributo retido (R$)',

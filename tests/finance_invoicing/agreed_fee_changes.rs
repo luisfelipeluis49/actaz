@@ -191,7 +191,7 @@ async fn undone_refund(s: &Scene, bank: i64) -> laravel::Result<i64> {
     Ok(draft)
 }
 
-/// The invoice writes the number of a case again only when it changed, because the database checks the amount of the
+/// The draft holds the old rest. It is refused with a message, and not by the database, which checks the amount of the
 /// expense at every write.
 #[laravel::test]
 async fn an_expense_that_changed_after_the_draft_does_not_end_in_a_database_error(
@@ -210,14 +210,11 @@ async fn an_expense_that_changed_after_the_draft_does_not_end_in_a_database_erro
         audit_user_id: s.admin.id,
     };
     let bank = finance::create_account(s.firm.id, bank).await?;
-    let same = undone_refund(&s, bank).await?;
-    s.emit(same).await?;
-
-    let renamed = undone_refund(&s, bank).await?;
+    let draft = undone_refund(&s, bank).await?;
     query!("UPDATE legal_cases SET case_number='1000001-02.2027.8.26.0100' WHERE id={s.case.id}")
         .update()
         .await?;
-    let error = format!("{:?}", s.emit(renamed).await.expect_err("refused"));
-    assert!(error.contains("mudou depois deste rascunho"), "{error}");
+    let error = format!("{:?}", s.emit(draft).await.expect_err("refused"));
+    assert!(error.contains("O valor a reembolsar da despesa mudou"), "{error}");
     Ok(())
 }

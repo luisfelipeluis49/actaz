@@ -13,7 +13,22 @@ export type Agreement = {
     effective_on: string;
     /** On top of the monthly or fixed fee before it, or in its place; `null` when nobody was asked. */
     adds_to_previous: boolean | null;
+    /** The versions that a person ticked as replaced; `null` when all before it are meant, or none. */
+    replaced_versions: number[] | null;
     supersedes_id: number | null;
+};
+
+/** A fee that no later version replaced. A new version can take its place. */
+export type StandingFee = {
+    /** Its newest version, by which the form names it. */
+    id: number;
+    /** More than one when a fixed fee was agreed on top of another. */
+    versions: number[];
+    fee_kind: string;
+    amount_cents: string | null;
+    success_bps: number | null;
+    /** Who agreed it, when that is not the client of the case now. */
+    client: string | null;
 };
 
 export type FeeTitle = {

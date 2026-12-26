@@ -21,17 +21,40 @@ pub async fn index(Authenticated(user): Authenticated<User>, Params(case_id): Pa
     let can_cancel = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let notice = nfse::fee_tax_notice(firm_id).await?;
     let billing_plan = plan::plan_view(firm_id, case_id).await?;
+    let standing_fees = standing_views(firm_id, case_id, None).await?;
     Ok(inertia::render(
         "Erp/Law/Cases/Fees",
         props! { firm => ctx.firm,
             legal_case => serde_json::json!({"id":legal_case.id,"title":legal_case.title,"case_number":legal_case.case_number,"is_sealed":legal_case.is_sealed,"status":legal_case.status,"contact_id":legal_case.contact_id}),
             agreements => agreements, events => event_views, reciprocal => reciprocal, destaque_requests => destaque_requests,
             members => members, accounts => accounts, can_manage => can_manage, can_cancel => can_cancel,
-            fee_tax_notice => notice, billing_plan => billing_plan },
+            fee_tax_notice => notice, billing_plan => billing_plan,
+            standing_fees => standing_fees },
     )
     .without_ssr()
     .encrypt_history(true)
     .with_headers([("cache-control", "private, no-store"), ("pragma", "no-cache")]))
+}
+
+/// The fees that a new version can replace, or that an old one (`before`) could, as the form lists them.
+pub(super) async fn standing_views(firm_id: i64, case_id: i64, before: Option<i32>) -> laravel::Result<Vec<Value>> {
+    let fees = case_fees::standing_fees(firm_id, case_id, before).await?;
+    let agreements = case_fees::agreements(firm_id, case_id).await?;
+    let clients = fees.iter().filter_map(|fee| fee.client_id).collect();
+    let names = fee_billing::contact_names(firm_id, clients).await?;
+    let case_client = db::query!("SELECT contact_id FROM legal_cases WHERE firm_id={firm_id} AND id={case_id}")
+        .scalar::<Option<i64>>()
+        .await?
+        .flatten();
+    let view = |fee: &fee_billing::StandingFee| {
+        let newest = agreements.iter().find(|own| own.version == fee.newest());
+        let other = fee.client_id.filter(|id| Some(*id) != case_client);
+        serde_json::json!({"id":fee.newest(),"versions":fee.versions,"fee_kind":fee.fee_kind,
+            "amount_cents":(fee.amount_cents > 0).then(|| fee.amount_cents.to_string()),
+            "success_bps":newest.and_then(|own| own.success_bps),
+            "client":other.and_then(|id| names.get(&id))})
+    };
+    Ok(fees.iter().map(view).collect())
 }
 
 /// Active members with how each one is tied to the firm.

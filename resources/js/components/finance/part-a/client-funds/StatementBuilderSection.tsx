@@ -1,6 +1,7 @@
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { EventTargetField } from '../../../law/cases/fees/EventTarget';
+import { kinds } from '../../../law/cases/fees/types';
 import { Button, Card, cn, FormField, Input, Select } from '../../../ui';
 import { checkboxClass, MutedText, SectionTitle } from '../shared';
 import { AccountSelect, Refusals, SelectField } from './FundsFields';
@@ -89,22 +90,24 @@ function AuthorizationUsedField({ builder }: { builder: StatementBuilder }) {
 }
 
 function CaseFeeAgreementField({ builder }: { builder: StatementBuilder }) {
-    const { statementForm: form } = builder;
+    const { statementForm: form, retentionAgreementsForSelection: agreements } = builder;
+    const hint = `${agreements.length > 1 ? `${text.severalFeeAgreements} ` : ''}${text.caseFeeAgreementExplanation}`;
     const onChange = (value: string) => {
         form.setData('case_fee_agreement_id', value);
         if (value) form.setData('authorization_id', '');
     };
     return (
-        <FormField id="case-fee-retention" label={text.caseFeeAgreementUsed} hint={text.caseFeeAgreementExplanation}>
+        <FormField id="case-fee-retention" label={text.caseFeeAgreementUsed} hint={hint}>
             <Select
                 required={builder.retentionBasisMissing}
                 value={form.data.case_fee_agreement_id}
                 onChange={(event) => onChange(event.target.value)}
             >
                 <option value="">{text.selectIfRetained}</option>
-                {builder.retentionAgreementsForSelection.map((agreement) => (
+                {agreements.map((agreement) => (
                     <option key={agreement.id} value={agreement.id}>
-                        {agreement.reference} · v{agreement.version} · {agreement.case_reference}
+                        {agreement.reference} · {kinds[agreement.fee_kind] ?? agreement.fee_kind} · v{agreement.version}{' '}
+                        · {agreement.case_reference}
                     </option>
                 ))}
             </Select>
@@ -175,7 +178,7 @@ function TransferDateProofFields({ builder }: { builder: StatementBuilder }) {
                     type="date"
                     required
                     value={form.data.transferred_on}
-                    onChange={(event) => form.setData('transferred_on', event.target.value)}
+                    onChange={(event) => builder.setTransferDay(event.target.value)}
                 />
             </FormField>
             <FormField label={text.proofReference} error={form.errors.proof_reference}>

@@ -49,6 +49,10 @@ export type RetentionAgreement = {
     legal_case_id: number;
     contact_id: number;
     version: number;
+    fee_kind: string;
+    /** Its days, `yyyy-mm-dd`; `valid_until` is the first one without it. */
+    valid_from: string;
+    valid_until: string | null;
     case_reference: string;
     reference: string;
 };

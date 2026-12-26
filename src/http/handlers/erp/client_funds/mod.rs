@@ -8,6 +8,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 mod export;
 mod index;
@@ -81,6 +82,10 @@ struct RetentionAgreementChoice {
     legal_case_id: i64,
     contact_id: i64,
     version: i32,
+    fee_kind: String,
+    /// The days on which this version is in force.
+    valid_from: String,
+    valid_until: Option<String>,
     case_reference: String,
     reference: String,
 }
