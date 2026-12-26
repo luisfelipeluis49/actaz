@@ -56,6 +56,26 @@ async fn the_person_ticks_which_fees_a_new_version_replaces(app: Application) ->
     Ok(())
 }
 
+/// A colleague replaces both fees by one while the form with the two is open. The old list must not end the new fee.
+#[laravel::test]
+async fn an_old_list_is_refused_when_one_fee_is_left(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    two_fees(&s).await?;
+    let post = async |form: Value| app.post(fees_path(&s)).acting_as(&s.admin).json(form).await;
+    post(
+        json!({"fee_kind":"contratual_mensal","amount_brl":"2.000,00","effective_on":"2027-03-01",
+        "previous_fee":"substitui","replaced_versions":["1","2"]}),
+    )
+    .await
+    .assert_redirect();
+    let mut form = json!({"fee_kind":"contratual_fixo","amount_brl":"8.000,00","effective_on":"2027-03-05",
+        "previous_fee":"substitui","replaced_versions":["2"]});
+    post(form.clone()).await.assert_invalid(&["previous_fee"]);
+    form["replaced_versions"] = json!([]);
+    post(form).await.assert_redirect();
+    Ok(())
+}
+
 /// An agreement from before the list existed: it replaced every fee, and it still does.
 #[laravel::test]
 async fn a_stored_replacement_without_a_list_still_ends_every_fee(app: Application) -> laravel::Result<()> {

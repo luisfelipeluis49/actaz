@@ -3,7 +3,7 @@ use laravel::{crypt, db};
 use serde_json::json;
 
 use super::NewExpense;
-use super::difference::ensure_no_receivable_tx;
+use super::difference::{ensure_no_receivable_tx, ensure_not_lowered_tx};
 use super::helpers::{
     active_payment_entry, audit, case_contact, field_error, require_expense_category, user_can_manage_tx,
     validate_expense,
@@ -160,6 +160,7 @@ async fn update_expense_tx(
     supplier: Option<String>,
 ) -> laravel::Result<()> {
     let current_payment = load_editable_expense_tx(tx, firm_id, expense_id, input.audit_user_id).await?;
+    ensure_not_lowered_tx(tx, (firm_id, expense_id), input.amount_cents).await?;
     ensure_update_categories_tx(tx, firm_id, input, current_payment.as_ref()).await?;
     ensure_update_accounts_tx(tx, firm_id, input, current_payment.as_ref()).await?;
     tx.query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2")

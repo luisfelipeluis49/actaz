@@ -174,6 +174,18 @@ pub(super) fn is_asked(terms: &[Terms], fee_kind: &str) -> bool {
     fee_kind != "exito" && terms.iter().any(counts)
 }
 
+/// The form does not ask which fee ends when only one stands. A list comes from a form that was opened before a
+/// colleague's version, and may name fees that ended since.
+fn ensure_same_fee(fees: &[StandingFee], replaced: &[i32]) -> laravel::Result<()> {
+    if replaced.is_empty() || ticked(fees, replaced).is_some() {
+        return Ok(());
+    }
+    Err(field_error(
+        "previous_fee",
+        "Os honorários em vigor mudaram depois que você abriu este formulário. Confira quais valem e responda de novo.",
+    ))
+}
+
 /// The answer in the way it is stored. `older` are the versions before the one that is answered for.
 pub(super) fn checked_answer(older: &[Terms], said: PreviousFee<'_>) -> laravel::Result<Answer> {
     let Some(adds) = said.adds else {
@@ -183,8 +195,12 @@ pub(super) fn checked_answer(older: &[Terms], said: PreviousFee<'_>) -> laravel:
         ));
     };
     let fees = standing(older);
-    if adds || fees.len() < 2 {
-        return Ok((Some(adds), None));
+    if adds {
+        return Ok((Some(true), None));
+    }
+    if fees.len() < 2 {
+        ensure_same_fee(&fees, said.replaced)?;
+        return Ok((Some(false), None));
     }
     let versions = ticked(&fees, said.replaced).ok_or_else(|| {
         field_error(

@@ -169,7 +169,7 @@ pub async fn unbilled_reimbursable_by_case(firm_id: i64) -> laravel::Result<Vec<
            AND e.client_fund_statement_id IS NULL
            AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
            AND case_expense_outstanding_cents(e.firm_id,e.id)>0
-         UNION ALL SELECT e.legal_case_id, case_expense_difference_cents(e.firm_id,e.id)
+         UNION ALL SELECT e.legal_case_id, case_expense_difference_cents(e.firm_id,e.id,TRUE)
          FROM case_expenses e
          WHERE e.firm_id={firm_id} AND EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements op
              WHERE op.firm_id=e.firm_id AND op.expense_id=e.id)

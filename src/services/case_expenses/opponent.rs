@@ -2,6 +2,7 @@ use laravel::db;
 use laravel::db::Transaction;
 use serde_json::{Value, json};
 
+use super::difference::{ensure_not_asked_for_tx, unpaid_difference_tx};
 use super::helpers::{audit, case_contact, field_error, user_can_manage_tx};
 use super::reimbursement::{ensure_active_account_tx, lock_firm_tx};
 use super::settlement::lock_title_expenses_tx;
@@ -77,7 +78,16 @@ pub async fn opponent_reimbursement(
     db::transaction(async |tx| record_opponent_receipt_tx(tx, &receipt, amount_cents).await).await
 }
 
-/// Books an opponent payment: the firm's share settles the title or income, the client's share goes to client funds.
+/// What a part of an opponent payment is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// What an invoice left out because of a refund that was undone later: income of the firm.
+    Difference,
+    /// The receivable of the client or the advance, and then the client.
+    Expense,
+}
+
+/// Books an opponent payment: first the difference that nobody paid, then the expense. Returns the first entry.
 async fn record_opponent_receipt_tx(
     tx: &mut Transaction<'_>,
     receipt: &OpponentReceipt<'_>,
@@ -85,7 +95,30 @@ async fn record_opponent_receipt_tx(
 ) -> laravel::Result<i64> {
     ensure_can_receive_tx(tx, receipt).await?;
     finance::ensure_open_tx(tx, receipt.firm_id, "received_on", receipt.received_on).await?;
-    let plan = plan_receipt_tx(tx, receipt, amount_cents).await?;
+    ensure_not_asked_for_tx(tx, receipt.firm_id, receipt.expense_id).await?;
+    let unpaid = unpaid_difference_tx(tx, receipt.firm_id, receipt.expense_id).await?;
+    let difference = unpaid.min(amount_cents);
+    let mut first_entry = None;
+    for (part, cents) in [
+        (Part::Difference, difference),
+        (Part::Expense, amount_cents - difference),
+    ] {
+        if cents > 0 {
+            let entry_id = record_part_tx(tx, receipt, part, cents).await?;
+            first_entry = first_entry.or(Some(entry_id));
+        }
+    }
+    first_entry.ok_or_else(|| laravel::abort(500))
+}
+
+/// The firm's share settles the title or is income, the client's share goes to client funds.
+async fn record_part_tx(
+    tx: &mut Transaction<'_>,
+    receipt: &OpponentReceipt<'_>,
+    part: Part,
+    amount_cents: i64,
+) -> laravel::Result<i64> {
+    let plan = plan_receipt_tx(tx, receipt, part, amount_cents).await?;
     let split = post_receipt_entries_tx(tx, receipt, &plan).await?;
     insert_opponent_reimbursement_tx(tx, receipt, amount_cents, &split).await?;
     if plan.pending_advance && plan.open_title.is_none() && plan.firm_cents >= plan.firm_share {
@@ -125,27 +158,34 @@ async fn ensure_can_receive_tx(tx: &mut Transaction<'_>, receipt: &OpponentRecei
     Ok(())
 }
 
+/// Locks the categories that a receipt can use. Returns the one for the firm's share, if it is active.
+async fn income_category_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<Option<i64>> {
+    let categories = tx.query("SELECT id,code,nature,active FROM finance_categories WHERE firm_id=$1 AND code IN ('reembolso_despesas','valores_terceiros') ORDER BY id FOR SHARE")
+        .bind(firm_id).select_as::<(i64,String,String,bool)>().await?;
+    let income = |row: &(i64, String, String, bool)| row.1 == "reembolso_despesas" && row.2 == "receita" && row.3;
+    Ok(categories.into_iter().find(income).map(|row| row.0))
+}
+
 /// Reads what the receipt settles: the expense, its linked title, the income category and the firm/client split.
 async fn plan_receipt_tx(
     tx: &mut Transaction<'_>,
     receipt: &OpponentReceipt<'_>,
+    part: Part,
     amount_cents: i64,
 ) -> laravel::Result<ReceiptPlan> {
     let firm_id = receipt.firm_id;
-    let categories = tx.query("SELECT id,code,nature,active FROM finance_categories WHERE firm_id=$1 AND code IN ('reembolso_despesas','valores_terceiros') ORDER BY id FOR SHARE")
-        .bind(firm_id).select_as::<(i64,String,String,bool)>().await?;
+    let income_category = income_category_tx(tx, firm_id).await?;
     ensure_active_account_tx(tx, firm_id, receipt.account_id).await?;
     let linked_title = load_linked_title_tx(tx, firm_id, receipt.expense_id).await?;
     if let Some(title) = &linked_title {
         lock_title_expenses_tx(tx, firm_id, title.id).await?;
     }
     let expense = load_opponent_expense_tx(tx, firm_id, receipt.expense_id).await?;
-    let pending_advance = expense.funding_state == "adiantada_escritorio_pendente";
-    let income_category = categories
-        .iter()
-        .find(|row| row.1 == "reembolso_despesas" && row.2 == "receita" && row.3)
-        .map(|row| row.0);
-    let firm_share = firm_share_tx(tx, firm_id, receipt, &expense, linked_title.as_ref()).await?;
+    let pending_advance = part == Part::Expense && expense.funding_state == "adiantada_escritorio_pendente";
+    let firm_share = match part {
+        Part::Difference => amount_cents,
+        Part::Expense => firm_share_tx(tx, firm_id, receipt, &expense, linked_title.as_ref()).await?,
+    };
     let open_title =
         linked_title.filter(|title| pending_advance && matches!(title.status.as_str(), "aberto" | "parcial"));
     let firm_cents = amount_cents.min(firm_share);

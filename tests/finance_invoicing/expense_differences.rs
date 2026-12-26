@@ -6,14 +6,14 @@ use crate::common::members::member_with_permissions;
 use crate::common::second_connection::{commit, hold, own_pid, second, until_it_waits};
 use app::services::case_expenses::ShownDifference;
 
-struct Costs {
-    s: Scene,
+pub(super) struct Costs {
+    pub(super) s: Scene,
     bank: i64,
-    expense: i64,
+    pub(super) expense: i64,
 }
 
 impl Costs {
-    async fn new(app: &Application) -> laravel::Result<Self> {
+    pub(super) async fn new(app: &Application) -> laravel::Result<Self> {
         let s = scene(app).await?;
         let bank = bank_account(s.firm.id, s.admin.id).await?;
         let expense = reimbursable_expense(s.firm.id, s.admin.id, s.case.id, 8_000).await?;
@@ -22,28 +22,28 @@ impl Costs {
     }
 
     /// The other party pays; the entry of the money.
-    async fn refund(&self, cents: i64) -> laravel::Result<i64> {
+    pub(super) async fn refund(&self, cents: i64) -> laravel::Result<i64> {
         let (firm, member, admin) = (self.s.firm.id, self.s.member, self.s.admin.id);
         case_expenses::opponent_reimbursement(firm, self.expense, self.bank, cents, "2027-02-12", member, admin).await
     }
 
-    async fn undo(&self, entry: i64) -> laravel::Result<()> {
+    pub(super) async fn undo(&self, entry: i64) -> laravel::Result<()> {
         let (firm, member, admin) = (self.s.firm.id, self.s.member, self.s.admin.id);
         finance::reverse_entry(firm, entry, "Pago por engano", member, admin, "2027-03-01").await?;
         Ok(())
     }
 
-    async fn draft(&self) -> laravel::Result<i64> {
+    pub(super) async fn draft(&self) -> laravel::Result<i64> {
         invoice_draft_with_expenses(self.s.firm.id, self.s.admin.id, self.s.client.id, &[self.expense]).await
     }
 
-    async fn emit(&self, draft: i64) -> laravel::Result<String> {
+    pub(super) async fn emit(&self, draft: i64) -> laravel::Result<String> {
         let fees = category(self.s.firm.id, "honorarios_contratuais").await?;
         invoicing::emit(self.s.firm.id, draft, fees, "2027-03-31", "2027-03-10", self.s.admin.id).await
     }
 
     /// R$ 50,00 on an issued invoice, after a refund of R$ 30,00 that is undone.
-    async fn undone_after_the_issue(&self) -> laravel::Result<i64> {
+    pub(super) async fn undone_after_the_issue(&self) -> laravel::Result<i64> {
         let entry = self.refund(3_000).await?;
         let invoice = self.draft().await?;
         self.emit(invoice).await?;
@@ -51,7 +51,7 @@ impl Costs {
         Ok(invoice)
     }
 
-    fn shown(&self, amount_cents: i64) -> ShownDifference {
+    pub(super) fn shown(&self, amount_cents: i64) -> ShownDifference {
         ShownDifference {
             firm_id: self.s.firm.id,
             expense_id: self.expense,
@@ -61,26 +61,26 @@ impl Costs {
         }
     }
 
-    async fn bill(&self, amount_cents: i64) -> laravel::Result<i64> {
+    pub(super) async fn bill(&self, amount_cents: i64) -> laravel::Result<i64> {
         case_expenses::bill_difference(&self.shown(amount_cents), "2027-04-10").await
     }
 
     /// (what is missing, cents) of the expense in "Falta algo para faturar".
-    async fn listed(&self) -> laravel::Result<Vec<(String, String)>> {
+    pub(super) async fn listed(&self) -> laravel::Result<Vec<(String, String)>> {
         let rows = invoicing::blocked(self.s.firm.id).await?.into_iter();
         let own = rows.filter(|row| row.kind == "despesa" && row.id == self.expense);
         Ok(own.map(|row| (row.missing, row.amount_cents)).collect())
     }
 
     /// What the queue offers of it.
-    async fn queued(&self) -> laravel::Result<Vec<String>> {
+    pub(super) async fn queued(&self) -> laravel::Result<Vec<String>> {
         let rows = invoicing::expense_queue(self.s.firm.id).await?.into_iter();
         let own = rows.filter(|row| row.expense_id == self.expense);
         Ok(own.map(|row| row.amount_cents).collect())
     }
 
     /// All that clients are asked for this expense, with every receivable that is not cancelled.
-    async fn charged(&self) -> laravel::Result<i64> {
+    pub(super) async fn charged(&self) -> laravel::Result<i64> {
         let firm = self.s.firm.id;
         let cents = query!(
             "SELECT COALESCE(sum(t.amount_cents),0)::bigint FROM finance_titles t
@@ -92,13 +92,40 @@ impl Costs {
         Ok(cents.scalar::<i64>().await?.expect("sum"))
     }
 
-    async fn status(&self) -> laravel::Result<String> {
+    /// (for the firm, for the client) of each refund that was recorded, the oldest first.
+    pub(super) async fn splits(&self) -> laravel::Result<Vec<(i64, i64)>> {
+        let rows = query!(
+            "SELECT firm_cents,client_cents FROM case_expense_opponent_reimbursements WHERE expense_id={self.expense} ORDER BY id"
+        );
+        rows.select_as::<(i64, i64)>().await
+    }
+
+    pub(super) async fn pay(&self, title: i64, cents: i64) -> laravel::Result<()> {
+        let paid = finance::NewSettlement {
+            account_id: self.bank,
+            principal_cents: cents,
+            acrescimo_cents: 0,
+            desconto_cents: 0,
+            paid_on: "2027-03-10",
+            created_by: self.s.member,
+            audit_user_id: self.s.admin.id,
+        };
+        finance::settle_title(self.s.firm.id, title, paid).await?;
+        Ok(())
+    }
+
+    pub(super) async fn receivable(&self, invoice: i64) -> laravel::Result<i64> {
+        let title = query!("SELECT expense_receivable_title_id FROM invoices WHERE id={invoice}");
+        Ok(title.scalar::<i64>().await?.expect("receivable"))
+    }
+
+    pub(super) async fn status(&self) -> laravel::Result<String> {
         let status = query!("SELECT status FROM case_expenses WHERE id={self.expense}");
         Ok(status.scalar::<String>().await?.expect("status"))
     }
 }
 
-fn owed(cents: i64) -> Vec<(String, String)> {
+pub(super) fn owed(cents: i64) -> Vec<(String, String)> {
     vec![("reembolso_desfeito".to_owned(), cents.to_string())]
 }
 
@@ -313,19 +340,7 @@ async fn a_paid_invoice_does_not_hide_the_difference(app: Application) -> larave
     let entry = c.refund(3_000).await?;
     let invoice = c.draft().await?;
     c.emit(invoice).await?;
-    let title = query!("SELECT expense_receivable_title_id FROM invoices WHERE id={invoice}")
-        .scalar::<i64>()
-        .await?;
-    let paid = finance::NewSettlement {
-        account_id: c.bank,
-        principal_cents: 5_000,
-        acrescimo_cents: 0,
-        desconto_cents: 0,
-        paid_on: "2027-03-10",
-        created_by: c.s.member,
-        audit_user_id: c.s.admin.id,
-    };
-    finance::settle_title(c.s.firm.id, title.expect("title"), paid).await?;
+    c.pay(c.receivable(invoice).await?, 5_000).await?;
     assert_eq!(c.status().await?, "reembolsada");
     c.undo(entry).await?;
     assert_eq!(c.listed().await?, owed(3_000));
@@ -347,26 +362,6 @@ async fn a_full_refund_that_is_undone_brings_the_expense_back(app: Application) 
     let draft = c.draft().await?;
     c.emit(draft).await?;
     assert_eq!(c.charged().await?, 8_000);
-    Ok(())
-}
-
-/// The other party can pay what the client was not asked for, and no more: the receivable of the difference stands.
-#[laravel::test]
-async fn the_other_party_does_not_pay_a_billed_difference_to_the_firm_again(app: Application) -> laravel::Result<()> {
-    let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
-    let c = Costs::new(&app).await?;
-    let invoice = c.undone_after_the_issue().await?;
-    let title = c.bill(3_000).await?;
-    invoicing::cancel(c.s.firm.id, invoice, "Fatura errada", c.s.admin.id).await?;
-    c.refund(8_000).await?;
-    let split = query!(
-        "SELECT firm_cents,client_cents FROM case_expense_opponent_reimbursements WHERE expense_id={c.expense} ORDER BY id DESC LIMIT 1"
-    );
-    assert_eq!(split.select_one_as::<(i64, i64)>().await?, Some((5_000, 3_000)));
-    assert_eq!((c.status().await?.as_str(), c.queued().await?), ("reembolsada", vec![]));
-    // The receivable goes away, and with it what the client would have paid.
-    finance::cancel_title(c.s.firm.id, title, "Cobrança errada", c.s.admin.id).await?;
-    assert_eq!(c.queued().await?, ["3000"]);
     Ok(())
 }
 

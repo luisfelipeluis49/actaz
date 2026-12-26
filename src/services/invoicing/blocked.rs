@@ -78,7 +78,7 @@ async fn undone_refunds(firm_id: i64) -> laravel::Result<Vec<BlockedRow>> {
            SELECT 'despesa' AS kind, e.id, lc.id AS legal_case_id, COALESCE(lc.case_number, lc.title) AS case_label,
              c.id AS client_id, c.name AS client_name, 'reembolso_desfeito' AS missing,
              e.incurred_on::text AS done_on, NULL::integer AS minutes,
-             case_expense_difference_cents(e.firm_id,e.id)::text AS amount_cents
+             case_expense_difference_cents(e.firm_id,e.id,TRUE)::text AS amount_cents
            FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
            JOIN case_expense_title_links l ON l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active
            LEFT JOIN finance_title_links tl ON tl.firm_id=l.firm_id AND tl.title_id=l.title_id

@@ -65,15 +65,17 @@ const AMOUNTS: &[&str] = &[
         ),0)::bigint
         $$",
     // Of an expense that a receivable holds: its amount, less the refunds that stand, less what the receivable took and
-    // less the differences. A refund that settled a receivable is a payment of what that receivable took.
-    "CREATE FUNCTION case_expense_difference_cents(p_firm_id BIGINT, p_expense_id BIGINT) RETURNS BIGINT LANGUAGE sql STABLE AS $$
+    // less the differences. A refund that settled a receivable is a payment of what that receivable took. With
+    // p_given_up it is what the client can be asked for; without it, what the firm did not get back from anybody.
+    "CREATE FUNCTION case_expense_difference_cents(p_firm_id BIGINT, p_expense_id BIGINT, p_given_up BOOLEAN)
+        RETURNS BIGINT LANGUAGE sql STABLE AS $$
         SELECT COALESCE((
             SELECT GREATEST(e.amount_cents-l.allocation_cents-COALESCE((
                 SELECT sum(op.firm_cents) FROM case_expense_opponent_reimbursements op
                 WHERE op.firm_id=e.firm_id AND op.expense_id=e.id AND op.firm_entry_id IS NOT NULL
                   AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)
                   AND NOT EXISTS(SELECT 1 FROM finance_title_settlements s WHERE s.firm_id=op.firm_id AND s.entry_id=op.firm_entry_id)
-            ),0)-case_expense_settled_differences_cents(e.firm_id,e.id,TRUE),0)
+            ),0)-case_expense_settled_differences_cents(e.firm_id,e.id,p_given_up),0)
             FROM case_expenses e
             JOIN case_expense_title_links l ON l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active
             WHERE e.firm_id=p_firm_id AND e.id=p_expense_id AND e.reimbursable AND e.status<>'cancelada'
