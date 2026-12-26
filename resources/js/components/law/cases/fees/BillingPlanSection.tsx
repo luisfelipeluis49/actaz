@@ -104,6 +104,7 @@ function PlanWarnings({ caseId, plan, agreements, canManage }: SectionProps) {
                     canManage={canManage}
                     bothFixed={isFixed(unanswered.fee_kind) && before.some(({ fee_kind: kind }) => isFixed(kind))}
                     charged={chargedOfFixed(plan)}
+                    standing={plan.earlier_fees}
                 />
             ) : (
                 <AbovePrice plan={plan} />

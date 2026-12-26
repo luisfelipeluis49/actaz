@@ -195,6 +195,7 @@ mod linked_titles;
 mod listing;
 mod public_body;
 mod queue_and_numbering;
+mod replaced_fees;
 mod simples_guards;
 mod snapshots_and_nsfe;
 mod typed_withholding;

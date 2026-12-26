@@ -35,7 +35,10 @@ pub(super) async fn create_agreement(
             contract_filed_on: input.contract_filed_on.as_deref(),
             retention_clause: input.retention_clause.as_deref(),
             effective_on: &input.effective_on,
-            adds_to_previous: input.previous_fee.as_deref().and_then(answers::adds),
+            previous_fee: case_fees::PreviousFee {
+                adds: input.previous_fee.as_deref().and_then(answers::adds),
+                replaced: input.replaced_versions.as_deref().unwrap_or_default(),
+            },
             membership_id: member.id,
             actor_id: user.id,
         },

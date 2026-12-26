@@ -77,8 +77,8 @@ const funds = {
     can_manage: true,
 };
 
-async function builder(position) {
-    const page = await render(ClientFunds, funds);
+async function builder(position, props = funds) {
+    const page = await render(ClientFunds, props);
     const section = page.querySelector('section[aria-labelledby="statement-heading"]');
     await act(() => section.querySelectorAll('fieldset input[type="checkbox"]')[position].click());
     return section;
@@ -126,6 +126,42 @@ await test('money of no case offers the months of every case of the client, by n
     await send(section.querySelector('form'));
     const data = calls().at(-1)[2];
     assert.deepEqual([data.fee_case_id, data.fee_target], [null, 'nenhum']);
+});
+
+const agreement = (id, version, kind, from, until) => ({
+    id,
+    version,
+    fee_kind: kind,
+    valid_from: from,
+    valid_until: until,
+    contact_id: 2,
+    legal_case_id: 4,
+    case_reference: 'CN-4',
+    reference: 'Contrato 1',
+});
+
+await test('the agreements in force on the day of the transfer are offered, and nobody picks one for the person', async () => {
+    const agreements = [
+        agreement(31, 1, 'contratual_mensal', '2027-01-01', null),
+        agreement(32, 2, 'exito', '2027-02-01', null),
+        agreement(33, 3, 'contratual_fixo', '2027-01-01', '2027-03-01'),
+    ];
+    const section = await builder(0, { ...funds, retention_agreements: agreements });
+    const picker = () => field(section, 'Acordo com cláusula de retenção');
+    await change(field(section, 'Data da transferência'), '2027-02-10');
+    assert.equal(options(picker()).length, 4);
+    assert.equal(picker().value, '', 'nothing is picked');
+    assert.match(section.textContent, /Há mais de um acordo com esta cláusula em vigor/);
+    await change(picker(), '33');
+    await change(field(section, 'Data da transferência'), '2027-03-01');
+    assert.equal(picker().value, '', 'it ended on this day');
+    assert.deepEqual(options(picker()).slice(1), [
+        'Contrato 1 · Contratual mensal · v1 · CN-4',
+        'Contrato 1 · Êxito · v2 · CN-4',
+    ]);
+    await change(field(section, 'Data da transferência'), '2027-01-10');
+    await change(field(section, 'Data da transferência'), '2026-12-10');
+    assert.equal(picker(), undefined);
 });
 
 const STATEMENT = {

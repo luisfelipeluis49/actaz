@@ -111,6 +111,7 @@ async fn case_choices(
         .filter(LegalCase::visible_to(user.id, ctx.firm.id))
         .get()
         .await?;
+    let validities = case_fees::agreement_validities(ctx.firm.id).await?;
     let mut case_options = Vec::new();
     let mut retention_agreements = Vec::new();
     for case in cases {
@@ -121,7 +122,7 @@ async fn case_choices(
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_case_option").await?;
         }
-        push_retention_choices(ctx, &case, &reference, &mut retention_agreements).await?;
+        push_retention_choices(ctx, &case, (&reference, &validities), &mut retention_agreements).await?;
         case_options.push(CaseChoice {
             id: case.id,
             contact_id: case.contact_id,
@@ -131,21 +132,26 @@ async fn case_choices(
     Ok((case_options, retention_agreements))
 }
 
+/// The agreements with a clause, each with its days: the form offers those in force on the day of the transfer.
 async fn push_retention_choices(
     ctx: &FirmContext,
     case: &LegalCase,
-    reference: &str,
+    (reference, validities): (&str, &HashMap<i64, case_fees::Validity>),
     out: &mut Vec<RetentionAgreementChoice>,
 ) -> laravel::Result<()> {
     for agreement in case_fees::agreements(ctx.firm.id, case.id).await? {
         if agreement.has_retention_clause
             && let Some(contact_id) = agreement.client_contact_id
+            && let Some(days) = validities.get(&agreement.id)
         {
             out.push(RetentionAgreementChoice {
                 id: agreement.id,
                 legal_case_id: agreement.legal_case_id,
                 contact_id,
                 version: agreement.version,
+                fee_kind: agreement.fee_kind,
+                valid_from: days.from.to_string(),
+                valid_until: days.until.map(|day| day.to_string()),
                 case_reference: reference.to_owned(),
                 reference: agreement
                     .contract_reference

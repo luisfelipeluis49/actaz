@@ -19,7 +19,8 @@ export type Line = {
     case_number: string | null;
     client_id: number | null;
     client_name: string | null;
-    terms: Terms | null;
+    /** Every fee in force; they add up. None when nobody registered one. */
+    terms: Terms[];
     figures: Amounts;
 };
 export type Listing = {

@@ -52,7 +52,8 @@ pub struct CasePosition {
     pub case_number: Option<String>,
     pub client_id: Option<i64>,
     pub client_name: Option<String>,
-    pub terms: Option<CurrentTerms>,
+    /// Every fee in force, by version. They add up.
+    pub terms: Vec<CurrentTerms>,
     pub figures: Figures,
 }
 
@@ -131,11 +132,10 @@ async fn visible_positions(
         .get()
         .await?;
     let names = client_names(firm_id, &cases).await?;
-    let mut terms: HashMap<i64, CurrentTerms> = case_fees::current_terms(firm_id, today)
-        .await?
-        .into_iter()
-        .map(|terms| (terms.legal_case_id, terms))
-        .collect();
+    let mut terms = HashMap::<i64, Vec<CurrentTerms>>::new();
+    for fee in case_fees::current_terms(firm_id, today).await? {
+        terms.entry(fee.legal_case_id).or_default().push(fee);
+    }
     Ok(cases
         .into_iter()
         .map(|case| {
@@ -146,7 +146,7 @@ async fn visible_positions(
                 case_number: text.case_number,
                 client_id: case.contact_id,
                 client_name: case.contact_id.and_then(|id| names.get(&id).cloned()),
-                terms: terms.remove(&case.id),
+                terms: terms.remove(&case.id).unwrap_or_default(),
                 figures: ledger.remove(&case.id).unwrap_or_default(),
             }
         })

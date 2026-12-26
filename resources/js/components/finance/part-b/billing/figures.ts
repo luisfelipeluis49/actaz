@@ -28,7 +28,7 @@ export function expensesHref(caseId: number, client: number | null, canLog: bool
 }
 
 /** The agreed terms in words: an amount when there is one, otherwise how the fee is worked out. */
-export function termsText({ kind, amount_cents: amount, success_bps: bps, minimum_cents: minimum }: Terms) {
+function termsText({ kind, amount_cents: amount, success_bps: bps, minimum_cents: minimum }: Terms) {
     if (kind === 'hora') return { main: text.hourly, note: null };
     if (kind === 'exito') {
         const percent = `${((bps ?? 0) / 100).toLocaleString('pt-BR')}%`;
@@ -36,4 +36,16 @@ export function termsText({ kind, amount_cents: amount, success_bps: bps, minimu
     }
     const value = money(amount ?? '0');
     return { main: kind === 'contratual_mensal' ? text.monthly(value) : value, note: null };
+}
+
+/** Every fee in force. One is shown as it is; several are counted, with each one below. */
+export function feesText(fees: Terms[]) {
+    const texts = fees.map(termsText);
+    if (texts.length === 1) {
+        const [{ main, note }] = texts;
+        return { main, notes: note ? [note] : [], spoken: main };
+    }
+    const notes = texts.map(({ main, note }) => (note ? `${main}, ${note}` : main));
+    const main = text.severalFees(fees.length);
+    return { main, notes, spoken: `${main} (${notes.join('; ')})` };
 }

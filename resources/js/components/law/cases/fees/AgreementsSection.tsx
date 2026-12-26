@@ -17,7 +17,7 @@ import {
 import { agreedFeesText as text } from '../../../../i18n/agreed-fees';
 import { type BillingPlan, chargedOfFixed } from './billing-plan';
 import { isFixed, PreviousFeeField } from './PreviousFee';
-import { type Agreement, datePt, kinds } from './types';
+import { type Agreement, datePt, kinds, type StandingFee } from './types';
 import { bigControl, FeeLabel, FeeSection, Money, NewRecordForm } from './ui';
 
 function agreementValue(agreement: Agreement) {
@@ -32,7 +32,14 @@ function contractReference(agreement: Agreement) {
     return `${agreement.contract_reference} (${date})`;
 }
 
+function previousFeeText({ adds_to_previous: adds, replaced_versions: replaced }: Agreement) {
+    if (adds === null) return null;
+    if (replaced) return text.replacesVersions(replaced);
+    return adds ? text.adds : text.replaces;
+}
+
 function AgreementRow({ agreement }: { agreement: Agreement }) {
+    const previous = previousFeeText(agreement);
     return (
         <TableRow>
             <th scope="row" className="px-4 py-3 text-left font-medium">
@@ -41,11 +48,7 @@ function AgreementRow({ agreement }: { agreement: Agreement }) {
             <TableCell>{kinds[agreement.fee_kind] ?? agreement.fee_kind}</TableCell>
             <TableCell>
                 {agreementValue(agreement)}
-                {agreement.adds_to_previous !== null && (
-                    <span className="block text-foreground-muted">
-                        {agreement.adds_to_previous ? text.adds : text.replaces}
-                    </span>
-                )}
+                {previous && <span className="block text-foreground-muted">{previous}</span>}
             </TableCell>
             <TableCell>{contractReference(agreement)}</TableCell>
             <TableCell className="tabular-nums">
@@ -85,8 +88,11 @@ function AgreementsTable({ agreements }: { agreements: Agreement[] }) {
 const asksPrevious = (kind: string, earlier: string[]) =>
     kind !== 'exito' && earlier.some((before) => before !== 'exito' && !(before === 'hora' && kind === 'hora'));
 
+/** What the new version is asked about. */
+type Before = { charged: string | null; standing: StandingFee[] };
+
 /** `earlier`: the kinds of the fees agreed before; `charged`: the cents charged of the fixed fee in force. */
-function AmountFields({ earlier, charged }: { earlier: string[]; charged: string | null }) {
+function AmountFields({ earlier, ...before }: Before & { earlier: string[] }) {
     const [kind, setKind] = useState('contratual_fixo');
     return (
         <>
@@ -108,7 +114,7 @@ function AmountFields({ earlier, charged }: { earlier: string[]; charged: string
                 <Input className={bigControl} name="amount_brl" inputMode="decimal" placeholder="0,00" />
             </FormField>
             {asksPrevious(kind, earlier) && (
-                <PreviousFeeField wide bothFixed={isFixed(kind) && earlier.some(isFixed)} charged={charged} />
+                <PreviousFeeField wide bothFixed={isFixed(kind) && earlier.some(isFixed)} {...before} />
             )}
             <FormField label="Percentual de êxito (bps)" aside={<AgreedFeeInfo general />}>
                 <Input className={bigControl} name="success_bps" type="number" min="1" max="10000" />
@@ -145,16 +151,16 @@ function ContractFields() {
     );
 }
 
-type FormProps = { caseId: number; agreements: Agreement[]; charged: string | null };
+type FormProps = Before & { caseId: number; agreements: Agreement[] };
 
-function NewAgreementForm({ caseId, agreements, charged }: FormProps) {
+function NewAgreementForm({ caseId, agreements, ...before }: FormProps) {
     return (
         <NewRecordForm
             title="Nova versão do acordo"
             action={`/erp/juridico/cases/${caseId}/honorarios/acordos`}
             submit="Salvar nova versão"
         >
-            <AmountFields earlier={agreements.map(({ fee_kind: kind }) => kind)} charged={charged} />
+            <AmountFields earlier={agreements.map(({ fee_kind: kind }) => kind)} {...before} />
             <ContractFields />
         </NewRecordForm>
     );
@@ -164,6 +170,7 @@ function NewAgreementForm({ caseId, agreements, charged }: FormProps) {
 export default function AgreementsSection({
     caseId,
     agreements,
+    standing,
     canManage,
     plan,
 }: Omit<FormProps, 'charged'> & { canManage: boolean; plan: BillingPlan | null }) {
@@ -180,7 +187,14 @@ export default function AgreementsSection({
                     disponível para o fluxo #134.
                 </p>
             )}
-            {canManage && <NewAgreementForm caseId={caseId} agreements={agreements} charged={chargedOfFixed(plan)} />}
+            {canManage && (
+                <NewAgreementForm
+                    caseId={caseId}
+                    agreements={agreements}
+                    charged={chargedOfFixed(plan)}
+                    standing={standing}
+                />
+            )}
         </FeeSection>
     );
 }

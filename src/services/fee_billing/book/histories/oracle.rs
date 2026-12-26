@@ -1,5 +1,5 @@
 //! What the agreements of a history come to, worked out another way than the code: from the state of single days.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::{FIXED, MONTHLY, Month, Terms};
 use laravel::time::ToSpan;
@@ -14,11 +14,28 @@ pub struct Fee {
     pub ended: Option<Date>,
 }
 
-/// The last agreement until this day that took the place of the others, and what was added to it after.
+/// The versions that a version did away with: those it names, and all that these had done away with.
+fn gone(terms: &[Terms], new: &Terms) -> BTreeSet<i32> {
+    let older = terms.iter().filter(|old| old.version < new.version);
+    let named = |old: &&Terms| match &new.replaced {
+        Some(versions) => versions.contains(&old.version),
+        None => new.adds != Some(true),
+    };
+    let named: Vec<&Terms> = older.filter(named).collect();
+    let mut all: BTreeSet<i32> = named.iter().flat_map(|old| gone(terms, old)).collect();
+    all.extend(named.iter().map(|old| old.version));
+    all
+}
+
+/// Reads the agreements that began until this day one after the other, as a person would on that day.
 fn state(terms: &[Terms], day: Date) -> Vec<&Terms> {
-    let begun: Vec<&Terms> = terms.iter().filter(|terms| terms.effective_on <= day).collect();
-    let base = begun.iter().rposition(|terms| terms.adds != Some(true));
-    begun[base.unwrap_or(0)..].to_vec()
+    let mut state = Vec::<&Terms>::new();
+    for new in terms.iter().filter(|terms| terms.effective_on <= day) {
+        let gone = gone(terms, new);
+        state.retain(|old| !gone.contains(&old.version));
+        state.push(new);
+    }
+    state
 }
 
 fn day_before(day: Date) -> Date {
@@ -59,11 +76,8 @@ pub fn owners(terms: &[Terms]) -> BTreeMap<i32, i32> {
             let replaced = begins >= from
                 || in_force(&terms[..=index], day_before(from), old)
                 || later.into_iter().any(|day| in_force(&terms[..index], day, old));
-            let goes_on = if new.adds == Some(true) {
-                in_force(&terms[..index], far, old)
-            } else {
-                replaced
-            };
+            let replaced = replaced && gone(terms, new).contains(&old.version);
+            let goes_on = replaced || in_force(&terms[..index], far, old);
             same.extend(goes_on.then_some(own));
         }
         let own = same.iter().copied().min().unwrap_or(new.version);
@@ -129,14 +143,12 @@ pub fn is_void(terms: &[Terms], stored: i32, today: Date) -> bool {
         .iter()
         .filter(|terms| owners.get(&terms.version) == owners.get(&stored));
     own.any(|own| {
-        let mut later = terms
-            .iter()
-            .filter(|terms| terms.version > own.version && terms.adds != Some(true));
+        let mut later = terms.iter().filter(|later| gone(terms, later).contains(&own.version));
         later.any(|later| later.effective_on <= own.effective_on.min(today))
     })
 }
 
-/// The price of a month, and its newest agreement.
+/// The price of a month, and its newest agreement. All of it was agreed by one client.
 pub fn month(terms: &[Terms], month: Month) -> Option<(i64, &Terms)> {
     let mut state_then = state(terms, month.first_day());
     if state_then.is_empty() {
@@ -144,5 +156,7 @@ pub fn month(terms: &[Terms], month: Month) -> Option<(i64, &Terms)> {
     }
     let mut monthly = state_then.iter().filter(|terms| terms.fee_kind == MONTHLY);
     let price = monthly.clone().map(|terms| terms.amount_cents).sum();
+    let clients: BTreeSet<_> = monthly.clone().map(|terms| terms.client_id).collect();
+    assert!(clients.len() < 2, "{month:?} is owed by two clients: {terms:?}");
     monthly.next_back().map(|terms| (price, *terms))
 }
