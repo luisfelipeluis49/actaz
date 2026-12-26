@@ -7,7 +7,6 @@ import { DeadlineList, type DeadlineRow, deadlinesInWords } from '../../../../co
 import { NeedsAssignee, type Waiting } from '../../../../components/deadlines/NeedsAssignee';
 import PendingReviews, { type DeadlineReviewRow } from '../../../../components/deadlines/PendingReviews';
 import PublicationReviews, { type PublicationReviewRow } from '../../../../components/deadlines/PublicationReviews';
-import { FlashStatus } from '../../../../components/deadlines/surface';
 import {
     Button,
     buttonClasses,
@@ -21,6 +20,7 @@ import {
 } from '../../../../components/ui';
 import { WORKFLOW_STATUSES, workflowStatusLabels, type WorkflowStatus } from '../../../../i18n/deadlineWorkflow';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface CaseOption {
     id: number;
@@ -120,7 +120,7 @@ export default function DeadlinesIndex(props: Props) {
         >
             <Head title="Prazos — ActaZ" />
             <div className="space-y-5">
-                <FlashStatus className="" />
+                <FlashToast />
                 <CivilInCriminal deadlines={props.civil_in_criminal} canCorrect={can_manage} />
                 <CivilWithoutArea found={props.civil_without_area} />
                 <NeedsAssignee waiting={props.needs_assignee} listed={props.filters.needs_assignee === true} />

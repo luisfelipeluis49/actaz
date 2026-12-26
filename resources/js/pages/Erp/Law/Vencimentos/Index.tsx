@@ -1,6 +1,5 @@
 import { Head, usePage } from '@inertiajs/react';
 
-import { FlashStatus } from '../../../../components/deadlines/surface';
 import { CreateObligationForm } from '../../../../components/deadlines/vencimentos/CreateObligationForm';
 import {
     exportHrefOf,
@@ -18,6 +17,7 @@ import type {
 import { buttonClasses, EmptyState, Notice } from '../../../../components/ui';
 import { vencimentosStrings as t } from '../../../../i18n/vencimentos';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -70,7 +70,7 @@ export default function VencimentosIndex(props: Props) {
         >
             <Head title={`${t.title} — ActaZ`} />
             <div className="space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 <PageErrors />
                 <ObligationFilterBar filters={filters} kinds={kinds} members={members} cases={cases} />
                 {can_manage && <CreateObligationForm kinds={kinds} members={members} cases={cases} />}

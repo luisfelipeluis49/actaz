@@ -16,8 +16,9 @@ import type {
     TaskSummary,
 } from '../../../../components/deadlines/review/types';
 import type { CourtUnits } from '../../../../components/deadlines/CourtUnitField';
-import { FlashStatus, LeadLink, SectionCard } from '../../../../components/deadlines/surface';
+import { LeadLink, SectionCard } from '../../../../components/deadlines/surface';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -64,7 +65,7 @@ export default function PublicationReviewShow(props: Props) {
             lead={<LeadLink href="/erp/juridico/prazos">← Voltar para Prazos</LeadLink>}
         >
             <Head title="Revisão de prazo — ActaZ" />
-            <FlashStatus />
+            <FlashToast />
             <ReviewBanner review={review} />
 
             <div className="grid gap-6 lg:grid-cols-2">

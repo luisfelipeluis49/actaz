@@ -10,9 +10,10 @@ import {
     hasScheduleContent,
     ScheduledReportsSection,
 } from '../../../components/erp/relatorios/ScheduledReportsSection';
-import { buttonClasses, Notice, Section } from '../../../components/ui';
+import { buttonClasses, Section } from '../../../components/ui';
 import { reportsText } from '../../../i18n/relatorios';
 import ErpLayout from '../../../layouts/ErpLayout';
+import FlashToast from '../../../components/FlashToast';
 
 interface Props {
     firm: { name: string };
@@ -24,17 +25,6 @@ interface Props {
     can_manage_schedules?: boolean;
     scheduled_reports?: ScheduledReport[];
     schedule_outbox_failures?: ScheduleOutboxFailure[];
-}
-
-/** Flash message from the session (`status`), announced politely. */
-function StatusBanner() {
-    const { status } = usePage<{ status?: string | null }>().props;
-    if (!status) return null;
-    return (
-        <Notice tone="success" role="status">
-            {status}
-        </Notice>
-    );
 }
 
 function Schedules(props: Props) {
@@ -124,7 +114,7 @@ export default function RelatoriosIndex(props: Props) {
         >
             <Head title={reportsText.title} />
             <div className="space-y-6">
-                <StatusBanner />
+                <FlashToast />
                 <ReportTabs tabs={tabs} tab={tab} suffix={suffix} />
                 <ReportFilterForm
                     data={form.data}

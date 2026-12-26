@@ -1,4 +1,4 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 
 import { Notice } from '../../../../components/law/tools/Notice';
 import { Lively } from '../../../../components/motion';
@@ -12,6 +12,7 @@ import { SignatureCreateForm } from '../../../../components/law/tools/SignatureF
 import { Badge, Card, cn, EmptyState } from '../../../../components/ui';
 import { signatureStatusLabel, signaturesPtBR as t } from '../../../../i18n/signatures';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import { PageFlash } from '../../../../components/PageFlash';
 
 interface Props {
     firm: { id: number; name: string };
@@ -22,24 +23,6 @@ interface Props {
     filters: { request: number | null };
     can_manage: boolean;
     signing_enabled: boolean;
-}
-
-function PageNotices() {
-    const { status, errors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
-    return (
-        <>
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status" className="mb-4">
-                    {status}
-                </Notice>
-            )}
-            {errors && Object.keys(errors).length > 0 && (
-                <Notice tone="danger" role="alert" className="mb-4">
-                    {Object.values(errors).join(' ')}
-                </Notice>
-            )}
-        </>
-    );
 }
 
 function RequestItem({ row, selected }: { row: RequestRow; selected: boolean }) {
@@ -100,7 +83,7 @@ export default function AssinaturasIndex({
     return (
         <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.intro}>
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <PageNotices />
+            <PageFlash />
             {!signing_enabled && (
                 <Notice tone="warning" className="mb-4">
                     {t.notConfigured}

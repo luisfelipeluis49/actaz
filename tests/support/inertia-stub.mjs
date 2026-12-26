@@ -20,6 +20,10 @@ export function on(name, listener) {
 }
 
 export const router = {
+    replaceProp: (name, value) => {
+        const page = globalThis.__INERTIA_PAGE__;
+        globalThis.__INERTIA_PAGE__ = { ...page, props: { ...page.props, [name]: value } };
+    },
     on,
     get: (url, data, options) => {
         globalThis.__INERTIA_CALLS__.push(['get', url, data]);

@@ -19,6 +19,7 @@ const withData =
         void visits().push({ method, url, data, options });
 
 export const router = {
+    replaceProp: () => {},
     get: withData('get'),
     post: withData('post'),
     put: withData('put'),

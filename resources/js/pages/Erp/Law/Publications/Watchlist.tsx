@@ -1,6 +1,6 @@
 import { Head } from '@inertiajs/react';
 
-import { FlashStatus, LeadLink, Notice, SectionCard } from '../../../../components/deadlines/surface';
+import { LeadLink, Notice, SectionCard } from '../../../../components/deadlines/surface';
 import { AddWatchlistControl } from '../../../../components/publications/watchlist/AddWatchlistDialog';
 import { HitsInbox } from '../../../../components/publications/watchlist/HitsInbox';
 import type {
@@ -13,6 +13,7 @@ import type {
 import { WatchlistTable } from '../../../../components/publications/watchlist/WatchlistTable';
 import { watchlistText as text } from '../../../../i18n/publicationWatchlists';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -58,7 +59,7 @@ export default function PublicationWatchlist(props: Props) {
         >
             <Head title={text.headTitle} />
             <div className="space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 {!watchlist_enabled && <DisabledNotice />}
                 <p className="max-w-3xl text-sm text-foreground-muted" data-watchlist-retention>
                     {text.retention}

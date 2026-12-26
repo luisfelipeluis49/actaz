@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import type { MonitorView } from '../../../../components/law/CaseMovements';
@@ -7,6 +7,7 @@ import { Lively } from '../../../../components/motion';
 import { Badge, Button, buttonClasses, Card, FormField, Select, useConfirm } from '../../../../components/ui';
 import { processMonitoringPtBR as t } from '../../../../i18n/process-monitoring';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import { PageFlash } from '../../../../components/PageFlash';
 
 interface MonitorRow extends MonitorView {
     case_label: string;
@@ -57,27 +58,6 @@ function SealedCandidates({ candidates }: { candidates: Candidate[] }) {
                 </li>
             ))}
         </ul>
-    );
-}
-
-function PageNotices() {
-    const { status, errors } = usePage<{
-        status?: string;
-        errors?: Record<string, string>;
-    }>().props;
-    return (
-        <>
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status" className="mb-4">
-                    {status}
-                </Notice>
-            )}
-            {errors && Object.keys(errors).length > 0 && (
-                <Notice tone="danger" role="alert" className="mb-4">
-                    {Object.values(errors).join(' ')}
-                </Notice>
-            )}
-        </>
     );
 }
 
@@ -230,7 +210,7 @@ export default function MonitoramentoIndex({ firm, monitors, candidates, configu
     return (
         <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.intro}>
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <PageNotices />
+            <PageFlash />
             {!configured && (
                 <Notice tone="warning" className="mb-4">
                     {t.notConfigured}

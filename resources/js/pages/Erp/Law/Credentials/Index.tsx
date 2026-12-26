@@ -1,4 +1,4 @@
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import CredentialReveal from '../../../../components/law/CredentialReveal';
@@ -7,11 +7,11 @@ import {
     CredentialForm,
     type CredentialRow,
 } from '../../../../components/law/tools/CredentialForm';
-import { Notice } from '../../../../components/law/tools/Notice';
 import { Lively, Reveal } from '../../../../components/motion';
 import { Button, Section, useConfirm } from '../../../../components/ui';
 import { formatTimestampBR } from '../../../../i18n/cases';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props extends CredentialOptions {
     firm: { id: number; name: string };
@@ -124,17 +124,12 @@ const INTRO =
 
 /** Jurídico > Cofre: court portal credentials, encrypted at rest and revealed on demand (#28). */
 export default function CredentialsIndex({ firm, credentials, cases, members, can_manage }: Props) {
-    const { status } = usePage<{ status?: string }>().props;
     const options = { cases, members };
     return (
         <ErpLayout firmName={firm.name} title="Cofre de credenciais" description={INTRO}>
             <Head title="Cofre de credenciais — ActaZ" />
             <div className="space-y-6">
-                {typeof status === 'string' && (
-                    <Notice tone="success" role="status">
-                        {status}
-                    </Notice>
-                )}
+                <FlashToast />
                 <CredentialList credentials={credentials} options={options} canManage={can_manage} />
                 {can_manage && (
                     <Section id="credentials-new" title="Nova credencial">

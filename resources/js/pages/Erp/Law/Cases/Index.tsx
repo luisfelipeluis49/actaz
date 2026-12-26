@@ -5,10 +5,10 @@ import { Button, buttonClasses, EmptyState, type Filters, Notice, Segmented } fr
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
 import CaseFiltersBar, { type CaseFilters, useCaseFilters } from '../../../../components/law/cases/CaseFilters';
 import CasesTable, { type CaseRow } from '../../../../components/law/cases/CasesTable';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import { CaseIcon, SearchIcon } from '../../../../components/law/cases/icons';
 import { closingDateText } from '../../../../i18n/case-access';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -124,7 +124,7 @@ export default function Index({ firm, cases, filters, members, practice_areas, c
         >
             <Head title="Processos — ActaZ" />
             <div className="space-y-6">
-                <FlashStatus />
+                <FlashToast />
                 {undated > 0 && <MissingDates count={undated} />}
                 <CaseFiltersBar
                     filters={filterState}

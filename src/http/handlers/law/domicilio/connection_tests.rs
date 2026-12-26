@@ -58,8 +58,11 @@ pub async fn store(
     )
     .await?;
 
-    Ok(match result {
-        Ok(_) => Redirect::back().with("status", "Conexão com o Domicílio funcionando."),
-        Err(error) => Redirect::back().with("status", format!("Falha na conexão: {}", error.message_pt())),
-    })
+    match result {
+        Ok(_) => Ok(Redirect::back().with("status", "Conexão com o Domicílio funcionando.")),
+        Err(error) => Err(super::field_error(
+            "connection",
+            &format!("Falha na conexão: {}", error.message_pt()),
+        )),
+    }
 }

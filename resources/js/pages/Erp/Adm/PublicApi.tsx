@@ -1,6 +1,6 @@
 import { Head, usePage } from '@inertiajs/react';
 
-import { PageError, PageFlash } from '../../../components/adm/AdmUi';
+import { PageError, PageFlash } from '../../../components/PageFlash';
 import { DeliveriesTable } from '../../../components/adm/public-api/DeliveriesTable';
 import { McpSection } from '../../../components/adm/public-api/McpSection';
 import { SecretReveal } from '../../../components/adm/public-api/SecretReveal';

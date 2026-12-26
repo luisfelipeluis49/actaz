@@ -11,7 +11,7 @@ import StaleTribunals, {
     type StaleTribunal,
     UnsearchedCases,
 } from '../../../../components/publications/StaleTribunals';
-import { FlashStatus, linkClass } from '../../../../components/deadlines/surface';
+import { linkClass } from '../../../../components/deadlines/surface';
 import {
     Badge,
     buttonClasses,
@@ -27,6 +27,7 @@ import {
 } from '../../../../components/ui';
 import type { ErpPageProps } from '../../../../layouts/erp/useShell';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface PublicationRow {
     id: number;
@@ -230,7 +231,7 @@ export default function PublicationsIndex(props: Props) {
         >
             <Head title="Publicações — ActaZ" />
             <div className="space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 {oab_missing && <OabHint />}
                 <StaleTribunals tribunals={stale_tribunals} />
                 <UnsearchedCases count={props.unsearched_cases} />

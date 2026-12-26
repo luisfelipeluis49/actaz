@@ -24,6 +24,7 @@ const visit =
     };
 
 export const router = {
+    replaceProp: () => {},
     on,
     get: visit('get'),
     post: visit('post'),

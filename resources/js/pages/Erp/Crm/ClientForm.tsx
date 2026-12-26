@@ -3,10 +3,10 @@ import { type FormEvent, useEffect, useRef } from 'react';
 
 import { AddressFields, IdentityFields, ReachFields } from '../../../components/crm/client/ClientFields';
 import { clientValues, type StoredClient } from '../../../components/crm/client/client-form';
-import FlashStatus from '../../../components/law/cases/FlashStatus';
 import { Button, buttonClasses, Notice } from '../../../components/ui';
 import { clientFormText as text } from '../../../i18n/crm-client';
 import ErpLayout from '../../../layouts/ErpLayout';
+import FlashToast from '../../../components/FlashToast';
 
 type Props = { firm: { name: string }; client: StoredClient | null };
 
@@ -69,7 +69,7 @@ export default function ClientForm({ firm, client }: Props) {
     return (
         <ErpLayout firmName={firm.name} title={title} description={client ? undefined : <p>{text.createHint}</p>}>
             <Head title={title} />
-            <FlashStatus />
+            <FlashToast />
             <form ref={fields} onSubmit={submit} noValidate className="max-w-3xl space-y-6">
                 <IdentityFields form={form} client={client} />
                 <ReachFields form={form} />
