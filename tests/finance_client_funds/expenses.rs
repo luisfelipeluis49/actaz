@@ -277,7 +277,7 @@ async fn retained_expense_uses_its_reimbursement_title_once(_: Application) -> l
     assert_reversal_restores_fund(firm.id, &admin, member_id, statement_id, settlement_id).await
 }
 
-async fn partially_reimbursed_expense(
+pub(super) async fn partially_reimbursed_expense(
     firm_id: i64,
     admin: &User,
     member_id: i64,
@@ -386,4 +386,39 @@ async fn retained_expense_deducts_only_the_unreimbursed_remainder(_: Application
     .await?;
     assert_partial_statement_totals(firm.id, statement_id, expense_id).await?;
     reverse_partial_statement(firm.id, &admin, member_id, statement_id, expense_id).await
+}
+
+/// The case changed its client while the old one still owes the expense: the new one does not pay it.
+#[laravel::test]
+async fn money_of_a_client_pays_no_receivable_of_another_one(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let (_, case_id, expense_id, _) = seed_expense_with_title(firm.id, &admin, member_id).await?;
+    let new_client = client(firm.id, "Cliente que assumiu o processo").await?;
+    query!("UPDATE legal_cases SET contact_id={new_client} WHERE id={case_id}")
+        .update()
+        .await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
+    let office = account(firm.id, &admin, "banco", "Sociedade").await?;
+    let (case, day) = (Some(case_id), "2027-05-10");
+    let money = receipt(firm.id, &admin, member_id, new_client, holding, case, day, 10_000).await?;
+    app.get(PATH)
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("expenses", json!([]));
+    let accounts = (holding, office);
+    let paid = statement_for(
+        firm.id,
+        &admin,
+        member_id,
+        accounts,
+        &[money],
+        &[expense_id],
+        day,
+        "TRF-1",
+    )
+    .await;
+    assert_eq!(paid.expect_err("another person owes it").status(), 404);
+    Ok(())
 }

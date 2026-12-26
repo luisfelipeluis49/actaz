@@ -50,6 +50,7 @@ impl Statement<'_> {
         Ok(contact_id)
     }
 
+    /// A receivable of another person, from before the case changed its client, is not paid with this client's money.
     pub(super) async fn load_expenses_tx(
         &self,
         tx: &mut Transaction<'_>,
@@ -67,6 +68,8 @@ impl Statement<'_> {
                 WHERE e.firm_id=$1 AND e.id=$2 AND lc.contact_id=$3 AND e.funding_state='adiantada_escritorio_pendente'
                   AND e.invoice_id IS NULL AND e.client_fund_statement_id IS NULL AND e.status IN ('registrada','em_reembolso') AND e.reimbursable
                   AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
+                  AND NOT EXISTS(SELECT 1 FROM finance_title_links tl
+                    WHERE tl.firm_id=l.firm_id AND tl.title_id=l.title_id AND tl.contact_id<>$3)
                 FOR UPDATE OF e")
                 .bind(firm_id).bind(expense_id).bind(contact_id).select_one_as::<ExpenseSnapshot>().await?.ok_or_else(|| laravel::abort(404))?;
             if row.amount_cents <= 0 {

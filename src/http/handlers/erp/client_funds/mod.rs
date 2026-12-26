@@ -26,6 +26,12 @@ use statement_fee::*;
 
 const PATH: &str = "/erp/financeiro/valores-de-terceiros";
 
+/// How a case that the person may see is named: by its number, or by its title when it has none yet.
+fn case_name(case: &LegalCase) -> String {
+    let text = case.text();
+    text.case_number.unwrap_or(text.title)
+}
+
 pub fn routes(route: &mut Router) {
     route.get(PATH, index);
     route.post("/erp/financeiro/valores-de-terceiros/recebimentos", store_receipt);

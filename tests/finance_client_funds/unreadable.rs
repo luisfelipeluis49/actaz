@@ -2,6 +2,7 @@
 //! for the client tells whom to ask.
 
 use super::authorization::{create_with_agreement_and_titles, seed_fee_agreements};
+use super::expenses::statement_for;
 use super::rotation::seed_protected;
 use super::*;
 use crate::common::encrypted::{NOT_READABLE, PLACEHOLDER, assert_opens, lose, lost, stored};
@@ -47,6 +48,39 @@ async fn the_printed_statement_never_has_the_words_of_the_office(app: Applicatio
     printed.assert_ok();
     let text = printed.text();
     assert!(text.contains(NEUTRAL) && !text.contains(PLACEHOLDER), "{text}");
+    Ok(())
+}
+
+/// In the office a case without a number is named by its title, and the title of a sealed one can be lost.
+#[laravel::test]
+async fn the_printed_statement_has_no_lost_title_of_a_case(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let contact = client(firm.id, "Cliente do inventário").await?;
+    let mut case =
+        create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact), case_number: None }).await?;
+    case.seal(admin.id).await?;
+    let holding = account(firm.id, &admin, "transitoria_terceiros", "Custódia").await?;
+    let office = account(firm.id, &admin, "banco", "Conta do escritório").await?;
+    let day = "2027-05-10";
+    let money = receipt(firm.id, &admin, member_id, contact, holding, Some(case.id), day, 10_000).await?;
+    let made = statement_for(
+        firm.id,
+        &admin,
+        member_id,
+        (holding, office),
+        &[money],
+        &[],
+        day,
+        "TRF-9",
+    )
+    .await?;
+    lose("legal_cases", "sealed_text", case.id).await?;
+
+    let in_office = format!("{PATH}/prestacoes/{made}");
+    assert_opens(&app, &admin, &in_office, PLACEHOLDER).await;
+    let printed = app.get(format!("{in_office}/imprimir")).acting_as(&admin).await;
+    printed.assert_ok();
+    assert!(!printed.text().contains(PLACEHOLDER), "{}", printed.text());
     Ok(())
 }
 

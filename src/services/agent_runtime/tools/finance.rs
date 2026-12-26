@@ -6,7 +6,9 @@ use laravel::time::civil::Date;
 
 use crate::models::{CaseExpense, CaseFeeAgreement, CaseFeeEvent, FinancePolicy};
 use crate::services::agent_runtime::case_context::visible_case_titles;
+use crate::services::case_fees::{self, Validity};
 use crate::services::finance::{self, FinanceTitle};
+use crate::support::local_time::local_today;
 use crate::support::money::Money;
 
 use super::*;
@@ -21,7 +23,10 @@ pub(super) const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         name: "get_case_financial_summary",
         title: "Consultando o financeiro do processo",
-        description: "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas).",
+        description: "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas). Só os acordos com \
+                      in_force true valem hoje, e podem ser vários ao mesmo tempo. ends_before é o primeiro dia sem \
+                      o acordo, passado ou futuro. never_applied true: foi substituído antes de começar. Pausas \
+                      da cobrança não aparecem aqui.",
         input_schema: cases::case_id_schema,
         effect: ToolEffect::Read,
         permission: Some("finance.view"),
@@ -114,6 +119,7 @@ async fn case_records(firm_id: i64, case_id: i64) -> laravel::Result<(Vec<Value>
         .limit(20)
         .get()
         .await?;
+    let (validities, today) = (case_fees::case_validities(firm_id, case_id).await?, local_today()?);
     let expenses = CaseExpense::query()
         .filter(CaseExpense::firm_id.eq(firm_id) & CaseExpense::legal_case_id.eq(case_id))
         .order_by(CaseExpense::id.desc())
@@ -121,7 +127,10 @@ async fn case_records(firm_id: i64, case_id: i64) -> laravel::Result<(Vec<Value>
         .get()
         .await?;
     Ok((
-        agreements.iter().map(fee_agreement_json).collect(),
+        agreements
+            .iter()
+            .map(|own| fee_agreement_json(own, validities.get(&own.id), today))
+            .collect(),
         events.iter().map(fee_event_json).collect(),
         expenses.iter().map(expense_json).collect(),
     ))
@@ -342,8 +351,12 @@ fn title_entry(title: &FinanceTitle, cases: &HashMap<i64, Option<String>>) -> Va
     })
 }
 
-fn fee_agreement_json(a: &CaseFeeAgreement) -> Value {
+/// A case can have several fees at once, and the newest version is often not the only one that counts.
+fn fee_agreement_json(a: &CaseFeeAgreement, days: Option<&Validity>, today: Date) -> Value {
     json!({
+        "in_force": days.is_some_and(|days| days.covers(today)),
+        "ends_before": days.and_then(|days| days.until).map(|day| day.to_string()),
+        "never_applied": days.is_none(),
         "id": a.id,
         "fee_kind": a.fee_kind,
         "amount_cents": a.amount_cents,

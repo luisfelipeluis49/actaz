@@ -25,7 +25,7 @@ export const blockedWorkText = {
     billDifference: 'Cobrar diferença',
     billDifferenceOf: (amount: string) => `Cobrar diferença de ${amount}`,
     billDifferenceHint: (amount: string, client: string | null) =>
-        `Cria uma conta a receber de ${amount}${client ? ` de ${client}` : ''}, separada da fatura já emitida.`,
+        `Cria uma conta a receber de ${amount}${client ? ` de ${client}` : ''}, separada da cobrança já feita.`,
     differenceDue: 'Vencimento',
     createDifference: 'Criar conta a receber',
     giveUp: 'Não cobrar',

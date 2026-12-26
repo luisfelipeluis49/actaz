@@ -80,9 +80,8 @@ async fn undone_refunds(firm_id: i64) -> laravel::Result<Vec<BlockedRow>> {
              e.incurred_on::text AS done_on, NULL::integer AS minutes,
              case_expense_difference_cents(e.firm_id,e.id,TRUE)::text AS amount_cents
            FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
-           JOIN case_expense_title_links l ON l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active
-           LEFT JOIN finance_title_links tl ON tl.firm_id=l.firm_id AND tl.title_id=l.title_id
-           LEFT JOIN contacts c ON c.firm_id=tl.firm_id AND c.id=tl.contact_id
+           CROSS JOIN LATERAL case_expense_charged(e.firm_id,e.id) charged_to
+           LEFT JOIN contacts c ON c.firm_id=e.firm_id AND c.id=charged_to.contact_id
            WHERE e.firm_id={firm_id} AND EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements op
              WHERE op.firm_id=e.firm_id AND op.expense_id=e.id)
          ) charged WHERE amount_cents<>'0' ORDER BY client_name, legal_case_id, done_on, id"

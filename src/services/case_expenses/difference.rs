@@ -16,10 +16,10 @@ pub struct ShownDifference {
     pub actor_id: i64,
 }
 
-/// The expense behind a receivable: its case, the day of the cost and who was charged.
+/// The expense: its case, the day of the cost and who was charged.
 type Charged = (i64, String, i64);
 
-/// Charges the client of the receivable that has the rest of the expense. Returns the new receivable.
+/// Charges the client who has the rest of the expense, on a receivable or a statement. Returns the new receivable.
 pub async fn bill_difference(shown: &ShownDifference, due_on: &str) -> laravel::Result<i64> {
     let due = due_on
         .parse::<laravel::time::civil::Date>()
@@ -59,11 +59,9 @@ async fn lock_difference_tx(tx: &mut Transaction<'_>, shown: &ShownDifference) -
     locked.ok_or_else(|| laravel::abort(404))?;
     let owed = tx
         .query(
-            "SELECT e.legal_case_id,e.incurred_on::text,tl.contact_id,case_expense_difference_cents(e.firm_id,e.id,TRUE)
-             FROM case_expenses e
-             JOIN case_expense_title_links l ON l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active
-             JOIN finance_title_links tl ON tl.firm_id=l.firm_id AND tl.title_id=l.title_id AND tl.contact_id IS NOT NULL
-             WHERE e.firm_id=$1 AND e.id=$2",
+            "SELECT e.legal_case_id,e.incurred_on::text,charged.contact_id,case_expense_difference_cents(e.firm_id,e.id,TRUE)
+             FROM case_expenses e, case_expense_charged(e.firm_id,e.id) charged
+             WHERE e.firm_id=$1 AND e.id=$2 AND charged.contact_id IS NOT NULL",
         )
         .bind(shown.firm_id)
         .bind(shown.expense_id)

@@ -1,5 +1,6 @@
 //! A statement keeps a fee by a clause of any agreement in force on the day of the transfer (#519, ADR 0099).
 use super::authorization::create_with_agreement_and_titles;
+use super::expenses::statement_for;
 use super::*;
 use crate::common::members::member_with_permissions;
 
@@ -141,5 +142,49 @@ async fn the_form_keeps_a_fee_by_an_agreement_or_an_invoice(app: Application) ->
         .assert_status(404);
     let statements = query!("SELECT count(*) FROM client_fund_statements WHERE firm_id={firm.id}");
     assert_eq!(statements.scalar::<i64>().await?, Some(2));
+    Ok(())
+}
+
+const UNNUMBERED: &str = "Inventário ainda sem número";
+
+/// A case without a number, with fees and a statement: (case, statement).
+async fn unnumbered_case(c: &Ctx<'_>) -> laravel::Result<(i64, i64)> {
+    let (firm_id, contact_id) = (c.firm_id, Some(c.contact));
+    let case = create!(LegalCase::factory() { firm_id, contact_id, title: UNNUMBERED, case_number: None }).await?;
+    three_agreements(c, case.id).await?;
+    let money = c.fund(Some(case.id), "2027-05-10", 10_000).await?;
+    let (accounts, day) = ((c.holding, c.office), "2027-05-20");
+    let statement = statement_for(firm_id, c.admin, c.member_id, accounts, &[money], &[], day, "TRF-9").await?;
+    Ok((case.id, statement))
+}
+
+/// "Processo restrito" is for a case that the person may not see. One without a number yet has its title.
+#[laravel::test]
+async fn a_case_without_a_number_has_its_title(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let c = context(&admin, (firm.id, member_id)).await?;
+    let (case, statement) = unnumbered_case(&c).await?;
+
+    let page = app.get(PATH).acting_as(&admin).await.assert_ok().assert_inertia();
+    for list in ["cases", "retention_agreements", "receipts", "fee_choices"] {
+        let rows = page.prop(list).unwrap().as_array().unwrap().clone();
+        let own = rows
+            .iter()
+            .find(|row| [&row["id"], &row["legal_case_id"], &row["case_id"]].contains(&&json!(case)));
+        let own = own.expect(list);
+        let name = own.get("case_reference").or(own.get("reference"));
+        assert_eq!(name, Some(&json!(UNNUMBERED)), "{list}");
+    }
+    let file = app.get(format!("{PATH}/prestacoes.csv")).acting_as(&admin).await;
+    assert!(file.text().contains(UNNUMBERED), "{}", file.text());
+    // The client reads a number and never the firm's own title of the case.
+    for (path, name) in [("", json!(UNNUMBERED)), ("/imprimir", json!(null))] {
+        app.get(format!("{PATH}/prestacoes/{statement}{path}"))
+            .acting_as(&admin)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .equals("items.0.case_reference", name);
+    }
     Ok(())
 }

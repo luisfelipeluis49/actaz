@@ -61,7 +61,7 @@ struct StoredItem {
 pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementItemRow>> {
     let rows = db::query!(
         "SELECT i.receipt_id,i.origin,i.cleared_on::text AS cleared_on,i.legal_case_id,
-        CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
+        CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
         i.gross_cents::text AS gross_cents,i.fee_cents::text AS fee_cents,i.expense_cents::text AS expense_cents,
         i.tax_cents::text AS tax_cents,i.net_cents::text AS net_cents,i.case_fee_agreement_id,
         i.authorization_id,a.kind AS authorization_kind,a.document_reference_encrypted AS authorization_reference,
@@ -139,7 +139,7 @@ struct StoredExpense {
 pub async fn statement_expenses(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementExpenseRow>> {
     db::query!(
         "SELECT se.expense_id,se.amount_cents::text AS amount_cents,e.legal_case_id,
-            CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
+            CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE COALESCE(lc.case_number,lc.title) END AS case_reference,
             fc.name AS category_name,e.description_encrypted AS description,e.incurred_on::text AS incurred_on,
             proof.original_name_encrypted AS proof_reference
          FROM client_fund_statement_expenses se

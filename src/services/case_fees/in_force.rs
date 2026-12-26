@@ -106,7 +106,7 @@ fn validities(rows: &[VersionRow]) -> Vec<(&VersionRow, Validity)> {
 }
 
 impl Validity {
-    fn covers(&self, day: Date) -> bool {
+    pub fn covers(&self, day: Date) -> bool {
         self.from <= day && self.until.is_none_or(|until| day < until)
     }
 }
@@ -122,6 +122,13 @@ pub async fn current_terms(firm_id: i64, on: Date) -> laravel::Result<Vec<Curren
 /// The days of every version that ever was in force, by the id of the agreement.
 pub async fn agreement_validities(firm_id: i64) -> laravel::Result<HashMap<i64, Validity>> {
     let cases = db::transaction(async |tx| versions_tx(tx, firm_id, None).await).await?;
+    let days = cases.values().flat_map(|rows| validities(rows));
+    Ok(days.map(|(row, days)| (row.id, days)).collect())
+}
+
+/// The same for one case.
+pub async fn case_validities(firm_id: i64, case_id: i64) -> laravel::Result<HashMap<i64, Validity>> {
+    let cases = db::transaction(async |tx| versions_tx(tx, firm_id, Some(case_id)).await).await?;
     let days = cases.values().flat_map(|rows| validities(rows));
     Ok(days.map(|(row, days)| (row.id, days)).collect())
 }

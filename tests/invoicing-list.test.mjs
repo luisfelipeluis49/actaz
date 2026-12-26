@@ -85,7 +85,7 @@ await test('invoicing: an undone refund is billed apart or given up, each expens
     assert.equal(card.querySelectorAll('li').length, 2);
     assert.match(plain(card), /1 despesa · R\$ 30,00.*despesa de 10\/02\/2027, e esse reembolso foi desfeito/);
     await press('Cobrar diferença', card);
-    assert.match(plain(card), /conta a receber de R\$ 30,00 de Mário Prado, separada da fatura/);
+    assert.match(plain(card), /conta a receber de R\$ 30,00 de Mário Prado, separada da cobrança já feita/);
     await fill(field('Vencimento', card), '2027-04-10');
     await act(() =>
         card.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })),
