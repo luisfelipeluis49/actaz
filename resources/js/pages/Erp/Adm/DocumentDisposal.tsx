@@ -1,7 +1,8 @@
 import { Head, router } from '@inertiajs/react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
-import { checkClass, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
+import { checkClass, SectionCard } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { useGuardedVisit } from '../../../components/adm/useGuardedVisit';
 import { Lively } from '../../../components/motion';
 import { Badge, type BadgeTone, Button, EmptyState, FormField, Input } from '../../../components/ui';

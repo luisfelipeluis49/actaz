@@ -1,4 +1,4 @@
-import { Head, Link, usePage } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 
 import { Lively } from '../../../components/motion';
 import {
@@ -18,6 +18,7 @@ import { VaultDocumentItem, type VaultPermissions } from '../../../components/va
 import { VaultUploadForm } from '../../../components/vault/VaultUploadForm';
 import { vaultPtBR as t } from '../../../i18n/vault';
 import ErpLayout from '../../../layouts/ErpLayout';
+import { PageFlash } from '../../../components/PageFlash';
 
 interface Props {
     firm: { id: number; name: string };
@@ -31,24 +32,6 @@ interface Props {
     can_manage: boolean;
     can_manage_lifecycle: boolean;
     can_dispose: boolean;
-}
-
-function VaultNotices() {
-    const { status, errors: pageErrors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
-    return (
-        <>
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status" className="mb-5">
-                    {status}
-                </Notice>
-            )}
-            {pageErrors && Object.values(pageErrors).length > 0 && (
-                <Notice tone="danger" role="alert" className="mb-5">
-                    {Object.values(pageErrors)[0]}
-                </Notice>
-            )}
-        </>
-    );
 }
 
 /** The page as the search opens it: one document, and the way to the whole list. */
@@ -122,7 +105,7 @@ export default function Vault(props: Props) {
             actions={can_dispose && disposal}
         >
             <Head title={`${t.pageTitle} — ActaZ`} />
-            <VaultNotices />
+            <PageFlash errors="first" className="mb-5" />
             {can_manage && (
                 <VaultUploadForm options={{ kinds: props.kinds, cases: props.cases, contacts: props.contacts }} />
             )}

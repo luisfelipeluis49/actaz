@@ -1,6 +1,6 @@
 import { Head, usePage } from '@inertiajs/react';
 
-import { Notice } from '../../../components/adm/AdmUi';
+import { PageError, PageFlash } from '../../../components/PageFlash';
 import { DeliveriesTable } from '../../../components/adm/public-api/DeliveriesTable';
 import { McpSection } from '../../../components/adm/public-api/McpSection';
 import { SecretReveal } from '../../../components/adm/public-api/SecretReveal';
@@ -15,25 +15,15 @@ import ErpLayout from '../../../layouts/ErpLayout';
 
 const t = publicApiText;
 
-/** Flash `status` shared by HandleInertiaRequests, plus page-level errors (e.g. rotating a revoked token). */
+/** The answer to a save, and the errors that belong to no field (e.g. rotating a revoked token). */
 function FlashMessages() {
-    const { status, errors } = usePage<{
-        status?: string | null;
-        errors?: Record<string, string>;
-    }>().props;
-    const pageError = errors?.token ?? errors?.webhook ?? errors?.delivery ?? errors?.error ?? errors?.message;
+    const { errors } = usePage<{ errors?: Record<string, string> }>().props;
     return (
         <>
-            {typeof status === 'string' && status !== '' && (
-                <Notice tone="success" role="status">
-                    {status}
-                </Notice>
-            )}
-            {pageError && (
-                <Notice tone="danger" role="alert">
-                    {pageError}
-                </Notice>
-            )}
+            <PageFlash errors="none" />
+            <PageError>
+                {errors?.token ?? errors?.webhook ?? errors?.delivery ?? errors?.error ?? errors?.message}
+            </PageError>
         </>
     );
 }

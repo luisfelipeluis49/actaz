@@ -1,6 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 
-import { Notice } from '../../../components/adm/AdmUi';
+import { PageError, PageFlash } from '../../../components/PageFlash';
 import LeadDistribution from '../../../components/adm/LeadDistribution';
 import { InviteForm, PendingInvites } from '../../../components/adm/users/InviteSection';
 import { MembersTable } from '../../../components/adm/users/MembersTable';
@@ -21,24 +21,11 @@ interface Props {
 }
 
 function FlashMessages() {
-    const { status, errors } = usePage<{
-        status?: string;
-        errors?: Record<string, string>;
-    }>().props;
-    const toast = typeof status === 'string' ? status : null;
-    const memberError = errors?.member ?? errors?.sod ?? null;
+    const { errors } = usePage<{ errors?: Record<string, string> }>().props;
     return (
         <>
-            {toast && (
-                <Notice tone="success" role="status">
-                    {toast}
-                </Notice>
-            )}
-            {memberError && (
-                <Notice tone="danger" role="alert">
-                    {memberError}
-                </Notice>
-            )}
+            <PageFlash errors="none" />
+            <PageError>{errors?.member ?? errors?.sod}</PageError>
         </>
     );
 }

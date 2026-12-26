@@ -4,9 +4,9 @@ import { useState } from 'react';
 import { EntriesTable } from '../../../../components/calendar/EntriesTable';
 import { RevokeDialog } from '../../../../components/calendar/RevokeDialog';
 import type { CalendarEntryRow, CourtOption } from '../../../../components/calendar/types';
-import { FlashStatus } from '../../../../components/deadlines/surface';
 import { buttonClasses, EmptyState, FilterBar, FilterGroup, FilterSelect, useFilters } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -87,7 +87,7 @@ export default function CalendarIndex({ firm, entries, courts, filters, pending_
         >
             <Head title="Calendário forense — ActaZ" />
             <div className="space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 <Intro />
                 <CalendarFilters courts={courts} filters={filters} year={year} />
                 {entries.length === 0 ? (

@@ -9,6 +9,7 @@ import { TemplateCard, type TemplatePerms } from '../../../components/law/tools/
 import { Button, EmptyState, Section } from '../../../components/ui';
 import { documentTemplatesPtBR as t } from '../../../i18n/document-templates';
 import ErpLayout from '../../../layouts/ErpLayout';
+import { PageFlash } from '../../../components/PageFlash';
 
 interface Props {
     firm: { id: number; name: string };
@@ -19,25 +20,6 @@ interface Props {
     fields: { name: string; label: string; source: string }[];
     can_manage: boolean;
     can_generate: boolean;
-}
-
-function PageNotices() {
-    const { status, errors: pageErrors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
-    return (
-        <>
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status">
-                    {status}
-                </Notice>
-            )}
-            {pageErrors &&
-                Object.values(pageErrors).map((message) => (
-                    <Notice key={message} tone="danger" role="alert">
-                        {message}
-                    </Notice>
-                ))}
-        </>
-    );
 }
 
 function StarterNotice() {
@@ -128,7 +110,7 @@ export default function DocumentTemplates(props: Props) {
             <ErpLayout firmName={firm.name} title={t.choose.title} description={t.choose.description}>
                 <Head title={`${t.choose.title} — ActaZ`} />
                 <div className="space-y-6">
-                    <PageNotices />
+                    <PageFlash className="" />
                     <ChooseTemplate templates={props.templates} subject={subject} />
                 </div>
             </ErpLayout>
@@ -139,7 +121,7 @@ export default function DocumentTemplates(props: Props) {
         <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.pageDescription}>
             <Head title={`${t.pageTitle} — ActaZ`} />
             <div className="space-y-6">
-                <PageNotices />
+                <PageFlash className="" />
                 {can_manage && <StarterNotice />}
                 <FieldReference fields={props.fields} />
                 {can_manage && <ClauseSection clauses={props.clauses} categories={props.categories} />}

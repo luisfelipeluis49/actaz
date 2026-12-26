@@ -14,15 +14,10 @@ import {
     CredentialsSection,
     MonitoringSection,
 } from '../../../../components/domicilio/ClientSettings';
-import {
-    CommunicationsTable,
-    label,
-    NATURE,
-    Toast,
-    type CommunicationRow,
-} from '../../../../components/domicilio/shared';
+import { CommunicationsTable, label, NATURE, type CommunicationRow } from '../../../../components/domicilio/shared';
 import { formatIsoDateBR, formatTimestampBR } from '../../../../i18n/cases';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -90,7 +85,7 @@ export default function DomicilioShow(props: Props) {
             description={<ClientFacts client={client} />}
         >
             <Head title={`${client.legal_name} — Domicílio — ActaZ`} />
-            <Toast />
+            <FlashToast />
             {client.last_list_error && (
                 <Notice tone="danger" role="alert" className="mb-6">
                     Falha na última consulta: {client.last_list_error}

@@ -1,7 +1,8 @@
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { Notice, PageFlash, SectionCard, textLink } from '../../../components/adm/AdmUi';
+import { Notice, SectionCard, textLink } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { Lively } from '../../../components/motion';
 import { Button, FormField, Input, Select, Textarea } from '../../../components/ui';
 import { formatTimestampBR } from '../../../i18n/cases';

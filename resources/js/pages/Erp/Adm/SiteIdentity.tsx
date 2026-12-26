@@ -11,7 +11,7 @@ import {
 } from '../../../components/adm/site-identity/ToggleForms';
 import { WebsiteContentForm, WebsiteSwitch } from '../../../components/adm/site-identity/WebsiteForms';
 import type { SiteIdentityProps, Website } from '../../../components/adm/site-identity/types';
-import FlashToast from '../../../components/law/cases/FlashToast';
+import FlashToast from '../../../components/FlashToast';
 import { siteIdentityText as text } from '../../../i18n/siteIdentity';
 import ErpLayout from '../../../layouts/ErpLayout';
 

@@ -16,11 +16,11 @@ import {
 import { LeadLink } from '../../../../components/deadlines/surface';
 import CaseStatusBadge from '../../../../components/erp/CaseStatusBadge';
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import { textLinkClass } from '../../../../components/law/cases/links';
 import { retentionIsOver, useOldClosingDate } from '../../../../components/law/cases/oldClosingDate';
 import { closingDateText as text } from '../../../../i18n/case-access';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface UndatedCase {
     id: number;
@@ -130,7 +130,7 @@ export default function MissingClosingDates({ firm, cases, today }: Props) {
         >
             <Head title={`${text.pageTitle} — ActaZ`} />
             <div className="space-y-6">
-                <FlashStatus />
+                <FlashToast />
                 {cases.data.length === 0 ? (
                     <EmptyState title={text.none}>{text.noneHint}</EmptyState>
                 ) : (

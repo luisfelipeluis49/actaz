@@ -29,7 +29,7 @@ import type {
     RestrictedRow,
     WithholdingPreview,
 } from '../../../components/finance/part-b/invoicing-types';
-import FlashToast from '../../../components/law/cases/FlashToast';
+import FlashToast from '../../../components/FlashToast';
 import { RulesStart } from '../../../components/finance/part-b/useSimplesHint';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { invoicingText as text } from '../../../i18n/invoicing';

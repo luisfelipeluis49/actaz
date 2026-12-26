@@ -12,6 +12,7 @@ function record(method, url, data, options = {}) {
 }
 
 export const router = {
+    replaceProp: () => {},
     on,
     visit: (url) => globalThis.__INERTIA_CALLS__.push(['visit', url]),
     post: (url, data = {}, options) => record('post', url, data, options),

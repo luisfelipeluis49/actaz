@@ -1,6 +1,6 @@
 import { Head } from '@inertiajs/react';
 
-import { PageFlash } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { History } from '../../../components/finance/part-b/closing/History';
 import { MonthReview } from '../../../components/finance/part-b/closing/MonthReview';
 import { Months } from '../../../components/finance/part-b/closing/Months';

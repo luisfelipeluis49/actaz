@@ -1,4 +1,3 @@
-import { usePage } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 import { cn, Notice as BaseNotice, type NoticeProps, type NoticeTone, Section, Stat } from '../ui';
@@ -45,33 +44,3 @@ export function KpiCard({ label, value, tone = 'neutral' }: { label: ReactNode; 
 
 /** The default container for an ADM form or list. */
 export const SectionCard = Section;
-
-/**
- * The page's flash `status` (success) and validation errors (alert). `errors`: show "all" joined,
- * only the "first", or "none".
- */
-export function PageFlash({
-    errors: mode = 'all',
-    className = 'mb-4',
-}: {
-    errors?: 'all' | 'first' | 'none';
-    className?: string;
-}) {
-    const { status, errors } = usePage<{ status?: string; errors?: Record<string, string> }>().props;
-    const messages = mode === 'none' ? [] : Object.values(errors ?? {});
-    const error = mode === 'first' ? messages[0] : messages.join(' ');
-    return (
-        <>
-            {typeof status === 'string' && status && (
-                <Notice tone="success" role="status" className={className}>
-                    {status}
-                </Notice>
-            )}
-            {error && (
-                <Notice tone="danger" role="alert" className={className}>
-                    {error}
-                </Notice>
-            )}
-        </>
-    );
-}

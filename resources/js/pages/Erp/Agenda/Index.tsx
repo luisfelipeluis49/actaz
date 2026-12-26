@@ -22,9 +22,9 @@ import type {
     TaskCard,
 } from '../../../components/agenda/types';
 import { WeekView } from '../../../components/agenda/week/WeekView';
-import { FlashStatus } from '../../../components/deadlines/surface';
 import { Button, EmptyState, type Filters } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
+import FlashToast from '../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -182,7 +182,7 @@ export default function AgendaIndex(props: Props) {
         <ErpLayout firmName={firm.name} title={t.title} description={summaryOf(props)} actions={actions}>
             <Head title={`${t.title} — ActaZ`} />
             <div className="space-y-4">
-                <FlashStatus className="" />
+                <FlashToast />
                 <AgendaToolbar chosen={chosen} onChoose={choose} period={period} />
                 <AgendaFilterBar
                     filters={bar}

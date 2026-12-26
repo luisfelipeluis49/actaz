@@ -8,7 +8,6 @@ import BillingPlanSection from '../../../../components/law/cases/fees/BillingPla
 import DestaqueSection from '../../../../components/law/cases/fees/DestaqueSection';
 import EventsSection from '../../../../components/law/cases/fees/EventsSection';
 import ReciprocalSection from '../../../../components/law/cases/fees/ReciprocalSection';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import type {
     Agreement,
     Destaque,
@@ -18,6 +17,7 @@ import type {
     StandingFee,
 } from '../../../../components/law/cases/fees/types';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 type Props = {
     firm: { name: string };
@@ -90,7 +90,7 @@ export default function Fees(props: Props) {
             description={caseLabel}
         >
             <Head title={`Honorários — ${caseLabel}`} />
-            <FlashStatus />
+            <FlashToast />
             <CaseTabs caseId={caseId} current="honorarios" showFees />
             <FeeSections {...props} />
         </ErpLayout>
