@@ -9,9 +9,10 @@ import {
     ENTRY_TYPE_LABEL,
     formatPeriod,
 } from '../../../../components/calendar/types';
-import { FlashStatus, LeadLink } from '../../../../components/deadlines/surface';
+import { LeadLink } from '../../../../components/deadlines/surface';
 import { Button, buttonClasses, Card, EmptyState } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -88,7 +89,7 @@ export default function CalendarSuggestions({ firm, suggestions, can_manage }: P
         >
             <Head title="Sugestões do calendário — ActaZ" />
             <div className="space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 {suggestions.length === 0 ? (
                     <EmptyState title="Nenhuma sugestão pendente." />
                 ) : (

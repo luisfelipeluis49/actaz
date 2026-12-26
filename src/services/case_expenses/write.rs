@@ -3,6 +3,7 @@ use laravel::{crypt, db};
 use serde_json::json;
 
 use super::NewExpense;
+use super::difference::{ensure_no_receivable_tx, ensure_not_lowered_tx};
 use super::helpers::{
     active_payment_entry, audit, case_contact, field_error, require_expense_category, user_can_manage_tx,
     validate_expense,
@@ -191,6 +192,7 @@ async fn update_expense_tx(
     supplier: LenientEncrypted<String>,
 ) -> laravel::Result<()> {
     let current_payment = load_editable_expense_tx(tx, firm_id, expense_id, input.audit_user_id).await?;
+    ensure_not_lowered_tx(tx, (firm_id, expense_id), input.amount_cents).await?;
     ensure_update_categories_tx(tx, firm_id, input, current_payment.as_ref()).await?;
     ensure_update_accounts_tx(tx, firm_id, input, current_payment.as_ref()).await?;
     tx.query("SELECT id FROM legal_cases WHERE firm_id=$1 AND id=$2")
@@ -242,6 +244,7 @@ async fn load_editable_expense_tx(
     if expense.1.is_some() {
         return Err(field_error("expense", "A despesa está reservada em uma fatura."));
     }
+    ensure_no_receivable_tx(tx, firm_id, expense_id).await?;
     let current_payment = active_payment_entry(tx, firm_id, expense_id).await?;
     if current_payment.is_some() && !user_can_manage_tx(tx, firm_id, audit_user_id).await? {
         return Err(laravel::abort(403));

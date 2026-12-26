@@ -3,6 +3,7 @@
 use super::{
     Desk, WEDNESDAY, assert_not_disclosed, case_and_client, listed_and_restricted, sealed_case, setup_firm_and_admin,
 };
+use crate::common::encrypted::{PLACEHOLDER, lose};
 use crate::common::members::member_with_permissions;
 use crate::common::parse::{date, instant};
 use app::models::document_obligation::KIND_VALIDADE_PROCURACAO;
@@ -192,5 +193,21 @@ async fn only_members_of_the_firm_get_its_obligations(app: Application) -> larav
     assert_eq!(listed_and_restricted(&output), (0, 0));
     let desk = Desk::open(&firm, &neighbour).await?;
     desk.expect("denied", TOOL, json!({})).await?;
+    Ok(())
+}
+
+/// The words of a page about a lost text are no title: the assistant would repeat them as one (#519).
+#[laravel::test]
+async fn a_lost_title_goes_to_no_model(app: Application) -> laravel::Result<()> {
+    app.travel_to(instant(WEDNESDAY));
+    let (firm, admin, _) = setup_firm_and_admin().await?;
+    let id = seed(firm.id, &admin, "Certidão perdida", "2029-04-13", Links::default()).await?;
+    lose("document_obligations", "title_encrypted", id).await?;
+    let desk = Desk::open(&firm, &admin).await?;
+
+    let output = desk.expect("ok", TOOL, json!({})).await?;
+
+    assert_eq!(titles(&output.result), ["sem título"]);
+    assert_not_disclosed(&output, &[PLACEHOLDER]);
     Ok(())
 }

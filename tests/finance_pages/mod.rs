@@ -13,7 +13,7 @@ use app::services::{case_expenses, case_fees, finance, finance_collection, invoi
 use laravel::db::query;
 use laravel::model::create;
 use laravel::testing::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 mod access;
 mod ageing;
@@ -185,7 +185,10 @@ async fn agreement(books: &Books, case_id: i64, cents: i64) -> laravel::Result<i
             contract_filed_on: None,
             retention_clause: None,
             effective_on: "2026-01-01",
-            adds_to_previous: Some(false),
+            previous_fee: case_fees::PreviousFee {
+                adds: Some(false),
+                replaced: &[],
+            },
             membership_id: books.member,
             actor_id: books.admin.id,
         },

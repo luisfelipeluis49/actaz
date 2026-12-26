@@ -3,6 +3,7 @@ use super::super::instalments::Hold;
 use super::*;
 
 mod corrections;
+mod replaced;
 
 fn day(text: &str) -> Date {
     text.parse().expect("day")
@@ -19,6 +20,7 @@ fn terms(version: i32, kind: &str, amount_cents: i64, from: &str) -> Terms {
         amount_cents,
         effective_on: day(from),
         adds: Some(false),
+        replaced: None,
         client_id: Some(1),
     }
 }

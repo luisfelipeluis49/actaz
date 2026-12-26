@@ -13,7 +13,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
     let clients = client_choices(&ctx).await?;
     let accounts = account_choices(&ctx).await?;
     let expense_options = expense_choices(&user, &ctx).await?;
-    let fee_titles = visible_fee_titles(&user, &ctx).await?;
+    let fee_titles = visible_fee_titles(&user, &ctx, &case_options).await?;
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let bank_details = bank_details_for_clients(&ctx, &clients, can_manage).await?;
     Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
@@ -111,6 +111,7 @@ async fn case_choices(
         .filter(LegalCase::visible_to(user.id, ctx.firm.id))
         .get()
         .await?;
+    let validities = case_fees::agreement_validities(ctx.firm.id).await?;
     let mut case_options = Vec::new();
     let mut retention_agreements = Vec::new();
     for case in cases {
@@ -121,7 +122,7 @@ async fn case_choices(
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_case_option").await?;
         }
-        push_retention_choices(ctx, &case, &reference, &mut retention_agreements).await?;
+        push_retention_choices(ctx, &case, (&reference, &validities), &mut retention_agreements).await?;
         case_options.push(CaseChoice {
             id: case.id,
             contact_id: case.contact_id,
@@ -131,21 +132,26 @@ async fn case_choices(
     Ok((case_options, retention_agreements))
 }
 
+/// The agreements with a clause, each with its days: the form offers those in force on the day of the transfer.
 async fn push_retention_choices(
     ctx: &FirmContext,
     case: &LegalCase,
-    reference: &str,
+    (reference, validities): (&str, &HashMap<i64, case_fees::Validity>),
     out: &mut Vec<RetentionAgreementChoice>,
 ) -> laravel::Result<()> {
     for agreement in case_fees::agreements(ctx.firm.id, case.id).await? {
         if agreement.has_retention_clause
             && let Some(contact_id) = agreement.client_contact_id
+            && let Some(days) = validities.get(&agreement.id)
         {
             out.push(RetentionAgreementChoice {
                 id: agreement.id,
                 legal_case_id: agreement.legal_case_id,
                 contact_id,
                 version: agreement.version,
+                fee_kind: agreement.fee_kind,
+                valid_from: days.from.to_string(),
+                valid_until: days.until.map(|day| day.to_string()),
                 case_reference: reference.to_owned(),
                 reference: agreement
                     .contract_reference
@@ -201,14 +207,33 @@ async fn expense_choices(user: &User, ctx: &FirmContext) -> laravel::Result<Vec<
     Ok(expense_options)
 }
 
+/// An open fee title, with the cases of its invoice that the person may see.
+#[derive(serde::Serialize)]
+struct FeeTitleOption {
+    #[serde(flatten)]
+    title: client_funds::FeeRetentionTitleChoice,
+    case_ids: Vec<i64>,
+}
+
 async fn visible_fee_titles(
     user: &User,
     ctx: &FirmContext,
-) -> laravel::Result<Vec<client_funds::FeeRetentionTitleChoice>> {
+    visible_cases: &[CaseChoice],
+) -> laravel::Result<Vec<FeeTitleOption>> {
+    let mut billed = client_funds::cases_of_invoiced_titles(ctx.firm.id).await?;
+    billed.retain(|(_, case_id)| visible_cases.iter().any(|case| case.id == *case_id));
+    let option = |title: client_funds::FeeRetentionTitleChoice| FeeTitleOption {
+        case_ids: billed
+            .iter()
+            .filter(|(id, _)| *id == title.id)
+            .map(|(_, case)| *case)
+            .collect(),
+        title,
+    };
     let mut fee_titles = Vec::new();
     for title in client_funds::open_fee_retention_titles(ctx.firm.id).await? {
         let Some(case_id) = title.legal_case_id else {
-            fee_titles.push(title);
+            fee_titles.push(option(title));
             continue;
         };
         if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
@@ -218,7 +243,7 @@ async fn visible_fee_titles(
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_fee_title").await?;
         }
-        fee_titles.push(title);
+        fee_titles.push(option(title));
     }
     Ok(fee_titles)
 }

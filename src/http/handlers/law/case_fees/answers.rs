@@ -15,6 +15,8 @@ pub(super) struct PreviousFeeForm {
     /// `substitui` or `soma`.
     #[validate(required.message("Diga se este valor substitui o anterior ou se soma a ele."))]
     previous_fee: String,
+    /// As in the form of a new version.
+    replaced_versions: Option<Vec<i32>>,
 }
 
 /// Whether a new fee comes on top of the one before it; `None` for anything but the two answers.
@@ -46,6 +48,10 @@ pub(super) async fn answer_previous_fee(
     let form: PreviousFeeForm = request.validate().await?;
     let message = "Diga se este valor substitui o anterior ou se soma a ele.";
     let adds = adds(&form.previous_fee).ok_or_else(|| field_error("previous_fee", message))?;
-    case_fees::answer_previous_fee(ctx.firm.id, (case_id, agreement_id), adds, user.id).await?;
+    let said = case_fees::PreviousFee {
+        adds: Some(adds),
+        replaced: form.replaced_versions.as_deref().unwrap_or_default(),
+    };
+    case_fees::answer_previous_fee(ctx.firm.id, (case_id, agreement_id), said, user.id).await?;
     Ok(Redirect::to(case_fees_path(case_id)).with("status", "Resposta sobre o valor anterior salva."))
 }

@@ -23,6 +23,10 @@ async fn testing_representative(client: &DomicilioClient, user_id: i64) -> larav
         .ok_or_else(|| super::field_error("connection", "Cadastre ao menos um representante antes de testar."))
 }
 
+fn connection_failed(reason: &str) -> laravel::Error {
+    super::field_error("connection", &format!("Falha na conexão: {reason}"))
+}
+
 pub async fn store(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
@@ -56,8 +60,8 @@ pub async fn store(
     )
     .await?;
 
-    Ok(match result {
-        Ok(_) => Redirect::back().with("status", "Conexão com o Domicílio funcionando."),
-        Err(error) => Redirect::back().with("status", format!("Falha na conexão: {}", error.message_pt())),
-    })
+    match result {
+        Ok(_) => Ok(Redirect::back().with("status", "Conexão com o Domicílio funcionando.")),
+        Err(error) => Err(connection_failed(&error.message_pt())),
+    }
 }

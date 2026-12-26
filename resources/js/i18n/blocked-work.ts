@@ -19,6 +19,20 @@ export const blockedWorkText = {
     openCase: 'Abrir cadastro do processo',
     noReceipt: 'Falta o comprovante da despesa.',
     openExpenses: 'Abrir despesas do processo',
+    /** `incurred`: the day of the expense, which tells it from others of the case. */
+    undoneRefund: (incurred: string) =>
+        `A parte contrária tinha reembolsado parte da despesa de ${incurred}, e esse reembolso foi desfeito depois da cobrança. Falta cobrar esta diferença do cliente.`,
+    billDifference: 'Cobrar diferença',
+    billDifferenceOf: (amount: string) => `Cobrar diferença de ${amount}`,
+    billDifferenceHint: (amount: string, client: string | null) =>
+        `Cria uma conta a receber de ${amount}${client ? ` de ${client}` : ''}, separada da fatura já emitida.`,
+    differenceDue: 'Vencimento',
+    createDifference: 'Criar conta a receber',
+    giveUp: 'Não cobrar',
+    giveUpOf: (amount: string) => `Não cobrar a diferença de ${amount}`,
+    giveUpTitle: (amount: string) => `Não cobrar ${amount}?`,
+    giveUpDescription: 'O escritório fica com este custo, e a diferença sai da lista. Não é possível desfazer.',
+    giveUpFailed: 'A diferença não foi alterada',
     noPlan: 'Ninguém disse ainda quando cobrar este honorário.',
     differentPlan: 'As parcelas não somam o que falta cobrar deste honorário.',
     unanswered: 'O novo valor combinado não diz se substitui o anterior ou se soma a ele.',

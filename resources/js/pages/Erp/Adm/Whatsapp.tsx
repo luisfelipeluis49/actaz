@@ -1,7 +1,8 @@
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { ComponentProps, FormEvent } from 'react';
 
-import { Notice, PageFlash } from '../../../components/adm/AdmUi';
+import { Notice } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { useGuardedVisit } from '../../../components/adm/useGuardedVisit';
 import {
     CheckAgain,

@@ -5,13 +5,13 @@ import { AskAssistant } from '@/components/assistant/AskAssistant';
 import { buttonClasses } from '@/components/ui';
 
 import Pagination, { type PaginatorLink } from '../../../../components/erp/Pagination';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import DismissDialog from '../../../../components/stagnation/DismissDialog';
 import StagnationFilters, { type StagnationFilterValues } from '../../../../components/stagnation/StagnationFilters';
 import StagnationTable from '../../../../components/stagnation/StagnationTable';
 import type { StagnationAlertRow } from '../../../../components/stagnation/types';
 import { stagnationStrings as t } from '../../../../i18n/stagnation';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -53,7 +53,7 @@ export default function StagnationIndex({ firm, alerts, filters, practice_areas,
         >
             <Head title={`${t.title} — ActaZ`} />
             <div className="space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 <StagnationFilters filters={filters} practiceAreas={practice_areas} />
                 <StagnationTable
                     rows={alerts.data}

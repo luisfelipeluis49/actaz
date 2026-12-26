@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use crate::support::lenient_encrypted::LenientEncrypted;
 
+mod difference;
 mod helpers;
 mod opponent;
 mod queries;
@@ -13,6 +14,7 @@ mod settlement;
 mod write;
 mod write_cancel;
 
+pub use difference::{ShownDifference, bill_difference, give_up_difference};
 pub use opponent::opponent_reimbursement;
 pub use queries::{has_active_payment_entry, list, list_unbilled_reimbursable, one, unbilled_reimbursable_by_case};
 pub use receipts::{
@@ -21,8 +23,8 @@ pub use receipts::{
 };
 pub use reimbursement::request_reimbursement;
 pub(crate) use settlement::{
-    allocate_settlement_tx, lock_title_expenses_tx, restore_client_fund_expense_tx, settle_client_fund_expense_tx,
-    sync_title_lifecycle_tx,
+    UndoneRefund, allocate_settlement_tx, lock_title_expenses_tx, reopen_refunded_expense_tx,
+    restore_client_fund_expense_tx, settle_client_fund_expense_tx, sync_title_lifecycle_tx,
 };
 pub use write::{create, update};
 pub use write_cancel::cancel;

@@ -2,6 +2,7 @@ use laravel::db::Transaction;
 use laravel::{crypt, db};
 use serde_json::json;
 
+use super::difference::ensure_no_receivable_tx;
 use super::helpers::{active_payment_entry, audit, field_error, user_can_manage_tx};
 use super::write::CurrentPayment;
 use crate::services::finance;
@@ -79,6 +80,7 @@ async fn load_cancellable_expense_tx(
     if invoice_id.is_some() {
         return Err(field_error("expense", "A despesa está reservada em uma fatura."));
     }
+    ensure_no_receivable_tx(tx, firm_id, expense_id).await?;
     let payment = active_payment_entry(tx, firm_id, expense_id).await?;
     if payment.is_some() && !user_can_manage_tx(tx, firm_id, audit_user_id).await? {
         return Err(laravel::abort(403));

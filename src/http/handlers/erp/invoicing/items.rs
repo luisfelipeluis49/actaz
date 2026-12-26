@@ -1,6 +1,7 @@
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, LegalCase, SealedCaseView, User};
 use crate::services::{case_expenses, invoicing};
+use crate::support::lenient_encrypted::NotThePlaceholder;
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::prelude::*;
@@ -116,7 +117,7 @@ pub(super) async fn add_manual_item(
 #[serde(deny_unknown_fields)]
 pub(super) struct ItemTextForm {
     /// Empty brings the generic text back.
-    #[validate(max_length(300))]
+    #[validate(max_length(300), NotThePlaceholder)]
     text: Option<String>,
 }
 

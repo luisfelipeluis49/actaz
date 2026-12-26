@@ -1,8 +1,10 @@
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { EventTargetField } from '../../../law/cases/fees/EventTarget';
+import { kinds } from '../../../law/cases/fees/types';
 import { Button, Card, cn, FormField, Input, Select } from '../../../ui';
-import { checkboxClass, MutedText, SectionTitle } from '../shared';
+import { checkboxClass, MutedText, optionClass, SectionTitle } from '../shared';
+import { FeeRetentionOptions } from './FeeRetentionOptions';
 import { AccountSelect, Refusals, SelectField } from './FundsFields';
 import { authorizationKindLabel, type ClientFundsProps } from './funds-types';
 import { targetsOf } from './StatementFee';
@@ -12,7 +14,6 @@ type Props = { props: ClientFundsProps; builder: StatementBuilder };
 const money = formatFinanceCents;
 /** An amount of the preview; a dash while the typed text is unclear, so that no total looks final. */
 const known = (cents: bigint | null) => (cents === null ? '—' : money(cents.toString()));
-const optionClass = 'flex min-h-11 items-center gap-3 rounded-control border border-border bg-surface p-3 text-sm';
 
 function ReceiptSelection({ props, builder }: Props) {
     return (
@@ -89,22 +90,24 @@ function AuthorizationUsedField({ builder }: { builder: StatementBuilder }) {
 }
 
 function CaseFeeAgreementField({ builder }: { builder: StatementBuilder }) {
-    const { statementForm: form } = builder;
+    const { statementForm: form, retentionAgreementsForSelection: agreements } = builder;
+    const hint = `${agreements.length > 1 ? `${text.severalFeeAgreements} ` : ''}${text.caseFeeAgreementExplanation}`;
     const onChange = (value: string) => {
         form.setData('case_fee_agreement_id', value);
         if (value) form.setData('authorization_id', '');
     };
     return (
-        <FormField id="case-fee-retention" label={text.caseFeeAgreementUsed} hint={text.caseFeeAgreementExplanation}>
+        <FormField id="case-fee-retention" label={text.caseFeeAgreementUsed} hint={hint}>
             <Select
                 required={builder.retentionBasisMissing}
                 value={form.data.case_fee_agreement_id}
                 onChange={(event) => onChange(event.target.value)}
             >
                 <option value="">{text.selectIfRetained}</option>
-                {builder.retentionAgreementsForSelection.map((agreement) => (
+                {agreements.map((agreement) => (
                     <option key={agreement.id} value={agreement.id}>
-                        {agreement.reference} · v{agreement.version} · {agreement.case_reference}
+                        {agreement.reference} · {kinds[agreement.fee_kind] ?? agreement.fee_kind} · v{agreement.version}{' '}
+                        · {agreement.case_reference}
                     </option>
                 ))}
             </Select>
@@ -175,7 +178,7 @@ function TransferDateProofFields({ builder }: { builder: StatementBuilder }) {
                     type="date"
                     required
                     value={form.data.transferred_on}
-                    onChange={(event) => form.setData('transferred_on', event.target.value)}
+                    onChange={(event) => builder.setTransferDay(event.target.value)}
                 />
             </FormField>
             <FormField label={text.proofReference} error={form.errors.proof_reference}>
@@ -268,10 +271,12 @@ export function StatementBuilderSection({ props, builder }: Props) {
             <form onSubmit={builder.submitStatement} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <MoneyFields builder={builder} />
                 <TransferFields props={props} builder={builder} />
+                <FeeRetentionOptions builder={builder} />
                 <StatementSummary builder={builder} />
                 <Refusals errors={statementForm.errors} shown={SHOWN} />
                 <Button
                     type="submit"
+                    className="sm:col-span-2 sm:justify-self-start"
                     disabled={
                         statementForm.processing || builder.sending || !picked.length || (net !== null && net < 0n)
                     }

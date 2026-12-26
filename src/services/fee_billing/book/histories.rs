@@ -8,6 +8,8 @@ use laravel::time::ToSpan;
 use super::super::claims::ChargedBy;
 use super::super::instalments::Hold;
 use super::super::replan::{Refusal, Said};
+use super::super::standing::{standing, ticked};
+use super::super::terms::mixes_clients;
 use super::*;
 
 mod checks;
@@ -118,7 +120,7 @@ impl History {
 
     /// Often on the first day of an older version, as when somebody corrects one.
     fn agree(&mut self) {
-        if self.book.terms.len() >= 6 {
+        if self.book.terms.len() >= 7 {
             return;
         }
         let kinds = [FIXED, FIXED, FIXED, MONTHLY, MONTHLY, "hora"];
@@ -129,7 +131,7 @@ impl History {
         let effective_on = older.filter(|_| self.dice.one_in(3)).unwrap_or(near);
         let adds = match self.dice.below(8) {
             0 => None,
-            1..=2 => Some(true),
+            1..=3 => Some(true),
             _ => Some(false),
         };
         let terms = Terms {
@@ -141,20 +143,46 @@ impl History {
             },
             fee_kind,
             effective_on,
+            replaced: self.ticks(adds, &self.book.terms.clone()),
             adds,
             client_id: self.book.client_id,
         };
+        let mut agreed = self.book.terms.clone();
+        agreed.push(terms.clone());
+        if mixes_clients(&agreed) {
+            return self.tell(format!("refused: {terms:?}"));
+        }
         self.tell(format!("{terms:?}"));
-        self.book.terms.push(terms);
+        self.book.terms = agreed;
+    }
+
+    /// Some of the fees that stand, as the form lists them. Older agreements have no list: they replaced everything.
+    fn ticks(&mut self, adds: Option<bool>, older: &[Terms]) -> Option<Vec<i32>> {
+        let fees = standing(older);
+        if adds != Some(false) || fees.len() < 2 || self.dice.one_in(5) {
+            return None;
+        }
+        let sure = self.dice.below(fees.len() as i64) as usize;
+        let meant = fees.iter().enumerate();
+        let meant = meant.filter(|(index, _)| *index == sure || self.dice.one_in(3));
+        let newest: Vec<i32> = meant.map(|(_, fee)| fee.newest()).collect();
+        ticked(&fees, &newest)
     }
 
     fn answer(&mut self) {
         let Some(version) = self.book.unanswered(self.today).map(|terms| terms.version) else {
             return;
         };
-        let adds = self.dice.one_in(2);
-        self.tell(format!("version {version} adds: {adds}"));
-        self.book.terms[version as usize - 1].adds = Some(adds);
+        let mut agreed = self.book.terms.clone();
+        let (older, later) = agreed.split_at_mut(version as usize - 1);
+        later[0].adds = Some(self.dice.one_in(2));
+        later[0].replaced = self.ticks(later[0].adds, older);
+        let said = format!("version {version}: {:?} {:?}", later[0].adds, later[0].replaced);
+        if mixes_clients(&agreed) {
+            return self.tell(format!("refused: {said}"));
+        }
+        self.tell(said);
+        self.book.terms = agreed;
     }
 
     /// Saves the form just as the page fills it, with some of the choices that a person has.

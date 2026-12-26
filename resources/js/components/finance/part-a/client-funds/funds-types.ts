@@ -49,6 +49,10 @@ export type RetentionAgreement = {
     legal_case_id: number;
     contact_id: number;
     version: number;
+    fee_kind: string;
+    /** Its days, `yyyy-mm-dd`; `valid_until` is the first one without it. */
+    valid_from: string;
+    valid_until: string | null;
     case_reference: string;
     reference: string;
 };
@@ -56,7 +60,14 @@ export type Client = { id: number; name: string };
 export type Case = { id: number; contact_id: number | null; reference: string };
 export type Account = { id: number; name: string; kind: string; active: boolean };
 export type FundExpense = { id: number; contact_id: number; client_name: string; amount_cents: string };
-export type FeeTitle = { id: number; contact_id: number; legal_case_id: number | null; outstanding_cents: string };
+export type FeeTitle = {
+    id: number;
+    contact_id: number;
+    legal_case_id: number | null;
+    /** The title of an invoice names no case: these are the cases that the invoice has. */
+    case_ids: number[];
+    outstanding_cents: string;
+};
 export type ClientFundsProps = {
     firm: { name: string };
     receipts: Receipt[];

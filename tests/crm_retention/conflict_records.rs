@@ -353,7 +353,8 @@ async fn the_record_of_an_ex_client_keeps_the_registered_document(_: Application
     Ok(())
 }
 
-/// The conflict check goes on finding the other side by its name when no key opens the number (#519).
+/// The conflict check goes on finding the other side by its name, and by the index of the number, when no key opens the
+/// number itself (#519).
 #[laravel::test]
 async fn an_unreadable_number_of_the_other_side_does_not_stop_the_deletion(app: Application) -> laravel::Result<()> {
     let firm_id = seed().await?;
@@ -373,6 +374,11 @@ async fn an_unreadable_number_of_the_other_side_does_not_stop_the_deletion(app: 
         .scalar::<i64>()
         .await?;
     assert_eq!(kept, Some(1));
+    let index =
+        query!("SELECT opposing_parties->0->>'document_index' FROM crm_conflict_records WHERE firm_id = {firm_id}")
+            .scalar::<String>()
+            .await?;
+    assert_eq!(index, Some("a".repeat(64)), "the number goes on answering the checks");
     let page = app.get("/erp/crm/registros-de-conflito").acting_as(&admin).await;
     page.assert_ok();
     assert!(page.text().contains("Parte de Teste"), "client {id}");

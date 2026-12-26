@@ -31,6 +31,24 @@ pub async fn open_fee_retention_titles(firm_id: i64) -> laravel::Result<Vec<FeeR
         .select_as::<FeeRetentionTitleChoice>().await
 }
 
+/// Each open title of an invoice with each case that the invoice has: the title itself names no case.
+pub async fn cases_of_invoiced_titles(firm_id: i64) -> laravel::Result<Vec<(i64, i64)>> {
+    db::query!(
+        "SELECT DISTINCT t.id, billed.case_id
+         FROM finance_titles t
+         JOIN invoices i ON i.firm_id=t.firm_id AND i.receivable_title_id=t.id AND i.status='emitida'
+         JOIN invoice_items ii ON ii.firm_id=i.firm_id AND ii.invoice_id=i.id
+         LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
+         LEFT JOIN case_expenses ce ON ce.firm_id=ii.firm_id AND ce.id=ii.case_expense_id
+         CROSS JOIN LATERAL (VALUES (te.legal_case_id),(ce.legal_case_id),(ii.fee_case_id)) billed(case_id)
+         WHERE t.firm_id={firm_id} AND t.kind='receber' AND t.status IN ('aberto','parcial')
+           AND billed.case_id IS NOT NULL
+         ORDER BY t.id, billed.case_id"
+    )
+    .select_as::<(i64, i64)>()
+    .await
+}
+
 /// Current open liability grouped by client and linked case. Reversed receipts and statements do not contribute.
 pub async fn client_fund_subledger(firm_id: i64) -> laravel::Result<Vec<ClientFundSubledgerBalance>> {
     db::query!(

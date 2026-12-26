@@ -31,7 +31,10 @@ async fn unsigned_agreement(
             contract_filed_on: None,
             retention_clause: None,
             effective_on: "2027-01-01",
-            adds_to_previous: Some(false),
+            previous_fee: case_fees::PreviousFee {
+                adds: Some(false),
+                replaced: &[],
+            },
             membership_id: membership,
             actor_id: admin.id,
         },
@@ -62,7 +65,10 @@ async fn signed_agreement(
             contract_filed_on: Some("2027-01-12"),
             retention_clause: None,
             effective_on: "2027-01-10",
-            adds_to_previous: Some(false),
+            previous_fee: case_fees::PreviousFee {
+                adds: Some(false),
+                replaced: &[],
+            },
             membership_id: membership,
             actor_id: admin.id,
         },

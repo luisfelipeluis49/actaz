@@ -1,7 +1,7 @@
 import { Link } from '@inertiajs/react';
 
 import { formatIsoDateBR } from '../../i18n/cases';
-import { FlashStatus, linkClass } from '../deadlines/surface';
+import { linkClass } from '../deadlines/surface';
 import { Table, TableBody, TableCell, TableHead, TableHeaderCell } from '../ui';
 
 /** One Domicílio communication as listed (metadata only: no content, no links). */
@@ -63,11 +63,6 @@ export function label(map: Record<string, string>, value: string | null | undefi
         return '—';
     }
     return map[value] ?? value;
-}
-
-/** The server's flash status (kept as `Toast` for the Domicílio pages). */
-export function Toast() {
-    return <FlashStatus />;
 }
 
 const COLUMNS = ['Enviada em', 'Tipo', 'Empresa', 'Processo', 'Situação no Domicílio', 'Acompanhamento', 'Prazo fatal'];

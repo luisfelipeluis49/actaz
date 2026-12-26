@@ -42,7 +42,7 @@ export type BlockedItem = {
     case_label: string;
     client_id: number | null;
     client_name: string | null;
-    missing: 'sem_contato' | 'contato_lead' | 'sem_comprovante' | MissingFee;
+    missing: 'sem_contato' | 'contato_lead' | 'sem_comprovante' | 'reembolso_desfeito' | MissingFee;
     done_on: string;
     minutes: number | null;
     amount_cents: string;

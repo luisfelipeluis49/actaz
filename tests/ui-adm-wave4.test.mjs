@@ -18,9 +18,9 @@ const Disposal = await load('DocumentDisposal.tsx', 'disposal');
 
 const firm = { id: 1, name: 'Souza Advogados', crm_auto_distribution_enabled: false };
 
-async function render(Page, props) {
+async function render(Page, props, flashed = {}) {
     installDom();
-    setPage({ url: '/adm', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: [] } } });
+    setPage({ url: '/adm', props: { auth: { user: { id: 1, name: 'Ana' }, permissions: [] }, ...flashed } });
     return mount(h(Page, { firm, ...props }));
 }
 
@@ -213,4 +213,25 @@ await test('SiteIdentity prints exactly one page title', async () => {
         h(Page, { firm_id: 1, firm_name: 'Souza', identity, theme, theme_presets: [], font_pair_presets: [] }),
     );
     assert.equal(view.container.querySelectorAll('h1').length, 1);
+});
+
+await test('a save far down the page is answered in view: a toast, or the error scrolled to', async () => {
+    const top = () => document.querySelector('main');
+    await render(Users, usersProps, { status: 'Perfil atualizado.' });
+    const answers = [...document.querySelectorAll('[role="status"]')].filter((e) => /atualizado/.test(e.textContent));
+    assert.equal(answers.length, 1);
+    assert.ok(!top().contains(answers[0]), 'not a line at the top of the page');
+
+    installDom();
+    const shown = [];
+    window.HTMLElement.prototype.scrollIntoView = function () {
+        shown.push(this.textContent);
+    };
+    setPage({
+        url: '/adm',
+        props: { auth: { user: null, permissions: [] }, errors: { member: 'Outra pessoa mudou.' } },
+    });
+    await mount(h(Users, { firm, ...usersProps }));
+    assert.equal(top().querySelector('[role="alert"]').textContent, 'Outra pessoa mudou.');
+    assert.deepEqual(shown, ['Outra pessoa mudou.']);
 });

@@ -14,13 +14,13 @@ import { ReceiptFormSection } from '../../../components/finance/part-a/client-fu
 import { StatementBuilderSection } from '../../../components/finance/part-a/client-funds/StatementBuilderSection';
 import { useStatementBuilder } from '../../../components/finance/part-a/client-funds/useStatementBuilder';
 
-/** The receipt form and the statement builder share one draft, inside the shell's confirm dialog. */
+/** The statement builder keeps its draft here, inside the shell's confirm dialog. */
 function ClientFundsWorkspace(props: ClientFundsProps) {
     const builder = useStatementBuilder(props);
     return (
         <div className="space-y-8">
             <BalancesSection balances={props.balances} />
-            {props.can_manage && <ReceiptFormSection props={props} builder={builder} />}
+            {props.can_manage && <ReceiptFormSection props={props} />}
             <ReceiptsSection receipts={props.receipts} />
             {props.can_manage && <AuthorizationSection props={props} />}
             {props.can_manage && <StatementBuilderSection props={props} builder={builder} />}

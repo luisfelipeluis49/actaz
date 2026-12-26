@@ -58,29 +58,38 @@ async fn load_tx(tx: &mut Transaction<'_>, firm_id: i64, case_id: Option<i64>) -
 
 type Scope = (i64, Option<i64>);
 
+type TermsRow = (i64, i32, String, i64, Date, Option<bool>, Option<String>, Option<i64>);
+
 async fn load_terms_tx(tx: &mut Transaction<'_>, (firm_id, case_id): Scope, books: &mut Books) -> laravel::Result<()> {
     let rows = tx
         .query(
-            "SELECT legal_case_id,version,fee_kind,COALESCE(amount_cents,0),effective_on,adds_to_previous,client_contact_id
+            "SELECT legal_case_id,version,fee_kind,COALESCE(amount_cents,0),effective_on,adds_to_previous,
+               array_to_string(replaced_versions,','),client_contact_id
              FROM case_fee_agreements
              WHERE firm_id=$1 AND ($2::bigint IS NULL OR legal_case_id=$2) AND fee_kind<>'exito'
              ORDER BY legal_case_id,version",
         )
         .bind(firm_id)
         .bind(case_id)
-        .select_as::<(i64, i32, String, i64, Date, Option<bool>, Option<i64>)>()
+        .select_as::<TermsRow>()
         .await?;
-    for (case, version, fee_kind, amount_cents, effective_on, adds, client_id) in rows {
+    for (case, version, fee_kind, amount_cents, effective_on, adds, replaced, client_id) in rows {
         books.entry(case).or_default().terms.push(Terms {
             version,
             fee_kind,
             amount_cents,
             effective_on,
             adds,
+            replaced: replaced.as_deref().map(read_versions),
             client_id,
         });
     }
     Ok(())
+}
+
+/// A list of versions as `array_to_string` gives it.
+pub(crate) fn read_versions(list: &str) -> Vec<i32> {
+    list.split(',').filter_map(|version| version.parse().ok()).collect()
 }
 
 /// The client of each case, and whether it ended, with the day when somebody wrote it down.

@@ -1,9 +1,10 @@
 //! One text of an invoice that no key opens (#519): the invoice opens on both sides, and no page or PDF for the client
 //! carries the words that are meant for staff.
+use super::agreed_fees::scene;
 use super::client_document::{choose_account, issued_hour};
 use super::client_portal::{open, shown};
 use super::*;
-use crate::common::encrypted::{PLACEHOLDER, lose};
+use crate::common::encrypted::{PLACEHOLDER, lose, stored};
 use crate::common::pdf::fake_renderer;
 use app::support::lenient_encrypted::UNAVAILABLE_TO_CLIENT;
 
@@ -47,5 +48,35 @@ async fn a_lost_pix_key_is_left_out_of_the_invoice(app: Application) -> laravel:
     let payment = page.assert_inertia().prop("payment").expect("payment").to_string();
     assert!(payment.contains("998877"), "{payment}");
     assert!(!payment.contains(PLACEHOLDER) && !payment.contains(PIX), "{payment}");
+    Ok(())
+}
+
+/// The field of a lost text is empty because of the fault: a save of it as it is takes nothing away.
+#[laravel::test]
+async fn an_empty_field_takes_no_lost_text_of_a_draft_away(app: Application) -> laravel::Result<()> {
+    let s = scene(&app).await?;
+    let entry = approved_entry(s.firm.id, s.admin.id, s.case.id, 35_000).await?;
+    let (firm, client, actor) = (s.firm.id, s.client.id, s.admin.id);
+    let draft = invoicing::create_draft(firm, client, &[entry], "2027-03-01", false, None, None, actor).await?;
+    let item = invoicing::draft_items(firm, draft, (0, false)).await?.remove(0).id;
+    let kept = lose("invoice_items", "description", item).await?;
+    let path = format!("/erp/financeiro/faturamento/{draft}/itens/{item}/texto");
+    let save = async |text: &str| app.patch(&path).acting_as(&s.admin).json(json!({ "text": text })).await;
+
+    for typed in ["", "  ", PLACEHOLDER] {
+        save(typed).await.assert_invalid(&["text"]);
+        assert_eq!(
+            stored("invoice_items", "description", item).await?.as_ref(),
+            Some(&kept)
+        );
+    }
+
+    save("Audiência de conciliação").await.assert_redirect();
+    let texts = invoicing::draft_items(firm, draft, (0, false)).await?;
+    assert_eq!(texts[0].description, "Audiência de conciliação");
+    // A text that can be read goes back to the generic one, as before.
+    save("").await.assert_redirect();
+    let texts = invoicing::draft_items(firm, draft, (0, false)).await?;
+    assert_eq!(texts[0].description, invoicing::GENERIC_SERVICE);
     Ok(())
 }

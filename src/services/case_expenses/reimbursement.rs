@@ -113,12 +113,13 @@ pub(super) async fn lock_firm_tx(tx: &mut Transaction<'_>, firm_id: i64) -> lara
 }
 
 /// The firm's reimbursement income category, which must be active.
-async fn reimbursement_category_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<i64> {
+pub(super) async fn reimbursement_category_tx(tx: &mut Transaction<'_>, firm_id: i64) -> laravel::Result<i64> {
     tx.query("SELECT id FROM finance_categories WHERE firm_id=$1 AND code='reembolso_despesas' AND nature='receita' AND active FOR SHARE")
         .bind(firm_id).scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))
 }
 
-/// Loads each selected expense with the amount still owed on it (its advance minus what the opponent already paid).
+/// Loads each selected expense with the amount still owed on it (its advance minus what the opponent paid and what was
+/// settled as a difference).
 async fn load_selected_expenses_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -126,10 +127,8 @@ async fn load_selected_expenses_tx(
 ) -> laravel::Result<Vec<SelectedExpense>> {
     let mut selected = Vec::new();
     for &expense_id in ids {
-        let row = tx.query("SELECT e.amount_cents,e.funding_state,e.status,e.reimbursable,e.incurred_on::text,lc.contact_id,e.invoice_id FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
+        let row = tx.query("SELECT case_expense_outstanding_cents(e.firm_id,e.id),e.funding_state,e.status,e.reimbursable,e.incurred_on::text,lc.contact_id,e.invoice_id FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id WHERE e.firm_id=$1 AND e.id=$2 FOR UPDATE OF e")
             .bind(firm_id).bind(expense_id).select_one_as::<(i64,String,String,bool,String,Option<i64>,Option<i64>)>().await?.ok_or_else(|| laravel::abort(404))?;
-        let already_received = tx.query("SELECT COALESCE(sum(op.firm_cents) FILTER (WHERE op.firm_entry_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint FROM case_expense_opponent_reimbursements op WHERE op.firm_id=$1 AND op.expense_id=$2")
-            .bind(firm_id).bind(expense_id).scalar::<i64>().await?.unwrap_or(0);
         let receipt = expense_flag_tx(
             tx,
             "SELECT EXISTS(SELECT 1 FROM case_expense_receipts WHERE firm_id=$1 AND expense_id=$2)",
@@ -146,7 +145,7 @@ async fn load_selected_expenses_tx(
         .await?;
         selected.push(SelectedExpense {
             id: expense_id,
-            remaining_cents: row.0.saturating_sub(already_received),
+            remaining_cents: row.0,
             funding_state: row.1,
             status: row.2,
             reimbursable: row.3,

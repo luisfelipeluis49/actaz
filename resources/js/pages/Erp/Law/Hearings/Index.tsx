@@ -10,9 +10,9 @@ import { ExaminationsTable, HearingsTable } from '../../../../components/hearing
 import ExaminationDialog from '../../../../components/hearings/ExaminationDialog';
 import HearingDialog from '../../../../components/hearings/HearingDialog';
 import type { CaseOption, ExaminationView, HearingView, MemberOption } from '../../../../components/hearings/types';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import { hearingStrings as t } from '../../../../i18n/hearings';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -135,7 +135,7 @@ export default function Index({ firm, filters, period, hearings, examinations, c
         >
             <Head title={`${t.pageTitle} — ActaZ`} />
             <div className="space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 <AgendaFilters filters={filters} cases={cases} members={members} />
                 <Listings
                     kind={filters.kind}

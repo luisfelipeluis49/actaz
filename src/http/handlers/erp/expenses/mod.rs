@@ -2,6 +2,7 @@ use laravel::http::UploadedFile;
 use laravel::prelude::*;
 use serde_json::Value;
 
+mod difference;
 mod list;
 mod receipts;
 mod reimburse;
@@ -27,6 +28,11 @@ pub fn routes(route: &mut Router) {
     route.post(
         "/erp/financeiro/despesas/{id}/reembolso-parte-contraria",
         opponent_reimbursement,
+    );
+    route.post("/erp/financeiro/despesas/{id}/diferenca", difference::bill);
+    route.post(
+        "/erp/financeiro/despesas/{id}/diferenca/desistencia",
+        difference::give_up,
     );
 }
 

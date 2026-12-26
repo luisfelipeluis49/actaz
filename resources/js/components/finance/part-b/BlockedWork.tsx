@@ -3,7 +3,9 @@ import { Link, router } from '@inertiajs/react';
 import { blockedWorkText as text } from '../../../i18n/blocked-work';
 import { useSingleFlight } from '../../../lib/useSingleFlight';
 import { Button, buttonClasses, Card, CardDescription, CardTitle, useConfirm, useToast } from '../../ui';
+import { shortDate } from './dates';
 import { type BlockedItem, groupBy, hours, money, type RestrictedBlocked, sumCents } from './invoicing-types';
+import { UndoneRefundActions } from './UndoneRefund';
 
 export type BlockedWorkProps = {
     rows: BlockedItem[];
@@ -99,6 +101,13 @@ function solutionOf({ rows, canMakeClient }: GroupProps) {
             action: canMakeClient && <LeadActions id={id} name={name} />,
         };
     }
+    if (missing === 'reembolso_desfeito') {
+        return {
+            title: name === null ? label : `${name} · ${label}`,
+            missing: text.undoneRefund(shortDate(rows[0].done_on)),
+            action: <UndoneRefundActions expense={rows[0]} />,
+        };
+    }
     const { said, page, open } = casePages[missing === 'contato_lead' ? 'sem_contato' : missing];
     return {
         title: name === null ? label : `${name} · ${label}`,
@@ -125,9 +134,11 @@ function Group(props: GroupProps) {
     );
 }
 
-/** One group for each lead, whatever its cases, and one for each case with anything else missing. */
-const groupKey = ({ missing, client_id: id, legal_case_id: caseId }: BlockedItem) =>
-    missing === 'contato_lead' ? `lead-${id}` : `${missing}-${caseId}`;
+/** One group for each lead, whatever its cases, one for each undone refund, and one for each case with anything else. */
+function groupKey({ id, missing, client_id: client, legal_case_id: caseId }: BlockedItem) {
+    if (missing === 'reembolso_desfeito') return `refund-${id}`;
+    return missing === 'contato_lead' ? `lead-${client}` : `${missing}-${caseId}`;
+}
 
 /** Approved work that is not in the queue, so that none of it is forgotten. */
 export function BlockedWork({ rows, restricted, canMakeClient }: BlockedWorkProps) {

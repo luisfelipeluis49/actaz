@@ -16,11 +16,12 @@ import { PendingDecisions } from '../../../../components/deadlines/show/PendingD
 import { ProofList } from '../../../../components/deadlines/show/ProofList';
 import { StepLine } from '../../../../components/deadlines/show/StepLine';
 import type { Abilities, DeadlineDetail, PendingDecision, ProofRow } from '../../../../components/deadlines/show/types';
-import { FlashStatus, Notice } from '../../../../components/deadlines/surface';
+import { Notice } from '../../../../components/deadlines/surface';
 import type { People } from '../../../../components/deadlines/useCasePeople';
 import WorkflowStatusBadge from '../../../../components/deadlines/WorkflowStatusBadge';
 import { Badge, Section } from '../../../../components/ui';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -41,7 +42,7 @@ function Notices({ warning, deadline, abilities }: Pick<Props, 'warning' | 'dead
     const workflowError = usePage<{ errors?: Record<string, string> }>().props.errors?.workflow;
     return (
         <>
-            <FlashStatus className="" />
+            <FlashToast />
             {warning && (
                 <Notice tone="warning" role="alert">
                     {warning}

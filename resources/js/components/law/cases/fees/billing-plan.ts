@@ -1,5 +1,6 @@
 import { nextMonthlyDue } from '../../../finance/part-b/dates';
 import { centsInput, parseBrlCents } from '../../../finance/part-b/money';
+import type { StandingFee } from './types';
 
 /** How a case bills its agreed fee (#519, ADR 0099). Months are `yyyy-mm`. */
 export type BillingPlan = {
@@ -53,6 +54,8 @@ export type BillingPlan = {
     missing: MissingFee[];
     /** The version that does not say whether it replaces the fee before it. */
     unanswered_version: number | null;
+    /** The fees that this version can take the place of. */
+    earlier_fees: StandingFee[];
     /** What an amount charged beside the invoices can stand for. */
     open_sources: FeeSource[];
 };

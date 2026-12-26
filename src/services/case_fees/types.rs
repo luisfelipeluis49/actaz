@@ -18,6 +18,8 @@ pub struct FeeAgreement {
     pub supersedes_id: Option<i64>,
     /// On top of the fee agreed before, or in its place; `None` when it was not asked.
     pub adds_to_previous: Option<bool>,
+    /// The versions whose place it takes; `None` for all of them, except success fees.
+    pub replaced_versions: Option<Vec<i32>>,
 }
 
 #[derive(FromRow)]
@@ -37,6 +39,7 @@ pub(super) struct StoredAgreement {
     pub(super) effective_on: String,
     pub(super) supersedes_id: Option<i64>,
     pub(super) adds_to_previous: Option<bool>,
+    pub(super) replaced_versions: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -196,7 +199,7 @@ pub struct NewAgreement<'a> {
     pub retention_clause: Option<&'a str>,
     pub effective_on: &'a str,
     /// Asked when the case has a monthly or fixed fee already.
-    pub adds_to_previous: Option<bool>,
+    pub previous_fee: PreviousFee<'a>,
     pub membership_id: i64,
     pub actor_id: i64,
 }

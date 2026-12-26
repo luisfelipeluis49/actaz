@@ -180,7 +180,8 @@ pub(crate) async fn sync_title_lifecycle_tx(
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     if status == "cancelado" {
-        return release_cancelled_title_expenses_tx(tx, firm_id, title_id).await;
+        release_cancelled_title_expenses_tx(tx, firm_id, title_id).await?;
+        return reopen_refunded_expense_tx(tx, firm_id, UndoneRefund::DifferenceTitle(title_id)).await;
     }
     set_expense_state_tx(tx, true).await?;
     if status == "quitado" {
@@ -224,6 +225,44 @@ async fn release_cancelled_title_expenses_tx(
         .bind(title_id)
         .update()
         .await?;
+    set_expense_state_tx(tx, false).await
+}
+
+/// What brings back a part of an expense that was paid in full.
+#[derive(Clone, Copy)]
+pub(crate) enum UndoneRefund {
+    /// The entry of a refund of the other party was reversed.
+    Entry(i64),
+    /// The receivable of a difference was cancelled.
+    DifferenceTitle(i64),
+}
+
+/// An expense that the other party had paid back in full waits for the client again when a part of it is owed. One that
+/// a receivable or a statement holds keeps its state: `case_expense_difference_cents` says what is owed there.
+pub(crate) async fn reopen_refunded_expense_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    undone: UndoneRefund,
+) -> laravel::Result<()> {
+    let (entry_id, title_id) = match undone {
+        UndoneRefund::Entry(id) => (Some(id), None),
+        UndoneRefund::DifferenceTitle(id) => (None, Some(id)),
+    };
+    set_expense_state_tx(tx, true).await?;
+    tx.query(
+        "UPDATE case_expenses e SET status='registrada',funding_state='adiantada_escritorio_pendente',updated_at=now()
+         WHERE e.firm_id=$1 AND e.status='reembolsada' AND e.funding_state='adiantada_escritorio_ja_reembolsada'
+           AND e.id IN (SELECT expense_id FROM case_expense_opponent_reimbursements WHERE firm_id=$1 AND firm_entry_id=$2
+                 UNION SELECT expense_id FROM case_expense_differences WHERE firm_id=$1 AND title_id=$3)
+           AND e.client_fund_statement_id IS NULL
+           AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
+           AND case_expense_outstanding_cents(e.firm_id,e.id)>0",
+    )
+    .bind(firm_id)
+    .bind(entry_id)
+    .bind(title_id)
+    .update()
+    .await?;
     set_expense_state_tx(tx, false).await
 }
 

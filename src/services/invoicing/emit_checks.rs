@@ -42,7 +42,7 @@ impl Emission {
                 "SELECT EXISTS(SELECT 1 FROM invoice_items ii
                 JOIN case_expenses e ON e.firm_id=ii.firm_id AND e.id=ii.case_expense_id
                 WHERE ii.firm_id=$1 AND ii.invoice_id=$2 AND ii.kind='despesa'
-                  AND ii.amount_cents > case_expense_outstanding_cents(e.firm_id,e.id))",
+                  AND ii.amount_cents <> case_expense_outstanding_cents(e.firm_id,e.id))",
             )
             .bind(firm_id)
             .bind(invoice_id)

@@ -25,7 +25,10 @@ async fn instalments(office: &Office) -> laravel::Result<(i64, Vec<i64>)> {
         contract_filed_on: None,
         retention_clause: None,
         effective_on: "2027-01-01",
-        adds_to_previous: None,
+        previous_fee: case_fees::PreviousFee {
+            adds: None,
+            replaced: &[],
+        },
         membership_id: member,
         actor_id: admin,
     };

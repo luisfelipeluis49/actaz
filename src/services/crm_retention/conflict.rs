@@ -14,6 +14,8 @@ struct Party {
     name: String,
     name_key: String,
     document: Option<String>,
+    /// Of a number that no key opens: it goes on answering the conflict checks.
+    kept_index: Option<String>,
 }
 
 struct ConflictRecordInput<'a> {
@@ -59,21 +61,20 @@ pub(super) async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) ->
 
 async fn load_opposing_parties(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Party>> {
     let rows = query!(
-        "SELECT p.id, p.name, p.name_key, p.document FROM opportunity_opposing_parties p
+        "SELECT p.id, p.name, p.name_key, p.document, p.document_index FROM opportunity_opposing_parties p
          JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
          WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} ORDER BY p.id"
     )
-    .select_as::<(i64, String, String, LenientEncrypted<String>)>()
+    .select_as::<(i64, String, String, LenientEncrypted<String>, Option<String>)>()
     .await?;
-    let parties = rows.into_iter().map(|(id, name, name_key, document)| Party {
-        name,
-        name_key,
-        // The name goes on answering the conflict checks when no key opens the number.
-        document: document
-            .read("opportunity_opposing_parties", id)
-            .ok()
-            .flatten()
-            .cloned(),
+    let parties = rows.into_iter().map(|(id, name, name_key, document, index)| {
+        let read = document.read("opportunity_opposing_parties", id);
+        Party {
+            name,
+            name_key,
+            kept_index: if read.is_err() { index } else { None },
+            document: read.ok().flatten().cloned(),
+        }
     });
     Ok(parties.collect())
 }
@@ -109,6 +110,7 @@ pub(super) async fn keep_client_conflict(firm_id: i64, contact_id: i64, today: D
                 name_key: crm_conflicts::normalize_name(&name),
                 name,
                 document: None,
+                kept_index: None,
             });
         }
     }
@@ -194,7 +196,8 @@ async fn save_conflict_record(input: ConflictRecordInput<'_>) -> laravel::Result
     let opposing_parties = parties
         .iter()
         .map(|party| {
-            let (document, document_index) = protect_document(firm_id, party.document.as_deref())?;
+            let (document, index) = protect_document(firm_id, party.document.as_deref())?;
+            let document_index = index.or_else(|| party.kept_index.clone());
             Ok(json!({"name_key": party.name_key, "document": document, "document_index": document_index}))
         })
         .collect::<laravel::Result<Vec<_>>>()?;

@@ -1,7 +1,8 @@
 import { Head, useForm } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 
-import { checkClass, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
+import { checkClass, SectionCard } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { Button, FormField, Input, Select, Textarea } from '../../../components/ui';
 import { whatsappLevelNote } from '../../../i18n/case-access';
 import { securityText } from '../../../i18n/security';

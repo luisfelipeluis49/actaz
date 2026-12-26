@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { bundle } from './support/bundle.mjs';
-import { installDom, mount } from './support/dom.mjs';
-import { ALIAS, control, dialog, fill, isThere, press, signIn, takeCalls } from './support/finance.mjs';
+import { act, installDom, mount } from './support/dom.mjs';
+import { ALIAS, control, dialog, field, fill, isThere, press, signIn, takeCalls } from './support/finance.mjs';
 import { EMITTED_INVOICE, invoicingProps } from './support/invoicing-props.mjs';
 
 installDom();
@@ -67,6 +67,50 @@ await test('invoicing: each other thing that is missing says where it is solved'
     assert.equal(control('Abrir despesas do processo', card).getAttribute('href'), '/erp/juridico/cases/4/despesas');
     assert.match(plain(card), /Processo restrito · 2 itens · R\$ 50,00/);
     assert.equal(isThere(blockedCard(await open())), false, 'nothing missing, nothing said');
+});
+
+const REFUND = {
+    ...HOURS,
+    kind: 'despesa',
+    id: 9,
+    minutes: null,
+    missing: 'reembolso_desfeito',
+    done_on: '2027-02-10',
+    amount_cents: '3000',
+};
+
+await test('invoicing: an undone refund is billed apart or given up, each expense for itself', async () => {
+    const container = await open({ blocked: [REFUND, { ...REFUND, id: 10, amount_cents: '1000' }] });
+    const card = blockedCard(container);
+    assert.equal(card.querySelectorAll('li').length, 2);
+    assert.match(plain(card), /1 despesa · R\$ 30,00.*despesa de 10\/02\/2027, e esse reembolso foi desfeito/);
+    await press('Cobrar diferença', card);
+    assert.match(plain(card), /conta a receber de R\$ 30,00 de Mário Prado, separada da fatura/);
+    await fill(field('Vencimento', card), '2027-04-10');
+    await act(() =>
+        card.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })),
+    );
+    const [method, address, data] = takeCalls()[0];
+    assert.deepEqual([method, address], ['post', '/erp/financeiro/despesas/9/diferenca']);
+    assert.deepEqual([data.amount_cents, data.due_on], ['3000', '2027-04-10']);
+
+    await press('Não cobrar a diferença de R$\u00a010,00', card);
+    assert.deepEqual(takeCalls(), [], 'it asks first');
+    assert.match(plain(dialog()), /O escritório fica com este custo/);
+    await press('Não cobrar', dialog());
+    const [, giveUp, said] = takeCalls()[0];
+    assert.deepEqual([giveUp, said], ['/erp/financeiro/despesas/10/diferenca/desistencia', { amount_cents: '1000' }]);
+});
+
+await test('invoicing: every refusal of a difference is read in its form', async () => {
+    const card = blockedCard(await open({ blocked: [REFUND] }));
+    await press('Cobrar diferença', card);
+    // The server answers on a field that the form does not have.
+    globalThis.__INERTIA_ERRORS__ = { category_id: 'A categoria de reembolso está inativa.' };
+    const form = card.querySelector('form');
+    await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    globalThis.__INERTIA_ERRORS__ = undefined;
+    assert.match(plain(card.querySelector('[role="alert"]') ?? card), /A categoria de reembolso está inativa/);
 });
 
 const listed = (more) => ({ ...EMITTED_INVOICE, payment_state: 'aberta', outstanding_cents: '100000', ...more });

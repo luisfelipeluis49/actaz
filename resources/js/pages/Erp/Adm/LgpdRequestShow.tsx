@@ -1,7 +1,8 @@
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
-import { PageFlash, SectionCard, textLink } from '../../../components/adm/AdmUi';
+import { SectionCard, textLink } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { DeletionSection } from '../../../components/adm/lgpd/DeletionSection';
 import {
     AnswerAfterDecision,

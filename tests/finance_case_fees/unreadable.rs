@@ -9,7 +9,7 @@ async fn the_fees_of_the_case_open_with_a_lost_reference(app: Application) -> la
     let member_id = member(firm.id, admin.id).await?;
     let agreement = |reference: &'static str, adds: Option<bool>| case_fees::NewAgreement {
         contract_reference: Some(reference),
-        adds_to_previous: adds,
+        previous_fee: case_fees::PreviousFee { adds, replaced: &[] },
         ..agreements::contract_v1_input(legal_case.id, client_id, member_id, admin.id)
     };
     case_fees::create_agreement(firm.id, agreement("Contrato legível", None)).await?;

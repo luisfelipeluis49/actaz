@@ -16,6 +16,7 @@ const save =
     };
 
 export const router = {
+    replaceProp: () => {},
     ...shared,
     post: save('post'),
     put: save('put'),

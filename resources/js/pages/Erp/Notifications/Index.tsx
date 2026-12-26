@@ -1,21 +1,11 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 
 import { FilterBar, InboxHeader, NotificationList } from '../../../components/notifications/NotificationInbox';
 import { OutboxFailuresCard } from '../../../components/notifications/OutboxFailuresCard';
 import { PreferencesCard } from '../../../components/notifications/PreferencesCard';
 import type { NotificationsIndexProps } from '../../../components/notifications/types';
-import { Notice } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
-
-function StatusBanner() {
-    const { status } = usePage<{ status?: string | null }>().props;
-    if (!status) return null;
-    return (
-        <Notice tone="success" role="status">
-            {status}
-        </Notice>
-    );
-}
+import FlashToast from '../../../components/FlashToast';
 
 /** Notification inbox and delivery preferences (#101). */
 export default function NotificationsIndex(props: NotificationsIndexProps) {
@@ -24,7 +14,7 @@ export default function NotificationsIndex(props: NotificationsIndexProps) {
         <ErpLayout title="Notificações">
             <Head title="Notificações — ActaZ" />
             <div className="flex flex-col gap-6">
-                <StatusBanner />
+                <FlashToast />
                 <section aria-labelledby="inbox-title" className="flex flex-col gap-4">
                     <InboxHeader unreadCount={unreadCount} />
                     <FilterBar filter={filter} />

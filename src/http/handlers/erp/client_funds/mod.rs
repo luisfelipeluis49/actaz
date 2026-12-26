@@ -8,6 +8,7 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 mod export;
 mod index;
@@ -81,6 +82,10 @@ struct RetentionAgreementChoice {
     legal_case_id: i64,
     contact_id: i64,
     version: i32,
+    fee_kind: String,
+    /// The days on which this version is in force.
+    valid_from: String,
+    valid_until: Option<String>,
     case_reference: String,
     reference: String,
 }
@@ -144,7 +149,7 @@ async fn ensure_exists(firm_id: i64, table: &'static str, id: i64) -> laravel::R
     Ok(())
 }
 
-/// Authorization, expense and statement rows of the client funds module; other tables are reported as missing.
+/// The records behind a statement.
 async fn ensure_client_fund_row_exists(firm_id: i64, table: &str, id: i64) -> laravel::Result<bool> {
     let found = match table {
         "fee_retention_authorizations" => {
@@ -163,7 +168,16 @@ async fn ensure_client_fund_row_exists(firm_id: i64, table: &str, id: i64) -> la
                 .await?
                 .is_empty()
         }
-        _ => false,
+        "case_fee_agreements" => !db::query!("SELECT id FROM case_fee_agreements WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .is_empty(),
+        "finance_titles" => !db::query!("SELECT id FROM finance_titles WHERE firm_id={firm_id} AND id={id}")
+            .select_as::<(i64,)>()
+            .await?
+            .is_empty(),
+        // Not a missing record: the page would say so for every record of that table (#519).
+        _ => return Err(laravel::abort_with(500, "client funds: no check for this table")),
     };
     Ok(found)
 }

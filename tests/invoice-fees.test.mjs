@@ -122,11 +122,13 @@ const PLAN = {
     above_price: [],
     missing: ['sem_cobranca'],
     unanswered_version: null,
+    earlier_fees: [],
     open_sources: [],
 };
 const casePage = (plan) => ({
     legal_case: { id: 4, title: 'Consultoria', case_number: null, is_sealed: false, status: 'active', contact_id: 7 },
     agreements: [],
+    standing_fees: [],
     events: [],
     reciprocal: [],
     destaque_requests: [],
@@ -372,6 +374,7 @@ const AGREEMENT = {
     has_retention_clause: false,
     effective_on: '2027-01-01',
     adds_to_previous: null,
+    replaced_versions: null,
     supersedes_id: null,
 };
 
@@ -534,4 +537,54 @@ await test('only an administrator chooses the account of the invoices, and the n
     const [method, address, data] = takeCalls().at(-1);
     assert.deepEqual([method, address], ['put', '/erp/financeiro/contas/1/recebimento']);
     assert.deepEqual([data.account_number, data.shown_on_invoices], ['12345-X', true]);
+});
+
+const STANDING = [
+    { id: 2, versions: [1, 2], fee_kind: 'contratual_fixo', amount_cents: '700000', success_bps: null, client: null },
+    { id: 3, versions: [3], fee_kind: 'exito', amount_cents: null, success_bps: 2000, client: 'Clara Sato' },
+];
+const ticks = (container) => [...container.querySelectorAll('input[name="replaced_versions[]"]')];
+const ticked = (container) => ticks(container).map(({ value, checked }) => [value, checked]);
+
+await test('with more than one fee in force the person ticks which of them the new one replaces', async () => {
+    const page = { ...casePage({ billed_cents: '100000' }), agreements: [AGREEMENT], standing_fees: STANDING };
+    const container = await open(Fees, page);
+    await press('Nova versão do acordo', container);
+    assert.match(plain(container), /Há mais de um honorário combinado neste processo/);
+    assert.deepEqual(ticked(container), [], 'only when it replaces something');
+    const answer = field('E o valor combinado antes?', container);
+    assert.deepEqual(options(answer), ['Escolha uma opção', 'Substitui um ou mais deles', 'Soma a todos eles']);
+    await fill(answer, 'substitui');
+    assert.deepEqual(ticked(container), [
+        ['2', false],
+        ['3', false],
+    ]);
+    const [fixed, success] = ticks(container).map((box) => plain(box.closest('label')));
+    assert.equal(fixed, 'Contratual fixo, R$ 7.000,00 · versões 1 e 2');
+    assert.equal(success, 'Êxito, 20% · versão 3 · de Clara Sato');
+    assert.match(plain(container), /o que já foi cobrado dele \(R\$ 1\.000,00\) conta como parte do novo/);
+    await fill(answer, 'soma');
+    assert.deepEqual(ticked(container), []);
+});
+
+await test('with one fee in force nothing is ticked, and a stored list is told', async () => {
+    const page = { ...casePage({}), agreements: [AGREEMENT], standing_fees: STANDING.slice(0, 1) };
+    const one = await open(Fees, page);
+    await press('Nova versão do acordo', one);
+    const answer = field('E o valor combinado antes?', one);
+    assert.deepEqual(options(answer), ['Escolha uma opção', 'Substitui o valor anterior', 'Soma ao anterior']);
+    await fill(answer, 'substitui');
+    assert.deepEqual(ticked(one), []);
+
+    const third = { ...AGREEMENT, id: 23, version: 3, adds_to_previous: false, replaced_versions: [1, 2] };
+    const stored = await open(Fees, { ...page, agreements: [third, AGREEMENT] });
+    assert.match(plain(stored), /Substitui as versões 1 e 2/);
+});
+
+await test('a version from before the question has the same list for its answer', async () => {
+    const second = { ...AGREEMENT, id: 22, version: 4 };
+    const plan = { missing: ['sem_resposta'], unanswered_version: 4, earlier_fees: STANDING };
+    const container = await open(Fees, { ...casePage(plan), agreements: [second, AGREEMENT] });
+    await fill(field('E o valor combinado antes?', container), 'substitui');
+    assert.equal(ticks(container).length, 2);
 });

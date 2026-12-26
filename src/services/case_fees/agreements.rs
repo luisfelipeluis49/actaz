@@ -1,36 +1,16 @@
 use super::*;
+use crate::services::fee_billing::read_versions;
 use crate::support::key_rotation::{rewrap, rotate_column};
-use laravel::time::civil::Date;
 
 const AGREEMENTS: &str = "case_fee_agreements";
-
-/// The terms in force for a case: its latest version already effective.
-#[derive(Debug, Clone, Serialize, FromRow)]
-pub struct CurrentTerms {
-    pub legal_case_id: i64,
-    pub fee_kind: String,
-    pub amount_cents: Option<i64>,
-    pub success_bps: Option<i32>,
-    pub minimum_cents: Option<i64>,
-}
-
-/// The terms in force on `on`, one row per case of the firm. No reference or clause is read.
-pub async fn current_terms(firm_id: i64, on: Date) -> laravel::Result<Vec<CurrentTerms>> {
-    db::query!(
-        "SELECT DISTINCT ON (legal_case_id) legal_case_id,fee_kind,amount_cents,success_bps,minimum_cents
-         FROM case_fee_agreements WHERE firm_id={firm_id} AND effective_on<={on}::date
-         ORDER BY legal_case_id,version DESC,id DESC"
-    )
-    .select_as::<CurrentTerms>()
-    .await
-}
 
 pub async fn agreements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<FeeAgreement>> {
     let rows = db::query!(
         "SELECT id,legal_case_id,client_contact_id,version,fee_kind,amount_cents,success_bps,minimum_cents,
             contract_reference_encrypted AS contract_reference,contract_reference_date::text AS contract_reference_date,
             contract_filed_on::text AS contract_filed_on,retention_clause_encrypted AS retention_clause,
-            effective_on::text AS effective_on,supersedes_id,adds_to_previous
+            effective_on::text AS effective_on,supersedes_id,adds_to_previous,
+            array_to_string(replaced_versions,',') AS replaced_versions
          FROM case_fee_agreements WHERE firm_id={firm_id} AND legal_case_id={case_id}
          ORDER BY version DESC,id DESC"
     )
@@ -44,7 +24,8 @@ pub async fn agreement(firm_id: i64, agreement_id: i64) -> laravel::Result<FeeAg
         "SELECT id,legal_case_id,client_contact_id,version,fee_kind,amount_cents,success_bps,minimum_cents,
             contract_reference_encrypted AS contract_reference,contract_reference_date::text AS contract_reference_date,
             contract_filed_on::text AS contract_filed_on,retention_clause_encrypted AS retention_clause,
-            effective_on::text AS effective_on,supersedes_id,adds_to_previous FROM case_fee_agreements
+            effective_on::text AS effective_on,supersedes_id,adds_to_previous,
+            array_to_string(replaced_versions,',') AS replaced_versions FROM case_fee_agreements
          WHERE firm_id={firm_id} AND id={agreement_id}"
     )
     .select_one_as::<StoredAgreement>()
@@ -53,15 +34,34 @@ pub async fn agreement(firm_id: i64, agreement_id: i64) -> laravel::Result<FeeAg
     agreement_from_row(row)
 }
 
-/// Read the encrypted contractual retention clause for the client-funds integration (#134).
-pub async fn retention_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<Option<String>> {
-    let value = db::query!(
+async fn stored_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<LenientEncrypted<String>> {
+    db::query!(
         "SELECT retention_clause_encrypted FROM case_fee_agreements WHERE firm_id={firm_id} AND id={agreement_id}"
     )
     .scalar::<LenientEncrypted<String>>()
     .await?
-    .ok_or_else(|| laravel::abort(404))?;
-    Ok(value.shown(AGREEMENTS, agreement_id))
+    .ok_or_else(|| laravel::abort(404))
+}
+
+/// The contractual retention clause as a page or a statement shows it (#134).
+pub async fn retention_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<Option<String>> {
+    let clause = stored_clause(firm_id, agreement_id).await?;
+    Ok(clause.shown(AGREEMENTS, agreement_id))
+}
+
+/// Whether the agreement lets the firm keep its fee out of the client's money. Nobody keeps money on a clause that
+/// cannot be read.
+pub async fn ensure_retention_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<()> {
+    let clause = stored_clause(firm_id, agreement_id).await?;
+    let problem = match clause.read(AGREEMENTS, agreement_id) {
+        Ok(Some(clause)) if !clause.trim().is_empty() => return Ok(()),
+        Ok(_) => "O acordo não contém uma cláusula de retenção válida.",
+        Err(_) => {
+            "Não foi possível ler a cláusula de retenção deste acordo. Registre uma nova versão do acordo com a cláusula \
+             antes de reter honorários."
+        }
+    };
+    Err(field_error("case_fee_agreement_id", problem))
 }
 
 /// Re-encrypt case-fee references after APP_KEY rotation; plaintext remains internal to this service.
@@ -182,8 +182,9 @@ async fn create_agreement_tx(
 ) -> laravel::Result<i64> {
     lock_firm(tx, firm_id).await?;
     let case_contact = check_agreement_links(tx, firm_id, input).await?;
-    let adds_to_previous = previous_fee_tx(tx, firm_id, input).await?;
     let (version, supersedes) = next_agreement_version(tx, firm_id, input.case_id).await?;
+    let client = input.client_contact_id.or(case_contact);
+    let answer = previous_fee_tx(tx, firm_id, input, (version, client)).await?;
     let id = insert_agreement(
         tx,
         firm_id,
@@ -192,7 +193,7 @@ async fn create_agreement_tx(
             case_contact,
             version,
             supersedes,
-            adds_to_previous,
+            answer,
             contract,
             retention,
         },
@@ -274,7 +275,7 @@ struct AgreementRecord {
     case_contact: Option<i64>,
     version: i32,
     supersedes: Option<i64>,
-    adds_to_previous: Option<bool>,
+    answer: Answer,
     contract: Option<String>,
     retention: Option<String>,
 }
@@ -285,11 +286,12 @@ async fn insert_agreement(
     input: &NewAgreement<'_>,
     record: AgreementRecord,
 ) -> laravel::Result<i64> {
-    tx.query("INSERT INTO case_fee_agreements(firm_id,legal_case_id,client_contact_id,version,supersedes_id,fee_kind,amount_cents,success_bps,minimum_cents,hourly_config_id,contract_reference_encrypted,contract_reference_date,contract_filed_on,retention_clause_encrypted,effective_on,created_by,adds_to_previous)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15::date,$16,$17) RETURNING id")
+    let (adds_to_previous, replaced) = record.answer;
+    tx.query("INSERT INTO case_fee_agreements(firm_id,legal_case_id,client_contact_id,version,supersedes_id,fee_kind,amount_cents,success_bps,minimum_cents,hourly_config_id,contract_reference_encrypted,contract_reference_date,contract_filed_on,retention_clause_encrypted,effective_on,created_by,adds_to_previous,replaced_versions)
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date,$13::date,$14,$15::date,$16,$17,string_to_array($18,',')::integer[]) RETURNING id")
         .bind(firm_id).bind(input.case_id).bind(input.client_contact_id.or(record.case_contact)).bind(record.version).bind(record.supersedes)
         .bind(input.fee_kind).bind(input.amount_cents).bind(input.success_bps).bind(input.minimum_cents).bind(input.hourly_config_id)
-        .bind(record.contract).bind(input.contract_reference_date).bind(input.contract_filed_on).bind(record.retention).bind(input.effective_on).bind(input.membership_id).bind(record.adds_to_previous)
+        .bind(record.contract).bind(input.contract_reference_date).bind(input.contract_filed_on).bind(record.retention).bind(input.effective_on).bind(input.membership_id).bind(adds_to_previous).bind(replaced.as_deref().map(version_list))
         .scalar::<i64>().await?.ok_or_else(|| laravel::abort(500))
 }
 
@@ -310,6 +312,7 @@ pub(super) fn agreement_from_row(row: StoredAgreement) -> laravel::Result<FeeAgr
         effective_on: row.effective_on,
         supersedes_id: row.supersedes_id,
         adds_to_previous: row.adds_to_previous,
+        replaced_versions: row.replaced_versions.as_deref().map(read_versions),
     })
 }
 

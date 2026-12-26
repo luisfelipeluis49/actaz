@@ -8,9 +8,16 @@ import BillingPlanSection from '../../../../components/law/cases/fees/BillingPla
 import DestaqueSection from '../../../../components/law/cases/fees/DestaqueSection';
 import EventsSection from '../../../../components/law/cases/fees/EventsSection';
 import ReciprocalSection from '../../../../components/law/cases/fees/ReciprocalSection';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
-import type { Agreement, Destaque, FeeEvent, Member, Reciprocal } from '../../../../components/law/cases/fees/types';
+import type {
+    Agreement,
+    Destaque,
+    FeeEvent,
+    Member,
+    Reciprocal,
+    StandingFee,
+} from '../../../../components/law/cases/fees/types';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 type Props = {
     firm: { name: string };
@@ -23,6 +30,8 @@ type Props = {
         contact_id: number | null;
     };
     agreements: Agreement[];
+    /** The fees that a new version can take the place of. */
+    standing_fees: StandingFee[];
     /** `null` when no fee of the case was ever monthly or fixed. */
     billing_plan: BillingPlan | null;
     events: FeeEvent[];
@@ -39,7 +48,7 @@ function FeeSections({ legal_case, agreements, events, members, can_manage, bill
     const agreed = { caseId, agreements, canManage: can_manage };
     return (
         <div className="space-y-6">
-            <AgreementsSection {...agreed} plan={plan} />
+            <AgreementsSection {...agreed} standing={props.standing_fees} plan={plan} />
             {plan && <BillingPlanSection {...agreed} plan={plan} />}
             <EventsSection
                 caseId={caseId}
@@ -81,7 +90,7 @@ export default function Fees(props: Props) {
             description={caseLabel}
         >
             <Head title={`Honorários — ${caseLabel}`} />
-            <FlashStatus />
+            <FlashToast />
             <CaseTabs caseId={caseId} current="honorarios" showFees />
             <FeeSections {...props} />
         </ErpLayout>
