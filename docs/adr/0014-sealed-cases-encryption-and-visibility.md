@@ -59,7 +59,7 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
   are, the other columns, rows and tables go on, and the command ends with exit code 1 and a list of tables, counts and
   record IDs, without content. A second run is safe. For this, the rotation reads columns as plain strings and opens
   them through `support::key_rotation`: reading an `Encrypted<T>` that cannot be opened fails for the whole query. New
-  encrypted columns go through the same helpers.
+  encrypted columns go through the same helpers, and their model uses `LenientEncrypted<T>` (below).
 - The same list has what else the command could not finish (#519): a case text that opens but has no known form (it is
   encrypted again, its index stays), a WhatsApp thread whose new hash another thread already has, and files of filing
   proofs that are still outside the Vault. The list is printed also when a later stage fails.
@@ -74,14 +74,21 @@ parallel. Behaviour and legal text: `docs/domain/sealed-cases.md`.
   summaries, the command holds an exclusive table lock and restores the append-only trigger within the transaction.
   Run the command with the table owner's privileges during a maintenance window. See
   [ADR 0021](0021-crm-intake-and-consent.md) and [ADR 0022](0022-crm-interaction-logs.md).
-- A page does not fail because of one such value (#519). The encrypted columns of `legal_cases` and `contacts` and the
-  tokens of `whatsapp_connections` have the type `support::lenient_encrypted::LenientEncrypted<T>`: it keeps a value
-  that no key opens as it is stored, and `read` makes the caller decide. A page shows a fixed text. That text is never
+- A page does not fail because of one such value (#519). Encrypted columns have the type
+  `support::lenient_encrypted::LenientEncrypted<T>`: it keeps a value that no key opens as it is stored, and `read`
+  makes the caller decide. A page shows a fixed text. That text is never
   stored, and saving a form without a new value keeps the ciphertext. An act that needs the value (a filing, a deadline
   that takes its court from the number, monitoring, lifting the secrecy) is refused. The case stays sealed, with the
   same visibility and the same CNJ index. Its publications are not searched for by number, and the people who may see
   it are told so. Two contacts are not merged when that would delete a text beside an unreadable one. The log names table and ID once per record and process, without content.
-  Every other column is still `Encrypted<T>` and fails its query.
+  What leaves the firm never carries the fixed text: the client portal, printed documents and invoices say that the
+  text is unavailable or leave it out, and an export says that the value is stored and could not be read. A list, a
+  total or a check keeps the record and says what it could not read. A job that goes through many records passes over
+  the one value and goes on with the others. A secret that no key opens (token, password, provider key) counts as not
+  configured, and its page names the reason. The fixed text typed into a form is refused at its field.
+  The terms of a proposal are refused as a whole, with a message: an offer with a part missing is worse than none.
+  Three places stay with `Encrypted<T>`, because an error is the safe answer there or nothing reads them in a list:
+  the two-factor secrets, the NFS-e records and the inquiries of the marketing website.
 - Changing `APP_CIPHER` makes existing ciphertext unreadable even with old keys; don't.
 
 ## Consequences
