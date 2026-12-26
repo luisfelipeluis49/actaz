@@ -1,4 +1,6 @@
 /** The assistant's requests (#393): JSON over the browser's fetch, never through Inertia props. */
+import { afterVisits } from '../../lib/after-visits';
+
 import type { AgentPanel, AgentRun, AskInput, Decision, PlanStepItem } from './types';
 
 const BASE = '/erp/juridico/agentes';
@@ -57,6 +59,12 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
     }
 }
 
+/** What the page asks by itself. Nobody clicked, so it lets a save and its answer go first. */
+async function look<T>(path: string): Promise<T> {
+    await afterVisits();
+    return send<T>('GET', path);
+}
+
 type RunAnswer = { run: AgentRun };
 
 /** Fields of a request; files turn it into a form, everything else travels as JSON. */
@@ -78,8 +86,8 @@ function askBody({ prompt, context, routingMode, workflowKey, files = [] }: AskI
 const planPath = (run: AgentRun) => `/${run.session_id}/runs/${run.id}/plan`;
 
 export const assistantApi = {
-    panel: () => send<AgentPanel>('GET', '/painel'),
-    run: (id: number) => send<AgentRun>('GET', `/runs/${id}`),
+    panel: () => look<AgentPanel>('/painel'),
+    run: (id: number) => look<AgentRun>(`/runs/${id}`),
     ask: (input: AskInput) => send<RunAnswer>('POST', '', askBody(input)),
     /** A new task about the same case or contact: the session already knows which. */
     followUp: (session: number, { prompt, routingMode, files }: AskInput) =>

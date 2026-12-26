@@ -20,6 +20,9 @@ pub const SITE_INTAKE_UNAVAILABLE_PT_BR: &str = "O atendimento on-line está ind
 pub const SITE_CHATBOT_NOT_CONFIGURED_PT_BR: &str =
     "O assistente não está configurado. Fale com a nossa equipe pelo botão \"Prefiro falar com a equipe\".";
 pub const SITE_IDENTITY_SAVED_PT_BR: &str = "Identificação pública salva.";
+pub const SITE_SETTING_SAVED_PT_BR: &str = "Configuração salva.";
+pub const ERP_AI_ON_PT_BR: &str = "IA no ERP ativada.";
+pub const ERP_AI_OFF_PT_BR: &str = "IA no ERP desativada.";
 pub const SITE_IDENTITY_NAME_LENGTH_PT_BR: &str = "Use no máximo 160 caracteres no nome.";
 pub const SITE_IDENTITY_OAB_LENGTH_PT_BR: &str = "Use no máximo 300 caracteres para as inscrições.";
 pub const SITE_IDENTITY_OAB_FORMAT_PT_BR: &str =

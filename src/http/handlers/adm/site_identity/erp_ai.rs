@@ -61,7 +61,8 @@ pub async fn set_erp_ai(
     })
     .await?;
 
-    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+    let status = if enable { ERP_AI_ON_PT_BR } else { ERP_AI_OFF_PT_BR };
+    Ok(Redirect::to(SETTINGS_PATH).with("status", status))
 }
 
 /// Locks the firm row for the opt-in change; the firm lock is taken first, then the row is read.
@@ -187,7 +188,7 @@ pub async fn set_erp_ai_auto_run(
     })
     .await?;
 
-    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_IDENTITY_SAVED_PT_BR))
+    Ok(Redirect::to(SETTINGS_PATH).with("status", SITE_SETTING_SAVED_PT_BR))
 }
 
 /// Auto-run can only be enabled while the ERP AI is on, and only against the current transfer revision.
