@@ -3,6 +3,7 @@ use laravel::{crypt, db};
 use serde_json::json;
 
 use super::NewExpense;
+use super::difference::ensure_no_receivable_tx;
 use super::helpers::{
     active_payment_entry, audit, case_contact, field_error, require_expense_category, user_can_manage_tx,
     validate_expense,
@@ -210,6 +211,7 @@ async fn load_editable_expense_tx(
     if expense.1.is_some() {
         return Err(field_error("expense", "A despesa está reservada em uma fatura."));
     }
+    ensure_no_receivable_tx(tx, firm_id, expense_id).await?;
     let current_payment = active_payment_entry(tx, firm_id, expense_id).await?;
     if current_payment.is_some() && !user_can_manage_tx(tx, firm_id, audit_user_id).await? {
         return Err(laravel::abort(403));

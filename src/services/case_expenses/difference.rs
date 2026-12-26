@@ -80,6 +80,24 @@ async fn lock_difference_tx(tx: &mut Transaction<'_>, shown: &ShownDifference) -
     }
 }
 
+/// An expense with a receivable for its difference stays as it is: the client would go on owing a part of an expense that
+/// was cancelled or made smaller.
+pub(super) async fn ensure_no_receivable_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    expense_id: i64,
+) -> laravel::Result<()> {
+    let charged = tx.query("SELECT case_expense_settled_differences_cents($1,$2,FALSE)");
+    let charged = charged.bind(firm_id).bind(expense_id).scalar::<i64>().await?;
+    if charged.unwrap_or(0) > 0 {
+        return Err(field_error(
+            "expense",
+            "O cliente tem uma conta a receber com a diferença desta despesa. Cancele a conta antes.",
+        ));
+    }
+    Ok(())
+}
+
 async fn create_title_tx(
     tx: &mut Transaction<'_>,
     shown: &ShownDifference,

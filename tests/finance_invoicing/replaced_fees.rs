@@ -25,7 +25,7 @@ async fn the_person_ticks_which_fees_a_new_version_replaces(app: Application) ->
     let s = scene(&app).await?;
     two_fees(&s).await?;
     let page = app
-        .get(&fees_path(&s).replace("/acordos", ""))
+        .get(fees_path(&s).replace("/acordos", ""))
         .acting_as(&s.admin)
         .await;
     let page = page.assert_ok().assert_inertia();

@@ -234,6 +234,37 @@ async fn cancelling_the_invoice_does_not_bring_the_difference_back(app: Applicat
     Ok(())
 }
 
+/// The invoice is gone, but the client still owes the difference: the expense cannot end or shrink under it.
+#[laravel::test]
+async fn an_expense_stays_while_its_difference_is_charged(app: Application) -> laravel::Result<()> {
+    let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
+    let c = Costs::new(&app).await?;
+    let invoice = c.undone_after_the_issue().await?;
+    let title = c.bill(3_000).await?;
+    invoicing::cancel(c.s.firm.id, invoice, "Fatura errada", c.s.admin.id).await?;
+    let path = format!("/erp/financeiro/despesas/{}", c.expense);
+    let category = category(c.s.firm.id, "custas_adiantadas").await?;
+    let smaller = json!({"legal_case_id":c.s.case.id,"incurred_on":"2027-02-10","amount_brl":"20,00","category_id":category,
+        "description":"Custas","reimbursable":true,"funding_state":"adiantada_escritorio_pendente","paid_on":"2027-02-10"});
+    let edit = async || app.put(&path).acting_as(&c.s.admin).json(smaller.clone()).await;
+    edit().await.assert_invalid(&["expense"]);
+    let cancel = async || {
+        let form = json!({"reason":"Lançada por engano"});
+        app.post(format!("{path}/cancelamentos"))
+            .acting_as(&c.s.admin)
+            .json(form)
+            .await
+    };
+    cancel().await.assert_invalid(&["expense"]);
+
+    finance::cancel_title(c.s.firm.id, title, "Cobrança errada", c.s.admin.id).await?;
+    edit().await.assert_redirect();
+    assert_eq!(c.queued().await?, ["2000"]);
+    cancel().await.assert_redirect();
+    assert_eq!(c.status().await?, "cancelada");
+    Ok(())
+}
+
 #[laravel::test]
 async fn what_is_given_up_does_not_come_back(app: Application) -> laravel::Result<()> {
     let _disk = storage::fake(CASE_EXPENSE_RECEIPTS_DISK)?;
