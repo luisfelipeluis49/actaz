@@ -102,6 +102,17 @@ await test('invoicing: an undone refund is billed apart or given up, each expens
     assert.deepEqual([giveUp, said], ['/erp/financeiro/despesas/10/diferenca/desistencia', { amount_cents: '1000' }]);
 });
 
+await test('invoicing: every refusal of a difference is read in its form', async () => {
+    const card = blockedCard(await open({ blocked: [REFUND] }));
+    await press('Cobrar diferença', card);
+    // The server answers on a field that the form does not have.
+    globalThis.__INERTIA_ERRORS__ = { category_id: 'A categoria de reembolso está inativa.' };
+    const form = card.querySelector('form');
+    await act(() => form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })));
+    globalThis.__INERTIA_ERRORS__ = undefined;
+    assert.match(plain(card.querySelector('[role="alert"]') ?? card), /A categoria de reembolso está inativa/);
+});
+
 const listed = (more) => ({ ...EMITTED_INVOICE, payment_state: 'aberta', outstanding_cents: '100000', ...more });
 
 await test('invoicing: the list says what is paid, what is late and what is still missing', async () => {

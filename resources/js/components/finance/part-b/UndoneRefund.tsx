@@ -3,7 +3,8 @@ import { router, useForm } from '@inertiajs/react';
 import { blockedWorkText as text } from '../../../i18n/blocked-work';
 import { useSingleFlight } from '../../../lib/useSingleFlight';
 import FormFromButton, { FormEnd } from '../../law/cases/FormFromButton';
-import { Button, FormField, Input, Notice, useConfirm, useToast } from '../../ui';
+import { Button, FormField, Input, useConfirm, useToast } from '../../ui';
+import { Refusals } from '../part-a/client-funds/FundsFields';
 import { bind } from './forms/bind';
 import { staying } from './forms/staying';
 import { type BlockedItem, money } from './invoicing-types';
@@ -21,11 +22,7 @@ function BillForm({ expense, onClose }: { expense: BlockedItem; onClose: () => v
                 form.post(urlOf(expense), staying(onClose));
             }}
         >
-            {form.errors.amount_cents && (
-                <Notice tone="danger" role="alert">
-                    {form.errors.amount_cents}
-                </Notice>
-            )}
+            <Refusals errors={form.errors} shown={['due_on']} />
             <p className="text-sm text-foreground-muted">
                 {text.billDifferenceHint(money(expense.amount_cents), expense.client_name)}
             </p>
@@ -76,7 +73,7 @@ function GiveUp({ expense }: { expense: BlockedItem }) {
 /** A refund of the other party was undone after the client was charged for the rest: charge it now, or never. */
 export function UndoneRefundActions({ expense }: { expense: BlockedItem }) {
     return (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-start gap-2">
             <GiveUp expense={expense} />
             <FormFromButton
                 button={text.billDifference}
