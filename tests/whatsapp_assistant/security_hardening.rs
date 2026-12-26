@@ -177,7 +177,7 @@ async fn seed_media_message(firm_id: i64, thread_id: i64, doc_id: i64) -> larave
         direction: "inbound",
         message_type: "media",
         sender_kind: "contact",
-        body_encrypted: "[imagem]",
+        body_encrypted: "[imagem]".to_string(),
         vault_document_id: Some(doc_id),
         media_mime_type: Some("image/png".to_string()),
         media_status: Some("stored".to_string()),

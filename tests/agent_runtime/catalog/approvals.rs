@@ -90,7 +90,7 @@ async fn assert_interaction(id: i64, user_id: i64, client: &Contact) -> laravel:
     assert_eq!((entry.kind.as_str(), entry.direction.as_str()), ("ligacao", "saida"));
     assert_eq!(entry.occurred_at, instant(WEDNESDAY));
     assert_eq!(
-        entry.summary.as_deref().map(String::as_str),
+        Some(crate::common::encrypted::text(&entry.summary)),
         Some("Confirmou o envio dos documentos")
     );
     Ok(())

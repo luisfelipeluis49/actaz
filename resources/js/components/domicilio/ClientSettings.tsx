@@ -1,6 +1,7 @@
 import { Form, router } from '@inertiajs/react';
 
 import { formatTimestampBR } from '../../i18n/cases';
+import { unreadableText } from '../../i18n/unreadable';
 import { SectionCard } from '../deadlines/surface';
 import { Button, FormField, Input, Select, useConfirm } from '../ui';
 
@@ -8,6 +9,8 @@ import { Button, FormField, Input, Select, useConfirm } from '../ui';
 
 export interface Credential {
     present: boolean;
+    /** Stored, and no key opens them. */
+    unreadable: boolean;
     tenant_known: boolean;
     tested_at: string | null;
     test_ok: boolean | null;
@@ -28,6 +31,9 @@ export interface ClientDetail {
 }
 
 function credentialText(credential: Credential) {
+    if (credential.unreadable) {
+        return unreadableText.domicilioSecret;
+    }
     const stored = credential.present
         ? `Cadastradas${credential.updated_at ? ` (atualizadas em ${formatTimestampBR(credential.updated_at)})` : ''}. Elas ficam criptografadas e não podem ser exibidas.`
         : 'Não cadastradas.';

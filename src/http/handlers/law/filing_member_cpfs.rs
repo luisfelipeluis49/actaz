@@ -23,6 +23,8 @@ pub(super) struct MemberCpfView {
     user_id: i64,
     name: String,
     cpf_masked: Option<String>,
+    /// Recorded, and no key opens it: it must be recorded again (#519).
+    cpf_unreadable: bool,
 }
 
 pub async fn store(
@@ -62,6 +64,9 @@ pub(super) async fn member_cpf_views(firm: &Firm, is_admin: bool) -> laravel::Re
                 .iter()
                 .find(|r| r.user_id == u.id)
                 .map(|r| mask_cpf(&r.cpf_hint)),
+            cpf_unreadable: recorded
+                .iter()
+                .any(|r| r.user_id == u.id && r.cpf.read("filing_member_cpfs", r.id).is_err()),
         })
         .collect();
     views.sort_by_cached_key(|v| (v.name.to_lowercase(), v.user_id));

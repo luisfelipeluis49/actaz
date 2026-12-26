@@ -174,7 +174,9 @@ async fn process_event(
     gemini: &Gemini,
     llm_provider: Option<&Arc<dyn LlmProvider>>,
 ) -> laravel::Result<bool> {
-    let Ok(parsed) = serde_json::from_str::<NormalizedWebhookMessage>(ev.payload_encrypted.as_str()) else {
+    let parsed = ev.payload().and_then(|payload| serde_json::from_str(payload).ok());
+    let Some(parsed): Option<NormalizedWebhookMessage> = parsed else {
+        flag_lost_message(&ev).await?;
         update!(ev {
             status: "failed".to_string(),
             last_error: Some("Invalid encrypted payload".to_string()),
@@ -185,6 +187,22 @@ async fn process_event(
 
     let result = Box::pin(process_claimed_event(firm, &parsed, client, gemini, llm_provider)).await;
     record_event_outcome(ev, result).await
+}
+
+/// A message arrived and nobody can read it: its conversation waits for a person (#519). The event has no conversation
+/// when the person never wrote before; then only the failed event and the log tell of it.
+async fn flag_lost_message(ev: &WhatsappWebhookEvent) -> laravel::Result<()> {
+    let Some(phone_hash) = &ev.phone_hash else {
+        return Ok(());
+    };
+    let thread = WhatsappThread::query()
+        .filter(WhatsappThread::firm_id.eq(ev.firm_id) & WhatsappThread::phone_hash.eq(phone_hash))
+        .first()
+        .await?;
+    if let Some(mut thread) = thread {
+        assistant::mark_waiting(ev.firm_id, &mut thread).await?;
+    }
+    Ok(())
 }
 
 async fn record_event_outcome(mut ev: WhatsappWebhookEvent, result: laravel::Result<()>) -> laravel::Result<bool> {
@@ -222,7 +240,8 @@ async fn find_or_create_thread(
         .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::phone_hash.eq(&phone_hash))
         .first()
         .await?;
-    if let Some(thread) = existing {
+    if let Some(mut thread) = existing {
+        restore_phone(&mut thread, normalized_phone).await?;
         return Ok(thread);
     }
     let window_expires_at =
@@ -244,9 +263,19 @@ async fn find_or_create_thread(
         last_inbound_at: Some(event_ts),
         last_message_at: Some(event_ts),
         needs_human_attention: false,
-        ai_intake_state_encrypted: None,
     })
     .await
+}
+
+/// A number that no key opens is written again: the hash found the conversation, so it is the number that writes now.
+async fn restore_phone(thread: &mut WhatsappThread, normalized_phone: &str) -> laravel::Result<()> {
+    if thread.read_phone().is_err() {
+        update!(thread {
+            phone_encrypted: normalized_phone.to_string(),
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// The later of the stored timestamp and the event's (monotonic advance by `event_timestamp`).
@@ -284,7 +313,7 @@ async fn find_writer(thread: &WhatsappThread, normalized_phone: &str) -> laravel
             });
         }
         Link::Left(contact_id) => Some(contact_id),
-        Link::Nobody => None,
+        Link::Nobody | Link::Unknown => None,
     };
     let by_phone = sender::find_contact_by_phone(thread.firm_id, normalized_phone).await?;
     let ambiguous = matches!(by_phone, PhoneMatch::Ambiguous);
@@ -332,8 +361,7 @@ async fn acknowledge_opt_out(
         channel_capture::mirror_whatsapp_opt_out(firm_id, contact.id, "whatsapp", None).await?;
     }
     let ack = "Entendido. Você optou por não receber mais mensagens automáticas por este canal.";
-    let to_phone = thread.phone_encrypted.as_str().to_string();
-    let wamid = client.send_text(&to_phone, ack).await?;
+    let wamid = client.send_text(thread.phone_to_send()?, ack).await?;
     create!(WhatsappMessage {
         firm_id: firm_id,
         thread_id: thread.id,

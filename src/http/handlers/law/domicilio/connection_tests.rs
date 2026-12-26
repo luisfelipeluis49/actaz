@@ -39,7 +39,8 @@ pub async fn store(
     };
     let representative = testing_representative(&client, user.id).await?;
 
-    let mut auth = auth_for(&client, &credential, &representative);
+    let mut auth =
+        auth_for(&client, &credential, &representative).map_err(|reason| super::field_error("connection", reason))?;
     auth.tenant_id = None;
     let result = api.whoami(&auth).await;
     let ok = result.is_ok();

@@ -8,6 +8,7 @@ use laravel::model::update;
 use crate::models::{Contact, WhatsappThread, record_activity};
 use crate::services::contact_match_keys;
 use crate::support::blind_index::ContactMatchKind;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 use super::assistant;
 use super::webhook::{contact_whatsapp_phone, sender_whatsapp_phone};
@@ -19,6 +20,9 @@ pub enum Link {
     Current(Box<Contact>),
     /// Staff still find the conversation at this contact, but who writes now is unknown.
     Left(i64),
+    /// No key opens the number of the conversation (#519). Nothing counts as the contact's, and nothing is forgotten: the
+    /// number comes back with the next message.
+    Unknown,
 }
 
 pub async fn link(thread: &WhatsappThread) -> laravel::Result<Link> {
@@ -32,12 +36,14 @@ pub async fn link(thread: &WhatsappThread) -> laravel::Result<Link> {
     let Some(contact) = contact else {
         return Ok(Link::Nobody);
     };
-    let phone = thread.phone_encrypted.as_str();
+    let Ok(phone) = thread.read_phone() else {
+        return Ok(Link::Unknown);
+    };
     let is_theirs = contact
         .phone
         .as_deref()
         .is_some_and(|typed| is_same_number(typed, phone));
-    if is_theirs || confirmed_by_merge(thread, contact_id).await? {
+    if is_theirs || confirmed_by_merge(thread, phone, contact_id).await? {
         return Ok(Link::Current(Box::new(contact)));
     }
     Ok(Link::Left(contact_id))
@@ -47,7 +53,7 @@ pub async fn link(thread: &WhatsappThread) -> laravel::Result<Link> {
 pub async fn current_contact(thread: &WhatsappThread) -> laravel::Result<Option<Contact>> {
     Ok(match link(thread).await? {
         Link::Current(contact) => Some(*contact),
-        Link::Nobody | Link::Left(_) => None,
+        Link::Nobody | Link::Left(_) | Link::Unknown => None,
     })
 }
 
@@ -115,7 +121,7 @@ pub async fn find_contact_by_phone(firm_id: i64, sender: &str) -> laravel::Resul
 
 /// Staff merged the person with this number into the contact (`crm.contact.merged` names the conversations). It holds until
 /// the phone of the contact changes, and not when the number is the phone of somebody else by now.
-async fn confirmed_by_merge(thread: &WhatsappThread, contact_id: i64) -> laravel::Result<bool> {
+async fn confirmed_by_merge(thread: &WhatsappThread, phone: &str, contact_id: i64) -> laravel::Result<bool> {
     let (firm_id, thread_id) = (thread.firm_id, thread.id);
     let confirmed = db::query!(
         "SELECT EXISTS (
@@ -133,7 +139,7 @@ async fn confirmed_by_merge(thread: &WhatsappThread, contact_id: i64) -> laravel
     if confirmed != Some(true) {
         return Ok(false);
     }
-    let owner = find_contact_by_phone(firm_id, thread.phone_encrypted.as_str()).await?;
+    let owner = find_contact_by_phone(firm_id, phone).await?;
     Ok(matches!(owner, PhoneMatch::None))
 }
 
@@ -152,7 +158,7 @@ pub(super) async fn note_left(
         }
         record_left(tx, thread, contact_id).await?;
         update!(thread {
-            ai_intake_state_encrypted: None,
+            ai_intake_state_encrypted: LenientEncrypted::default(),
             contact_name_encrypted: name.map(str::to_string),
         })
         .await?;
@@ -243,7 +249,7 @@ pub(super) async fn give_new_messages_to(thread: &WhatsappThread, lead: i64) -> 
 pub(super) async fn message_owner(thread: &WhatsappThread) -> laravel::Result<Option<i64>> {
     let old_contact = match link(thread).await? {
         Link::Current(contact) => return Ok(Some(contact.id)),
-        Link::Nobody => return Ok(None),
+        Link::Nobody | Link::Unknown => return Ok(None),
         Link::Left(contact_id) => contact_id,
     };
     let since = first_departure(thread, old_contact).await?.unwrap_or(i64::MAX);
@@ -258,7 +264,7 @@ pub(super) async fn message_owner(thread: &WhatsappThread) -> laravel::Result<Op
 }
 
 /// The conversations that count for `target_id` once `source_id` is merged into it: those of the source, and those of the
-/// target whose number left it and is the phone of the source.
+/// target whose number left it and is the phone of the source. A number that no key opens confirms nothing.
 pub async fn confirmed_by_merging(firm_id: i64, source_id: i64, target_id: i64) -> laravel::Result<Vec<i64>> {
     let mut confirmed: Vec<i64> = current_threads(firm_id, source_id)
         .await?
@@ -278,7 +284,7 @@ pub async fn confirmed_by_merging(firm_id: i64, source_id: i64, target_id: i64) 
         .await?;
     let of_target = of_target
         .iter()
-        .filter(|thread| is_same_number(&phone, thread.phone_encrypted.as_str()));
+        .filter(|thread| thread.read_phone().is_ok_and(|sender| is_same_number(&phone, sender)));
     confirmed.extend(of_target.map(|thread| thread.id));
     Ok(confirmed)
 }

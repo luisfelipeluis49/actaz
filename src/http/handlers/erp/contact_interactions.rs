@@ -1,5 +1,4 @@
 use laravel::auth::Authenticated;
-use laravel::crypt::Encrypted;
 use laravel::db::{self, col};
 use laravel::pagination::SimplePaginator;
 use laravel::prelude::*;
@@ -9,6 +8,7 @@ use serde_json::{Value, json};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
 use crate::services::contact_interactions::{InteractionTarget, StoreInteractionInput, lock_contact, log_interaction};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 /// Record references read before validation, so unknown or foreign ids answer 404 first (AGENTS.md §5.1).
 #[laravel::input]
@@ -26,7 +26,7 @@ struct TimelineRow {
     author: Option<String>,
     channel: Option<String>,
     occurred_at: Timestamp,
-    summary: Option<Encrypted<String>>,
+    summary: LenientEncrypted<String>,
     granted: bool,
     corrects_interaction_id: Option<i64>,
     corrected: bool,
@@ -96,7 +96,7 @@ fn timeline_entry(row: TimelineRow) -> Value {
         "direction": row.direction,
         "occurred_at": row.occurred_at,
         "channel": row.channel, "author": row.author,
-        "summary": row.summary.as_deref(),
+        "summary": row.summary.shown("contact_interactions", row.id),
         "corrects_interaction_id": row.corrects_interaction_id,
         "corrected": row.corrected,
         "opportunity_id": row.opportunity_id,

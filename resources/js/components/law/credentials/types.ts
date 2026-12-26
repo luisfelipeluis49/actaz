@@ -28,6 +28,7 @@ export interface MemberCpfView {
     user_id: number;
     name: string;
     cpf_masked: string | null;
+    cpf_unreadable: boolean;
 }
 
 export interface UsageLogView {

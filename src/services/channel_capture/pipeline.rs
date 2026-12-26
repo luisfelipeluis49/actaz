@@ -17,6 +17,7 @@ use crate::models::{ChannelCaptureEntry, Firm};
 use crate::services::crm_funnel;
 use crate::services::notifications::client_activity::notify_website_contact;
 use crate::support::i18n::SITE_INTAKE_UNAVAILABLE_PT_BR;
+use crate::support::lenient_encrypted::from_outside;
 
 /// Everything one capture needs besides the transaction.
 pub(super) struct CaptureCtx<'a> {
@@ -72,8 +73,10 @@ async fn capture_inner(
     firm_id: i64,
     channel: CaptureChannel,
     sender: CaptureSender,
-    payload: CapturePayload,
+    mut payload: CapturePayload,
 ) -> laravel::Result<CaptureOutcome> {
+    payload.subject = payload.subject.map(from_outside);
+    payload.description = payload.description.map(from_outside);
     let ctx = build_ctx(firm_id, channel, &sender, &payload)?;
     let outcome = db::transaction(async |tx| Box::pin(run_capture(tx, &ctx)).await).await?;
     if matches!(channel, CaptureChannel::WebsiteForm | CaptureChannel::WebsiteChatbot) && !outcome.dropped_by_cap {

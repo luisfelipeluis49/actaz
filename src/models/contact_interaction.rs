@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{ContactPolicy, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[model]
 pub struct ContactInteraction {
@@ -19,8 +19,9 @@ pub struct ContactInteraction {
     pub occurred_at: Timestamp,
     #[default]
     pub administrative: bool,
+    #[default]
     #[serde(skip)]
-    pub summary: Option<Encrypted<String>>,
+    pub summary: LenientEncrypted<String>,
     pub summary_cleared_by_id: Option<i64>,
     pub corrects_interaction_id: Option<i64>,
     pub opportunity_id: Option<i64>,

@@ -1,10 +1,12 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
-use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
+use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable, shown};
+
+/// Why nothing goes out to a conversation whose number no key opens (#519).
+pub const UNREADABLE_PHONE: &str = "O número desta conversa está ilegível, e nada pode ser enviado. Quando a pessoa escrever de novo, o ActaZ volta a ter o número. Se for urgente, fale com o suporte.";
 
 pub const MANAGE_WHATSAPP_PERMISSION: &str = "whatsapp.gerir";
 
@@ -75,7 +77,7 @@ pub struct WhatsappWebhookEvent {
     pub phone_number_id: String,
     pub phone_hash: Option<String>,
     #[serde(skip)]
-    pub payload_encrypted: Encrypted<String>,
+    pub payload_encrypted: LenientEncrypted<String>,
     pub event_timestamp: Timestamp,
     #[default]
     pub status: String,
@@ -87,6 +89,8 @@ pub struct WhatsappWebhookEvent {
     pub updated_at: Timestamp,
 }
 
+const THREADS: &str = "whatsapp_threads";
+
 #[model]
 pub struct WhatsappThread {
     pub id: i64,
@@ -94,9 +98,10 @@ pub struct WhatsappThread {
     pub contact_id: Option<i64>,
     pub phone_hash: String,
     #[serde(skip)]
-    pub phone_encrypted: Encrypted<String>,
+    pub phone_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub contact_name_encrypted: Option<Encrypted<String>>,
+    pub contact_name_encrypted: LenientEncrypted<String>,
     pub opted_in_at: Option<Timestamp>,
     pub opted_out_at: Option<Timestamp>,
     pub window_expires_at: Option<Timestamp>,
@@ -104,13 +109,56 @@ pub struct WhatsappThread {
     pub last_message_at: Option<Timestamp>,
     #[default]
     pub needs_human_attention: bool,
+    #[default]
     #[serde(skip)]
-    pub ai_intake_state_encrypted: Option<Encrypted<String>>,
+    pub ai_intake_state_encrypted: LenientEncrypted<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
 
+impl WhatsappWebhookEvent {
+    /// What Meta sent; `None` when no key opens it.
+    pub fn payload(&self) -> Option<&str> {
+        let payload = self.payload_encrypted.read("whatsapp_webhook_events", self.id);
+        Some(payload.ok().flatten()?.as_str())
+    }
+}
+
 impl WhatsappThread {
+    pub fn read_phone(&self) -> Result<&str, Unreadable> {
+        let phone = self.phone_encrypted.read(THREADS, self.id)?;
+        Ok(phone.map(String::as_str).unwrap_or_default())
+    }
+
+    /// The number to send to, or the reason why nothing can be sent.
+    pub fn phone_to_send(&self) -> laravel::Result<&str> {
+        self.read_phone()
+            .map_err(|_| laravel::abort_with(422, UNREADABLE_PHONE))
+    }
+
+    /// The name that WhatsApp sent, when there is one that can be read.
+    pub fn profile_name(&self) -> Option<&str> {
+        let name = self.contact_name_encrypted.read(THREADS, self.id).ok().flatten()?;
+        Some(name.as_str())
+    }
+
+    /// What the assistant noted about a person who is not a contact yet. A note that no key opens counts as none, so
+    /// the person gets the privacy notice once more.
+    pub fn intake_state(&self) -> Option<&str> {
+        let state = self.ai_intake_state_encrypted.read(THREADS, self.id).ok().flatten()?;
+        Some(state.as_str())
+    }
+
+    /// For the inbox: the name WhatsApp sent, else the number.
+    pub fn shown_name(&self) -> String {
+        let name = self.contact_name_encrypted.shown(THREADS, self.id);
+        name.unwrap_or_else(|| self.shown_phone())
+    }
+
+    pub fn shown_phone(&self) -> String {
+        shown(&self.phone_encrypted, THREADS, self.id)
+    }
+
     pub fn is_opted_out(&self) -> bool {
         match (self.opted_out_at.as_ref(), self.opted_in_at.as_ref()) {
             (Some(out_at), Some(in_at)) => out_at >= in_at,
@@ -141,7 +189,7 @@ pub struct WhatsappMessage {
     pub sender_kind: String,
     pub sender_user_id: Option<i64>,
     #[serde(skip)]
-    pub body_encrypted: Encrypted<String>,
+    pub body_encrypted: LenientEncrypted<String>,
     pub template_name: Option<String>,
     pub window_expires_at: Option<Timestamp>,
     pub event_timestamp: Timestamp,

@@ -3,7 +3,7 @@
 //! The holder of a certificate never types this CPF, so nobody can store the certificate of another person by
 //! declaring that person's CPF as their own. A CPF never goes to a log, an error or an activity.
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 use serde_json::json;
 
@@ -14,9 +14,12 @@ use crate::models::{
 };
 use crate::services::court_filing::credentials::a1_inspect::holder_cpf_of_stored;
 use crate::support::br_documents::parse_cpf;
+use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
 
 const CPF_NOT_RECORDED: &str = "Seu CPF ainda não está cadastrado neste escritório. Peça a um administrador que o registre em \
      Certificados digitais > CPF dos titulares e tente novamente. Nada foi armazenado.";
+/// It cannot prove whose certificate it is, so nothing is stored (#519).
+const CPF_UNREADABLE: &str = "Seu CPF está guardado neste escritório, mas está ilegível, e o certificado não pode ser conferido. Peça a um administrador que registre o CPF de novo em Certificados digitais > CPF dos titulares e, se você for representante no Domicílio, também lá. Nada foi armazenado.";
 const CPF_MISMATCH: &str = "O CPF do certificado não corresponde ao CPF cadastrado para o seu perfil neste escritório.";
 
 /// Records or corrects the CPF of an active member of the firm.
@@ -82,7 +85,8 @@ async fn save_tx(
     cpf: &str,
 ) -> laravel::Result<()> {
     let before = recorded_cpf_tx(tx, firm_id, member_id, true).await?;
-    let changed = before.is_some_and(|b| b.as_str() != cpf);
+    // One that cannot be read counts as changed: nobody knows that the certificate is of the person typed now.
+    let changed = before.is_some_and(|before| before.digits().as_deref() != Ok(cpf));
     if changed && has_active_a1_tx(tx, firm_id, member_id).await? {
         return Err(invalid(
             "cpf",
@@ -123,7 +127,14 @@ async fn has_active_a1_tx(tx: &mut Transaction<'_>, firm_id: i64, user_id: i64) 
 
 #[derive(FromRow)]
 struct RecordedCpf {
-    cpf: Encrypted<String>,
+    id: i64,
+    cpf: LenientEncrypted<String>,
+}
+
+impl RecordedCpf {
+    fn digits(&self) -> Result<String, Unreadable> {
+        digits(&self.cpf, "filing_member_cpfs", self.id)
+    }
 }
 
 /// Locks the row: a certificate is stored and a CPF is corrected one after the other, never at the same time.
@@ -132,11 +143,11 @@ async fn recorded_cpf_tx(
     firm_id: i64,
     user_id: i64,
     to_write: bool,
-) -> laravel::Result<Option<Encrypted<String>>> {
+) -> laravel::Result<Option<RecordedCpf>> {
     let sql = if to_write {
-        "SELECT cpf FROM filing_member_cpfs WHERE firm_id = $1 AND user_id = $2 FOR UPDATE"
+        "SELECT id, cpf FROM filing_member_cpfs WHERE firm_id = $1 AND user_id = $2 FOR UPDATE"
     } else {
-        "SELECT cpf FROM filing_member_cpfs WHERE firm_id = $1 AND user_id = $2 FOR SHARE"
+        "SELECT id, cpf FROM filing_member_cpfs WHERE firm_id = $1 AND user_id = $2 FOR SHARE"
     };
     let rows = tx
         .query(sql)
@@ -144,7 +155,7 @@ async fn recorded_cpf_tx(
         .bind(user_id)
         .select_as::<RecordedCpf>()
         .await?;
-    Ok(rows.into_iter().next().map(|row| row.cpf))
+    Ok(rows.into_iter().next())
 }
 
 /// Every CPF on file for the member in this firm. Refuses when no administrator recorded one: a CPF that is only
@@ -157,16 +168,19 @@ pub(super) async fn require_recorded_cpfs(firm_id: i64, user_id: i64) -> laravel
         .filter(DomicilioRepresentative::firm_id.eq(firm_id) & DomicilioRepresentative::user_id.eq(user_id))
         .get()
         .await?;
-    let mut all = vec![recorded.cpf];
-    all.extend(representatives.into_iter().map(|r| r.cpf));
-    Ok(MemberCpfs(all))
+    let recorded = digits(&recorded.cpf, "filing_member_cpfs", recorded.id);
+    let listed = representatives
+        .iter()
+        .map(|row| digits(&row.cpf, "domicilio_representatives", row.id));
+    let all: Result<Vec<String>, Unreadable> = std::iter::once(recorded).chain(listed).collect();
+    all.map(MemberCpfs).map_err(|_| invalid("pfx", CPF_UNREADABLE))
 }
 
-pub(super) struct MemberCpfs(Vec<Encrypted<String>>);
+pub(super) struct MemberCpfs(Vec<String>);
 
 impl MemberCpfs {
     pub(super) fn require_match(&self, certificate_cpf: &str) -> laravel::Result<()> {
-        if self.0.iter().any(|cpf| digits(cpf) != certificate_cpf) {
+        if self.0.iter().any(|cpf| cpf != certificate_cpf) {
             return Err(invalid("pfx", CPF_MISMATCH));
         }
         Ok(())
@@ -180,13 +194,17 @@ pub(super) async fn require_recorded_cpf_tx(
     user_id: i64,
     certificate_cpf: &str,
 ) -> laravel::Result<()> {
-    match recorded_cpf_tx(tx, firm_id, user_id, false).await? {
-        None => Err(invalid("pfx", CPF_NOT_RECORDED)),
-        Some(cpf) if digits(&cpf) != certificate_cpf => Err(invalid("pfx", CPF_MISMATCH)),
-        Some(_) => Ok(()),
+    let Some(recorded) = recorded_cpf_tx(tx, firm_id, user_id, false).await? else {
+        return Err(invalid("pfx", CPF_NOT_RECORDED));
+    };
+    match recorded.digits() {
+        Err(Unreadable) => Err(invalid("pfx", CPF_UNREADABLE)),
+        Ok(cpf) if cpf != certificate_cpf => Err(invalid("pfx", CPF_MISMATCH)),
+        Ok(_) => Ok(()),
     }
 }
 
-fn digits(cpf: &Encrypted<String>) -> String {
-    cpf.as_str().chars().filter(char::is_ascii_digit).collect()
+fn digits(cpf: &LenientEncrypted<String>, table: &'static str, id: i64) -> Result<String, Unreadable> {
+    let cpf = cpf.read(table, id)?.map(String::as_str).unwrap_or_default();
+    Ok(cpf.chars().filter(char::is_ascii_digit).collect())
 }

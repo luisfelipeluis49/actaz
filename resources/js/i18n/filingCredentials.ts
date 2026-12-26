@@ -246,6 +246,7 @@ const memberCpf = {
     cpfHint: 'Confira em um documento oficial. É gravado criptografado e depois mostra só os dois últimos dígitos.',
     recorded: 'CPF registrado',
     missing: 'Não registrado',
+    unreadable: 'Ilegível: registre de novo',
     submit: 'Registrar CPF',
 };
 

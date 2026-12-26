@@ -12,7 +12,6 @@
 use std::fmt;
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::db::{self, Condition};
 use laravel::model::{Faker, IntoCreate, create, factory, model};
 use laravel::time::{Timestamp, civil};
@@ -20,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::{FirmUser, LegalCase, User};
 use crate::support::br_documents::format_cnpj;
+use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
 
 pub const VIEW_PERMISSION: &str = "law.domicilio.view";
 pub const MANAGE_PERMISSION: &str = "law.domicilio.manage";
@@ -146,7 +146,7 @@ pub struct DomicilioRepresentative {
     pub user_id: i64,
     /// 11 digits, encrypted with APP_KEY. Sent only in the `On-behalf-Of` header and stored in the opening log.
     #[serde(skip)]
-    pub cpf: Encrypted<String>,
+    pub cpf: LenientEncrypted<String>,
     /// The CPF's last two digits, for display (`***.***.***-12`).
     pub cpf_hint: String,
     pub created_by_id: Option<i64>,
@@ -154,7 +154,22 @@ pub struct DomicilioRepresentative {
     pub updated_at: Timestamp,
 }
 
+/// Why nothing goes to the API: what it needs is stored, and no key opens it (#519).
+pub const UNREADABLE_CPF: &str =
+    "O CPF guardado do representante está ilegível. Remova o representante e cadastre-o de novo com o CPF.";
+pub const UNREADABLE_SECRET: &str = "As credenciais da API guardadas estão ilegíveis. Cadastre-as de novo.";
+pub const UNREADABLE_PROCESS: &str =
+    "O número do processo desta comunicação está ilegível. A próxima consulta ao Domicílio traz o número de novo.";
+
 impl DomicilioRepresentative {
+    /// The CPF for the API; the inner `Err` is the reason for the user.
+    pub fn cpf_for_api(&self) -> Result<&str, &'static str> {
+        match self.cpf.read("domicilio_representatives", self.id) {
+            Ok(Some(cpf)) => Ok(cpf.as_str()),
+            Ok(None) | Err(Unreadable) => Err(UNREADABLE_CPF),
+        }
+    }
+
     pub async fn for_user(client_id: i64, user_id: i64) -> laravel::Result<Option<DomicilioRepresentative>> {
         DomicilioRepresentative::query()
             .filter(
@@ -165,22 +180,26 @@ impl DomicilioRepresentative {
             .await
     }
 
-    /// The representative whose CPF the listing job sends: the first one registered whose member is still active.
+    /// The representative whose CPF the listing job sends: the first one registered whose member is still active. One
+    /// with an unreadable CPF is taken only when nobody else can be, so that the reason can be told.
     pub async fn for_listing(client: &DomicilioClient) -> laravel::Result<Option<DomicilioRepresentative>> {
         let representatives = DomicilioRepresentative::query()
             .filter(DomicilioRepresentative::domicilio_client_id.eq(client.id))
             .order_by(DomicilioRepresentative::id.asc())
             .get()
             .await?;
+        let mut unreadable = None;
         for representative in representatives {
-            if FirmUser::active_in_firm(representative.user_id, client.firm_id)
-                .await?
-                .is_some()
-            {
+            let member = FirmUser::active_in_firm(representative.user_id, client.firm_id).await?;
+            if member.is_none() {
+                continue;
+            }
+            if representative.cpf_for_api().is_ok() {
                 return Ok(Some(representative));
             }
+            unreadable = unreadable.or(Some(representative));
         }
-        Ok(None)
+        Ok(unreadable)
     }
 }
 
@@ -204,7 +223,7 @@ pub struct DomicilioCredential {
     pub domicilio_client_id: i64,
     /// Encrypted with APP_KEY and never serialized; there is no reveal endpoint (#81 J6).
     #[serde(skip)]
-    pub secret: Encrypted<DomicilioSecret>,
+    pub secret: LenientEncrypted<DomicilioSecret>,
     pub tenant_id: Option<String>,
     pub tested_at: Option<Timestamp>,
     pub test_ok: Option<bool>,
@@ -214,6 +233,14 @@ pub struct DomicilioCredential {
 }
 
 impl DomicilioCredential {
+    /// The secret for the API; the inner `Err` is the reason for the user.
+    pub fn secret_for_api(&self) -> Result<&DomicilioSecret, &'static str> {
+        match self.secret.read("domicilio_credentials", self.id) {
+            Ok(Some(secret)) => Ok(secret),
+            Ok(None) | Err(Unreadable) => Err(UNREADABLE_SECRET),
+        }
+    }
+
     pub async fn for_client(client_id: i64) -> laravel::Result<Option<DomicilioCredential>> {
         DomicilioCredential::query()
             .filter(DomicilioCredential::domicilio_client_id.eq(client_id))
@@ -235,6 +262,8 @@ impl fmt::Debug for CommunicationContent {
     }
 }
 
+const COMMUNICATIONS: &str = "domicilio_communications";
+
 #[model]
 pub struct DomicilioCommunication {
     pub id: i64,
@@ -245,7 +274,7 @@ pub struct DomicilioCommunication {
     pub source_id: String,
     /// `numeroProcesso` exactly as listed. Read it through [`DomicilioCommunication::process_number`].
     #[serde(skip)]
-    pub source_process: Encrypted<String>,
+    pub source_process: LenientEncrypted<String>,
     /// Blind index of the CNJ number (`support::blind_index::cnj_index`), when `numeroProcesso` is a valid one.
     #[serde(skip)]
     pub case_number_index: Option<String>,
@@ -275,8 +304,9 @@ pub struct DomicilioCommunication {
     pub opening_claimed_at: Option<Timestamp>,
     pub opened_at: Option<Timestamp>,
     pub opened_by_id: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub content: Option<Encrypted<CommunicationContent>>,
+    pub content: LenientEncrypted<CommunicationContent>,
     pub djen_publication_id: Option<i64>,
     #[default]
     pub outcome: String,
@@ -299,12 +329,15 @@ impl DomicilioCommunication {
         self.portal_status == STATUS_CANCELLED
     }
 
-    pub fn process_number(&self) -> String {
-        self.source_process.as_str().to_string()
+    /// The process number as listed, or the fault that no key opens it.
+    pub fn process_number(&self) -> Result<&str, Unreadable> {
+        let process = self.source_process.read(COMMUNICATIONS, self.id)?;
+        Ok(process.map(String::as_str).unwrap_or_default())
     }
 
-    pub fn opened_content(&self) -> Option<CommunicationContent> {
-        self.content.as_deref().cloned()
+    /// What the opening returned. `Err`: it is stored, and no key opens it.
+    pub fn opened_content(&self) -> Result<Option<CommunicationContent>, Unreadable> {
+        Ok(self.content.read(COMMUNICATIONS, self.id)?.cloned())
     }
 
     /// pt-BR name of the act, as used in the J3 confirmation text.
@@ -359,8 +392,9 @@ pub struct DomicilioOpening {
     pub domicilio_communication_id: i64,
     /// `None` once the member was removed; `user_pseudonym` then identifies them (#81 I11, ADR 0019).
     pub user_id: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub cpf: Option<Encrypted<String>>,
+    pub cpf: LenientEncrypted<String>,
     pub user_pseudonym: Option<String>,
     pub client_cnpj: String,
     pub source_id: String,

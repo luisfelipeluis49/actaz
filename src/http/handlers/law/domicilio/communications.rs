@@ -16,11 +16,12 @@ use super::{communication_path, field_error};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::domicilio::{
     DomicilioClient, DomicilioCommunication, DomicilioPolicy, DomicilioRepresentative, OUTCOME_PENDING,
-    SUBJECT_COMMUNICATION, confirmation_text, type_label,
+    SUBJECT_COMMUNICATION, UNREADABLE_PROCESS, confirmation_text, type_label,
 };
 use crate::models::{Deadline, LegalCase, Publication, User, record_activity};
 use crate::services::domicilio::outcomes;
 use crate::support::cnj::CnjNumber;
+use crate::support::lenient_encrypted::UNREADABLE_TEXT;
 
 /// Shown instead of the process number of an unlinked communication the court flagged as sealed.
 pub const SEALED_NUMBER: &str = "Processo em segredo de justiça";
@@ -156,8 +157,10 @@ fn number_for(communication: &DomicilioCommunication, case: Option<&LegalCase>, 
     if communication.sealed_at_source && !can_manage {
         return SEALED_NUMBER.to_string();
     }
-    let process = communication.process_number();
-    CnjNumber::parse(&process).map_or(process, |n| n.to_string())
+    let Ok(process) = communication.process_number() else {
+        return UNREADABLE_TEXT.to_string();
+    };
+    CnjNumber::parse(process).map_or_else(|_| process.to_string(), |n| n.to_string())
 }
 
 #[derive(Serialize)]
@@ -190,6 +193,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     };
     let deadline = linked_deadline(ctx.firm.id, communication.deadline_id).await?;
     let content = communication.opened_content();
+    let content_unreadable = content.is_err();
+    let content = content.ok().flatten();
     let row = rows(&user, ctx.firm.id, Some(client.id), can_manage)
         .await?
         .into_iter()
@@ -203,6 +208,7 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             client => client_summary(&client),
             details => communication_details(&communication),
             content => content.map(|c| json!({ "links": c.links, "additional_links": c.additional_links })),
+            content_unreadable => content_unreadable,
             deadline => deadline,
             confirmation_text => confirmation_text(&client, &communication),
             open_blockers => open_blockers,
@@ -327,14 +333,16 @@ pub async fn open_blockers(
     if communication.legal_case_id.is_none() {
         blockers.push("Vincule a comunicação a um processo: o prazo é criado no momento da abertura.");
     }
-    if DomicilioRepresentative::for_user(client.id, user.id).await?.is_none() {
-        blockers.push("Você não está cadastrado como representante desta empresa no Domicílio.");
+    if communication.process_number().is_err() {
+        blockers.push(UNREADABLE_PROCESS);
     }
-    if crate::models::DomicilioCredential::for_client(client.id)
-        .await?
-        .is_none()
-    {
-        blockers.push("A empresa ainda não tem credenciais da API cadastradas.");
+    match DomicilioRepresentative::for_user(client.id, user.id).await? {
+        Some(representative) => blockers.extend(representative.cpf_for_api().err()),
+        None => blockers.push("Você não está cadastrado como representante desta empresa no Domicílio."),
+    }
+    match crate::models::DomicilioCredential::for_client(client.id).await? {
+        Some(credential) => blockers.extend(credential.secret_for_api().err()),
+        None => blockers.push("A empresa ainda não tem credenciais da API cadastradas."),
     }
     Ok(blockers)
 }

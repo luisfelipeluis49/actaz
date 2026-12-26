@@ -13,7 +13,7 @@ use super::outcomes::{self, Applied};
 use super::{ApiAuth, DomicilioApi, ListQuery, ListedCommunication, MAX_WINDOW_DAYS};
 use crate::models::court::time_zone_for;
 use crate::models::domicilio::{
-    DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioRepresentative, DomicilioSecret,
+    DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioRepresentative,
     OUTCOME_CITATION_NOT_CONFIRMED, OUTCOME_PENDING, STATUS_AWARE, STATUS_CONTENT_OBTAINED, SUBJECT_CLIENT,
 };
 use crate::models::{LegalCase, record_activity};
@@ -107,7 +107,10 @@ pub async fn sync_client(
     let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
         return Ok(Err("Credenciais da API não cadastradas.".to_string()));
     };
-    let mut auth = auth_for(client, &credential, &representative);
+    let mut auth = match auth_for(client, &credential, &representative) {
+        Ok(auth) => auth,
+        Err(reason) => return Ok(Err(reason.to_string())),
+    };
     if let Err(message) = ensure_tenant(api, &mut auth, &mut credential).await? {
         return Ok(Err(message));
     }
@@ -225,19 +228,20 @@ pub fn windows(listed_through: Option<Date>, today: Date) -> Vec<ListQuery> {
     windows
 }
 
+/// The inner `Err` is the reason for the user: a secret or a CPF that no key opens counts as not configured (#519).
 pub fn auth_for(
     client: &DomicilioClient,
     credential: &DomicilioCredential,
     representative: &DomicilioRepresentative,
-) -> ApiAuth {
-    let secret: &DomicilioSecret = &credential.secret;
-    ApiAuth {
+) -> Result<ApiAuth, &'static str> {
+    let secret = credential.secret_for_api()?;
+    Ok(ApiAuth {
         client_id: secret.client_id.clone(),
         client_secret: secret.client_secret.clone(),
-        on_behalf_of: representative.cpf.as_str().to_string(),
+        on_behalf_of: representative.cpf_for_api()?.to_string(),
         tenant_id: credential.tenant_id.clone(),
         cnpj: client.cnpj.clone(),
-    }
+    })
 }
 
 /// Where a listed communication belongs: its court, calendar dates, linked case and CNJ blind index.
@@ -327,13 +331,20 @@ async fn find_case_id(client: &DomicilioClient, number: &CnjNumber) -> laravel::
     Ok(case.map(|c| c.id))
 }
 
-/// Refreshes a known communication from a new listing.
+/// Refreshes a known communication from a new listing. A process number that no key opens is written again: the same
+/// communication always has the same number.
 async fn refresh(
     mut communication: DomicilioCommunication,
     item: ListedCommunication,
     aware_on: Option<Date>,
     case_id: Option<i64>,
 ) -> laravel::Result<()> {
+    if communication.process_number().is_err() {
+        update!(communication {
+            source_process: item.process.clone(),
+        })
+        .await?;
+    }
     let legal_case_id = communication.legal_case_id.or(case_id);
     // A citation confirmed late in the portal: ciência happened, so the term runs and the deadline must exist
     // (the J4 alert and its task stay; see `outcomes::kept_alert`).

@@ -105,6 +105,7 @@ export const collectionText = {
         whatsapp_nao_conectado: 'Número de WhatsApp não conectado ou provedor inativo.',
         whatsapp_sem_opt_in: 'Cliente sem opt-in ativo para WhatsApp.',
         whatsapp_opt_out: 'Cliente revogou o opt-in no WhatsApp.',
+        whatsapp_numero_ilegivel: 'O número da conversa de WhatsApp está ilegível: fale com o suporte.',
         whatsapp_nao_confirmado: 'Tempo esgotado sem confirmação do WhatsApp; não reenviado automaticamente.',
         titulo_quitado: 'Título já quitado.',
         titulo_cancelado: 'Título cancelado.',

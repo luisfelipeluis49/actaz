@@ -23,7 +23,7 @@ use crate::models::court::time_zone_for;
 use crate::models::domicilio::{
     DomicilioClient, DomicilioCommunication, DomicilioCredential, DomicilioOpening, DomicilioRepresentative,
     NewOpening, OPENING_ALREADY_OPENED, OPENING_FAILED, OPENING_OPENED, OUTCOME_CITATION_NOT_CONFIRMED,
-    OUTCOME_PENDING, STATUS_AWARE, SUBJECT_COMMUNICATION,
+    OUTCOME_PENDING, STATUS_AWARE, SUBJECT_COMMUNICATION, UNREADABLE_PROCESS,
 };
 use crate::models::{User, record_activity};
 
@@ -51,20 +51,22 @@ pub async fn open(
     representative: &DomicilioRepresentative,
     confirmation_text: String,
 ) -> laravel::Result<Result<Opened, String>> {
+    // Before anything goes out: an opening cannot be taken back.
+    let Ok(process) = communication.process_number().map(str::to_string) else {
+        return Ok(Err(UNREADABLE_PROCESS.to_string()));
+    };
     let auth = match claim_and_authenticate(api, client, &communication, representative).await? {
         Ok(auth) => auth,
         Err(message) => return Ok(Err(message)),
     };
     // Read before the request: after it nothing may stand between the ciência and its log.
     let zone = court_zone(&communication).await?;
-    let result = api
-        .open(&auth, &communication.process_number(), &communication.source_id)
-        .await;
+    let result = api.open(&auth, &process, &communication.source_id).await;
     let ctx = OpeningCtx {
         client,
         communication: &communication,
         user,
-        cpf: representative.cpf.as_str(),
+        cpf: &auth.on_behalf_of,
         confirmation_text,
         stamp: CourtStamp::now(zone)?,
     };
@@ -87,10 +89,13 @@ async fn claim_and_authenticate(
     let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
         return Ok(Err(NO_CREDENTIALS.to_string()));
     };
+    let mut auth = match auth_for(client, &credential, representative) {
+        Ok(auth) => auth,
+        Err(reason) => return Ok(Err(reason.to_string())),
+    };
     if !claim(communication).await? {
         return Ok(Err(ALREADY_CLAIMED.to_string()));
     }
-    let mut auth = auth_for(client, &credential, representative);
     if let Err(message) = ensure_tenant(api, &mut auth, &mut credential).await? {
         release(communication).await?;
         return Ok(Err(message));

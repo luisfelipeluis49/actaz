@@ -97,7 +97,7 @@ async fn opening_a_citation_logs_the_ciencia_and_creates_the_deadline(app: Appli
 async fn assert_opening_log(w: &World, c: &DomicilioCommunication) -> laravel::Result<()> {
     let opening = DomicilioOpening::query().first().await?.expect("opening log");
     assert_eq!(opening.user_id, Some(w.autonomous.id));
-    assert_eq!(opening.cpf.as_ref().map(|cpf| cpf.as_str()), Some(CPF));
+    assert_eq!(crate::common::encrypted::text(&opening.cpf), CPF);
     assert_eq!(opening.user_pseudonym, None);
     assert_eq!(opening.client_cnpj, "11222333000181");
     assert_eq!(opening.source_id, "C-1");
@@ -123,7 +123,12 @@ async fn assert_citation_creates_the_deadline(w: &World) -> laravel::Result<()> 
     assert_eq!(rows[0].fatal_deadline, date(2027, 4, 6));
     let c = communication("C-1").await;
     assert_eq!(c.deadline_id, Some(rows[0].id));
-    assert!(c.opened_content().is_some_and(|content| !content.links.is_empty()));
+    assert!(
+        c.opened_content()
+            .ok()
+            .flatten()
+            .is_some_and(|content| !content.links.is_empty())
+    );
     Ok(())
 }
 

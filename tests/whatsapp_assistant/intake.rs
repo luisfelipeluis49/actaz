@@ -13,6 +13,8 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 use std::sync::Arc;
 
+use crate::common::encrypted::text;
+
 use super::{
     ScriptedProvider, app_with_whatsapp, app_with_whatsapp_and_gemini, connect_whatsapp, counted_completion,
     crm_task_count, deliver_webhook, enable_firm_ai, seed_user_with_permission, seed_whatsapp_contact, webhook_payload,
@@ -193,9 +195,9 @@ async fn anonymization_and_erasure_cover_webhook_events_and_null_contact_message
     // Anonymize (erase_completely = false)
     retention::scrub_for_contact(firm.id, contact.id, false, "[eliminado]").await?;
     let msg_after = WhatsappMessage::find_or_fail(first.msg.id).await?;
-    assert_eq!(msg_after.body_encrypted.as_str(), "[eliminado]");
+    assert_eq!(text(&msg_after.body_encrypted), "[eliminado]");
     let ev_after = WhatsappWebhookEvent::find_or_fail(first.ev.id).await?;
-    assert!(!ev_after.payload_encrypted.as_str().contains("Dado sensível"));
+    assert!(!text(&ev_after.payload_encrypted).contains("Dado sensível"));
 
     // Full erasure (erase_completely = true) removes thread, message, and webhook event
     let contact2 = seed_whatsapp_contact(firm.id, ("lead", "new"), "Cliente Erase", "+55 11 92222-3333").await?;

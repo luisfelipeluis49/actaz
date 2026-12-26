@@ -13,6 +13,7 @@ mod registration;
 mod security_hardening;
 mod templates_media;
 mod turn_limits;
+mod unreadable_talk;
 mod unreadable_token;
 
 use app::models::firm::{DEFAULT_WEBSITE_TRANSFER_DESTINATION, WebsiteTransferMechanism};

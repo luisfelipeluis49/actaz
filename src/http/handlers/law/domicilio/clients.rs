@@ -186,12 +186,16 @@ struct RepresentativeRow {
     user_id: i64,
     name: String,
     cpf: String,
+    /// No key opens the CPF: nothing goes to the API for this person.
+    cpf_unreadable: bool,
     active: bool,
 }
 
 #[derive(Serialize)]
 struct CredentialStatus {
     present: bool,
+    /// Stored, and no key opens them: they must be typed again.
+    unreadable: bool,
     tenant_known: bool,
     tested_at: Option<Timestamp>,
     test_ok: Option<bool>,
@@ -262,6 +266,7 @@ async fn representative_rows(
             user_id: representative.user_id,
             name: names.get(&representative.user_id).cloned().unwrap_or_default(),
             cpf: mask_cpf(&representative.cpf_hint),
+            cpf_unreadable: representative.cpf_for_api().is_err(),
             active: FirmUser::active_in_firm(representative.user_id, firm_id)
                 .await?
                 .is_some(),
@@ -274,6 +279,7 @@ async fn credential_status(client_id: i64) -> laravel::Result<CredentialStatus> 
     let credential = DomicilioCredential::for_client(client_id).await?;
     Ok(CredentialStatus {
         present: credential.is_some(),
+        unreadable: credential.as_ref().is_some_and(|c| c.secret_for_api().is_err()),
         tenant_known: credential.as_ref().is_some_and(|c| c.tenant_id.is_some()),
         tested_at: credential.as_ref().and_then(|c| c.tested_at),
         test_ok: credential.as_ref().and_then(|c| c.test_ok),
@@ -386,7 +392,9 @@ async fn client_rows(clients: &[DomicilioClient]) -> laravel::Result<Vec<ClientR
             legal_nature: client.legal_nature.clone(),
             checklist_complete: client.checklist_complete(),
             monitoring_enabled: client.monitoring_enabled,
-            has_credentials: DomicilioCredential::for_client(client.id).await?.is_some(),
+            has_credentials: DomicilioCredential::for_client(client.id)
+                .await?
+                .is_some_and(|credential| credential.secret_for_api().is_ok()),
             representatives: usize::try_from(representatives).unwrap_or(0),
             last_listed_at: client.last_listed_at,
             last_list_error: client.last_list_error.clone(),

@@ -359,9 +359,12 @@ pub(super) async fn clear_publication_portal_summary(
 async fn no_thread(firm_id: i64, contact_id: i64) -> laravel::Result<laravel::Error> {
     let linked = WhatsappThread::query()
         .filter(WhatsappThread::firm_id.eq(firm_id) & WhatsappThread::contact_id.eq(Some(contact_id)))
-        .count()
+        .get()
         .await?;
-    let reason = if linked == 0 {
+    if let Some(refusal) = linked.iter().find_map(|thread| thread.phone_to_send().err()) {
+        return Ok(refusal);
+    }
+    let reason = if linked.is_empty() {
         "Este cliente não possui conversa ativa de WhatsApp para envio."
     } else {
         "O número da conversa de WhatsApp não é mais o do cliente. Confira o telefone no cadastro antes de enviar."

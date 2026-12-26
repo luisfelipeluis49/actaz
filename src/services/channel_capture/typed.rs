@@ -73,7 +73,9 @@ async fn find_repeated(ctx: &CaptureCtx<'_>, contact_id: i64) -> laravel::Result
         .await?;
     let typed = new_matter::typed_text(ctx);
     for note in notes {
-        let is_same_text = note.summary.as_ref().is_some_and(|summary| summary.as_str() == typed);
+        // A text that nobody can read is not the one that was typed.
+        let summary = note.summary.read("contact_interactions", note.id).ok().flatten();
+        let is_same_text = summary == Some(&typed);
         if is_same_text
             && is_same_open_matter(ctx, &note).await?
             && has_all_consents(ctx, contact_id, &note.occurred_at).await?

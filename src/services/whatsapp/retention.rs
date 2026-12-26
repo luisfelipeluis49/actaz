@@ -5,6 +5,7 @@ use laravel::time::{Timestamp, ZonedDateTime};
 use serde::Serialize;
 
 use crate::models::{WhatsappConnection, WhatsappMessage, WhatsappThread, record_activity};
+use crate::support::lenient_encrypted::exported;
 
 use super::WhatsappClient;
 use super::assistant;
@@ -147,8 +148,7 @@ pub async fn send_manual_reply(
     let now = laravel::now();
     ensure_manual_reply_allowed(&thread, now.timestamp())?;
 
-    let to_phone = thread.phone_encrypted.as_str().to_string();
-    let wamid = client.send_text(&to_phone, trimmed).await?;
+    let wamid = client.send_text(thread.phone_to_send()?, trimmed).await?;
     let outbound = Outbound {
         wamid,
         message_type: "text",
@@ -229,9 +229,8 @@ pub async fn send_template_message(
     let mut thread = find_thread(firm_id, thread_id).await?;
     ensure_template_allowed(firm_id, &thread).await?;
 
-    let to_phone = thread.phone_encrypted.as_str().to_string();
     let wamid = client
-        .send_template(&to_phone, spec.name, spec.language, &sanitized_params)
+        .send_template(thread.phone_to_send()?, spec.name, spec.language, &sanitized_params)
         .await?;
     let now = laravel::now();
     let summary = format_template_summary(spec.name, &sanitized_params);
@@ -334,7 +333,7 @@ pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Resul
                 direction: m.direction,
                 message_type: m.message_type,
                 sender_kind: m.sender_kind,
-                body: m.body_encrypted.as_str().to_string(),
+                body: exported(&m.body_encrypted, "whatsapp_messages", m.id),
                 template_name: m.template_name,
                 media_mime_type: m.media_mime_type,
                 media_status: m.media_status,
@@ -343,7 +342,7 @@ pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Resul
             .collect();
         result.push(ExportedWhatsappThread {
             thread_id: thread.id,
-            phone: thread.phone_encrypted.as_str().to_string(),
+            phone: exported(&thread.phone_encrypted, "whatsapp_threads", thread.id),
             opted_in_at: thread.opted_in_at.map(|t| t.as_second()),
             opted_out_at: thread.opted_out_at.map(|t| t.as_second()),
             messages,

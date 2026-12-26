@@ -4,6 +4,7 @@ use crate::http::middleware::resolve_firm::intake_firm;
 use crate::services::channel_capture::{self, CaptureChannel, CapturePayload, CaptureSender};
 use crate::services::contact_intake::ConsentChoices;
 use crate::services::public_site::PublicSite;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 const THANK_YOU: &str = "Recebemos sua mensagem. Em breve entraremos em contato.";
 
@@ -32,7 +33,7 @@ pub struct ContactForm {
         max_length(255).message("Use no máximo :max caracteres."),
     )]
     pub email: String,
-    #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
+    #[validate(max_length(5000).message("Use no máximo :max caracteres."), NotThePlaceholder)]
     pub message: Option<String>,
     #[validate(accepted.message("Confirme que leu o aviso de privacidade."))]
     pub privacy_acknowledged: bool,
@@ -79,7 +80,7 @@ pub struct BookingForm {
         max_length(5).message("Use no máximo :max caracteres."),
     )]
     pub time: String,
-    #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
+    #[validate(max_length(5000).message("Use no máximo :max caracteres."), NotThePlaceholder)]
     pub message: Option<String>,
     #[validate(accepted.message("Confirme que leu o aviso de privacidade."))]
     pub privacy_acknowledged: bool,
@@ -175,11 +176,13 @@ pub struct ChatbotLeadForm {
     #[validate(
         required.message("Informe o assunto."),
         max_length(255).message("Use no máximo :max caracteres."),
+        NotThePlaceholder,
     )]
     pub subject: String,
     #[validate(
         required.message("Descreva sua solicitação."),
         max_length(5000).message("Use no máximo :max caracteres."),
+        NotThePlaceholder,
     )]
     pub description: String,
     #[validate(accepted.message("Confirme que leu o aviso de privacidade."))]

@@ -128,7 +128,7 @@ async fn seed_api_credentials(firm_id: i64, client_id: i64) -> laravel::Result<(
     create!(DomicilioCredential {
         firm_id: firm_id,
         domicilio_client_id: client_id,
-        secret: secret,
+        secret: Some(secret),
     })
     .await?;
     Ok(())
@@ -210,4 +210,5 @@ mod listing_and_deadlines;
 mod moved_while_linking;
 mod opening_and_retention;
 mod unreadable_case;
+mod unreadable_values;
 mod without_person;

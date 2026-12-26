@@ -5,6 +5,9 @@ export const unreadableText = {
     /** Under an empty field of a form. */
     fieldHint: 'O texto guardado está ilegível. Deixe em branco para mantê-lo ou digite outro para substituí-lo.',
     caseNumber: 'Número CNJ ilegível',
+    domicilioSecret:
+        'As credenciais guardadas estão ilegíveis, e o Domicílio desta empresa não é consultado. Cadastre-as de novo.',
+    domicilioCpf: 'CPF ilegível: remova e cadastre de novo',
     caseTitle: 'O texto deste processo está ilegível',
     caseShow:
         'O título, o número CNJ, o assunto, a parte contrária e a descrição estão guardados, mas não puderam ser lidos. O sigilo continua valendo, e os prazos já cadastrados não mudaram. Fale com o suporte: o texto ainda pode ser recuperado se ninguém o substituir.',

@@ -22,7 +22,10 @@ use laravel::validation::{Field, RuleError, ValidationRule};
 /// Shown on a page in the place of a value that cannot be opened. Never stored and never sent anywhere.
 pub const UNREADABLE_TEXT: &str = "Texto ilegível: fale com o suporte";
 
-pub const PLACEHOLDER_REFUSED: &str = "the text shown for an unreadable value cannot be stored";
+/// In what leaves the system for the person themselves (an export, a table), in the place of such a value.
+pub const NOT_READABLE: &str = "Este dado está guardado, mas não pôde ser lido.";
+
+const PLACEHOLDER_REFUSED: &str = "Estas palavras são o aviso de um texto ilegível. Digite outro texto.";
 
 /// The values already in the log of this process, so that a page that is opened again and again does not fill it.
 static REPORTED: LazyLock<Mutex<BTreeSet<(&'static str, i64)>>> = LazyLock::new(Mutex::default);
@@ -67,7 +70,7 @@ impl<T> LenientEncrypted<T> {
             Stored::Null => Ok(None),
             Stored::Open(value) => Ok(Some(value)),
             Stored::Unreadable(_) => {
-                report(table, id);
+                report_unreadable(table, id);
                 Err(Unreadable)
             }
         }
@@ -91,6 +94,20 @@ impl LenientEncrypted<String> {
             Err(Unreadable) => Some(UNREADABLE_TEXT.to_owned()),
         }
     }
+
+    /// The text for something that leaves the system: it says that the value could not be read, in other words than
+    /// the page.
+    pub fn exported(&self, table: &'static str, id: i64) -> Option<String> {
+        match self.read(table, id) {
+            Ok(text) => text.cloned(),
+            Err(Unreadable) => Some(NOT_READABLE.to_owned()),
+        }
+    }
+}
+
+/// [`LenientEncrypted::shown`] for a column that is never NULL.
+pub fn shown(text: &LenientEncrypted<String>, table: &'static str, id: i64) -> String {
+    text.shown(table, id).unwrap_or_default()
 }
 
 impl<T: Encryptable + PartialEq> LenientEncrypted<T> {
@@ -106,7 +123,14 @@ impl<T: Encryptable + PartialEq> LenientEncrypted<T> {
     }
 }
 
-fn report(table: &'static str, id: i64) {
+/// [`LenientEncrypted::exported`] for a column that is never NULL.
+pub fn exported(text: &LenientEncrypted<String>, table: &'static str, id: i64) -> String {
+    text.exported(table, id).unwrap_or_default()
+}
+
+/// One line in the log for each record and process: table and ID, never content. For a value that another type holds,
+/// such as the title of a Vault document.
+pub fn report_unreadable(table: &'static str, id: i64) {
     let mut reported = REPORTED.lock().unwrap_or_else(PoisonError::into_inner);
     if reported.insert((table, id)) {
         tracing::error!(table, id, "no key opens a stored value of this record");
@@ -125,13 +149,26 @@ async fn encrypted<T: Encryptable>(value: Option<T>) -> laravel::Result<LenientE
 /// The last line of defence: what a page shows for an unreadable value is not a value.
 fn refuse_placeholder(value: &dyn Any) -> laravel::Result<()> {
     if value.downcast_ref::<String>().is_some_and(|text| is_placeholder(text)) {
-        return Err(laravel::Error::msg(PLACEHOLDER_REFUSED));
+        return Err(placeholder_refused());
     }
     Ok(())
 }
 
+pub fn placeholder_refused() -> laravel::Error {
+    laravel::abort_with(422, PLACEHOLDER_REFUSED)
+}
+
 pub fn is_placeholder(text: &str) -> bool {
     text.trim() == UNREADABLE_TEXT
+}
+
+/// A text that comes without a form, so that nobody could be asked for another: a message, the name in a WhatsApp
+/// profile, an answer of the AI. In quotation marks, the words are what somebody wrote and no notice of a fault.
+pub fn from_outside(text: String) -> String {
+    if is_placeholder(&text) {
+        return format!("“{}”", text.trim());
+    }
+    text
 }
 
 /// For the forms that fill such a column: a person who types those words gets an answer at the field.
@@ -140,7 +177,7 @@ pub struct NotThePlaceholder;
 impl ValidationRule for NotThePlaceholder {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         if field.value.and_then(|v| v.as_str()).is_some_and(is_placeholder) {
-            return Err(field.reject("Este é o aviso de um texto ilegível. Digite o texto ou deixe o campo em branco."));
+            return Err(field.reject(PLACEHOLDER_REFUSED));
         }
         Ok(())
     }
