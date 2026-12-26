@@ -24,10 +24,7 @@ fn fees_path(s: &Scene) -> String {
 async fn the_person_ticks_which_fees_a_new_version_replaces(app: Application) -> laravel::Result<()> {
     let s = scene(&app).await?;
     two_fees(&s).await?;
-    let page = app
-        .get(fees_path(&s).replace("/acordos", ""))
-        .acting_as(&s.admin)
-        .await;
+    let page = app.get(fees_path(&s).replace("/acordos", "")).acting_as(&s.admin).await;
     let page = page.assert_ok().assert_inertia();
     let standing = page.prop("standing_fees").unwrap().as_array().unwrap().clone();
     let listed: Vec<_> = standing.iter().map(|fee| (&fee["id"], &fee["amount_cents"])).collect();
