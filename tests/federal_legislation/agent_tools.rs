@@ -1,3 +1,4 @@
+use crate::common::encrypted::text;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -332,8 +333,8 @@ async fn scripted_agent_run_cites_artigo_and_flags_fabricated_norma_and_artigo(_
     let finished = execute_run_with_budgets(&provider, &admin, run, RuntimeBudgets::default()).await?;
     assert_eq!(finished.status, "completed");
 
-    let stored: StoredCitations = serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str())
-        .expect("stored citations json");
+    let stored: StoredCitations =
+        serde_json::from_str(text(&finished.citations_json_encrypted)).expect("stored citations json");
     assert_eq!(stored.citations.len(), 1);
     assert_eq!(stored.citations[0].ref_key, format!("artigo:{art219_id}"));
     assert_eq!(

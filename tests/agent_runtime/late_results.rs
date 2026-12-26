@@ -7,6 +7,7 @@ use super::seed::{
     seed_subtask,
 };
 use super::{ScriptedProvider, app_with_gemini, completion, setup_firm_and_admin};
+use crate::common::encrypted::text;
 use app::config::filesystems::VAULT_DISK;
 use app::models::{AgentMessageRecord, AgentProposal, AgentRun, AgentToolCall, Contact, LegalCase, User};
 use app::services::agent_runtime::proposals::record_proposal;
@@ -83,7 +84,7 @@ async fn assert_only_numbers_left(run: &AgentRun, messages: usize, left: &str) -
         .await?;
     assert_eq!(stored.len(), messages);
     for message in &stored {
-        assert_eq!(message.content_encrypted.as_str(), left, "{}", message.role);
+        assert_eq!(text(&message.content_encrypted), left, "{}", message.role);
         assert_eq!(message.attachments_json, None, "{}", message.role);
     }
     let tool_calls = AgentToolCall::query()
@@ -223,7 +224,7 @@ async fn an_answer_that_comes_after_a_merge_keeps_its_content(_: Application) ->
         .order_by(AgentMessageRecord::id.asc())
         .get()
         .await?;
-    let said: Vec<&str> = messages.iter().map(|m| m.content_encrypted.as_str()).collect();
+    let said: Vec<&str> = messages.iter().map(|m| text(&m.content_encrypted)).collect();
     let (report, answer) = (
         "Resumo do processo [sem fonte vinculada]",
         "Resposta final [sem fonte vinculada]",

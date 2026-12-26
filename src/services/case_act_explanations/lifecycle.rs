@@ -1,6 +1,6 @@
 //! Privacy, resealing, key rotation, member removal, contact merge, erasure, and LGPD export (#220, ADR 0082).
 
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil::Date;
 use serde::Serialize;
@@ -9,6 +9,7 @@ use crate::models::LegalCase;
 use crate::models::case_act_explanation::{SOURCE_PUBLICATION, STATUS_REJECTED};
 use crate::models::confidentiality::LEVEL_NORMAL;
 use crate::support::key_rotation::rewrap;
+use crate::support::lenient_encrypted::{LenientEncrypted, exported};
 
 #[derive(Serialize)]
 pub struct ExportedCaseActExplanation {
@@ -30,7 +31,7 @@ struct ExportRow {
     act_kind: String,
     act_date: Option<Date>,
     status: String,
-    approved_text_encrypted: Encrypted<String>,
+    approved_text_encrypted: LenientEncrypted<String>,
     portal_visible: bool,
     confidentiality_level: String,
     approved_at: Option<i64>,
@@ -45,7 +46,7 @@ impl From<ExportRow> for ExportedCaseActExplanation {
             act_kind: row.act_kind,
             act_date: row.act_date,
             status: row.status,
-            explanation: row.approved_text_encrypted.as_str().to_string(),
+            explanation: exported(&row.approved_text_encrypted, "case_act_explanations", row.id),
             approved_at: row.approved_at,
         }
     }

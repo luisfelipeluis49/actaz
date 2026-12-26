@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::services::client_documents::readable;
 use crate::services::client_funds;
+use crate::support::lenient_encrypted::NOT_READABLE;
 
 #[derive(Serialize)]
 pub struct PersonalRecords {
@@ -47,10 +48,17 @@ pub(super) async fn load_personal_records(firm_id: i64, contact_id: i64) -> lara
     Ok(PersonalRecords {
         payer_document: load_payer_document(firm_id, contact_id).await?,
         document_to_review: load_document_to_review(firm_id, contact_id).await?,
-        bank_details: client_funds::bank_details(firm_id, contact_id).await?,
+        bank_details: client_funds::bank_details(firm_id, contact_id)
+            .await?
+            .exported("client_fund_bank_details", contact_id),
         follow_ups: load_follow_ups(firm_id, contact_id).await?,
         rights_requests: load_rights_requests(firm_id, contact_id).await?,
     })
+}
+
+/// The person learns of a number that the firm has and could not read (#519).
+fn readable_or_said(raw: &str) -> String {
+    readable(raw).unwrap_or_else(|| NOT_READABLE.to_owned())
 }
 
 async fn load_payer_document(firm_id: i64, contact_id: i64) -> laravel::Result<Option<ExportedPayerDocument>> {
@@ -60,11 +68,9 @@ async fn load_payer_document(firm_id: i64, contact_id: i64) -> laravel::Result<O
     )
     .select_one_as::<(String, String)>()
     .await?;
-    Ok(row.and_then(|(kind, raw)| {
-        Some(ExportedPayerDocument {
-            kind,
-            number: readable(&raw)?,
-        })
+    Ok(row.map(|(kind, raw)| ExportedPayerDocument {
+        kind,
+        number: readable_or_said(&raw),
     }))
 }
 
@@ -73,7 +79,7 @@ async fn load_document_to_review(firm_id: i64, contact_id: i64) -> laravel::Resu
         .scalar::<Option<String>>()
         .await?
         .flatten();
-    Ok(raw.as_deref().and_then(readable))
+    Ok(raw.as_deref().map(readable_or_said))
 }
 
 async fn load_follow_ups(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedFollowUp>> {

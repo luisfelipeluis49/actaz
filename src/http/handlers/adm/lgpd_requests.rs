@@ -16,6 +16,7 @@ use crate::models::{DataSubjectRequest, DataSubjectRequestEvent, DataSubjectRequ
 use crate::services::lgpd_requests::deletion::DecisionTexts;
 use crate::services::lgpd_requests::deletion::duties;
 use crate::services::{lgpd_requests, retention};
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 const ADM_LGPD_PATH: &str = "/adm/lgpd";
 
@@ -74,7 +75,7 @@ pub struct StoreLgpdRequestInput {
 pub struct VerifyIdentityInput {
     #[validate(required)]
     pub expected_revision: i64,
-    #[validate(required, max_length(500))]
+    #[validate(required, max_length(500), NotThePlaceholder)]
     pub method: String,
 }
 
@@ -85,6 +86,7 @@ pub struct UpdateStatusInput {
     pub expected_revision: i64,
     #[validate(required)]
     pub status: String,
+    #[validate(NotThePlaceholder)]
     pub reason: Option<String>,
 }
 
@@ -102,8 +104,11 @@ pub struct DeletionDecisionInput {
     pub expected_revision: i64,
     #[validate(required)]
     pub status: String,
+    #[validate(NotThePlaceholder)]
     pub reason: Option<String>,
+    #[validate(NotThePlaceholder)]
     pub response_text: Option<String>,
+    #[validate(NotThePlaceholder)]
     pub alone_reason: Option<String>,
 }
 
@@ -123,7 +128,7 @@ pub struct CorrectionInput {
 pub struct ResponseInput {
     #[validate(required)]
     pub expected_revision: i64,
-    #[validate(required)]
+    #[validate(required, NotThePlaceholder)]
     pub response_text: String,
 }
 
@@ -220,7 +225,7 @@ async fn load_request_events(firm_id: i64, request_id: i64) -> laravel::Result<V
             event_type: ev.event_type,
             from_status: ev.from_status,
             to_status: ev.to_status,
-            summary: ev.summary_encrypted.map(|s| s.as_str().to_string()),
+            summary: ev.summary_encrypted.shown("data_subject_request_events", ev.id),
             created_at: ev.created_at.as_second(),
         })
         .collect::<Vec<_>>();

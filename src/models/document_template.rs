@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 /// Create, edit and publish document templates and clauses (ADR 0066).
 pub const MANAGE_TEMPLATES_PERMISSION: &str = "modelos.gerir";
@@ -92,8 +92,9 @@ pub struct DocumentGeneration {
     pub contact_id: Option<i64>,
     pub vault_document_id: Option<i64>,
     /// Resolved merge-field values as JSON, encrypted with APP_KEY. Scrubbed on contact erasure.
+    #[default]
     #[serde(skip)]
-    pub values_encrypted: Option<Encrypted<String>>,
+    pub values_encrypted: LenientEncrypted<String>,
     pub created_by_id: i64,
     pub created_at: Timestamp,
     pub scrubbed_at: Option<Timestamp>,

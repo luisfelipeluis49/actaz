@@ -8,6 +8,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::models::{LegalCase, User, record_activity};
+use crate::support::lenient_encrypted::{LenientEncrypted, shown};
 
 use super::frequent::Marks;
 use super::{Offer, document_index};
@@ -29,7 +30,7 @@ struct Row {
     id: i64,
     name: String,
     has_document: bool,
-    reason: String,
+    reason: LenientEncrypted<String>,
     marked_by: String,
     marked_on: Date,
 }
@@ -48,7 +49,7 @@ pub async fn frequent_parties(firm_id: i64) -> laravel::Result<Vec<FrequentParty
         name: row.name,
         has_document: row.has_document,
         // A reason that no key opens must not hide the mark: then it could not be undone.
-        reason: crypt::decrypt_string(&row.reason).unwrap_or_default(),
+        reason: shown(&row.reason, "frequent_opposing_parties", row.id),
         marked_by: row.marked_by,
         marked_on: row.marked_on,
     });

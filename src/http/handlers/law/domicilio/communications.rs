@@ -176,6 +176,11 @@ struct PublicationOption {
     tribunal: String,
 }
 
+fn content_links(communication: &DomicilioCommunication) -> Option<serde_json::Value> {
+    let content = communication.opened_content().ok().flatten()?;
+    Some(json!({ "links": content.links, "additional_links": content.additional_links }))
+}
+
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let communication = DomicilioCommunication::find_visible(user.id, ctx.firm.id, id).await?;
@@ -192,9 +197,6 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
         _ => Vec::new(),
     };
     let deadline = linked_deadline(ctx.firm.id, communication.deadline_id).await?;
-    let content = communication.opened_content();
-    let content_unreadable = content.is_err();
-    let content = content.ok().flatten();
     let row = rows(&user, ctx.firm.id, Some(client.id), can_manage)
         .await?
         .into_iter()
@@ -207,8 +209,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
             communication => row,
             client => client_summary(&client),
             details => communication_details(&communication),
-            content => content.map(|c| json!({ "links": c.links, "additional_links": c.additional_links })),
-            content_unreadable => content_unreadable,
+            content => content_links(&communication),
+            content_unreadable => communication.opened_content().is_err(),
             deadline => deadline,
             confirmation_text => confirmation_text(&client, &communication),
             open_blockers => open_blockers,

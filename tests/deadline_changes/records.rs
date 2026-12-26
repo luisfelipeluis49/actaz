@@ -1,5 +1,6 @@
 //! The history of a deadline outside its page: key rotation, retention, and the decisions other modules wait for.
 
+use crate::common::encrypted::text;
 use app::models::Deadline;
 use app::services::retention;
 use laravel::crypt::{Cipher, Encrypter};
@@ -33,9 +34,9 @@ async fn the_reasons_follow_a_new_app_key(app: Application) -> laravel::Result<(
     app.command("sealed:rotate-keys").await.assert_successful();
 
     let changes = history(&deadline).await?;
-    let reason = changes[0].reason_encrypted.as_ref().expect("a reason");
+    let reason = &changes[0].reason_encrypted;
     assert!(!reason.uses_previous_key());
-    assert_eq!(reason.as_str(), REASON);
+    assert_eq!(text(reason), REASON);
     Ok(())
 }
 

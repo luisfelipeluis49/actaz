@@ -2,6 +2,7 @@ use crate::http::links::firm_address;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, Firm, User};
 use crate::services::{finance, payments};
+use crate::support::lenient_encrypted::LenientEncrypted;
 use laravel::auth::Authenticated;
 use laravel::db::{self, FromRow};
 use laravel::inertia::{self, Page, props};
@@ -10,8 +11,17 @@ use serde::Serialize;
 
 use super::case_visible;
 
-#[derive(Serialize, FromRow)]
+/// A secret that no key opens counts as not configured, and the page says so (#519).
+#[derive(Serialize)]
 struct ConnectionView {
+    #[serde(flatten)]
+    row: ConnectionRow,
+    key_unreadable: bool,
+    token_unreadable: bool,
+}
+
+#[derive(Serialize, FromRow)]
+struct ConnectionRow {
     id: i64,
     public_id: String,
     provider: String,
@@ -22,6 +32,20 @@ struct ConnectionView {
     boleto_liberado: bool,
     boleto_confirmed_on: Option<String>,
     boleto_confirmation_reference: Option<String>,
+    #[serde(skip)]
+    credentials_encrypted: LenientEncrypted<String>,
+    #[serde(skip)]
+    webhook_token_encrypted: LenientEncrypted<String>,
+}
+
+impl From<ConnectionRow> for ConnectionView {
+    fn from(row: ConnectionRow) -> Self {
+        Self {
+            key_unreadable: row.credentials_encrypted.is_unreadable(),
+            token_unreadable: row.webhook_token_encrypted.is_unreadable(),
+            row,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -59,8 +83,8 @@ pub(super) async fn index(
     let administrator = FinancePolicy::administer_accounts(&user, ctx.firm.id).await;
     let accounts = finance::accounts(ctx.firm.id).await?;
     let titles = chargeable_titles(&user, ctx.firm.id).await?;
-    let connection = db::query!("SELECT p.id,p.public_id::text AS public_id,p.provider,p.environment,p.status,p.settlement_account_id AS account_id,p.credentials_updated_at::text AS configured_at,f.boleto_liberado,f.boleto_confirmed_on::text AS boleto_confirmed_on,f.boleto_confirmation_reference FROM payment_provider_connections p JOIN firms f ON f.id=p.firm_id WHERE p.firm_id={ctx.firm.id} ORDER BY p.id DESC LIMIT 1")
-        .select_one_as::<ConnectionView>().await?;
+    let connection = db::query!("SELECT p.id,p.public_id::text AS public_id,p.provider,p.environment,p.status,p.settlement_account_id AS account_id,p.credentials_updated_at::text AS configured_at,f.boleto_liberado,f.boleto_confirmed_on::text AS boleto_confirmed_on,f.boleto_confirmation_reference,p.credentials_encrypted,p.webhook_token_encrypted FROM payment_provider_connections p JOIN firms f ON f.id=p.firm_id WHERE p.firm_id={ctx.firm.id} ORDER BY p.id DESC LIMIT 1")
+        .select_one_as::<ConnectionRow>().await?.map(ConnectionView::from);
     let inbox_errors = inbox_errors_for(ctx.firm.id, administrator).await?;
     let mut charges = Vec::new();
     for charge in payments::charges(ctx.firm.id).await? {
@@ -74,7 +98,7 @@ pub(super) async fn index(
     Ok(inertia::render(
         "Erp/Finance/Charges",
         props! {
-            webhook_url => connection.as_ref().map(|active| webhook_url(&request, &ctx.firm, &active.public_id)),
+            webhook_url => connection.as_ref().map(|active| webhook_url(&request, &ctx.firm, &active.row.public_id)),
             firm => ctx.firm,
             administrator => administrator,
             connection => connection,

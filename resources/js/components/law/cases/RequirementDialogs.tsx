@@ -149,7 +149,7 @@ interface EditProps extends FileProps {
 
 export function EditForm({ base, onDone, req, expectedKinds, contacts }: EditProps) {
     const form = useForm<RequirementData>({
-        label: req.label,
+        label: req.label_unreadable ? '' : req.label,
         expected_kind: req.expected_kind,
         max_age_days: req.max_age_days ? String(req.max_age_days) : '',
         contact_id: String(req.contact_id),
@@ -168,6 +168,7 @@ export function EditForm({ base, onDone, req, expectedKinds, contacts }: EditPro
                 setField={(field, value) => form.setData(field, value)}
                 expectedKinds={expectedKinds}
                 contacts={contacts}
+                labelLost={req.label_unreadable}
             />
             <FormEnd onCancel={onDone}>
                 <Button type="submit" size="sm" loading={form.processing}>

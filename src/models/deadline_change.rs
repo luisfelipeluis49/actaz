@@ -1,7 +1,6 @@
 //! The history of a deadline's dates (#519, ADR 0097, `docs/domain/deadline-workflow.md`). Rows are only added: a
 //! correction, a date set by hand and a cancellation each keep what stood before, who changed it and why.
 
-use laravel::crypt::Encrypted;
 use laravel::model::{create, model};
 use laravel::prelude::Enum;
 use laravel::time::{Timestamp, civil::Date};
@@ -11,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use crate::models::Deadline;
 use crate::models::deadline_workflow::invalid;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -37,8 +37,9 @@ pub struct DeadlineChange {
     pub deadline_id: i64,
     pub kind: DeadlineChangeKind,
     pub changed_by_id: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub reason_encrypted: Option<Encrypted<String>>,
+    pub reason_encrypted: LenientEncrypted<String>,
     pub previous_fatal_deadline: Date,
     pub previous_soft_deadline: Date,
     pub fatal_deadline: Date,
@@ -85,7 +86,7 @@ impl DeadlineChange {
     }
 
     pub fn reason(&self) -> Option<String> {
-        self.reason_encrypted.as_deref().cloned()
+        self.reason_encrypted.shown("deadline_changes", self.id)
     }
 }
 

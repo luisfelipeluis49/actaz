@@ -7,6 +7,7 @@ use crate::services::crm_funnel::field_error;
 use crate::services::vault;
 use crate::services::whatsapp::webhook::UNNAMED_MEDIA_TITLE;
 use crate::support::file_name::file_stem;
+use crate::support::lenient_encrypted::report_unreadable;
 
 mod download;
 mod index;
@@ -94,7 +95,7 @@ pub(in crate::http::handlers) fn download_name(
     let title = if secret {
         None
     } else {
-        file_stem(&title_for_file(document)?, extension)
+        title_for_file(document)?.and_then(|title| file_stem(&title, extension))
     };
     let stem = title.unwrap_or_else(|| format!("documento-{}", document.id));
     let version = version.map_or_else(String::new, |number| format!("-v{number}"));
@@ -103,10 +104,14 @@ pub(in crate::http::handlers) fn download_name(
 
 /// WhatsApp sends pictures and voice messages without a name. Their stored title is the ID of the message, so what they
 /// are and when they came says more.
-fn title_for_file(document: &VaultDocument) -> laravel::Result<String> {
-    let title = vault::title(document)?;
+fn title_for_file(document: &VaultDocument) -> laravel::Result<Option<String>> {
+    // A title that no key opens gives the neutral name: the file itself may still open (#519).
+    let Ok(title) = vault::title(document) else {
+        report_unreadable("vault_documents", document.id);
+        return Ok(None);
+    };
     if !title.starts_with(UNNAMED_MEDIA_TITLE) {
-        return Ok(title);
+        return Ok(Some(title));
     }
     let kind = match document.mime_type.split('/').next() {
         Some("image") => "Imagem",
@@ -115,7 +120,10 @@ fn title_for_file(document: &VaultDocument) -> laravel::Result<String> {
         _ => "Arquivo",
     };
     let received = document.created_at.in_tz("America/Sao_Paulo")?;
-    Ok(format!("{kind} do WhatsApp {}", received.strftime("%d-%m-%Y %Hh%M")))
+    Ok(Some(format!(
+        "{kind} do WhatsApp {}",
+        received.strftime("%d-%m-%Y %Hh%M")
+    )))
 }
 
 pub(in crate::http::handlers) fn extension_of(mime: &str) -> &'static str {

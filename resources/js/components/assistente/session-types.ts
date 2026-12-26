@@ -86,6 +86,8 @@ export interface RunItem extends WorkflowRunFields {
     prompt: string;
     plan_revision: number;
     plan: PlanStepItem[];
+    /** There is a plan, but no key opens it. */
+    plan_unreadable?: boolean;
     proposals: ProposalItem[];
     answer: string | null;
     draft_lint_hints?: DraftLintHint[];

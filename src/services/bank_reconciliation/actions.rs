@@ -1,13 +1,14 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
+use super::STATEMENT_LINES;
 use super::helpers::{audit, invalid};
 use crate::services::finance;
 use crate::services::finance::NewEntry;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 /// Statement line row as read for entry creation: account, posted date, signed amount, memo.
-type LineRow = (i64, String, i64, Encrypted<String>);
+type LineRow = (i64, String, i64, LenientEncrypted<String>);
 
 pub async fn confirm_match(
     firm_id: i64,
@@ -62,6 +63,17 @@ pub async fn create_from_line(
         .await
 }
 
+/// The entry takes the words of the bank. Nobody can post an entry under words that cannot be read.
+fn memo_of(line_id: i64, line: &LineRow) -> laravel::Result<String> {
+    match line.3.read(STATEMENT_LINES, line_id) {
+        Ok(Some(memo)) => Ok(memo.clone()),
+        _ => Err(invalid(
+            "line_id",
+            "A descrição desta linha está ilegível. Lance o movimento no livro-caixa e concilie com esta linha.",
+        )),
+    }
+}
+
 async fn create_from_line_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
@@ -72,22 +84,16 @@ async fn create_from_line_tx(
 ) -> laravel::Result<i64> {
     let line = tx.query("SELECT account_id, posted_on::text, amount_cents, memo_encrypted FROM bank_statement_lines WHERE firm_id = $1 AND id = $2")
         .bind(firm_id).bind(line_id).select_one_as::<LineRow>().await?.ok_or_else(|| laravel::abort(404))?;
-    let entry_id = create_entry_for_line_tx(tx, firm_id, &line, category, created_by, audit_user_id).await?;
-    tx.query("SELECT id FROM finance_entries WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(entry_id)
-        .select_as::<(i64,)>()
-        .await?;
-    let status = tx
-        .query("SELECT status FROM bank_statement_lines WHERE firm_id = $1 AND id = $2 FOR UPDATE")
-        .bind(firm_id)
-        .bind(line_id)
-        .scalar::<String>()
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
-    if status != "pendente" {
-        return Err(invalid("line_id", "Esta linha bancária não está pendente."));
-    }
+    let entry_id = create_entry_for_line_tx(
+        tx,
+        firm_id,
+        (&line, memo_of(line_id, &line)?),
+        category,
+        created_by,
+        audit_user_id,
+    )
+    .await?;
+    lock_pending_line_tx(tx, firm_id, line_id, entry_id).await?;
     tx.query("INSERT INTO bank_reconciliation_matches (firm_id, account_id, line_id, entry_id, matched_by) VALUES ($1, $2, $3, $4, $5)")
         .bind(firm_id).bind(line.0).bind(line_id).bind(entry_id).bind(created_by).insert().await?;
     audit(
@@ -103,11 +109,35 @@ async fn create_from_line_tx(
     Ok(entry_id)
 }
 
+async fn lock_pending_line_tx(
+    tx: &mut Transaction<'_>,
+    firm_id: i64,
+    line_id: i64,
+    entry_id: i64,
+) -> laravel::Result<()> {
+    tx.query("SELECT id FROM finance_entries WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(entry_id)
+        .select_as::<(i64,)>()
+        .await?;
+    let status = tx
+        .query("SELECT status FROM bank_statement_lines WHERE firm_id = $1 AND id = $2 FOR UPDATE")
+        .bind(firm_id)
+        .bind(line_id)
+        .scalar::<String>()
+        .await?
+        .ok_or_else(|| laravel::abort(404))?;
+    if status != "pendente" {
+        return Err(invalid("line_id", "Esta linha bancária não está pendente."));
+    }
+    Ok(())
+}
+
 /// Books a finance entry mirroring the statement line: positive amounts are income, negative are expenses.
 async fn create_entry_for_line_tx(
     tx: &mut Transaction<'_>,
     firm_id: i64,
-    line: &LineRow,
+    (line, description): (&LineRow, String),
     category: LineCategory,
     created_by: i64,
     audit_user_id: i64,
@@ -120,7 +150,6 @@ async fn create_entry_for_line_tx(
     // A line of a closed month is booked today, in the open month, and refers to the closed one.
     let occurred_on = finance::booking_day_tx(tx, firm_id, &line.1).await?;
     let corrects = (occurred_on != line.1).then(|| finance::first_of_month(&line.1));
-    let description = line.3.as_str().to_owned();
     finance::ensure_manual_entry_allowed(tx, firm_id, category.id, (direction, category.income_refund)).await?;
     finance::post_entry_tx(
         tx,

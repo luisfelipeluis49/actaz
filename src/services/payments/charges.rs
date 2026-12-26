@@ -1,9 +1,11 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use serde::Serialize;
 use serde_json::json;
 
 use super::{PaymentProvider, audit, credentials, transition_charge_status_tx, validation_error};
+use crate::support::lenient_encrypted::LenientEncrypted;
+
+const CHARGES: &str = "finance_charges";
 
 #[derive(FromRow)]
 pub struct Connection {
@@ -12,8 +14,8 @@ pub struct Connection {
     pub firm_id: i64,
     pub provider: String,
     pub environment: String,
-    pub credentials_encrypted: Encrypted<String>,
-    pub webhook_token_encrypted: Encrypted<String>,
+    pub credentials_encrypted: LenientEncrypted<String>,
+    pub webhook_token_encrypted: LenientEncrypted<String>,
     pub settlement_account_id: Option<i64>,
     pub provider_account_id: Option<String>,
     pub credential_version: i64,
@@ -33,6 +35,8 @@ pub struct Charge {
     pub generic_description: String,
     pub payment_payload: Option<String>,
     pub payment_line: Option<String>,
+    /// The code or the link of the payment is stored and cannot be opened: never a text to copy (#519).
+    pub payment_unreadable: bool,
     pub contributions_not_calculated: bool,
 }
 
@@ -46,8 +50,8 @@ struct StoredCharge {
     due_on: String,
     status: String,
     generic_description: String,
-    payment_payload_encrypted: Option<Encrypted<String>>,
-    payment_line_encrypted: Option<Encrypted<String>>,
+    payment_payload_encrypted: LenientEncrypted<String>,
+    payment_line_encrypted: LenientEncrypted<String>,
     contributions_not_calculated: bool,
 }
 
@@ -66,23 +70,28 @@ pub async fn charges(firm_id: i64) -> laravel::Result<Vec<Charge>> {
     )
     .select_as::<StoredCharge>()
     .await?;
-    rows.into_iter()
-        .map(|row| {
-            Ok(Charge {
-                id: row.id,
-                title_id: row.title_id,
-                legal_case_id: row.legal_case_id,
-                kind: row.kind,
-                amount_cents: row.amount_cents.to_string(),
-                due_on: row.due_on,
-                status: row.status,
-                generic_description: row.generic_description,
-                payment_payload: row.payment_payload_encrypted.map(|value| value.as_str().to_owned()),
-                payment_line: row.payment_line_encrypted.map(|value| value.as_str().to_owned()),
-                contributions_not_calculated: row.contributions_not_calculated,
-            })
-        })
-        .collect()
+    Ok(rows.into_iter().map(StoredCharge::into_view).collect())
+}
+
+impl StoredCharge {
+    fn into_view(self) -> Charge {
+        let payload = self.payment_payload_encrypted.read(CHARGES, self.id);
+        let line = self.payment_line_encrypted.read(CHARGES, self.id);
+        Charge {
+            payment_unreadable: payload.is_err() || line.is_err(),
+            payment_payload: payload.ok().flatten().cloned(),
+            payment_line: line.ok().flatten().cloned(),
+            id: self.id,
+            title_id: self.title_id,
+            legal_case_id: self.legal_case_id,
+            kind: self.kind,
+            amount_cents: self.amount_cents.to_string(),
+            due_on: self.due_on,
+            status: self.status,
+            generic_description: self.generic_description,
+            contributions_not_calculated: self.contributions_not_calculated,
+        }
+    }
 }
 
 pub async fn cancel_charge<P: PaymentProvider>(

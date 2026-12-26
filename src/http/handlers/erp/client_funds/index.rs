@@ -223,19 +223,22 @@ async fn visible_fee_titles(
     Ok(fee_titles)
 }
 
-/// Bank details are only read for users who can manage client funds.
+/// Bank details are only read for users who can manage client funds. `None`: there are some, but no key opens them.
 async fn bank_details_for_clients(
     ctx: &FirmContext,
     clients: &[ClientChoice],
     can_manage: bool,
-) -> laravel::Result<Vec<(i64, String)>> {
+) -> laravel::Result<Vec<(i64, Option<String>)>> {
     if !can_manage {
         return Ok(Vec::new());
     }
     let mut details = Vec::new();
     for client in clients {
-        if let Some(value) = client_funds::bank_details(ctx.firm.id, client.id).await? {
-            details.push((client.id, value));
+        let stored = client_funds::bank_details(ctx.firm.id, client.id).await?;
+        match stored.read("client_fund_bank_details", client.id) {
+            Ok(None) => {}
+            Ok(Some(value)) => details.push((client.id, Some(value.clone()))),
+            Err(_) => details.push((client.id, None)),
         }
     }
     Ok(details)

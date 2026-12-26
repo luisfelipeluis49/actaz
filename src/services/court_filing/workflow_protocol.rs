@@ -110,7 +110,7 @@ async fn persist_claimed_protocol_tx(
     let conflict_sha = if locked.protocol_unconfirmed {
         None
     } else {
-        conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), number.plain)
+        conflicting_protocol_sha256(&locked, number.plain)
     };
     tx.query(PERSIST_CLAIMED_PROTOCOL_SQL)
         .bind(number.encrypted)

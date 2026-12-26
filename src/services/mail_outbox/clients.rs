@@ -1,10 +1,10 @@
 //! The e-mails of one client of the portal (#519): sent under their contact, limited, cancelled and erased with it.
 
-use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::time::{Timestamp, ToSpan};
 
 use super::{NewOutboxMail, STATUS_CANCELLED, STATUS_PENDING, STATUS_PROCESSING, STATUS_SENT, enqueue};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 /// A client gets the same kind of e-mail at most once in this many minutes.
 pub const CLIENT_MAIL_INTERVAL_MINUTES: i64 = 10;
@@ -16,7 +16,7 @@ pub struct RecentClientMail {
     pub status: String,
     pub next_attempt_at: Timestamp,
     sent_at: Option<Timestamp>,
-    recipient_email_encrypted: Encrypted<String>,
+    recipient_email_encrypted: LenientEncrypted<String>,
 }
 
 impl RecentClientMail {
@@ -24,8 +24,10 @@ impl RecentClientMail {
         self.status == STATUS_PENDING
     }
 
+    /// An address that cannot be read is not known to be this one.
     pub fn went_to(&self, email: &str) -> bool {
-        self.recipient_email_encrypted.as_str() == email
+        let recipient = self.recipient_email_encrypted.read("mail_outbox", self.id);
+        matches!(recipient, Ok(Some(recipient)) if recipient == email)
     }
 
     /// When the next e-mail of the kind may leave.

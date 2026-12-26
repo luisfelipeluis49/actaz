@@ -4,6 +4,7 @@ use super::{
     Desk, SEALED_TEXTS, WEDNESDAY, approve, assert_not_disclosed, case_and_client, records, sealed_case,
     setup_firm_and_admin, valid_actions,
 };
+use crate::common::encrypted::text;
 use crate::common::members::{LAWYER_EMAIL, add_member, member_with_permissions, seeded_user};
 use crate::common::parse::instant;
 use app::models::{AgentProposal, Firm};
@@ -12,7 +13,7 @@ use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 
 fn payload(proposal: &AgentProposal) -> Value {
-    serde_json::from_str(proposal.payload_encrypted.as_str()).expect("a JSON payload")
+    serde_json::from_str(text(&proposal.payload_encrypted)).expect("a JSON payload")
 }
 
 #[laravel::test]
@@ -30,7 +31,7 @@ async fn an_appointment_shows_day_times_contact_and_case(app: Application) -> la
     );
     assert_eq!(proposal.legal_case_id, Some(case.id));
     assert_eq!(
-        proposal.title_encrypted.as_str(),
+        text(&proposal.title_encrypted),
         "Agendar compromisso: Reunião com a cliente (sexta-feira, 16/03/2029, das 14:00 às 15:00) — contato: Marina \
          Prado — processo: Ação de despejo"
     );
@@ -70,7 +71,7 @@ async fn an_interaction_shows_who_when_and_which_way(app: Application) -> larave
         ("register_interaction", "atendimento")
     );
     assert_eq!(
-        proposal.title_encrypted.as_str(),
+        text(&proposal.title_encrypted),
         "Registrar no histórico de Marina Prado: ligação (do escritório para o contato), quarta-feira, 14/03/2029 às \
          12:00"
     );
@@ -128,7 +129,7 @@ async fn hours_and_reminders_show_their_facts(app: Application) -> laravel::Resu
     assert_eq!(proposal.kind, "log_time_entry");
     assert_eq!(proposal.legal_case_id, Some(case.id));
     assert_eq!(
-        proposal.title_encrypted.as_str(),
+        text(&proposal.title_encrypted),
         "Lançar 1:30 h (faturável) em quarta-feira, 14/03/2029: Preparação da audiência — processo: Ação de despejo"
     );
     let expected = json!({
@@ -143,7 +144,7 @@ async fn hours_and_reminders_show_their_facts(app: Application) -> laravel::Resu
     let proposal = desk.propose(task, task_arguments).await?;
     assert_eq!((proposal.kind.as_str(), proposal.legal_case_id), ("create_task", None));
     assert_eq!(
-        proposal.title_encrypted.as_str(),
+        text(&proposal.title_encrypted),
         "Criar tarefa: Ligar para a Marina (para quinta-feira, 15/03/2029)"
     );
     assert_eq!(payload(&proposal)["area"], "law");

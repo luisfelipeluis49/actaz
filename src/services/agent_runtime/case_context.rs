@@ -360,7 +360,7 @@ async fn portal_movements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Por
                 & Publication::legal_case_id.eq(Some(case_id))
                 & Publication::portal_visible.eq(true)
                 & Publication::portal_summary_approved_at.is_not_null()
-                & Publication::portal_summary_encrypted.is_not_null(),
+                & Publication::portal_summary_encrypted.expr().is_not_null(),
         )
         .order_by(Publication::availability_date.desc())
         .order_by(Publication::id.desc())
@@ -370,7 +370,7 @@ async fn portal_movements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<Por
     Ok(publications
         .into_iter()
         .filter_map(|p| {
-            let summary = p.portal_summary_encrypted.as_ref()?.as_str().to_string();
+            let summary = p.portal_summary_encrypted.read("publications", p.id).ok()??.clone();
             Some(PortalVisibleMovement {
                 id: p.id,
                 availability_date: p.availability_date.to_string(),
@@ -422,9 +422,14 @@ async fn portal_document_requests(
         .into_iter()
         .map(|r| PortalVisibleDocumentRequest {
             id: r.id,
-            label: r.label_encrypted.as_str().to_string(),
+            label: r.label_or_kind(),
             expected_kind_label: expected_kind_label_pt(&r.expected_kind).to_string(),
-            instruction: r.portal_instruction_encrypted.as_ref().map(|i| i.as_str().to_string()),
+            instruction: r
+                .portal_instruction_encrypted
+                .read("document_requirements", r.id)
+                .ok()
+                .flatten()
+                .cloned(),
             due_on: r.portal_due_on.map(|d| d.to_string()),
             status: r.status,
         })

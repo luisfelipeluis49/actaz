@@ -7,6 +7,9 @@ use crate::services::lgpd_requests::deletion::DeletionPreview;
 use crate::services::lgpd_requests::deletion::duties::Decider;
 use crate::services::lgpd_requests::export::{self, RestrictedCount};
 use crate::services::lgpd_requests::{self};
+use crate::support::lenient_encrypted::Unreadable;
+
+const REQUESTS: &str = "data_subject_requests";
 
 /// Serialises the request for the detail page. The response text is the stored one, or else the ready one.
 pub(super) fn request_view(
@@ -15,10 +18,7 @@ pub(super) fn request_view(
     today: Date,
     decider: Decider,
 ) -> serde_json::Value {
-    let reason = req.decision_reason_encrypted.as_ref().map(|r| r.as_str().to_string());
-    let (response_text, response_saved) = response_text(req, reason.as_deref());
-    let templates = ready_templates(req, preview, reason.as_deref());
-    serde_json::json!({
+    let mut view = serde_json::json!({
         "id": req.id,
         "contact_id": req.contact_id,
         "request_type": req.request_type,
@@ -30,14 +30,10 @@ pub(super) fn request_view(
         "is_overdue": req.due_on < today && (req.is_open() || req.awaits_answer()),
         "awaits_answer": req.awaits_answer(),
         "identity_verified_at": req.identity_verified_at.map(|t| t.as_second()),
-        "identity_verification_method": req.identity_verification_method_encrypted.as_ref().map(|m| m.as_str().to_string()),
-        "decision_reason": reason,
-        "response_text": response_text,
-        "response_saved": response_saved,
-        "response_templates": templates,
+        "identity_verification_method": req.identity_verification_method_encrypted.shown(REQUESTS, req.id),
         "response_sent_at": req.response_sent_at.map(|t| t.as_second()),
         "response_channel": req.response_channel,
-        "interim_text": req.interim_response_encrypted.as_ref().map(|text| text.as_str().to_string()),
+        "interim_text": req.interim_response_encrypted.shown(REQUESTS, req.id),
         "interim_sent_at": req.interim_response_sent_at.map(|t| t.as_second()),
         "interim_template": lgpd_requests::interim_template(req.due_on, today),
         "export_status": req.export_status,
@@ -47,14 +43,48 @@ pub(super) fn request_view(
         "revision": req.revision,
         "can_decide_deletion": decider != Decider::Registrant,
         "decides_alone": decider == Decider::Alone && req.is_open(),
-    })
+    });
+    if let Some(fields) = view.as_object_mut() {
+        fields.extend(decision_and_answer(req, preview));
+    }
+    view
+}
+
+/// The reason of the decision and the answer to the person, which the forms of the page start with.
+fn decision_and_answer(
+    req: &DataSubjectRequest,
+    preview: Option<&DeletionPreview>,
+) -> serde_json::Map<String, serde_json::Value> {
+    // The reason goes into the ready answer and into the form of the decision, so only the real one counts (#519).
+    let reason = req.decision_reason_encrypted.read(REQUESTS, req.id).ok().flatten();
+    let reason = reason.map(String::as_str);
+    let (response_text, response_saved) = response_text(req, reason);
+    let reason_unreadable = req.decision_reason_encrypted.is_unreadable();
+    let response_unreadable = req.response_text_encrypted.is_unreadable();
+    let fields = [
+        ("decision_reason", serde_json::json!(reason)),
+        ("decision_reason_unreadable", serde_json::json!(reason_unreadable)),
+        ("response_text", serde_json::json!(response_text)),
+        ("response_saved", serde_json::json!(response_saved)),
+        ("response_unreadable", serde_json::json!(response_unreadable)),
+        (
+            "response_templates",
+            serde_json::json!(ready_templates(req, preview, reason)),
+        ),
+    ];
+    fields
+        .map(|(name, value)| (name.to_string(), value))
+        .into_iter()
+        .collect()
 }
 
 /// The stored answer (and `true`), or the ready one for the request as it stands.
 fn response_text(req: &DataSubjectRequest, reason: Option<&str>) -> (String, bool) {
-    match &req.response_text_encrypted {
-        Some(stored) => (stored.as_str().to_string(), true),
-        None => {
+    match req.response_text_encrypted.read(REQUESTS, req.id) {
+        Ok(Some(stored)) => (stored.clone(), true),
+        // An answer is stored and cannot be read: the field stays empty, and no ready text pretends to be it.
+        Err(Unreadable) => (String::new(), true),
+        Ok(None) => {
             let ready = lgpd_requests::default_response_template(&req.request_type, &req.status, reason);
             (ready, false)
         }

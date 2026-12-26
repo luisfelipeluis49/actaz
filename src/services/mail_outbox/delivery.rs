@@ -10,6 +10,7 @@ use crate::services::mail_outbox::{
     CATEGORY_COLLECTION_REMINDER, CATEGORY_PORTAL_DOCUMENT_REQUEST, CATEGORY_PORTAL_NEWS,
 };
 use crate::services::portal;
+use crate::support::lenient_encrypted::report_unreadable;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DeliveryReport {
@@ -91,9 +92,9 @@ pub async fn claim_rows(now: Timestamp, limit: i64) -> laravel::Result<Vec<Claim
 }
 
 pub async fn deliver_one(row: &ClaimedRow, report: &mut DeliveryReport) -> laravel::Result<()> {
-    let email = crypt::decrypt_string(&row.recipient_email_encrypted)?;
-    let subject = crypt::decrypt_string(&row.subject_encrypted)?;
-    let body = crypt::decrypt_string(&row.body_encrypted)?;
+    let email = opened(row.id, &row.recipient_email_encrypted)?;
+    let subject = opened(row.id, &row.subject_encrypted)?;
+    let body = opened(row.id, &row.body_encrypted)?;
     if row.category == CATEGORY_COLLECTION_REMINDER && !check_collection_gate(row, &email).await? {
         return Ok(());
     }
@@ -114,6 +115,11 @@ pub async fn deliver_one(row: &ClaimedRow, report: &mut DeliveryReport) -> larav
         ),
     }
     Ok(())
+}
+
+/// A row that no key opens is tried again like any other failure, and the rows after it still leave (#519).
+fn opened(id: i64, stored: &str) -> laravel::Result<String> {
+    crypt::decrypt_string(stored).inspect_err(|_| report_unreadable("mail_outbox", id))
 }
 
 async fn handle_row_error(row: &ClaimedRow, report: &mut DeliveryReport) {

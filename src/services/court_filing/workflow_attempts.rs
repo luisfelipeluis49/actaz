@@ -7,6 +7,7 @@ use laravel::time::Timestamp;
 use crate::models::{FilingAttempt, FilingPackage};
 use crate::services::court_filing::workflow_helpers::normalized_protocol_key;
 use crate::services::court_filing::workflow_protocol::validate_filed_at;
+use crate::support::lenient_encrypted::Unreadable;
 
 /// The numbers are encrypted here, so a caller cannot store one as plain text.
 #[derive(Default)]
@@ -90,15 +91,15 @@ pub fn court_time_of(package: &FilingPackage, attempts: &[FilingAttempt], number
 
 fn said_by_court(package: &FilingPackage, attempts: &[FilingAttempt], number: &str) -> Option<Timestamp> {
     let wanted = normalized_protocol_key(number);
-    let is_wanted = |answered: Option<&str>| answered.is_some_and(|n| normalized_protocol_key(n) == wanted);
-    if is_wanted(package.protocol_number_encrypted.as_ref().map(|n| n.as_str()))
+    let is_wanted = |answered: Result<Option<&String>, Unreadable>| matches!(answered, Ok(Some(number)) if normalized_protocol_key(number) == wanted);
+    if is_wanted(package.saved_protocol())
         && let Some(saved) = package.court_filed_at
     {
         return Some(saved);
     }
     attempts
         .iter()
-        .filter(|a| is_wanted(a.protocol_number_encrypted.as_ref().map(|n| n.as_str())))
+        .filter(|a| is_wanted(a.protocol_number_encrypted.read("filing_attempts", a.id)))
         .filter_map(|a| a.court_filed_at.map(|time| (a.id, time)))
         .max_by_key(|(id, _)| *id)
         .map(|(_, time)| time)

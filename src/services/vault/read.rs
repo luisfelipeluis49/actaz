@@ -8,6 +8,7 @@ use super::envelope::{
 };
 use super::mime::sniff_multimodal_mime;
 use crate::models::{VaultAccessLog, VaultDocument};
+use crate::support::lenient_encrypted::{UNREADABLE_TEXT, report_unreadable};
 
 pub fn title(document: &VaultDocument) -> laravel::Result<String> {
     title_of(
@@ -25,6 +26,23 @@ pub fn title_of(firm_id: i64, id: i64, data_key_encrypted: &str, title_encrypted
     let aad = associated_data(firm_id, id, b"title");
     let title = decrypt_envelope(&data_key, &aad, encrypted_title)?;
     String::from_utf8(title).map_err(|_| laravel::abort(500))
+}
+
+/// The title for a page that only shows it, or the notice that it cannot be read (#519).
+pub fn shown_title(document: &VaultDocument) -> String {
+    readable_title(document).unwrap_or_else(|| UNREADABLE_TEXT.to_owned())
+}
+
+/// The title for what leaves the page, such as an answer of the AI or the name of a file. A document whose title cannot
+/// be read is named by its number.
+pub fn title_or_number(document: &VaultDocument) -> String {
+    readable_title(document).unwrap_or_else(|| format!("Documento #{}", document.id))
+}
+
+fn readable_title(document: &VaultDocument) -> Option<String> {
+    title(document)
+        .inspect_err(|_| report_unreadable("vault_documents", document.id))
+        .ok()
 }
 
 /// Decrypts `old_title_encrypted` under `old_data_key_encrypted` and re-encrypts it under `new_data_key_encrypted`.

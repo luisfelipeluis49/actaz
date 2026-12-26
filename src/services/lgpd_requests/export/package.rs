@@ -1,11 +1,10 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use laravel::time::civil::Date;
 
 use crate::models::Firm;
 use crate::services::channel_capture;
 use crate::services::whatsapp::retention::{self as whatsapp_retention};
-use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
+use crate::support::lenient_encrypted::{LenientEncrypted, exported};
 
 use super::filings::load_court_filings;
 use super::personal::load_personal_records;
@@ -17,33 +16,37 @@ use super::types::{
     ExportedPortal, ExportedProposal, ExportedVaultDocument,
 };
 
+const REQUIREMENTS: &str = "document_requirements";
+
 #[derive(FromRow)]
 struct ExportedObligationRow {
+    id: i64,
     kind: String,
-    title_encrypted: Encrypted<String>,
-    notes_encrypted: Option<Encrypted<String>>,
+    title_encrypted: LenientEncrypted<String>,
+    notes_encrypted: LenientEncrypted<String>,
     due_on: String,
     status: String,
 }
 
 #[derive(FromRow)]
 struct InteractionRow {
+    id: i64,
     channel: Option<String>,
     entry_point: Option<String>,
-    summary: Option<Encrypted<String>>,
+    summary: LenientEncrypted<String>,
     occurred_at: i64,
 }
 
 #[derive(FromRow)]
 struct DocumentRequirementRow {
     id: i64,
-    label_encrypted: Encrypted<String>,
+    label_encrypted: LenientEncrypted<String>,
     expected_kind: String,
     status: String,
     portal_requested: bool,
     portal_due_on: Option<Date>,
-    portal_instruction_encrypted: Option<Encrypted<String>>,
-    portal_client_message_encrypted: Option<Encrypted<String>>,
+    portal_instruction_encrypted: LenientEncrypted<String>,
+    portal_client_message_encrypted: LenientEncrypted<String>,
 }
 
 /// Builds a firm-scoped LGPD portability/access package for a single contact.
@@ -168,7 +171,7 @@ struct NfseDocumentRow {
     nfse_number: Option<String>,
     issued_at: Option<i64>,
     created_at: i64,
-    cancellation_reason_encrypted: Option<Encrypted<String>>,
+    cancellation_reason_encrypted: LenientEncrypted<String>,
 }
 
 async fn load_nfse_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedNfseDocument>> {
@@ -194,9 +197,7 @@ async fn load_nfse_documents(firm_id: i64, contact_id: i64) -> laravel::Result<V
             nfse_number: row.nfse_number,
             issued_at: row.issued_at,
             created_at: row.created_at,
-            ending_reason: row
-                .cancellation_reason_encrypted
-                .map(|reason| reason.as_str().to_owned()),
+            ending_reason: row.cancellation_reason_encrypted.exported("nfse_documents", row.id),
         })
         .collect())
 }
@@ -209,9 +210,6 @@ async fn load_firm(firm_id: i64) -> laravel::Result<Firm> {
         .ok_or_else(|| laravel::abort(404))?;
     Ok(firm)
 }
-
-/// In the copy of the person, in the place of a text of theirs that no key opens (#519).
-const NOT_READABLE: &str = "Este dado está guardado, mas não pôde ser lido.";
 
 #[derive(FromRow)]
 struct ContactRow {
@@ -233,11 +231,8 @@ struct ContactRow {
 
 impl From<ContactRow> for ExportedContact {
     fn from(row: ContactRow) -> Self {
-        let opened = |value: &LenientEncrypted<String>| match value.read("contacts", row.id) {
-            Ok(text) => text.cloned(),
-            Err(Unreadable) => Some(NOT_READABLE.to_owned()),
-        };
-        let (subject, description) = (opened(&row.subject), opened(&row.description));
+        let subject = row.subject.exported("contacts", row.id);
+        let description = row.description.exported("contacts", row.id);
         Self {
             id: row.id,
             name: row.name,
@@ -287,7 +282,7 @@ async fn load_consents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Exp
 
 async fn load_interactions(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedInteraction>> {
     let rows = db::query!(
-        "SELECT channel, entry_point, summary,
+        "SELECT id, channel, entry_point, summary,
                 EXTRACT(EPOCH FROM occurred_at)::bigint AS occurred_at
          FROM contact_interactions
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}
@@ -300,7 +295,7 @@ async fn load_interactions(firm_id: i64, contact_id: i64) -> laravel::Result<Vec
         .map(|r| ExportedInteraction {
             channel: r.channel,
             entry_point: r.entry_point,
-            summary: r.summary.map(|s| s.as_str().to_string()),
+            summary: r.summary.exported("contact_interactions", r.id),
             occurred_at: r.occurred_at,
         })
         .collect())
@@ -351,13 +346,13 @@ async fn load_document_requirements(
         .into_iter()
         .map(|r| ExportedDocumentRequirement {
             id: r.id,
-            label: r.label_encrypted.as_str().to_string(),
+            label: exported(&r.label_encrypted, REQUIREMENTS, r.id),
             expected_kind: r.expected_kind,
             status: r.status,
             portal_requested: r.portal_requested,
             portal_due_on: r.portal_due_on,
-            portal_instruction: r.portal_instruction_encrypted.map(|v| v.as_str().to_string()),
-            portal_client_message: r.portal_client_message_encrypted.map(|v| v.as_str().to_string()),
+            portal_instruction: r.portal_instruction_encrypted.exported(REQUIREMENTS, r.id),
+            portal_client_message: r.portal_client_message_encrypted.exported(REQUIREMENTS, r.id),
         })
         .collect())
 }
@@ -414,7 +409,7 @@ async fn load_legal_cases(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<
 
 async fn load_obligations(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedObligation>> {
     let rows = db::query!(
-        "SELECT o.kind, o.title_encrypted, o.notes_encrypted, o.due_on::text AS due_on, o.status
+        "SELECT o.id, o.kind, o.title_encrypted, o.notes_encrypted, o.due_on::text AS due_on, o.status
          FROM document_obligations o
          LEFT JOIN legal_cases lc ON lc.firm_id = o.firm_id AND lc.id = o.legal_case_id
          LEFT JOIN vault_documents vd ON vd.firm_id = o.firm_id AND vd.id = o.vault_document_id
@@ -429,8 +424,8 @@ async fn load_obligations(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<
         .into_iter()
         .map(|r| ExportedObligation {
             kind: r.kind,
-            title: r.title_encrypted.as_str().to_string(),
-            notes: r.notes_encrypted.map(|n| n.as_str().to_string()),
+            title: exported(&r.title_encrypted, "document_obligations", r.id),
+            notes: r.notes_encrypted.exported("document_obligations", r.id),
             due_on: r.due_on,
             status: r.status,
         })

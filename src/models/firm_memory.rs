@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const MEMORY_VIEW_PERMISSION: &str = "law.memory.view";
 pub const MEMORY_MANAGE_PERMISSION: &str = "law.memory.manage";
@@ -29,9 +29,9 @@ pub struct FirmMemory {
     pub scope: String,
     pub status: String,
     #[serde(skip)]
-    pub title_encrypted: Encrypted<String>,
+    pub title_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub content_encrypted: Encrypted<String>,
+    pub content_encrypted: LenientEncrypted<String>,
     pub proposed_by_agent: Option<String>,
     pub approved_by_id: Option<i64>,
     pub approved_at: Option<Timestamp>,

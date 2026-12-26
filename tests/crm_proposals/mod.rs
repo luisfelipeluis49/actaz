@@ -8,6 +8,7 @@ use serde_json::Value;
 mod lifecycle;
 mod settings;
 mod terms;
+mod unreadable;
 
 const MINIMUMS: &str = "/erp/crm/propostas/tabela-seccional";
 

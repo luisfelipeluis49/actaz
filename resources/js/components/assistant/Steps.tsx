@@ -1,6 +1,7 @@
 import { useMemo, useRef } from 'react';
 
 import { assistantText as text } from '../../i18n/assistente';
+import { unreadableText } from '../../i18n/unreadable';
 import { Lively } from '../motion';
 import { useActions, useAssistantState } from './context';
 import { addStep, agentOptions, editStep, MAX_STEPS, moveStep, planOf, removeStep, stepKey } from './plan';
@@ -55,6 +56,22 @@ function AddStep({ onAdd }: { onAdd: () => void }) {
     );
 }
 
+/** The new step is drawn in this same press; its objective is what the person writes next. */
+function focusNewStep(box: HTMLElement | null) {
+    requestAnimationFrame(() => {
+        const fields = box?.querySelectorAll('textarea') ?? [];
+        fields[fields.length - 1]?.focus({ preventScroll: true });
+    });
+}
+
+function LostPlan() {
+    return (
+        <p role="status" className="text-[0.8125rem] text-danger">
+            {unreadableText.plan}
+        </p>
+    );
+}
+
 /** The run's steps on a line that comes down from the card's mark. Before it starts they are fields. */
 export function Steps({ run }: { run: AgentRun }) {
     const box = useRef<HTMLDivElement>(null);
@@ -64,14 +81,10 @@ export function Steps({ run }: { run: AgentRun }) {
     const steps = stepsOf(reviewing ? { ...run, plan: plan.steps } : run);
     /* Until there are steps, their first row says that they are coming, and then becomes the first step. */
     const rows = steps.length === 0 && isActive(run) ? [undefined] : steps;
-    const roomLeft = reviewing && plan.steps.length < MAX_STEPS;
+    const roomLeft = reviewing && !run.plan_unreadable && plan.steps.length < MAX_STEPS;
     const add = () => {
         editing.add();
-        /* The new step is drawn in this same press; its objective is what the person writes next. */
-        requestAnimationFrame(() => {
-            const fields = box.current?.querySelectorAll('textarea') ?? [];
-            fields[fields.length - 1]?.focus({ preventScroll: true });
-        });
+        focusNewStep(box.current);
     };
     return (
         <div ref={box}>
@@ -90,6 +103,7 @@ export function Steps({ run }: { run: AgentRun }) {
                 ))}
             </Lively>
             {roomLeft && <AddStep onAdd={add} />}
+            {reviewing && run.plan_unreadable && <LostPlan />}
         </div>
     );
 }

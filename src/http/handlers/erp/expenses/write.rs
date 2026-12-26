@@ -29,7 +29,7 @@ pub(super) async fn store(Authenticated(user): Authenticated<User>, request: Req
             incurred_on: &input.incurred_on,
             amount_cents: amount,
             category_id: input.category_id,
-            description: &input.description,
+            description: input.description.as_deref().unwrap_or_default(),
             supplier: input.supplier.as_deref(),
             reimbursable: input.reimbursable,
             funding_state: &input.funding_state,
@@ -69,7 +69,7 @@ pub(super) async fn update(
             incurred_on: &input.incurred_on,
             amount_cents: amount,
             category_id: input.category_id,
-            description: &input.description,
+            description: input.description.as_deref().unwrap_or_default(),
             supplier: input.supplier.as_deref(),
             reimbursable: input.reimbursable,
             funding_state: &input.funding_state,
@@ -133,11 +133,14 @@ async fn active_membership_id(user: &User, ctx: &FirmContext) -> laravel::Result
 
 /// Validates a new expense and returns its positive amount in cents.
 fn check_new_expense(input: &ExpenseInput) -> laravel::Result<i64> {
+    let description = input.description.as_deref().unwrap_or_default().trim();
+    if description.is_empty() {
+        return Err(field_error("description", "Preencha este campo."));
+    }
     let amount = finance::parse_brl_cents(&input.amount_brl);
     let invalid = !valid_date(&input.incurred_on)
         || input.paid_on.as_deref().is_some_and(|value| !valid_date(value))
-        || input.description.trim().is_empty()
-        || input.description.chars().count() > 140
+        || description.chars().count() > 140
         || input
             .supplier
             .as_ref()

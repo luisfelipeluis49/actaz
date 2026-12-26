@@ -4,6 +4,7 @@ use serde::Serialize;
 use super::dates::{kind_label, leads_of};
 use crate::models::document_obligation::{DocumentObligation, MANAGE_PERMISSION, STATUS_ABERTA};
 use crate::models::{FirmUser, LegalCase, User, VaultDocument};
+use crate::support::lenient_encrypted::shown;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Input and visibility
@@ -47,10 +48,6 @@ pub struct ObligationView {
     pub snoozed_until: Option<Date>,
     pub snooze_count: i32,
     pub revision: i64,
-}
-
-fn decrypt(value: &laravel::crypt::Encrypted<String>) -> laravel::Result<String> {
-    Ok(value.as_str().to_string())
 }
 
 /// The firm's obligations this user may see. A case-linked row needs case visibility (sealed, confidential, and
@@ -132,8 +129,8 @@ pub fn view_of(row: &DocumentObligation, title: String, notes: Option<String>) -
 pub async fn views_for(user: &User, firm_id: i64) -> laravel::Result<Vec<ObligationView>> {
     let mut views = Vec::new();
     for row in visible_to(user, firm_id).await? {
-        let title = decrypt(&row.title_encrypted)?;
-        let notes = row.notes_encrypted.as_ref().map(decrypt).transpose()?;
+        let title = shown(&row.title_encrypted, "document_obligations", row.id);
+        let notes = row.notes_encrypted.shown("document_obligations", row.id);
         views.push(view_of(&row, title, notes));
     }
     Ok(views)

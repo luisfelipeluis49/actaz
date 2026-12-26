@@ -2,6 +2,7 @@ use laravel::db::Transaction;
 use laravel::validation::InvalidInput;
 
 use super::{Expense, NewExpense, StoredExpense};
+use crate::support::lenient_encrypted::{is_placeholder, placeholder_refused, shown};
 
 pub(super) fn expense_from_row(row: StoredExpense) -> laravel::Result<Expense> {
     Ok(Expense {
@@ -15,8 +16,10 @@ pub(super) fn expense_from_row(row: StoredExpense) -> laravel::Result<Expense> {
         opponent_reimbursed_cents: row.opponent_reimbursed_cents.to_string(),
         category_id: row.category_id,
         category_name: row.category_name,
-        description: row.description.as_str().to_owned(),
-        supplier: row.supplier.map(|value| value.as_str().to_owned()),
+        description_unreadable: row.description.is_unreadable(),
+        supplier_unreadable: row.supplier.is_unreadable(),
+        description: shown(&row.description, "case_expenses", row.id),
+        supplier: row.supplier.shown("case_expenses", row.id),
         reimbursable: row.reimbursable,
         funding_state: row.funding_state,
         status: row.status,
@@ -28,6 +31,13 @@ pub(super) fn expense_from_row(row: StoredExpense) -> laravel::Result<Expense> {
 }
 
 pub(super) fn validate_expense(input: &NewExpense<'_>) -> laravel::Result<()> {
+    if [Some(input.description), input.supplier]
+        .into_iter()
+        .flatten()
+        .any(is_placeholder)
+    {
+        return Err(placeholder_refused());
+    }
     if input.amount_cents <= 0
         || input.description.trim().is_empty()
         || input.description.chars().count() > 140

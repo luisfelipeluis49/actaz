@@ -190,7 +190,7 @@ async fn base_terms(
             "Selecione um modelo para a área desta oportunidade.",
         ));
     }
-    laravel::crypt::decrypt(&template.defaults)
+    proposals::opened("proposal_templates", template_id, &template.defaults)
 }
 
 /// Layers the pricing the user entered over the starting terms, and defaults the service UF.
@@ -322,7 +322,7 @@ async fn show(
     Params((opportunity_id, id)): Params<(i64, i64)>,
 ) -> laravel::Result<Page> {
     let (ctx, opportunity, proposal, can_manage) = viewable(&user, opportunity_id, id).await?;
-    let terms: ProposalTerms = laravel::crypt::decrypt(&proposal.terms)?;
+    let terms: ProposalTerms = proposals::opened("proposals", id, &proposal.terms)?;
     if proposal.status != "draft" {
         return issued_page(ctx, (opportunity_id, id), opportunity, proposal, terms, can_manage).await;
     }
@@ -351,7 +351,7 @@ async fn print(
 ) -> laravel::Result<Page> {
     let (_, opportunity, proposal, _) = viewable(&user, opportunity_id, id).await?;
     let issuance = issuance(&proposal)?;
-    let terms: ProposalTerms = laravel::crypt::decrypt(&proposal.terms)?;
+    let terms: ProposalTerms = proposals::opened("proposals", id, &proposal.terms)?;
     Ok(inertia::render(
         "Erp/Crm/Proposals/Print",
         props! {
@@ -367,7 +367,7 @@ async fn print(
 
 fn issuance(proposal: &Proposal) -> laravel::Result<Value> {
     let snapshot = proposal.issuance.as_deref().ok_or_else(|| laravel::abort(404))?;
-    laravel::crypt::decrypt(snapshot)
+    proposals::opened("proposals", proposal.id, snapshot)
 }
 
 async fn update(
@@ -428,7 +428,7 @@ async fn send(
             .scalar::<i64>().await?.ok_or_else(|| laravel::abort(404))?;
         let opportunity = find_opportunity(firm_id, opportunity_id).await?;
         let proposal = proposals::find(firm_id, opportunity_id, id).await?;
-        let terms = laravel::crypt::decrypt(&proposal.terms)?;
+        let terms = proposals::opened("proposals", id, &proposal.terms)?;
         let review = proposals::review(&ctx.firm, &opportunity, proposal.created_by, &terms).await?;
         if proposals::review_digest(&proposal, &opportunity, &review) != input.digest {
             return Err(field_error("proposal", "Os dados mudaram. Atualize a página e revise as condições antes de enviar."));
@@ -449,7 +449,7 @@ async fn revise(
     let new_id = db::transaction(async |_| {
         proposals::lock_opportunity(firm_id, opportunity_id).await?;
         let source = proposals::find(firm_id, opportunity_id, id).await?;
-        let terms = laravel::crypt::decrypt(&source.terms)?;
+        let terms = proposals::opened("proposals", id, &source.terms)?;
         proposals::create_draft(firm_id, opportunity_id, user.id, &terms, Some(&source)).await
     })
     .await?;

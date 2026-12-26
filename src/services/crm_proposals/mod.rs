@@ -2,6 +2,7 @@
 use laravel::db::query;
 use laravel::time::{ToSpan, civil::Date};
 use laravel::{crypt, now};
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -12,6 +13,7 @@ use crate::models::seccional_fee_minimum::SeccionalFeeMinimum;
 use crate::services::crm_funnel::field_error;
 use crate::services::follow_ups::{on_or_after_business_day, sao_paulo_date};
 use crate::support::fees::{Assessment, assess};
+use crate::support::lenient_encrypted::report_unreadable;
 
 pub const DEFAULT_VALIDITY: u16 = 15;
 const MAX_VALIDITY: u16 = 3650;
@@ -34,6 +36,18 @@ pub fn valid_until(sent_on: Date, days: u16) -> laravel::Result<Date> {
     }
     let end = sent_on.checked_add(i64::from(days).days())?;
     Ok(on_or_after_business_day(end))
+}
+
+/// The terms of a proposal or template. An offer to a client is never shown, sent or copied with a part missing, so
+/// terms that no key opens are refused as a whole (#519).
+pub fn opened<T: DeserializeOwned>(table: &'static str, id: i64, stored: &str) -> laravel::Result<T> {
+    crypt::decrypt(stored).map_err(|_| {
+        report_unreadable(table, id);
+        laravel::abort_with(
+            422,
+            "Os termos guardados estão ilegíveis. Fale com o suporte ou crie outra proposta.",
+        )
+    })
 }
 
 pub async fn find(firm_id: i64, opportunity_id: i64, id: i64) -> laravel::Result<Proposal> {

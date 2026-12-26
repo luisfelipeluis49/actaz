@@ -20,6 +20,7 @@ mod fee_retention;
 mod fee_retention_cases;
 mod reversals;
 mod rotation;
+mod unreadable;
 
 const PATH: &str = "/erp/financeiro/valores-de-terceiros";
 

@@ -10,6 +10,7 @@ use crate::models::filing_package::{
     SEALED_ATTACHMENT_PLACEHOLDER, SEALED_PACKAGE_PLACEHOLDER, SealedFilingPackageMetadata,
 };
 use crate::models::{FilingPackage, FilingPackageAttachment, LEVEL_SIGILOSO, VaultDocument};
+use crate::support::lenient_encrypted::report_unreadable;
 
 /// Synchronizes encryption of filing packages and attachment labels for a case.
 ///
@@ -21,7 +22,10 @@ pub async fn reseal_for_case(firm_id: i64, case_id: i64, sealed: bool) -> larave
         .get()
         .await?;
     for package in &packages {
-        if sealed {
+        // Sealed data that no key opens stays as it is stored, and sealed.
+        if package.sealed_metadata_encrypted.is_unreadable() {
+            report_unreadable("filing_packages", package.id);
+        } else if sealed {
             seal_package(package).await?;
         } else {
             unseal_package(package).await?;
@@ -118,14 +122,13 @@ async fn unseal_attachments(firm_id: i64, attachments: &[FilingPackageAttachment
         .map(|d| (d.id, d.confidentiality_level))
         .collect();
     for att in attachments {
-        let Some(ref encrypted) = att.sealed_label_encrypted else {
+        let Ok(Some(plain)) = att.sealed_label_encrypted.read("filing_package_attachments", att.id) else {
             continue;
         };
         let is_sigiloso = docs.get(&att.vault_document_id).is_none_or(|lvl| lvl == LEVEL_SIGILOSO);
         if is_sigiloso {
             continue;
         }
-        let plain = encrypted.as_str().to_string();
         db::query!(
             "UPDATE filing_package_attachments
              SET label = {plain}, sealed_label_encrypted = NULL

@@ -1,3 +1,4 @@
+use crate::common::encrypted::text;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -258,8 +259,7 @@ async fn scripted_agent_run_persists_authority_citations_and_flags_fabricated_on
     let finished = execute_run_with_budgets(&provider, &admin, run, RuntimeBudgets::default()).await?;
     assert_eq!(finished.status, "completed");
 
-    let stored: StoredCitations =
-        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    let stored: StoredCitations = serde_json::from_str(text(&finished.citations_json_encrypted)).unwrap();
     assert_eq!(stored.citations.len(), 1);
     assert_eq!(stored.citations[0].ref_key, format!("autoridade:{}", sumula.id));
     assert_eq!(stored.citations[0].validity_status.as_deref(), Some("nao_verificada"));

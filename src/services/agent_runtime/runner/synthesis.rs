@@ -124,12 +124,15 @@ fn proposal_lines(proposals: &[AgentProposal]) -> String {
             PROPOSAL_STATUS_REJECTED => "recusada pelo usuário",
             _ => "pendente, à espera da decisão no cartão",
         };
-        lines.push_str(&format!(
-            "- [{state}] \"{}\"\n",
-            quotable(proposal.title_encrypted.as_str())
-        ));
+        lines.push_str(&format!("- [{state}] \"{}\"\n", quotable(proposal_title(proposal))));
     }
     lines
+}
+
+/// The model learns that there is a proposal, and nothing of the words of a fault (#519).
+fn proposal_title(proposal: &AgentProposal) -> &str {
+    let title = proposal.title_encrypted.read("agent_proposals", proposal.id);
+    title.ok().flatten().map_or("proposta sem título", String::as_str)
 }
 
 /// A title may repeat text from a document. On one line and without quotes of its own, it cannot pass for the state of

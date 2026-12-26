@@ -2,6 +2,7 @@ use super::{
     ScriptedProvider, app_with_gemini, case_tool_call, completion, enable_erp_ai, has_tool_result,
     procedural_deadline_request, queued_run, setup_firm_and_admin, system_prompt,
 };
+use crate::common::encrypted::text;
 use app::jobs::RunAgentSession;
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::{AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, Firm, LegalCase, User};
@@ -131,13 +132,7 @@ async fn assert_parallel_run_completed(session_id: i64, case_id: i64) -> laravel
         .expect("run created");
     assert_eq!(run.status, "completed");
     assert_eq!(run.tokens_used, 250);
-    assert!(
-        run.answer_encrypted
-            .as_ref()
-            .unwrap()
-            .as_str()
-            .contains(&format!("[processo:{case_id}]"))
-    );
+    assert!(text(&run.answer_encrypted).contains(&format!("[processo:{case_id}]")));
 
     let tool_calls = AgentToolCall::query()
         .filter(AgentToolCall::run_id.eq(run.id))

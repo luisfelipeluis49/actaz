@@ -41,7 +41,7 @@ struct EntryRow {
     case_title: String,
     worked_on: Date,
     minutes: i32,
-    description: laravel::crypt::Encrypted<String>,
+    description: crate::support::lenient_encrypted::LenientEncrypted<String>,
     billable: bool,
     status: String,
     membership_id: i64,

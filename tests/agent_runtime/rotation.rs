@@ -1,4 +1,5 @@
 use super::setup_firm_and_admin;
+use crate::common::encrypted::text;
 use app::models::{AgentMessageRecord, AgentRun, AgentSession, AgentSubtask, AgentToolCall, FirmUser, LegalCase, User};
 use laravel::db;
 use laravel::model::create;
@@ -186,27 +187,27 @@ async fn rewrite_tool_call_result(tc_id: i64, tc_old: &str) -> laravel::Result<(
 async fn assert_rows_rewrapped(ids: &RotationIds) -> laravel::Result<()> {
     let s_after = AgentSession::find_or_fail(ids.session).await?;
     assert!(!s_after.title_encrypted.uses_previous_key());
-    assert_eq!(s_after.title_encrypted.as_str(), "Título antigo");
+    assert_eq!(text(&s_after.title_encrypted), "Título antigo");
 
     let r_after = AgentRun::find_or_fail(ids.run).await?;
     assert!(!r_after.prompt_encrypted.uses_previous_key());
-    assert_eq!(r_after.prompt_encrypted.as_str(), "Prompt antigo");
-    assert!(!r_after.answer_encrypted.as_ref().unwrap().uses_previous_key());
-    assert_eq!(r_after.answer_encrypted.as_ref().unwrap().as_str(), "Resposta antiga");
+    assert_eq!(text(&r_after.prompt_encrypted), "Prompt antigo");
+    assert!(!r_after.answer_encrypted.uses_previous_key());
+    assert_eq!(text(&r_after.answer_encrypted), "Resposta antiga");
 
     let st_after = AgentSubtask::find_or_fail(ids.subtask).await?;
     assert!(!st_after.objective_encrypted.uses_previous_key());
-    assert_eq!(st_after.objective_encrypted.as_str(), "Objetivo antigo");
-    assert!(!st_after.output_encrypted.as_ref().unwrap().uses_previous_key());
-    assert_eq!(st_after.output_encrypted.as_ref().unwrap().as_str(), "Saída antiga");
+    assert_eq!(text(&st_after.objective_encrypted), "Objetivo antigo");
+    assert!(!st_after.output_encrypted.uses_previous_key());
+    assert_eq!(text(&st_after.output_encrypted), "Saída antiga");
 
     let m_after = AgentMessageRecord::find_or_fail(ids.message).await?;
     assert!(!m_after.content_encrypted.uses_previous_key());
-    assert_eq!(m_after.content_encrypted.as_str(), "Mensagem antiga");
+    assert_eq!(text(&m_after.content_encrypted), "Mensagem antiga");
 
     let tc_after = AgentToolCall::find_or_fail(ids.tool_call).await?;
-    assert!(!tc_after.result_encrypted.as_ref().unwrap().uses_previous_key());
-    assert_eq!(tc_after.result_encrypted.as_ref().unwrap().as_str(), "{\"ok\":true}");
+    assert!(!tc_after.result_encrypted.uses_previous_key());
+    assert_eq!(text(&tc_after.result_encrypted), "{\"ok\":true}");
     Ok(())
 }
 
@@ -229,22 +230,19 @@ async fn append_only_trigger_blocks_plain_update_and_key_rotation_rewraps_all_fi
 async fn assert_case_tree_scrubbed(ids: (i64, i64, i64, i64, i64)) -> laravel::Result<()> {
     let (session_id, run_id, subtask_id, msg_id, tc_id) = ids;
     assert_eq!(
-        AgentSession::find_or_fail(session_id).await?.title_encrypted.as_str(),
+        text(&AgentSession::find_or_fail(session_id).await?.title_encrypted),
         "[eliminado]"
     );
     let purged_run = AgentRun::find_or_fail(run_id).await?;
-    assert_eq!(purged_run.prompt_encrypted.as_str(), "[eliminado]");
+    assert_eq!(text(&purged_run.prompt_encrypted), "[eliminado]");
     assert!(purged_run.answer_encrypted.is_none());
     assert!(purged_run.plan_json_encrypted.is_none());
     assert!(purged_run.citations_json_encrypted.is_none());
     let purged_subtask = AgentSubtask::find_or_fail(subtask_id).await?;
-    assert_eq!(purged_subtask.objective_encrypted.as_str(), "[eliminado]");
+    assert_eq!(text(&purged_subtask.objective_encrypted), "[eliminado]");
     assert!(purged_subtask.output_encrypted.is_none());
     assert_eq!(
-        AgentMessageRecord::find_or_fail(msg_id)
-            .await?
-            .content_encrypted
-            .as_str(),
+        text(&AgentMessageRecord::find_or_fail(msg_id).await?.content_encrypted),
         "[eliminado]"
     );
     let purged_tc = AgentToolCall::find_or_fail(tc_id).await?;
@@ -319,14 +317,11 @@ async fn assert_member_removal_scrubs_tree(firm_id: i64, admin_profile_id: i64) 
     ))
     .await?;
     assert_eq!(
-        AgentSession::find_or_fail(member_session.id)
-            .await?
-            .title_encrypted
-            .as_str(),
+        text(&AgentSession::find_or_fail(member_session.id).await?.title_encrypted),
         "[removido]"
     );
     let removed_run = AgentRun::find_or_fail(member_run.id).await?;
-    assert_eq!(removed_run.prompt_encrypted.as_str(), "[removido]");
+    assert_eq!(text(&removed_run.prompt_encrypted), "[removido]");
     assert!(removed_run.answer_encrypted.is_none());
     let removed_tc = AgentToolCall::find_or_fail(member_tc.id).await?;
     assert_eq!(removed_tc.tool_name, "get_case_summary");

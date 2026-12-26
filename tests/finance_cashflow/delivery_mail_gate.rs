@@ -67,7 +67,8 @@ async fn assert_bad_row_does_not_stop_other_firm(
     mailer: &laravel::mail::MailFake,
 ) -> laravel::Result<()> {
     let firm_b_id = seed_other_firm_auto_send(admin.id).await?;
-    // Corrupted ciphertext on firm A triggers DecryptError; firm B's reminder must still deliver!
+    // No key opens the number of firm A's conversation: that reminder is refused with its reason (#519), and firm B's
+    // reminder must still deliver!
     connect_wa(firm_a_id).await?;
     let (t_bad, _) = seed_wa_ready(firm_a_id, admin, "Cli Bad Cipher", "2027-03-10", "+5511999997009").await?;
     query!("UPDATE whatsapp_threads SET phone_encrypted = 'not-valid-ciphertext' WHERE firm_id = {firm_a_id}")
@@ -77,7 +78,7 @@ async fn assert_bad_row_does_not_stop_other_firm(
     let t_good = seed_email_title(firm_b_id, admin, "2027-03-10", c_good, &[0]).await?;
     app.job(SweepCollectionReminders).await.assert_succeeded();
     let report = finance_collection::deliver_batch(10, &meta_cfg(), Arc::new(NoNetworkWhatsappTransport)).await?;
-    assert_eq!((report.retried, report.email_enqueued), (1, 1));
+    assert_eq!((report.failed, report.email_enqueued), (1, 1));
     app.job(DeliverMailOutbox::default()).await.assert_succeeded();
     mailer.assert_sent_times::<OutboxPlainMail>(1);
     assert_state(firm_b_id, t_good, "enviado", None).await?;
@@ -91,8 +92,8 @@ async fn assert_bad_row_does_not_stop_other_firm(
     let attempts = query!("SELECT attempts FROM collection_outbox WHERE firm_id = {firm_a_id} AND title_id = {t_bad}")
         .scalar::<i32>()
         .await?;
-    assert_eq!(attempts, Some(1));
-    Ok(())
+    assert_eq!(attempts, Some(0));
+    assert_state(firm_a_id, t_bad, "falhou", Some("whatsapp_numero_ilegivel")).await
 }
 
 async fn seed_other_firm_auto_send(admin_id: i64) -> laravel::Result<i64> {

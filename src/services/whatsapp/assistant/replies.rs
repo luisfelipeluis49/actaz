@@ -86,7 +86,6 @@ pub(super) async fn send_assistant_reply(
     let contact_id = sender::message_owner(thread).await?;
     let body = from_outside(body.to_string());
     let wamid = client.send_text(thread.phone_to_send()?, &body).await?;
-
     create!(WhatsappMessage {
         firm_id: firm_id,
         thread_id: thread.id,

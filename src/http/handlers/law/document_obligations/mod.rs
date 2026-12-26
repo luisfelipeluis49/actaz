@@ -16,6 +16,7 @@ use crate::services::document_obligations::{
     self as obligations, Closing, NewObligation, ObligationView, days_between, invalid, parse_lead_days,
 };
 use crate::services::follow_ups::sao_paulo_date;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 mod parse;
 
@@ -43,7 +44,9 @@ pub struct ObligationFilters {
 #[validate(authenticated)]
 pub struct ObligationInput {
     pub kind: String,
+    #[validate(NotThePlaceholder)]
     pub title: String,
+    #[validate(NotThePlaceholder)]
     pub notes: Option<String>,
     pub due_on: String,
     pub recurrence_kind: Option<String>,

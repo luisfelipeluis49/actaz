@@ -185,7 +185,9 @@ async fn append_lexical_hits(
         let Some(title) = verify_hit_visibility(user, firm_id, &row).await? else {
             continue;
         };
-        let snippet = row.content_encrypted.as_str().to_string();
+        let Some(snippet) = row.text() else {
+            continue;
+        };
         if !matches_tokens(&title, &snippet, tokens) {
             continue;
         }
@@ -226,6 +228,9 @@ async fn visible_hits(
         let Some(title) = verify_hit_visibility(user, firm_id, &row).await? else {
             continue;
         };
+        let Some(snippet) = row.text() else {
+            continue;
+        };
         hits.push(SearchHit {
             chunk_id: row.id,
             source_type: row.source_type,
@@ -233,7 +238,7 @@ async fn visible_hits(
             chunk_index: row.chunk_index,
             legal_case_id: row.legal_case_id,
             title,
-            snippet: row.content_encrypted.as_str().to_string(),
+            snippet,
             distance: row.distance,
         });
     }
@@ -405,7 +410,7 @@ async fn vault_hit_title(user: &User, firm_id: i64, row: &RawChunkRow) -> larave
     {
         return Ok(None);
     }
-    Ok(Some(vault::title(&doc)?))
+    Ok(Some(vault::title_or_number(&doc)))
 }
 
 async fn publication_hit_title(user: &User, firm_id: i64, row: &RawChunkRow) -> laravel::Result<Option<String>> {
@@ -445,5 +450,8 @@ async fn memory_hit_title(user: &User, firm_id: i64, row: &RawChunkRow) -> larav
     if !memory.is_visible_to(user.id) || memory.legal_case_id != row.legal_case_id {
         return Ok(None);
     }
-    Ok(Some(memory.title_encrypted.as_str().to_string()))
+    let title = memory.title_encrypted.read("firm_memories", memory.id).ok().flatten();
+    Ok(Some(
+        title.cloned().unwrap_or_else(|| format!("Memória #{}", memory.id)),
+    ))
 }

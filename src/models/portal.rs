@@ -1,10 +1,10 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 use serde_json::Value;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const MANAGE_PORTAL_PERMISSION: &str = "portal.gerir";
 
@@ -82,10 +82,12 @@ pub struct PortalSession {
     pub contact_id: i64,
     #[serde(skip)]
     pub token_hash: String,
+    #[default]
     #[serde(skip)]
-    pub ip_address_encrypted: Option<Encrypted<String>>,
+    pub ip_address_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub user_agent_encrypted: Option<Encrypted<String>>,
+    pub user_agent_encrypted: LenientEncrypted<String>,
     pub last_activity_at: Timestamp,
     pub expires_at: Timestamp,
     pub revoked_at: Option<Timestamp>,
@@ -101,10 +103,12 @@ pub struct PortalAuditLog {
     pub legal_case_id: Option<i64>,
     pub actor_user_id: Option<i64>,
     pub action: String,
+    #[default]
     #[serde(skip)]
-    pub ip_address_encrypted: Option<Encrypted<String>>,
+    pub ip_address_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub user_agent_encrypted: Option<Encrypted<String>>,
+    pub user_agent_encrypted: LenientEncrypted<String>,
     pub metadata: Value,
     pub created_at: Timestamp,
 }

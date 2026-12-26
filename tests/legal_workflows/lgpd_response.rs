@@ -1,3 +1,4 @@
+use crate::common::encrypted::{plain, text};
 use std::sync::Arc;
 
 use app::models::{AgentRun, AgentSession, AgentSubtask, DataSubjectRequest, Firm, User};
@@ -121,17 +122,9 @@ async fn assert_collaborator_denied_lgpd_tool(firm_id: i64, request_id: i64) -> 
 
 fn assert_lgpd_run_outputs(finished: &AgentRun, own_dsar_id: i64, foreign_dsar_id: i64, sent: &str) {
     assert_eq!(finished.status, "completed");
-    assert!(
-        finished
-            .answer_encrypted
-            .as_deref()
-            .unwrap()
-            .starts_with(DRAFT_DISCLAIMER_PREFIX)
-    );
+    assert!(text(&finished.answer_encrypted).starts_with(DRAFT_DISCLAIMER_PREFIX));
     assert!(!sent.contains(&format!("lgpd:{foreign_dsar_id}")));
-    let citations: StoredCitations = finished
-        .citations_json_encrypted
-        .as_deref()
+    let citations: StoredCitations = plain(&finished.citations_json_encrypted)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
     assert!(

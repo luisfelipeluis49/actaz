@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::{create, model};
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const USE_CONNECTORS_PERMISSION: &str = "conectores.usar";
 pub const PROVIDER_MICROSOFT_365: &str = "microsoft_365";
@@ -27,7 +27,7 @@ pub struct ConnectorOAuthState {
     #[serde(skip)]
     pub state_hash: String,
     #[serde(skip)]
-    pub code_verifier_encrypted: Encrypted<String>,
+    pub code_verifier_encrypted: LenientEncrypted<String>,
     pub expires_at: Timestamp,
     pub used_at: Option<Timestamp>,
     pub created_at: Timestamp,
@@ -40,16 +40,23 @@ pub struct ConnectorConnection {
     pub user_id: i64,
     pub provider: String,
     pub status: String,
+    #[default]
     #[serde(skip)]
-    pub account_label_encrypted: Option<Encrypted<String>>,
+    pub account_label_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub access_token_encrypted: Encrypted<String>,
+    pub access_token_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub refresh_token_encrypted: Encrypted<String>,
+    pub refresh_token_encrypted: LenientEncrypted<String>,
     pub expires_at: Timestamp,
     pub scopes: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl ConnectorConnection {
+    pub fn has_readable_tokens(&self) -> bool {
+        !self.access_token_encrypted.is_unreadable() && !self.refresh_token_encrypted.is_unreadable()
+    }
 }
 
 #[model]

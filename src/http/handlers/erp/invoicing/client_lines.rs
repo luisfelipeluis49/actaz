@@ -1,7 +1,7 @@
 //! The lines of the client's invoice, with the case of each one masked as the firm and the case ask.
 use crate::models::{LegalCase, SealedCaseView, User};
 use crate::services::invoicing::GENERIC_SERVICE;
-use laravel::crypt::Encrypted;
+use crate::support::lenient_encrypted::LenientEncrypted;
 use laravel::db;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +17,7 @@ pub(in crate::http::handlers) enum Reader<'a> {
 type ItemRow = (
     i64,
     String,
-    Encrypted<String>,
+    LenientEncrypted<String>,
     i64,
     Option<i64>,
     Option<String>,
@@ -68,12 +68,17 @@ pub(super) async fn collect_item_lines(
     Ok((lines.into_iter().map(|line| line.1).collect(), total_minutes))
 }
 
+/// What the client reads of an item, here, in the portal and in the PDF.
+fn client_text(item: &ItemRow) -> String {
+    item.2.for_client("invoice_items", item.0).unwrap_or_default()
+}
+
 fn manual_line(item: &ItemRow) -> (i64, Value) {
     (
         item.0,
         json!({
             "kind":"manual",
-            "description":item.2.as_str(),
+            "description":client_text(item),
             "minutes":null,
             "worked_on":null,
             "amount_cents":item.3.to_string(),
@@ -128,7 +133,7 @@ async fn fee_line(reader: Reader<'_>, firm_id: i64, item: &ItemRow) -> laravel::
     let (case_label, visible) = case_visibility(reader, firm_id, item).await?;
     let amount = visible.then(|| item.3.to_string());
     let line = json!({
-        "kind":"honorario","description":item.2.as_str(),"minutes":null,"worked_on":null,
+        "kind":"honorario","description":client_text(item),"minutes":null,"worked_on":null,
         "amount_cents":amount,"case_label":case_label,"masked":!visible,"band":null,"rate_cents":null
     });
     Ok((item.0, line))
@@ -160,10 +165,10 @@ async fn time_item(
             amount_cents: item.3,
             band: item.10.clone(),
             rate_cents: item.11.clone(),
-            text: item.2.as_str().to_owned(),
+            text: client_text(&item),
         });
     } else {
-        let line = json!({"kind":"tempo","description":item.2.as_str(),"minutes":minutes,
+        let line = json!({"kind":"tempo","description":client_text(&item),"minutes":minutes,
             "worked_on":item.9,"amount_cents":item.3.to_string(),"case_label":case_label,"masked":false,
             "band":item.10,"rate_cents":item.11});
         lines.push((item.0, line));

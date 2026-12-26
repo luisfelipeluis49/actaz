@@ -11,7 +11,7 @@ import ErpLayout from '../../../layouts/ErpLayout';
 
 type Props = {
     firm: { name: string };
-    tax_proceeding: [boolean, string | null];
+    tax_proceeding: { open: boolean; note: string | null; note_unreadable: boolean };
     clients: RetentionClient[];
     can_manage: boolean;
     purge_note: string;
@@ -30,7 +30,7 @@ function useSettingsForm(open: boolean) {
 }
 
 export default function FinanceRetention({ firm, tax_proceeding, clients, can_manage, purge_note }: Props) {
-    const [open, setOpen] = useState(tax_proceeding[0]);
+    const [open, setOpen] = useState(tax_proceeding.open);
     const submit = useSettingsForm(open);
     return (
         <ErpLayout
@@ -44,7 +44,8 @@ export default function FinanceRetention({ firm, tax_proceeding, clients, can_ma
                     open={open}
                     setOpen={setOpen}
                     canManage={can_manage}
-                    note={tax_proceeding[1]}
+                    note={tax_proceeding.note}
+                    noteUnreadable={tax_proceeding.note_unreadable}
                     onSubmit={submit}
                 />
                 <Notice>

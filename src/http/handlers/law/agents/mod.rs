@@ -35,6 +35,7 @@ use crate::services::agent_runtime::{
 };
 use crate::services::connectors::ConnectorTransport;
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES};
+use crate::support::lenient_encrypted::{LenientEncrypted, UNREADABLE_TEXT, is_placeholder, shown};
 
 use super::secure_upload::{self, SecureFile, SecureMultipartRequest};
 

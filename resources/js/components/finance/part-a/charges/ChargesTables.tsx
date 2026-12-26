@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { paymentChargeText as t } from '../../../../i18n/finance';
 import { formatFinanceCents } from '../../../../i18n/finance-money';
+import { unreadableText } from '../../../../i18n/unreadable';
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { Button, Card, TableBody, TableCell, TableEmpty, TableRow } from '../../../ui';
 import { FinanceTable, HeadRow, rowHeaderClass, SectionTitle } from '../shared';
@@ -31,6 +32,7 @@ function CopyValue({ label, value }: { label: string; value: string }) {
 function PaymentCell({ charge }: { charge: Charge }) {
     return (
         <TableCell className="max-w-xs">
+            {charge.payment_unreadable && <p>{unreadableText.payment}</p>}
             {charge.payment_payload && charge.kind === 'pix' && (
                 <CopyValue label={t.copyPix} value={charge.payment_payload} />
             )}

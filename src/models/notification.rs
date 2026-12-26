@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const DELIVERY_IN_APP_ONLY: &str = "in_app_only";
 pub const DELIVERY_EMAIL: &str = "email";
@@ -64,11 +64,11 @@ pub struct MailOutbox {
     pub firm_id: i64,
     pub recipient_user_id: Option<i64>,
     #[serde(skip)]
-    pub recipient_email_encrypted: Encrypted<String>,
+    pub recipient_email_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub subject_encrypted: Encrypted<String>,
+    pub subject_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub body_encrypted: Encrypted<String>,
+    pub body_encrypted: LenientEncrypted<String>,
     pub category: String,
     pub dedupe_key: Option<String>,
     #[default]

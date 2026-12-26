@@ -1,5 +1,6 @@
 //! Scheduled management report delivery by e-mail (#222).
 
+use crate::common::encrypted::text;
 use app::jobs::{DeliverMailOutbox, SendScheduledReports};
 use app::mail::OutboxPlainMail;
 use app::models::{
@@ -117,14 +118,8 @@ async fn two_role_delivery_filters_sealed_cases_per_recipient(app: Application) 
     DeliverMailOutbox::default().handle().await?;
     assert_eq!(fake_mail.sent::<OutboxPlainMail>().len(), 2);
 
-    let admin_body = outbox_for_user(firm.id, admin.id).await?[0]
-        .body_encrypted
-        .as_str()
-        .to_owned();
-    let lawyer_body = outbox_for_user(firm.id, lawyer.id).await?[0]
-        .body_encrypted
-        .as_str()
-        .to_owned();
+    let admin_body = text(&outbox_for_user(firm.id, admin.id).await?[0].body_encrypted).to_owned();
+    let lawyer_body = text(&outbox_for_user(firm.id, lawyer.id).await?[0].body_encrypted).to_owned();
     assert!(admin_body.contains("Processos abertos: 2"));
     assert!(lawyer_body.contains("Processos abertos: 1"));
     assert!(!lawyer_body.contains("Processos abertos: 2"));
@@ -204,7 +199,7 @@ async fn emailed_csv_neutralises_formula_injection(app: Application) -> laravel:
     assert_eq!(fake_mail.sent::<OutboxPlainMail>().len(), 1);
 
     let rows = outbox_for_user(firm.id, admin.id).await?;
-    let body = rows[0].body_encrypted.as_str();
+    let body = text(&rows[0].body_encrypted);
     assert!(body.contains("\"'=CMD|"), "formula must be neutralised: {body}");
     assert!(
         !body.lines().any(|line| line.starts_with('=')),

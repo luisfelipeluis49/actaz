@@ -18,6 +18,7 @@ use crate::services::timesheets::entries::{
     NewEntry, create_entry, lock_member_days, log_activity, membership_id, parse_billable, parse_date,
     parse_description, parse_minutes, require_entry_access,
 };
+use crate::support::lenient_encrypted::shown;
 
 #[laravel::query]
 pub struct WeekFilters {
@@ -180,6 +181,14 @@ pub async fn update(
     Ok(Redirect::to(INDEX))
 }
 
+/// `None` keeps the stored text: the form shows an unreadable one as an empty field, so an empty one is no change.
+fn next_description(row: &EntryRow, typed: Option<&str>) -> laravel::Result<Option<String>> {
+    if row.description.is_unreadable() && typed.is_none_or(|typed| typed.trim().is_empty()) {
+        return Ok(None);
+    }
+    timesheets::encrypt_description(&parse_description(typed)?).map(Some)
+}
+
 async fn update_entry(user: &User, firm_id: i64, id: i64, request: &Request) -> laravel::Result<()> {
     let row = find_entry_for_update(firm_id, id).await?;
     let current_case = LegalCase::find_visible(user.id, firm_id, row.legal_case_id).await?;
@@ -191,8 +200,7 @@ async fn update_entry(user: &User, firm_id: i64, id: i64, request: &Request) -> 
     record_entry_cases(user, firm_id, &row, case_id, &current_case).await?;
     let worked_on = parse_date(raw_text(payload.worked_on.as_ref()), "worked_on")?;
     let minutes = parse_minutes(raw_text(payload.duration.as_ref()))?;
-    let description = parse_description(raw_text(payload.description.as_ref()))?;
-    let encrypted = timesheets::encrypt_description(&description)?;
+    let encrypted = next_description(&row, raw_text(payload.description.as_ref()))?;
     let billable = parse_billable(payload.billable.as_ref(), row.billable)?;
     lock_member_days(firm_id, row.membership_id, &row.worked_on, &worked_on).await?;
     let current: i64 = query!(
@@ -207,7 +215,7 @@ async fn update_entry(user: &User, firm_id: i64, id: i64, request: &Request) -> 
     }
     let changed = query!(
         "UPDATE time_entries SET legal_case_id = {case_id}, worked_on = {worked_on}, minutes = {minutes},
-         description = {encrypted}, billable = {billable}, updated_at = now()
+         description = COALESCE({encrypted}, description), billable = {billable}, updated_at = now()
          WHERE firm_id = {firm_id} AND id = {id} AND membership_id = {row.membership_id}
            AND legal_case_id = {row.legal_case_id} AND status = {row.status} RETURNING id"
     )
@@ -301,7 +309,8 @@ pub(super) fn entry_props(row: EntryRow, admin: bool) -> Value {
         "case_title": row.case_title,
         "worked_on": row.worked_on,
         "minutes": row.minutes,
-        "description": row.description.as_str(),
+        "description": shown(&row.description, "time_entries", row.id),
+        "description_unreadable": row.description.is_unreadable(),
         "billable": row.billable,
         "status": row.status,
         "member_id": row.member_id,

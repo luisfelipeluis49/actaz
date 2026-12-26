@@ -43,6 +43,7 @@ use crate::services::connectors::{
 };
 use crate::services::rag::jobs::IndexRagSource;
 use crate::services::vault::{self, DOCUMENT_KINDS, ExternalSource, MAX_DOCUMENT_BYTES, NewDocument};
+use crate::support::lenient_encrypted::from_outside;
 
 use super::case_context::{CaseAccess, can_view_cases, resolve_case};
 
@@ -158,7 +159,7 @@ pub async fn record_proposal(
             agent_type: agent_type.to_string(),
             kind: kind.to_string(),
             status: PROPOSAL_STATUS_PENDING.to_string(),
-            title_encrypted: title.to_string(),
+            title_encrypted: from_outside(title.to_string()),
             payload_encrypted: payload_json.to_string(),
             payload_hash: Some(payload_hash),
             created_at: now,
@@ -333,9 +334,16 @@ async fn ensure_active_contact(user: &User, firm_id: i64, contact_id: i64) -> la
     if active { Ok(()) } else { Err(laravel::abort(404)) }
 }
 
+const UNREADABLE_PROPOSAL: &str =
+    "O conteúdo guardado desta proposta está ilegível, e nada foi registrado. Recuse a proposta e peça de novo.";
+
 /// The payload as its executor reads it. An erased one no longer parses and is refused (422).
 fn parse_payload<T: serde::de::DeserializeOwned>(proposal: &AgentProposal) -> laravel::Result<T> {
-    serde_json::from_str(proposal.payload_encrypted.as_str()).map_err(|_| laravel::abort(422))
+    let payload = proposal
+        .payload_encrypted
+        .read("agent_proposals", proposal.id)
+        .map_err(|_| laravel::abort_with(422, UNREADABLE_PROPOSAL))?;
+    serde_json::from_str(payload.map(String::as_str).unwrap_or_default()).map_err(|_| laravel::abort(422))
 }
 
 /// Creates the record and marks the proposal approved in one transaction. A proposal that was decided in the meantime

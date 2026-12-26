@@ -11,14 +11,15 @@
 //!   without opt-in, their CNJ number is never sent to the provider.
 //! - Logs counts only. Movement text, CNJ numbers and provider answers never reach logs or error reports.
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow, query};
 
 use super::{
-    MovementQuery, NOTIFICATION_KIND, ProcessDataSource, ProviderLimiter, REASON_INVALID_CNJ, RawMovement, SourceError,
+    MovementQuery, NOTIFICATION_KIND, ProcessDataSource, ProviderLimiter, REASON_INVALID_CNJ, REASON_UNREADABLE_CNJ,
+    RawMovement, SourceError,
 };
 use crate::models::LegalCase;
 use crate::support::blind_index::movement_digest;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 /// Monitors checked in one run; the rest wait for the next run.
 pub const MAX_PER_RUN: i64 = 300;
@@ -40,7 +41,7 @@ struct DueMonitor {
     firm_id: i64,
     id: i64,
     legal_case_id: i64,
-    cnj_number_encrypted: Encrypted<String>,
+    cnj_number_encrypted: LenientEncrypted<String>,
     tribunal: String,
 }
 
@@ -50,13 +51,15 @@ pub async fn sweep(source: &dyn ProcessDataSource, limiter: &ProviderLimiter) ->
 
     let mut report = SweepReport::default();
     for monitor in due {
-        let digits = cnj_digits(&monitor);
-        if digits.len() != 20 {
-            record_failure(&monitor, REASON_INVALID_CNJ).await?;
-            report.checked += 1;
-            report.failed += 1;
-            continue;
-        }
+        let digits = match cnj_digits(&monitor) {
+            Ok(digits) => digits,
+            Err(reason) => {
+                record_failure(&monitor, reason).await?;
+                report.checked += 1;
+                report.failed += 1;
+                continue;
+            }
+        };
         let request = MovementQuery {
             cnj_digits: digits,
             tribunal: monitor.tribunal.clone(),
@@ -119,13 +122,23 @@ async fn fetch_and_record(
     }
 }
 
-fn cnj_digits(monitor: &DueMonitor) -> String {
-    monitor
+/// The 20 digits of the number, or the reason why the provider is not asked.
+fn cnj_digits(monitor: &DueMonitor) -> Result<String, &'static str> {
+    let number = monitor
         .cnj_number_encrypted
-        .as_str()
+        .read("process_monitors", monitor.id)
+        .map_err(|_| REASON_UNREADABLE_CNJ)?;
+    let digits: String = number
+        .map(String::as_str)
+        .unwrap_or_default()
         .chars()
         .filter(char::is_ascii_digit)
-        .collect()
+        .collect();
+    if digits.len() == 20 {
+        Ok(digits)
+    } else {
+        Err(REASON_INVALID_CNJ)
+    }
 }
 
 async fn record_failure(monitor: &DueMonitor, reason: &'static str) -> laravel::Result<()> {

@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, LegalCase, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const CREDENTIALS_VIEW_PERMISSION: &str = "law.credentials.view";
 pub const CREDENTIALS_MANAGE_PERMISSION: &str = "law.credentials.manage";
@@ -22,11 +22,12 @@ pub struct CourtCredential {
     pub court_ref: Option<String>,
     pub portal_name: String,
     #[serde(skip)]
-    pub login: Encrypted<String>,
+    pub login: LenientEncrypted<String>,
     #[serde(skip)]
-    pub password: Encrypted<String>,
+    pub password: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub notes: Option<Encrypted<String>>,
+    pub notes: LenientEncrypted<String>,
     pub created_by_id: Option<i64>,
     /// The member whose personal login this is (#105). Hard-deleted when that member leaves the firm (#81 F5).
     /// `None` for a firm login.

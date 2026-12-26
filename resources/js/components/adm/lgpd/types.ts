@@ -40,7 +40,9 @@ export interface LgpdRequestDetail {
     identity_verified_at: number | null;
     identity_verification_method: string | null;
     decision_reason: string | null;
+    decision_reason_unreadable: boolean;
     response_text: string;
+    response_unreadable: boolean;
     /** Whether `response_text` is what the firm saved; otherwise it is a suggestion that follows the choices. */
     response_saved: boolean;
     /** The ready answer for each deletion decision, while the request still waits for one. */

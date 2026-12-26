@@ -22,7 +22,7 @@ pub async fn show(
             agent_types => agent_types(),
             session => json!({
                 "id": session.id,
-                "title": session.title_encrypted.as_str(),
+                "title": shown(&session.title_encrypted, "agent_sessions", session.id),
                 "legal_case_id": session.legal_case_id,
                 "is_sealed": session_case_is_sealed,
                 "created_at": session.created_at.to_string(),

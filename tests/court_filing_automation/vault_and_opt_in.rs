@@ -1,3 +1,4 @@
+use crate::common::encrypted::text;
 use app::models::FilingCredential;
 use app::services::court_filing::credentials;
 use app::services::court_filing::credentials::crypto::{unwrap_dek, wrap_dek_with_app_key};
@@ -214,21 +215,12 @@ async fn assert_rotated_credentials(
     assert_ne!(a1_after.wrapped_dek.as_deref(), Some(prev_wrapped));
     let (_, still_prev) = unwrap_dek(firm_id, a1_id, user_id, a1_after.wrapped_dek.as_deref().unwrap())?;
     assert!(!still_prev);
-    assert!(
-        !a3_after
-            .cloud_credential_ref_encrypted
-            .as_ref()
-            .unwrap()
-            .uses_previous_key()
-    );
+    assert!(!a3_after.cloud_credential_ref_encrypted.uses_previous_key());
 
     let (pfx, pin) = credentials::decrypt_a1_material(&a1_after)?;
     assert_eq!(pfx.as_slice(), test_ecpf_pfx_bytes());
     assert_eq!(pin.as_str().unwrap(), TEST_A1_PIN);
-    assert_eq!(
-        a3_after.cloud_credential_ref_encrypted.as_ref().unwrap().as_str(),
-        "birdid-secret-ref-999"
-    );
+    assert_eq!(text(&a3_after.cloud_credential_ref_encrypted), "birdid-secret-ref-999");
     Ok(())
 }
 

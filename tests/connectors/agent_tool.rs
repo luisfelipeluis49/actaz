@@ -54,7 +54,7 @@ async fn create_queued_run(fx: &Fixture) -> laravel::Result<AgentRun> {
         firm_id: fx.firm_a.id,
         user_id: fx.lawyer_a.id,
         legal_case_id: None,
-        title_encrypted: "Busca externa",
+        title_encrypted: "Busca externa".to_string(),
     })
     .await?;
     let run = create!(AgentRun {
@@ -63,7 +63,7 @@ async fn create_queued_run(fx: &Fixture) -> laravel::Result<AgentRun> {
         user_id: fx.lawyer_a.id,
         legal_case_id: None,
         status: "queued".to_string(),
-        prompt_encrypted: "Procure ContratoSigiloso no OneDrive",
+        prompt_encrypted: "Procure ContratoSigiloso no OneDrive".to_string(),
         token_budget: 10_000,
         tokens_used: 0,
     })

@@ -1,13 +1,16 @@
 //! Fail-closed eligibility, privacy, and historical-backfill checks (#220, ADR 0082).
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use laravel::time::civil::Date;
 
 use crate::models::case_act_explanation::{ACT_KINDS, SOURCE_PROCESS_MOVEMENT, SOURCE_PUBLICATION};
 use crate::models::{Contact, LegalCase, Publication};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 use super::guard::{StructuredActFacts, infer_act_kind};
+
+const UNREADABLE_MOVEMENT: &str =
+    "O texto deste andamento está ilegível, e uma explicação não pode ser escrita. Fale com o suporte.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackfillDecision {
@@ -81,7 +84,7 @@ pub struct LoadedSourceAct {
 #[derive(FromRow)]
 struct MovementSourceRow {
     occurred_date: Date,
-    description_encrypted: Encrypted<String>,
+    description_encrypted: LenientEncrypted<String>,
     tribunal: String,
 }
 
@@ -144,6 +147,15 @@ async fn load_publication_facts(
     })
 }
 
+fn movement_excerpt(movement_id: i64, row: &MovementSourceRow) -> laravel::Result<String> {
+    let description = row
+        .description_encrypted
+        .read("process_movements", movement_id)
+        .map_err(|_| laravel::abort_with(422, UNREADABLE_MOVEMENT))?;
+    let description = description.map(String::as_str).unwrap_or_default();
+    Ok(description.chars().take(1500).collect())
+}
+
 async fn load_movement_facts(
     firm_id: i64,
     legal_case: &LegalCase,
@@ -161,7 +173,7 @@ async fn load_movement_facts(
     .select_one_as::<MovementSourceRow>()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
-    let excerpt: String = row.description_encrypted.as_str().chars().take(1500).collect();
+    let excerpt = movement_excerpt(movement_id, &row)?;
     let act_kind = resolve_act_kind(requested_act_kind, SOURCE_PROCESS_MOVEMENT, &excerpt)?;
     let facts = StructuredActFacts {
         act_kind,

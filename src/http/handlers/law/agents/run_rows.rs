@@ -81,7 +81,7 @@ impl RunRows {
         let proposals = self.proposals.remove(&run.id).unwrap_or_default();
         RunParts {
             session_title: session
-                .map(|s| s.title_encrypted.as_str().to_string())
+                .map(|s| shown(&s.title_encrypted, "agent_sessions", s.id))
                 .unwrap_or_default(),
             case: run.legal_case_id.map(|id| self.access.case_item(id)),
             contact: run.contact_id.map(|id| (id, self.contact_names.get(&id).cloned())),

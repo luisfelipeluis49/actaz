@@ -50,7 +50,7 @@ async fn store_requirement_document(
     req: &DocumentRequirement,
     bytes: Vec<u8>,
 ) -> laravel::Result<crate::models::VaultDocument> {
-    let title = format!("Portal — {}", req.label_encrypted.as_str());
+    let title = format!("Portal — {}", req.label_or_kind());
     Box::pin(vault::store_bytes(
         client.firm.id,
         NewDocument {
@@ -87,7 +87,7 @@ async fn store_upload(
         meta,
         req.id,
         doc.id,
-        req.label_encrypted.as_str(),
+        &req.label_or_kind(),
     )
     .await?;
 

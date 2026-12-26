@@ -1,4 +1,5 @@
 use super::*;
+use crate::common::encrypted::plain;
 
 async fn racing_statement(
     firm_id: i64,
@@ -302,7 +303,7 @@ async fn assert_merged_fund_records(
         Some(target)
     );
     assert_eq!(
-        client_funds::bank_details(firm_id, target).await?.as_deref(),
+        plain(&client_funds::bank_details(firm_id, target).await?).map(String::as_str),
         Some("pix-merge@example.test")
     );
     assert_eq!(

@@ -2,11 +2,11 @@
 //! Movements are triaged by humans; they never create deadlines.
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const MANAGE_PERMISSION: &str = "monitoramento.gerir";
 
@@ -23,7 +23,7 @@ pub struct ProcessMonitor {
     pub legal_case_id: i64,
     /// The CNJ digits, sealed with `APP_KEY` for every case so the sweep never reads a sealed case's text.
     #[serde(skip)]
-    pub cnj_number_encrypted: Encrypted<String>,
+    pub cnj_number_encrypted: LenientEncrypted<String>,
     pub tribunal: String,
     pub provider: String,
     pub active: bool,
@@ -47,7 +47,7 @@ pub struct ProcessMovement {
     pub occurred_at: Timestamp,
     pub code: Option<String>,
     #[serde(skip)]
-    pub description_encrypted: Encrypted<String>,
+    pub description_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
     pub raw_sha256: String,
     pub status: String,

@@ -1,4 +1,5 @@
 use crate::common::agents::{app_with_gemini, setup_firm_and_admin};
+use crate::common::encrypted::{plain, text};
 use app::models::agent_runtime::PROPOSAL_KIND_SAVE_VAULT_DRAFT;
 use app::models::{
     AgentProposal, AgentRun, AgentSession, AgentSubtask, FirmUser, LegalCase, Permission, ProfilePermission, User,
@@ -103,11 +104,11 @@ async fn assert_draft_unchanged(rendered_run: &Value, run_id: i64, proposal_id: 
     );
     let reloaded_run = AgentRun::find(run_id).await?.expect("reloaded run");
     assert_eq!(
-        reloaded_run.answer_encrypted.as_deref().map(String::as_str),
+        plain(&reloaded_run.answer_encrypted).map(String::as_str),
         Some(ANSWER_TEXT)
     );
     let reloaded_prop = AgentProposal::find(proposal_id).await?.expect("reloaded proposal");
-    let reloaded_payload: Value = serde_json::from_str(reloaded_prop.payload_encrypted.as_str()).unwrap();
+    let reloaded_payload: Value = serde_json::from_str(text(&reloaded_prop.payload_encrypted)).unwrap();
     assert_eq!(reloaded_payload["content"].as_str(), Some(DRAFT_CONTENT));
     Ok(())
 }

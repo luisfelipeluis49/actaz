@@ -14,6 +14,7 @@ mod destaque;
 mod events;
 mod ownership;
 mod sucumbencia;
+mod unreadable;
 
 const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
 

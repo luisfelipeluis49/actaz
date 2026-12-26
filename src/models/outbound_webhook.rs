@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const DELIVERY_STATUS_PENDING: &str = "pending";
 pub const DELIVERY_STATUS_DELIVERED: &str = "delivered";
@@ -18,9 +18,10 @@ pub struct OutboundWebhook {
     pub url: String,
     pub events: serde_json::Value,
     #[serde(skip)]
-    pub signing_secret_encrypted: Encrypted<String>,
+    pub signing_secret_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub previous_secret_encrypted: Option<Encrypted<String>>,
+    pub previous_secret_encrypted: LenientEncrypted<String>,
     pub previous_secret_expires_at: Option<Timestamp>,
     #[default]
     pub active: bool,

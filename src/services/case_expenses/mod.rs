@@ -1,7 +1,8 @@
 //! Case expenses and reimbursement operations for finance legal rules 9, 10, 17 and 22.
-use laravel::crypt::Encrypted;
 use laravel::db::FromRow;
 use serde::Serialize;
+
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 mod helpers;
 mod opponent;
@@ -40,6 +41,9 @@ pub struct Expense {
     pub category_name: String,
     pub description: String,
     pub supplier: Option<String>,
+    /// No key opens the description or the supplier. The form shows an empty field, and saving that keeps the text.
+    pub description_unreadable: bool,
+    pub supplier_unreadable: bool,
     pub reimbursable: bool,
     pub funding_state: String,
     pub status: String,
@@ -79,8 +83,8 @@ struct StoredExpense {
     opponent_reimbursed_cents: i64,
     category_id: i64,
     category_name: String,
-    description: Encrypted<String>,
-    supplier: Option<Encrypted<String>>,
+    description: LenientEncrypted<String>,
+    supplier: LenientEncrypted<String>,
     reimbursable: bool,
     funding_state: String,
     status: String,
@@ -92,12 +96,12 @@ struct StoredExpense {
 #[derive(FromRow)]
 struct StoredReceipt {
     id: i64,
-    original_name: Encrypted<String>,
+    original_name: LenientEncrypted<String>,
     sha256: String,
     size_bytes: i64,
     mime_type: String,
     storage_key: String,
-    data_key_encrypted: Encrypted<String>,
+    data_key_encrypted: LenientEncrypted<String>,
 }
 
 pub struct NewExpense<'a> {

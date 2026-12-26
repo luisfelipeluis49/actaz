@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const AUTHORIZATIONS: &str = "fee_retention_authorizations";
+
 pub async fn statements(firm_id: i64) -> laravel::Result<Vec<ClientFundStatementRow>> {
     #[derive(FromRow)]
     struct StoredStatement {
@@ -14,8 +16,8 @@ pub async fn statements(firm_id: i64) -> laravel::Result<Vec<ClientFundStatement
         tax_cents: String,
         net_cents: String,
         transferred_on: String,
-        proof_reference: Encrypted<String>,
-        tax_description: Option<Encrypted<String>>,
+        proof_reference: LenientEncrypted<String>,
+        tax_description: LenientEncrypted<String>,
         reversed: bool,
     }
     db::query!("SELECT s.id,s.year,s.number,s.contact_id,c.name AS client_name,s.gross_cents::text AS gross_cents,s.fees_cents::text AS fees_cents,s.expenses_cents::text AS expenses_cents,s.tax_cents::text AS tax_cents,s.net_cents::text AS net_cents,s.transferred_on::text AS transferred_on,s.proof_reference_encrypted AS proof_reference,s.tax_description_encrypted AS tax_description,
@@ -25,7 +27,7 @@ pub async fn statements(firm_id: i64) -> laravel::Result<Vec<ClientFundStatement
             id:row.id,year:row.year,number:row.number,contact_id:row.contact_id,client_name:row.client_name,
             gross_cents:row.gross_cents,fees_cents:row.fees_cents,expenses_cents:row.expenses_cents,
             tax_cents:row.tax_cents,net_cents:row.net_cents,transferred_on:row.transferred_on,
-            proof_reference:row.proof_reference.as_str().to_owned(),tax_description:row.tax_description.map(|value|value.as_str().to_owned()),reversed:row.reversed,
+            proof_reference:shown(&row.proof_reference,"client_fund_statements",row.id),tax_description:row.tax_description.shown("client_fund_statements",row.id),reversed:row.reversed,
         })).collect::<laravel::Result<Vec<_>>>()
 }
 
@@ -50,8 +52,9 @@ struct StoredItem {
     net_cents: String,
     case_fee_agreement_id: Option<i64>,
     authorization_kind: Option<String>,
-    authorization_reference: Option<Encrypted<String>>,
-    authorization_clause: Option<Encrypted<String>>,
+    authorization_id: Option<i64>,
+    authorization_reference: LenientEncrypted<String>,
+    authorization_clause: LenientEncrypted<String>,
     authorization_signed_on: Option<String>,
 }
 
@@ -61,7 +64,7 @@ pub async fn statement_items(firm_id: i64, statement_id: i64) -> laravel::Result
         CASE WHEN lc.is_sealed THEN 'Processo restrito' ELSE lc.case_number END AS case_reference,
         i.gross_cents::text AS gross_cents,i.fee_cents::text AS fee_cents,i.expense_cents::text AS expense_cents,
         i.tax_cents::text AS tax_cents,i.net_cents::text AS net_cents,i.case_fee_agreement_id,
-        a.kind AS authorization_kind,a.document_reference_encrypted AS authorization_reference,
+        i.authorization_id,a.kind AS authorization_kind,a.document_reference_encrypted AS authorization_reference,
         a.clause_encrypted AS authorization_clause,a.signed_on::text AS authorization_signed_on
         FROM client_fund_statement_items i LEFT JOIN legal_cases lc ON lc.firm_id=i.firm_id AND lc.id=i.legal_case_id
         LEFT JOIN fee_retention_authorizations a ON a.firm_id=i.firm_id AND a.id=i.authorization_id
@@ -92,12 +95,11 @@ async fn fee_basis(firm_id: i64, row: &StoredItem) -> laravel::Result<FeeBasis> 
             agreement.contract_reference_date,
         ));
     }
+    let id = row.authorization_id.unwrap_or_default();
     Ok((
         row.authorization_kind.clone(),
-        row.authorization_reference
-            .as_ref()
-            .map(|value| value.as_str().to_owned()),
-        row.authorization_clause.as_ref().map(|value| value.as_str().to_owned()),
+        row.authorization_reference.shown(AUTHORIZATIONS, id),
+        row.authorization_clause.shown(AUTHORIZATIONS, id),
         row.authorization_signed_on.clone(),
     ))
 }
@@ -129,9 +131,9 @@ struct StoredExpense {
     legal_case_id: i64,
     case_reference: Option<String>,
     category_name: String,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
     incurred_on: String,
-    proof_reference: Option<Encrypted<String>>,
+    proof_reference: LenientEncrypted<String>,
 }
 
 pub async fn statement_expenses(firm_id: i64, statement_id: i64) -> laravel::Result<Vec<StatementExpenseRow>> {
@@ -158,9 +160,9 @@ pub async fn statement_expenses(firm_id: i64, statement_id: i64) -> laravel::Res
             legal_case_id: row.legal_case_id,
             case_reference: row.case_reference,
             category_name: row.category_name,
-            description: row.description.as_str().to_owned(),
+            description: shown(&row.description, "case_expenses", row.expense_id),
             incurred_on: row.incurred_on,
-            proof_reference: row.proof_reference.map(|value| value.as_str().to_owned()),
+            proof_reference: row.proof_reference.shown("case_expenses", row.expense_id),
         })
     })
     .collect()

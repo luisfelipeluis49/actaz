@@ -9,6 +9,9 @@ use super::helpers::{audit, field_error};
 use super::{RECEIPT_CIPHERTEXT_LIMIT, RECEIPT_MAX_BYTES, Receipt, StoredReceipt};
 use crate::config::filesystems::CASE_EXPENSE_RECEIPTS_DISK;
 use crate::support::key_rotation::rewrap;
+use crate::support::lenient_encrypted::shown;
+
+const RECEIPTS: &str = "case_expense_receipts";
 
 pub async fn receipts(firm_id: i64, expense_id: i64) -> laravel::Result<Vec<Receipt>> {
     let rows = db::query!("SELECT id,original_name_encrypted AS original_name,sha256,size_bytes,mime_type,storage_key,data_key_encrypted FROM case_expense_receipts WHERE firm_id={firm_id} AND expense_id={expense_id} ORDER BY id")
@@ -17,7 +20,7 @@ pub async fn receipts(firm_id: i64, expense_id: i64) -> laravel::Result<Vec<Rece
         .map(|row| {
             Ok(Receipt {
                 id: row.id,
-                original_name: row.original_name.as_str().to_owned(),
+                original_name: shown(&row.original_name, RECEIPTS, row.id),
                 sha256: row.sha256,
                 size_bytes: row.size_bytes,
                 mime_type: row.mime_type,
@@ -147,7 +150,12 @@ pub async fn download_receipt(firm_id: i64, receipt_id: i64) -> laravel::Result<
         .select_one_as::<StoredReceipt>().await?.ok_or_else(|| laravel::abort(404))?;
     let disk = storage::disk(CASE_EXPENSE_RECEIPTS_DISK)?;
     let contents = disk.get_with_limit(&row.storage_key, RECEIPT_CIPHERTEXT_LIMIT).await?;
-    let data_key = row.data_key_encrypted.as_str().to_owned();
+    let Ok(Some(data_key)) = row.data_key_encrypted.read(RECEIPTS, row.id) else {
+        return Err(laravel::abort_with(
+            422,
+            "O arquivo do comprovante está ilegível. Fale com o suporte.",
+        ));
+    };
     let data_encrypter = Encrypter::new(data_key.as_bytes(), Cipher::Aes256Gcm)?;
     let encoded_bytes: String =
         data_encrypter.decrypt(std::str::from_utf8(&contents).map_err(|_| laravel::abort(500))?)?;
@@ -155,7 +163,9 @@ pub async fn download_receipt(firm_id: i64, receipt_id: i64) -> laravel::Result<
     if bytes.len() as i64 != row.size_bytes || hex::encode(Sha256::digest(&bytes)) != row.sha256 {
         return Err(laravel::abort(500));
     }
-    Ok((bytes, row.mime_type, row.original_name.as_str().to_owned()))
+    // The file itself is healthy, so it only gets a plain name.
+    let name = row.original_name.read(RECEIPTS, row.id).ok().flatten().cloned();
+    Ok((bytes, row.mime_type, name.unwrap_or_default()))
 }
 
 /// Removes a receipt after its shared finance retention date, unless a tax proceeding is open.

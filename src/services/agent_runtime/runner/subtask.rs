@@ -328,7 +328,7 @@ async fn mark_subtask_running(subtask: &AgentSubtask) -> Result<(), String> {
 async fn mark_subtask_done(subtask: &AgentSubtask, output: String, steps_used: i32, subtask_tokens: i64) {
     let _ = update!(while_open(subtask) {
         status: SUBTASK_STATUS_DONE.to_string(),
-        output_encrypted: Some(output),
+        output_encrypted: Some(from_outside(output)),
         steps_used: steps_used,
         tokens_used: subtask_tokens,
         finished_at: Some(laravel::now().timestamp()),

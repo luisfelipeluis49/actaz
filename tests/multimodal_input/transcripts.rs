@@ -2,6 +2,7 @@ use super::{
     JPEG, OGG, PDF, PNG, PREVIOUS_KEY, RecordingProvider, WEBM, app_with_ai_disabled, app_with_gemini,
     app_with_previous_key, setup_firm_and_admin,
 };
+use crate::common::encrypted::{plain, text};
 use app::config::filesystems::VAULT_DISK;
 use app::models::{
     AgentMessageRecord, AgentRun, AgentRunAttachment, AgentSession, Firm, LegalCase, User, VaultAccessLog,
@@ -258,7 +259,7 @@ async fn transcribe_open_image(firm_id: i64, admin: &User) -> laravel::Result<(V
 
     let reloaded = VaultDocument::find_or_fail(open_img.id).await?;
     assert_eq!(
-        reloaded.transcript_encrypted.as_ref().map(|t| t.as_str()),
+        plain(&reloaded.transcript_encrypted).map(String::as_str),
         Some("Termo de audiência trabalhista com acordo homologado.")
     );
     Ok((open_img, provider_on))
@@ -358,14 +359,14 @@ async fn store_previous_key_transcript(firm_id: i64, doc_id: i64) -> laravel::Re
 
 async fn assert_key_rotation_rewraps(app: &Application, doc_id: i64) -> laravel::Result<()> {
     let before = VaultDocument::find_or_fail(doc_id).await?;
-    assert!(before.transcript_encrypted.as_ref().unwrap().uses_previous_key());
+    assert!(before.transcript_encrypted.uses_previous_key());
 
     app.command("sealed:rotate-keys").await.assert_successful();
 
     let after_rotate = VaultDocument::find_or_fail(doc_id).await?;
-    let rotated_transcript = after_rotate.transcript_encrypted.as_ref().unwrap();
+    let rotated_transcript = &after_rotate.transcript_encrypted;
     assert!(!rotated_transcript.uses_previous_key());
-    assert_eq!(rotated_transcript.as_str(), "Transcrição confidencial antiga");
+    assert_eq!(text(rotated_transcript), "Transcrição confidencial antiga");
     Ok(())
 }
 

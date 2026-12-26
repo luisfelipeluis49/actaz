@@ -7,6 +7,9 @@ export type Connection = {
     status: string;
     account_id: number | null;
     configured_at: string;
+    /** No key opens the stored secret: it counts as not configured. */
+    key_unreadable?: boolean;
+    token_unreadable?: boolean;
     boleto_liberado: boolean;
     boleto_confirmed_on: string | null;
     boleto_confirmation_reference: string | null;
@@ -33,6 +36,8 @@ export type Charge = {
     generic_description: string;
     payment_payload: string | null;
     payment_line: string | null;
+    /** The code or the link is stored, but no key opens it. */
+    payment_unreadable?: boolean;
     contributions_not_calculated?: boolean;
 };
 export type InboxError = { id: number; kind: string; error_code: string | null; attempts: number; received_at: string };

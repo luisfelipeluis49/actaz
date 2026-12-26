@@ -1,4 +1,5 @@
 use super::{ScriptedProvider, app_with_gemini, completion, disable_auto_run, enable_erp_ai, setup_firm_and_admin};
+use crate::common::encrypted::text;
 use app::models::{
     AgentPlanRevision, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, Firm, FirmUser, LegalCase,
     User,
@@ -146,7 +147,7 @@ async fn assert_edited_plan_executed(run_id: i64, admin: &User) -> laravel::Resu
         .await?;
     assert_eq!(subtasks.len(), 3);
     assert_eq!(subtasks[0].agent_type, "prazos");
-    assert_eq!(subtasks[0].objective_encrypted.as_str(), "Objetivo editado prazos");
+    assert_eq!(text(&subtasks[0].objective_encrypted), "Objetivo editado prazos");
     assert_eq!(subtasks[1].agent_type, "processo");
     assert_eq!(subtasks[2].agent_type, "documentos");
 

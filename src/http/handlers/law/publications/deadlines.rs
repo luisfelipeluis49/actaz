@@ -194,7 +194,10 @@ async fn publication_court(
     legal_case: &LegalCase,
 ) -> laravel::Result<Result<CourtRef, UnreadableCourt>> {
     let courts = CourtDirectory::load().await?;
-    let number = publication.real_case_number();
+    // The unreadable number may name another court than the tribunal of the row, and the term would be counted wrong.
+    let Ok(number) = publication.real_case_number() else {
+        return Ok(Err(UnreadableCourt));
+    };
     Ok(
         match courts.court_of_act(number.as_deref(), Some(&publication.tribunal)) {
             Some(court) => Ok(court),

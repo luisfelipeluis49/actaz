@@ -139,7 +139,10 @@ pub(crate) async fn erased_placeholder(
         .first_or_fail()
         .await?;
     // Only an erasure cuts the link; a merge moves it to the contact that stays.
-    Ok(run.contact_id.is_none().then(|| run.prompt_encrypted.to_string()))
+    Ok(run
+        .contact_id
+        .is_none()
+        .then(|| run.prompt_encrypted.exported("agent_runs", run.id).unwrap_or_default()))
 }
 
 /// Closes the steps still open in `run_ids`, runs the caller has just ended in the same transaction.

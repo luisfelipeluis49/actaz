@@ -18,6 +18,7 @@ use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court_credential::{CourtCredential, CourtCredentialPolicy};
 use crate::models::{FirmUser, LegalCase, User, record_activity};
 use crate::support::deadlines::CourtRef;
+use crate::support::lenient_encrypted::{LenientEncrypted, NotThePlaceholder};
 
 const SUBJECT_TYPE: &str = "CourtCredential";
 const INDEX_PATH: &str = "/erp/juridico/cofre";
@@ -37,13 +38,13 @@ pub struct CredentialInput {
     /// The member whose personal login this is (#105): deleted when that member leaves. Empty = a firm login.
     pub holder_user_id: Option<i64>,
     /// Required on create; on update a blank login keeps the stored one (the page never receives it).
-    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    #[validate(max_length(255).message("Use no máximo :max caracteres."), NotThePlaceholder)]
     pub portal_login: Option<String>,
     /// Required on create; on update a blank password keeps the stored one.
-    #[validate(max_length(255).message("Use no máximo :max caracteres."))]
+    #[validate(max_length(255).message("Use no máximo :max caracteres."), NotThePlaceholder)]
     pub portal_password: Option<String>,
     /// On update a blank value keeps the stored notes; `portal_clear_notes` removes them.
-    #[validate(max_length(5000).message("Use no máximo :max caracteres."))]
+    #[validate(max_length(5000).message("Use no máximo :max caracteres."), NotThePlaceholder)]
     pub portal_notes: Option<String>,
     #[serde(default)]
     pub portal_clear_notes: bool,
@@ -59,6 +60,8 @@ struct CredentialRow {
     holder_user_id: Option<i64>,
     holder_name: Option<String>,
     created_by_name: Option<String>,
+    /// The login or the password cannot be opened, so the credential is as good as missing (#519).
+    is_unreadable: bool,
     updated_at: Timestamp,
 }
 
@@ -118,6 +121,7 @@ async fn credential_rows(
             created_by_name: c.created_by_id.and_then(|id| creators.get(&id).cloned()),
             holder_name: c.holder_user_id.and_then(|id| creators.get(&id).cloned()),
             holder_user_id: c.holder_user_id,
+            is_unreadable: c.login.is_unreadable() || c.password.is_unreadable(),
             id: c.id,
             portal_name: c.portal_name,
             court_ref: c.court_ref,
@@ -175,51 +179,61 @@ struct CredentialEdit {
     court_ref: Option<String>,
     legal_case_id: Option<i64>,
     holder_user_id: Option<i64>,
-    login: String,
-    password: String,
-    notes: Option<String>,
+    login: LenientEncrypted<String>,
+    password: LenientEncrypted<String>,
+    notes: LenientEncrypted<String>,
     fields: Vec<&'static str>,
 }
 
-fn next_notes(clear: bool, new: Option<String>, current: &Option<String>) -> Option<String> {
-    match (clear, new.filter(|n| !n.is_empty())) {
-        (true, _) => None,
-        (false, Some(new)) => Some(new),
-        (false, None) => current.clone(),
-    }
+/// A stored value and whether the edit gives another one. A blank field keeps its bytes, readable or not.
+async fn next_value(
+    stored: &LenientEncrypted<String>,
+    typed: Option<String>,
+    credential_id: i64,
+) -> laravel::Result<(LenientEncrypted<String>, bool)> {
+    let Some(typed) = typed.filter(|text| !text.is_empty()) else {
+        return Ok((stored.clone(), false));
+    };
+    let changed = stored.read("court_credentials", credential_id) != Ok(Some(&typed));
+    Ok((stored.after_form(Some(typed)).await?, changed))
+}
+
+fn changed_places(credential: &CourtCredential, input: &CredentialInput, court_ref: Option<&str>) -> Vec<&'static str> {
+    [
+        ("portal_name", credential.portal_name != input.portal_name),
+        ("court_ref", credential.court_ref.as_deref() != court_ref),
+        ("legal_case_id", credential.legal_case_id != input.legal_case_id),
+        ("holder_user_id", credential.holder_user_id != input.holder_user_id),
+    ]
+    .into_iter()
+    .filter_map(|(field, changed)| changed.then_some(field))
+    .collect()
 }
 
 impl CredentialEdit {
-    fn plan(credential: &CourtCredential, input: CredentialInput, court_ref: Option<String>) -> Self {
-        let mut fields = Vec::new();
-        if credential.portal_name != input.portal_name {
-            fields.push("portal_name");
-        }
-        if credential.court_ref != court_ref {
-            fields.push("court_ref");
-        }
-        if credential.legal_case_id != input.legal_case_id {
-            fields.push("legal_case_id");
-        }
-        if credential.holder_user_id != input.holder_user_id {
-            fields.push("holder_user_id");
-        }
-        let current_notes = credential.notes.as_deref().cloned();
-        let notes = next_notes(input.portal_clear_notes, input.portal_notes, &current_notes);
-        if notes != current_notes {
+    async fn plan(
+        credential: &CourtCredential,
+        input: CredentialInput,
+        court_ref: Option<String>,
+    ) -> laravel::Result<Self> {
+        let mut fields = changed_places(credential, &input, court_ref.as_deref());
+        let (notes, notes_changed) = if input.portal_clear_notes {
+            (LenientEncrypted::default(), credential.notes.is_some())
+        } else {
+            next_value(&credential.notes, input.portal_notes, credential.id).await?
+        };
+        if notes_changed {
             fields.push("notes");
         }
-        let new_login = input.portal_login.filter(|l| !l.is_empty());
-        if new_login.as_deref().is_some_and(|l| l != credential.login.as_str()) {
+        let (login, login_changed) = next_value(&credential.login, input.portal_login, credential.id).await?;
+        if login_changed {
             fields.push("login");
         }
-        let login = new_login.unwrap_or_else(|| credential.login.as_str().to_string());
-        let new_password = input.portal_password.filter(|p| !p.is_empty());
-        if new_password.is_some() {
+        if input.portal_password.as_deref().is_some_and(|p| !p.is_empty()) {
             fields.push("password");
         }
-        let password = new_password.unwrap_or_else(|| credential.password.as_str().to_string());
-        Self {
+        let (password, _) = next_value(&credential.password, input.portal_password, credential.id).await?;
+        Ok(Self {
             portal_name: input.portal_name,
             court_ref,
             legal_case_id: input.legal_case_id,
@@ -228,7 +242,7 @@ impl CredentialEdit {
             password,
             notes,
             fields,
-        }
+        })
     }
 }
 
@@ -243,7 +257,7 @@ pub async fn update(
     let court_ref = checked_link(&user, ctx.firm.id, &input).await?;
     checked_holder(ctx.firm.id, input.holder_user_id).await?;
 
-    let edit = CredentialEdit::plan(&credential, input, court_ref);
+    let edit = CredentialEdit::plan(&credential, input, court_ref).await?;
     let fields = edit.fields;
     update!(credential {
         portal_name: edit.portal_name,

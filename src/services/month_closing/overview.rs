@@ -1,4 +1,3 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use laravel::time::ToSpan;
 use laravel::time::civil::Date;
@@ -7,6 +6,7 @@ use serde::Serialize;
 use crate::services::finance_books::{self, AutonomoRow, MonthResult};
 use crate::services::signing::sha256_hex;
 use crate::services::taxes::{self, TaxComputation};
+use crate::support::lenient_encrypted::LenientEncrypted;
 use crate::support::pseudonym::readable_name;
 
 const LISTED_MONTHS: i64 = 12;
@@ -32,12 +32,13 @@ pub struct Closing {
 
 #[derive(FromRow)]
 struct StoredClosing {
+    id: i64,
     month: String,
     closed_by: Option<String>,
     closed_at: String,
     reopened_by: Option<String>,
     reopened_at: Option<String>,
-    reopen_reason: Option<Encrypted<String>>,
+    reopen_reason: LenientEncrypted<String>,
 }
 
 /// The estimate in one line; the tax page has the rest.
@@ -214,7 +215,7 @@ async fn earlier_open(firm_id: i64, day: &str) -> laravel::Result<Vec<String>> {
 /// Closings and reopenings of the firm, newest first.
 pub async fn history(firm_id: i64) -> laravel::Result<Vec<Closing>> {
     let rows = db::query!(
-        "SELECT to_char(c.month, 'YYYY-MM') AS month,
+        "SELECT c.id, to_char(c.month, 'YYYY-MM') AS month,
             COALESCE(u.name, c.closed_by_pseudonym) AS closed_by,
             to_char(c.closed_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS closed_at,
             COALESCE(r.name, c.reopened_by_pseudonym) AS reopened_by,
@@ -238,7 +239,7 @@ impl From<StoredClosing> for Closing {
             closed_at: row.closed_at,
             reopened_by: row.reopened_by.as_deref().map(readable_name),
             reopened_at: row.reopened_at,
-            reopen_reason: row.reopen_reason.map(|reason| reason.as_str().to_owned()),
+            reopen_reason: row.reopen_reason.shown("finance_month_closures", row.id),
         }
     }
 }

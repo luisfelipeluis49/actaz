@@ -1,6 +1,7 @@
-use laravel::crypt::Encrypted;
 use laravel::db;
 use serde::Serialize;
+
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[derive(Debug, Serialize, db::FromRow)]
 pub struct QueueRow {
@@ -81,10 +82,11 @@ pub(super) struct StoredInvoiceItem {
     pub(super) id: i64,
     pub(super) invoice_id: i64,
     pub(super) kind: String,
-    pub(super) description: Encrypted<String>,
+    pub(super) description: LenientEncrypted<String>,
     pub(super) quantity_minutes: Option<i32>,
     pub(super) amount_cents: i64,
     pub(super) worked_on: Option<String>,
-    pub(super) work_note: Option<Encrypted<String>>,
+    pub(super) work_note: LenientEncrypted<String>,
+    pub(super) time_entry_id: Option<i64>,
     pub(super) legal_case_id: Option<i64>,
 }

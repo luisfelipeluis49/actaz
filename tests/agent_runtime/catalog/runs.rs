@@ -2,6 +2,7 @@
 
 use super::super::{ScriptedProvider, app_with_gemini, completion, disable_auto_run, enable_erp_ai, system_prompt};
 use super::{WEDNESDAY, approve, case_and_client, records, setup_firm_and_admin};
+use crate::common::encrypted::text;
 use crate::common::parse::instant;
 use app::models::{AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, Appointment, Firm, User};
 use app::services::agent_runtime::{RuntimeBudgets, execute_run_with_budgets};
@@ -88,7 +89,7 @@ async fn a_request_becomes_an_appointment_after_the_approval(app: Application) -
         .first_or_fail()
         .await?;
     assert_eq!((step.agent_type.as_str(), step.status.as_str()), ("agenda", "done"));
-    let answer = run.answer_encrypted.as_deref().expect("an answer");
+    let answer = text(&run.answer_encrypted);
     assert!(
         answer.contains(&format!("[contato:{}]", client.id)),
         "the source stays: {answer}"

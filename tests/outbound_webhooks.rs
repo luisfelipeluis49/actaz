@@ -1,3 +1,4 @@
+use crate::common::encrypted::{lose, text};
 use std::sync::{Arc, Mutex};
 
 use app::models::{LegalCase, OutboundWebhook, OutboundWebhookDelivery};
@@ -234,10 +235,10 @@ async fn sealed_rotate_keys_reencrypts_outbound_webhook_secrets(app: Application
 
     let reloaded = OutboundWebhook::find_or_fail(webhook.id).await?;
     assert!(!reloaded.signing_secret_encrypted.uses_previous_key());
-    assert_eq!(reloaded.signing_secret_encrypted.as_str(), "whsec_primary_old_key");
-    let prev_field = reloaded.previous_secret_encrypted.expect("previous secret");
+    assert_eq!(text(&reloaded.signing_secret_encrypted), "whsec_primary_old_key");
+    let prev_field = reloaded.previous_secret_encrypted;
     assert!(!prev_field.uses_previous_key());
-    assert_eq!(prev_field.as_str(), "whsec_previous_old_key");
+    assert_eq!(text(&prev_field), "whsec_previous_old_key");
     Ok(())
 }
 
@@ -311,5 +312,29 @@ async fn stuck_pending_delivery_at_max_attempts_is_reaped_to_failed(app: Applica
         reaped.last_error.as_deref(),
         Some("Número máximo de tentativas excedido.")
     );
+    Ok(())
+}
+
+/// A message that nobody signed must not leave (#519). The other addresses of the firm still get theirs.
+#[laravel::test]
+async fn a_lost_secret_fails_its_own_delivery_only(_: Application) -> laravel::Result<()> {
+    let firm = seeded_firm().await?;
+    let admin = seeded_user(ADMIN_EMAIL).await?;
+    let (damaged, _) = create_case_webhook(firm.id, admin.id, "Perdido", "https://hooks.example.com/lost").await?;
+    let (healthy, _) = create_case_webhook(firm.id, admin.id, "Legível", "https://hooks.example.com/ok").await?;
+    lose("outbound_webhooks", "signing_secret_encrypted", damaged.id).await?;
+    webhooks_outbound::enqueue_event(firm.id, EVENT_CASE_CREATED, "legal_case", 77, false).await?;
+
+    let fake = FakeWebhookTransport::ok(200);
+    webhooks_outbound::process_due_deliveries(&fake, 10).await?;
+
+    assert_eq!(fake.captured().len(), 1);
+    assert_eq!(latest_delivery(healthy.id).await?.status, "delivered");
+    let failed = latest_delivery(damaged.id).await?;
+    assert_eq!(failed.status, "failed");
+    assert!(failed.last_error.is_some_and(|reason| reason.contains("ilegível")));
+    // A new secret works at once, without the lost one beside it.
+    let (rotated, _) = webhooks_outbound::rotate_secret(firm.id, admin.id, damaged.id).await?;
+    assert!(rotated.previous_secret_encrypted.is_none());
     Ok(())
 }

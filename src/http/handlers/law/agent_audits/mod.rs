@@ -20,6 +20,7 @@ use crate::services::agent_runtime::{
     CaseAccess, StoredCitations, ToolCitation, find_fabricated_citations, resolve_case, workflow_spec_from_opt,
 };
 use crate::services::timesheets::csv_cell;
+use crate::support::lenient_encrypted::{exported, shown};
 
 mod audit;
 mod csv;
@@ -106,6 +107,8 @@ struct RunAuditView {
     draft_disclaimer: Option<&'static str>,
     prompt: Option<String>,
     plan: Vec<PlanStepAudit>,
+    /// The stored plan cannot be opened, so `plan` is empty although there was one (#519).
+    plan_unreadable: bool,
     plan_auto_approved: bool,
     plan_revisions: Vec<PlanRevisionAudit>,
     proposals: Vec<ProposalAudit>,
@@ -169,7 +172,8 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(session_id): 
         Some(cid) => matches!(resolve_case(&user, ctx.firm.id, cid).await?, CaseAccess::Open(_)),
         None => true,
     };
-    let title = (is_owner && session_case_accessible).then_some(session.title_encrypted.as_str());
+    let title =
+        (is_owner && session_case_accessible).then_some(shown(&session.title_encrypted, "agent_sessions", session.id));
 
     Ok(inertia::render(
         "Erp/Law/AssistenteAudit",

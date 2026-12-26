@@ -1,5 +1,6 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 
+import { hintFor } from '../../../../i18n/unreadable';
 import { Reveal } from '../../../motion';
 import { FormField, Input, RecordPicker, Select, useRecordLabel } from '../../../ui';
 import { today } from '../../part-b/dates';
@@ -59,8 +60,8 @@ const filled = (expense: Expense): ExpenseData => ({
     incurred_on: expense.incurred_on,
     amount_brl: centsInput(expense.amount_cents),
     category_id: String(expense.category_id),
-    description: expense.description,
-    supplier: expense.supplier ?? '',
+    description: expense.description_unreadable ? '' : expense.description,
+    supplier: expense.supplier_unreadable ? '' : (expense.supplier ?? ''),
     reimbursable: expense.reimbursable,
     funding_state: expense.funding_state,
     paid_on: expense.paid_on ?? '',
@@ -103,15 +104,28 @@ function Subject({ form, expense, askCase }: { form: ExpenseForm; expense?: Expe
                     />
                 </FormField>
             )}
-            <FormField label="Descrição" error={errors.description} className={WIDE}>
-                <Input maxLength={140} {...bind(form, 'description')} required />
+            <FormField
+                label="Descrição"
+                hint={hintFor(expense?.description_unreadable)}
+                error={errors.description}
+                className={WIDE}
+            >
+                <Input maxLength={140} {...bind(form, 'description')} required={!expense?.description_unreadable} />
             </FormField>
         </>
     );
 }
 
 /** The payment has the date of the expense until the person says otherwise. */
-function Figures({ form, categories }: { form: ExpenseForm; categories: Category[] }) {
+function Figures({
+    form,
+    categories,
+    lostSupplier,
+}: {
+    form: ExpenseForm;
+    categories: Category[];
+    lostSupplier?: boolean;
+}) {
     const { data, errors } = form;
     const changeDate = (date: string) =>
         form.setData({ ...data, incurred_on: date, paid_on: data.paid_on === data.incurred_on ? date : data.paid_on });
@@ -136,7 +150,7 @@ function Figures({ form, categories }: { form: ExpenseForm; categories: Category
                     required
                 />
             </FormField>
-            <FormField label="Fornecedor (opcional)" error={errors.supplier}>
+            <FormField label="Fornecedor (opcional)" hint={hintFor(lostSupplier)} error={errors.supplier}>
                 <Input maxLength={80} {...bind(form, 'supplier')} />
             </FormField>
         </>
@@ -186,7 +200,7 @@ export function ExpenseDialog(props: ExpenseDialogProps) {
             submitLabel={expense ? 'Salvar alterações' : 'Registrar despesa'}
         >
             <Subject form={form} expense={expense} askCase={caseId === null || expense !== undefined} />
-            <Figures form={form} categories={categories} />
+            <Figures form={form} categories={categories} lostSupplier={expense?.supplier_unreadable} />
             <FormField label="Quem pagou" error={errors.funding_state}>
                 <Select {...bind(form, 'funding_state')} options={PAYERS} required />
             </FormField>

@@ -86,7 +86,7 @@ impl MessageCtx<'_> {
             run_id: run.id,
             subtask_id: self.subtask_id,
             role: self.role.to_string(),
-            content_encrypted: body.content,
+            content_encrypted: from_outside(body.content),
             provider: body.provider,
             model: body.model,
             tier: Some(agent_routing::tier_label(decision.tier).to_string()),

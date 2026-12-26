@@ -54,7 +54,8 @@ struct ExpenseInput {
     incurred_on: String,
     amount_brl: String,
     category_id: i64,
-    description: String,
+    /// A blank field arrives as `None`. Only an edit of an unreadable description may leave it blank.
+    description: Option<String>,
     supplier: Option<String>,
     reimbursable: bool,
     funding_state: String,

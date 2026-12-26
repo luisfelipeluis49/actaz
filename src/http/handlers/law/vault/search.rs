@@ -10,6 +10,7 @@ use super::index::load_viewable_case;
 use crate::models::sealed_case_view::{SURFACE_SEARCH, SealedCaseView};
 use crate::models::{LegalCase, User, VaultDocument, VaultDocumentPolicy};
 use crate::services::vault;
+use crate::support::lenient_encrypted::report_unreadable;
 use crate::support::search::search_key;
 
 /// Titles read at a time.
@@ -20,6 +21,14 @@ pub(crate) struct DocumentHit {
     pub title: String,
     /// The case it belongs to, as the Vault's list names it.
     pub case_label: Option<String>,
+}
+
+/// What a search found.
+#[derive(Default)]
+pub(crate) struct FoundDocuments {
+    pub hits: Vec<DocumentHit>,
+    /// At least one document of this person has a title that no key opens, so nobody knows whether it matches (#519).
+    pub has_unreadable_titles: bool,
 }
 
 #[derive(db::FromRow)]
@@ -35,33 +44,35 @@ pub(crate) async fn find_by_title(
     firm_id: i64,
     words: &[String],
     limit: usize,
-) -> laravel::Result<Vec<DocumentHit>> {
-    let mut hits = Vec::new();
+) -> laravel::Result<FoundDocuments> {
+    let mut found = FoundDocuments::default();
     let mut sealed_cases: Vec<LegalCase> = Vec::new();
     if words.is_empty() || !VaultDocumentPolicy::view(user, &firm_id).await {
-        return Ok(hits);
+        return Ok(found);
     }
     let keys: Vec<String> = words.iter().map(|word| search_key(word)).collect();
     let mut before = i64::MAX;
-    while hits.len() < limit {
+    while found.hits.len() < limit {
         let rows = titles_before(user, firm_id, before).await?;
         let Some(oldest) = rows.last().map(|row| row.id) else {
             break;
         };
         before = oldest;
-        for (id, title) in matching(firm_id, rows, &keys)? {
-            if hits.len() == limit {
+        let (matches, unreadable) = matching(firm_id, rows, &keys);
+        found.has_unreadable_titles = found.has_unreadable_titles || any_visible(user, firm_id, unreadable).await?;
+        for (id, title) in matches {
+            if found.hits.len() == limit {
                 break;
             }
-            let Some((found, legal_case)) = hit(user, firm_id, id, title).await? else {
+            let Some((document, legal_case)) = hit(user, firm_id, id, title).await? else {
                 continue;
             };
-            hits.push(found);
+            found.hits.push(document);
             sealed_cases.extend(legal_case.filter(|legal_case| legal_case.is_sealed));
         }
     }
     log_sealed_cases(user, sealed_cases).await?;
-    Ok(hits)
+    Ok(found)
 }
 
 /// One entry for each sealed case, however many of its titles were shown.
@@ -93,16 +104,31 @@ async fn titles_before(user: &User, firm_id: i64, before: i64) -> laravel::Resul
         .await
 }
 
-fn matching(firm_id: i64, rows: Vec<TitleRow>, keys: &[String]) -> laravel::Result<Vec<(i64, String)>> {
-    let mut found = Vec::new();
+/// The rows with every key in the title, and the IDs of those whose title cannot be read.
+fn matching(firm_id: i64, rows: Vec<TitleRow>, keys: &[String]) -> (Vec<(i64, String)>, Vec<i64>) {
+    let (mut found, mut unreadable) = (Vec::new(), Vec::new());
     for row in rows {
-        let title = vault::title_of(firm_id, row.id, &row.data_key_encrypted, &row.title_encrypted)?;
+        let Ok(title) = vault::title_of(firm_id, row.id, &row.data_key_encrypted, &row.title_encrypted) else {
+            report_unreadable("vault_documents", row.id);
+            unreadable.push(row.id);
+            continue;
+        };
         let key = search_key(&title);
         if keys.iter().all(|word| key.contains(word)) {
             found.push((row.id, title));
         }
     }
-    Ok(found)
+    (found, unreadable)
+}
+
+/// Whether this person may see one of the documents. A document they may not see is not even hinted at.
+async fn any_visible(user: &User, firm_id: i64, ids: Vec<i64>) -> laravel::Result<bool> {
+    for id in ids {
+        if hit(user, firm_id, id, String::new()).await?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The document as a result with its case, if this person may see it.

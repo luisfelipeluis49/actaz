@@ -10,7 +10,9 @@ use serde_json::json;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{SecurityIncident, SecurityIncidentEvent, SecurityIncidentPolicy, User, record_activity};
 use crate::services::security_hardening::ensure_policy_row;
+use crate::support::lenient_encrypted::{LenientEncrypted, NotThePlaceholder, shown};
 use crate::support::pseudonym::readable_name;
+use crate::support::validation::field_error;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -34,7 +36,7 @@ pub struct StoreIncidentInput {
     pub severity: String,
     #[serde(default)]
     pub relevant_risk: bool,
-    #[validate(required.message("Informe as medidas de contenção."), max_length(5000))]
+    #[validate(required.message("Informe as medidas de contenção."), max_length(5000), NotThePlaceholder)]
     pub containment_measures: String,
 }
 
@@ -47,12 +49,13 @@ pub struct UpdateIncidentInput {
     pub status: String,
     #[serde(default)]
     pub relevant_risk: bool,
-    #[validate(required, max_length(5000))]
-    pub containment_measures: String,
+    /// Blank only while the stored text cannot be opened: it then stays as it is.
+    #[validate(max_length(5000), NotThePlaceholder)]
+    pub containment_measures: Option<String>,
     pub anpd_notified_at: Option<Timestamp>,
     pub subjects_notified_at: Option<Timestamp>,
     pub checklist_json: Option<serde_json::Value>,
-    #[validate(max_length(500))]
+    #[validate(max_length(500), NotThePlaceholder)]
     pub event_note: Option<String>,
 }
 
@@ -68,6 +71,8 @@ struct IncidentView {
     severity: String,
     relevant_risk: bool,
     containment_measures: String,
+    /// The form then starts with an empty field.
+    containment_unreadable: bool,
     status: String,
     anpd_notified_at: Option<Timestamp>,
     subjects_notified_at: Option<Timestamp>,
@@ -216,7 +221,7 @@ async fn load_incident_events(firm_id: i64, incident_id: i64) -> laravel::Result
             id: ev.id,
             actor_name,
             event_type: ev.event_type,
-            summary: ev.summary_encrypted.map(|e| e.as_str().to_string()),
+            summary: ev.summary_encrypted.shown("security_incident_events", ev.id),
             created_at: ev.created_at,
         });
     }
@@ -264,16 +269,16 @@ pub async fn update(
     let now = laravel::now().timestamp();
     db::transaction(async |_| {
         let mut locked = lock_incident_at_revision(ctx.firm.id, id, input.expected_revision).await?;
-
         let prev_status = locked.status.clone();
         let next_deadline = next_anpd_deadline(&locked, input.relevant_risk);
         let next_checklist = input.checklist_json.unwrap_or_else(|| locked.checklist_json.clone());
         let next_rev = locked.revision + 1;
 
+        let containment = next_containment(&locked, input.containment_measures.as_deref()).await?;
         update!(locked {
             status: input.status.clone(),
             relevant_risk: input.relevant_risk,
-            containment_measures_encrypted: input.containment_measures.trim().to_string(),
+            containment_measures_encrypted: containment,
             anpd_notified_at: input.anpd_notified_at,
             subjects_notified_at: input.subjects_notified_at,
             anpd_deadline_at: next_deadline,
@@ -292,6 +297,19 @@ pub async fn update(
     .await?;
 
     Ok(Redirect::to(format!("/adm/incidentes/{id}")).with("status", "Incidente atualizado."))
+}
+
+/// The measures are asked for, unless the stored ones cannot be opened: then a blank field keeps them (#519).
+async fn next_containment(
+    incident: &SecurityIncident,
+    typed: Option<&str>,
+) -> laravel::Result<LenientEncrypted<String>> {
+    let stored = &incident.containment_measures_encrypted;
+    let typed = typed.map(str::trim).filter(|text| !text.is_empty());
+    if typed.is_none() && !stored.is_unreadable() {
+        return Err(field_error("containment_measures", "Informe as medidas de contenção."));
+    }
+    stored.after_form(typed.map(str::to_owned)).await
 }
 
 async fn record_incident_updated(
@@ -383,7 +401,8 @@ fn to_view(inc: SecurityIncident, now_secs: i64) -> IncidentView {
         estimated_subjects_count: inc.estimated_subjects_count,
         severity: inc.severity,
         relevant_risk: inc.relevant_risk,
-        containment_measures: inc.containment_measures_encrypted.as_str().to_string(),
+        containment_measures: shown(&inc.containment_measures_encrypted, "security_incidents", inc.id),
+        containment_unreadable: inc.containment_measures_encrypted.is_unreadable(),
         status: inc.status,
         anpd_notified_at: inc.anpd_notified_at,
         subjects_notified_at: inc.subjects_notified_at,

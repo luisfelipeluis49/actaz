@@ -15,6 +15,8 @@ use super::transport::{WebhookHttpRequest, WebhookTransport};
 
 pub const PER_FIRM_DELIVERY_CAP_PER_MINUTE: u32 = 120;
 pub const MAX_DELIVERY_ATTEMPTS: i32 = 5;
+const WEBHOOKS: &str = "outbound_webhooks";
+const UNREADABLE_SECRET: &str = "A chave de assinatura guardada está ilegível. Gere outra chave e envie de novo.";
 const RETRY_BACKOFF_MINUTES: [i64; 4] = [1, 5, 15, 60];
 
 /// Enqueues an IDs-only outbound webhook delivery for every active subscriber in `firm_id`.
@@ -247,7 +249,12 @@ async fn dispatch_delivery(
     delivery: &OutboundWebhookDelivery,
     webhook: &OutboundWebhook,
 ) -> laravel::Result<()> {
-    let request = build_http_request(delivery, webhook)?;
+    let Ok(secret) = webhook.signing_secret_encrypted.read(WEBHOOKS, webhook.id) else {
+        let (firm_id, id) = (delivery.firm_id, delivery.id);
+        return mark_failed(firm_id, id, delivery.attempts, None, UNREADABLE_SECRET).await;
+    };
+    let secret = secret.map(String::as_str).unwrap_or_default();
+    let request = build_http_request(delivery, webhook, secret)?;
     match transport.post(request).await {
         Ok(resp) if (200..300).contains(&resp.status) => {
             mark_delivered(delivery.firm_id, delivery.id, delivery.attempts, i32::from(resp.status)).await
@@ -317,16 +324,19 @@ pub async fn is_resource_sealed(firm_id: i64, resource_type: &str, resource_id: 
 fn build_http_request(
     delivery: &OutboundWebhookDelivery,
     webhook: &OutboundWebhook,
+    secret: &str,
 ) -> laravel::Result<WebhookHttpRequest> {
     let now_ts = laravel::now().timestamp();
     let ts_secs = now_ts.as_second();
     let body = serde_json::to_string(&delivery.payload).map_err(laravel::Error::from)?;
     let previous = webhook
         .previous_secret_encrypted
-        .as_ref()
+        .read(WEBHOOKS, webhook.id)
+        .ok()
+        .flatten()
         .filter(|_| webhook.previous_secret_expires_at.is_some_and(|exp| exp > now_ts))
-        .map(|s| s.as_str());
-    let signature = build_signature_header(webhook.signing_secret_encrypted.as_str(), previous, ts_secs, &body);
+        .map(String::as_str);
+    let signature = build_signature_header(secret, previous, ts_secs, &body);
 
     Ok(WebhookHttpRequest {
         url: webhook.url.clone(),

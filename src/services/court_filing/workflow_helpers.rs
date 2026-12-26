@@ -12,6 +12,7 @@ use crate::models::{Deadline, FilingPackage, LegalCase, User, VaultDocument, rec
 use crate::services::court_filing::checklist::{PreflightAttachmentInput, profile_for_cnj};
 use crate::services::court_filing::workflow::CreatePackageInput;
 use crate::support::cnj::CnjNumber;
+use crate::support::lenient_encrypted::{Unreadable, report_unreadable};
 
 pub(super) struct StoredMetadata {
     pub title: String,
@@ -61,14 +62,25 @@ pub(super) fn protocol_sha256(plain: &str) -> String {
     hex::encode(Sha256::digest(plain.trim().as_bytes()))
 }
 
-/// Returns `Some(sha256(incoming))` when `existing_plain` (decrypted from `Encrypted<String>`)
-/// holds a different protocol than `incoming_plain` (ignoring spaces, punctuation, and case).
-pub(super) fn conflicting_protocol_sha256(existing_plain: Option<&String>, incoming_plain: &str) -> Option<String> {
-    let existing = existing_plain?;
-    if normalized_protocol_key(existing) == normalized_protocol_key(incoming_plain) {
-        return None;
+/// In the audit in the place of the hash of a number that no key opens.
+const UNREADABLE_NUMBER: &str = "unreadable";
+
+/// The hash of a stored number for the audit, `None` when there is none.
+pub(super) fn stored_protocol_sha256(stored: Result<Option<&String>, Unreadable>) -> Option<String> {
+    match stored {
+        Ok(number) => number.map(|number| protocol_sha256(number)),
+        Err(Unreadable) => Some(UNREADABLE_NUMBER.to_owned()),
     }
-    Some(protocol_sha256(incoming_plain))
+}
+
+/// Returns `Some(sha256(incoming))` when `package` holds a different protocol than `incoming_plain` (ignoring spaces,
+/// punctuation, and case). A stored number that no key opens counts as different: it may be a second filing.
+pub(super) fn conflicting_protocol_sha256(package: &FilingPackage, incoming_plain: &str) -> Option<String> {
+    let same = match package.saved_protocol() {
+        Ok(existing) => normalized_protocol_key(existing?) == normalized_protocol_key(incoming_plain),
+        Err(Unreadable) => false,
+    };
+    (!same).then(|| protocol_sha256(incoming_plain))
 }
 
 /// Returns `Some(sha256(old_unconfirmed))` ONLY when `locked` holds an UNCONFIRMED protocol that
@@ -78,11 +90,11 @@ pub(super) fn replaced_unconfirmed_protocol_sha256(locked: &FilingPackage, new_p
     if !locked.protocol_unconfirmed {
         return None;
     }
-    let old = locked.protocol_number_text()?;
-    if normalized_protocol_key(&old) == normalized_protocol_key(new_plain) {
+    let old = locked.saved_protocol();
+    if matches!(old, Ok(Some(old)) if normalized_protocol_key(old) == normalized_protocol_key(new_plain)) {
         return None;
     }
-    Some(protocol_sha256(&old))
+    stored_protocol_sha256(old)
 }
 
 pub(super) fn reject_terminal(package: &FilingPackage) -> laravel::Result<()> {
@@ -366,7 +378,14 @@ pub(super) fn resolve_attachment_label(doc: &VaultDocument, explicit: Option<&st
         }
         return Ok(text.to_string());
     }
-    crate::services::vault::title(doc)
+    // The label goes to the court: a title that cannot be read is asked for, never replaced (#519).
+    crate::services::vault::title(doc).map_err(|_| {
+        report_unreadable("vault_documents", doc.id);
+        invalid(
+            "label",
+            "O título deste documento está ilegível. Informe o rótulo do anexo.",
+        )
+    })
 }
 
 pub(super) fn prepare_attachment_label(sealed: bool, label: &str) -> laravel::Result<(String, Option<String>)> {

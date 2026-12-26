@@ -1,7 +1,8 @@
 //! Bank statement parsing and reconciliation operations for issue #49.
-use laravel::crypt::Encrypted;
 use laravel::db::FromRow;
 use serde::Serialize;
+
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 mod actions;
 mod csv_layout;
@@ -108,6 +109,9 @@ pub struct Suggestion {
     pub case_reference: Option<String>,
 }
 
+const ENTRIES: &str = "finance_entries";
+const STATEMENT_LINES: &str = "bank_statement_lines";
+
 #[derive(FromRow)]
 struct StoredSuggestion {
     entry_id: i64,
@@ -115,7 +119,7 @@ struct StoredSuggestion {
     paid_on: Option<String>,
     amount_cents: String,
     direction: String,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
     date_distance: i32,
     legal_case_id: Option<i64>,
 }
@@ -125,11 +129,11 @@ struct StoredStatementLine {
     id: i64,
     posted_on: String,
     amount_cents: i64,
-    memo_encrypted: Encrypted<String>,
+    memo_encrypted: LenientEncrypted<String>,
     status: String,
     ignored_reason: Option<String>,
     matched_entry_id: Option<i64>,
-    matched_description: Option<Encrypted<String>>,
+    matched_description: LenientEncrypted<String>,
     matched_legal_case_id: Option<i64>,
 }
 
@@ -168,7 +172,7 @@ struct StoredReconciliationEntry {
     amount_cents: String,
     direction: String,
     occurred_on: String,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
     reverses_entry_id: Option<i64>,
     legal_case_id: Option<i64>,
 }

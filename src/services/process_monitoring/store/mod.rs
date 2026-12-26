@@ -2,7 +2,6 @@
 //! the LGPD, rotation and member-removal hooks. Every mutation locks its row `FOR UPDATE` and checks the revision in
 //! the same transaction.
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow, query};
 use serde::Serialize;
 use serde_json::json;
@@ -13,6 +12,7 @@ use crate::models::process_monitor::{MOVEMENT_LIDA, MOVEMENT_NOVA, MOVEMENT_TRIA
 use crate::models::{LegalCase, ProcessMonitor, record_activity};
 use crate::support::cnj::CnjNumber;
 use crate::support::key_rotation::rotate_column;
+use crate::support::lenient_encrypted::{LenientEncrypted, exported, shown};
 
 pub const MAX_LIST: u64 = 500;
 const NOT_MONITORABLE: &str = "Este processo não pode ser monitorado.";
@@ -333,9 +333,10 @@ pub struct ExportedMovement {
 
 #[derive(FromRow)]
 struct ExportRow {
+    id: i64,
     occurred_at: String,
     code: Option<String>,
-    description_encrypted: Encrypted<String>,
+    description_encrypted: LenientEncrypted<String>,
     status: String,
 }
 
@@ -343,7 +344,8 @@ struct ExportRow {
 /// Sealed and confidential cases are never exported, exactly as their case rows are not.
 pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedMovement>> {
     let rows = query!(
-        "SELECT to_char(movement.occurred_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS occurred_at,
+        "SELECT movement.id,
+                to_char(movement.occurred_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS occurred_at,
                 movement.code, movement.description_encrypted, movement.status
             FROM process_movements AS movement
             JOIN process_monitors AS monitor ON monitor.firm_id = movement.firm_id AND monitor.id = movement.monitor_id
@@ -360,7 +362,7 @@ pub async fn export_for_contact(firm_id: i64, contact_id: i64) -> laravel::Resul
         .map(|row| ExportedMovement {
             occurred_at: row.occurred_at,
             code: row.code,
-            description: row.description_encrypted.as_str().to_string(),
+            description: exported(&row.description_encrypted, "process_movements", row.id),
             status: row.status,
         })
         .collect())

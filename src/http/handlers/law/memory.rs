@@ -14,8 +14,10 @@ use crate::models::rag_chunk::SOURCE_FIRM_MEMORY;
 use crate::models::{FirmMemory, FirmMemoryPolicy, LegalCase, LegalCasePolicy, User};
 use crate::services::crm_funnel::field_error;
 use crate::services::rag;
+use crate::support::lenient_encrypted::{LenientEncrypted, NotThePlaceholder, shown};
 
 const PATH: &str = "/erp/juridico/memoria";
+const MEMORIES: &str = "firm_memories";
 
 pub fn routes(route: &mut Router) {
     route.get(PATH, index);
@@ -31,6 +33,9 @@ struct MemoryRow {
     id: i64,
     title: String,
     content: String,
+    /// Fields that the form shows empty, as no key opens what is stored.
+    title_unreadable: bool,
+    content_unreadable: bool,
     scope: String,
     status: String,
     proposed_by_agent: Option<String>,
@@ -41,12 +46,36 @@ struct MemoryRow {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct MemoryInput {
-    #[validate(required, max_length(160))]
+    #[validate(required, max_length(160), NotThePlaceholder)]
     pub title: String,
-    #[validate(required, max_length(4000))]
+    #[validate(required, max_length(4000), NotThePlaceholder)]
     pub content: String,
     #[validate(required)]
     pub scope: String,
+}
+
+#[laravel::input]
+#[validate(authenticated)]
+pub struct MemoryEditInput {
+    #[validate(max_length(160), NotThePlaceholder)]
+    pub title: Option<String>,
+    #[validate(max_length(4000), NotThePlaceholder)]
+    pub content: Option<String>,
+    #[validate(required)]
+    pub scope: String,
+}
+
+/// What one field of the entry holds after the save. Only a text that no key opens may be left empty: it stays (#519).
+async fn edited(
+    stored: &LenientEncrypted<String>,
+    field: &str,
+    typed: Option<String>,
+) -> laravel::Result<LenientEncrypted<String>> {
+    let typed = typed.map(|text| text.trim().to_owned()).filter(|text| !text.is_empty());
+    if typed.is_none() && !stored.is_unreadable() {
+        return Err(field_error(field, "Preencha este campo."));
+    }
+    stored.after_form(typed).await
 }
 
 /// The approved memories and the pending proposals the viewer may read, newest first.
@@ -84,8 +113,10 @@ async fn memory_rows(user: &User, firm_id: i64, can_manage: bool) -> laravel::Re
 fn memory_row(item: FirmMemory, can_manage: bool) -> MemoryRow {
     MemoryRow {
         id: item.id,
-        title: item.title_encrypted.as_str().to_string(),
-        content: item.content_encrypted.as_str().to_string(),
+        title: shown(&item.title_encrypted, MEMORIES, item.id),
+        content: shown(&item.content_encrypted, MEMORIES, item.id),
+        title_unreadable: item.title_encrypted.is_unreadable(),
+        content_unreadable: item.content_encrypted.is_unreadable(),
         scope: item.scope,
         status: item.status,
         proposed_by_agent: item.proposed_by_agent,
@@ -153,7 +184,7 @@ async fn store(
 async fn edit_entry(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
-    Valid(input): Valid<MemoryInput>,
+    Valid(input): Valid<MemoryEditInput>,
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let mut memory = find_visible_memory(ctx.firm.id, id, &user).await?;
@@ -166,11 +197,13 @@ async fn edit_entry(
     } else {
         memory.user_id
     };
+    let title = edited(&memory.title_encrypted, "title", input.title).await?;
+    let content = edited(&memory.content_encrypted, "content", input.content).await?;
     update!(memory {
         user_id: user_id,
-        title_encrypted: input.title.trim().to_string(),
+        title_encrypted: title,
         scope: input.scope,
-        content_encrypted: input.content.trim().to_string(),
+        content_encrypted: content,
         updated_at: now,
     })
     .await?;

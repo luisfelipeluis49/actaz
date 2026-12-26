@@ -4,6 +4,9 @@ use crate::models::LEVEL_NORMAL;
 
 use super::{DocumentLock, RequestRow, SignerSecrets, invalid};
 
+const UNREADABLE_SIGNER: &str = "O nome ou o e-mail guardado de um signatário está ilegível, e o documento não foi \
+    enviado. Cancele esta solicitação e crie outra.";
+
 /// A Vault document with an open signature request (`pending`, `sending` or `sent`) is frozen: a lifecycle change, a
 /// new version, a restore, a reopening or a deletion would make the request's pinned bytes stale, and the signed PDF
 /// would be discarded when the provider calls back. Callers hold the document's row lock, and
@@ -118,20 +121,22 @@ pub(super) async fn log_event(
 
 pub(super) async fn load_signers(firm_id: i64, request_id: i64) -> laravel::Result<Vec<(String, String)>> {
     let rows = query!(
-        "SELECT name_encrypted, email_encrypted FROM signature_signers
+        "SELECT id, name_encrypted, email_encrypted FROM signature_signers
             WHERE firm_id = {firm_id} AND request_id = {request_id} ORDER BY position"
     )
     .select_as::<SignerSecrets>()
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|row| {
-            (
-                row.name_encrypted.as_str().to_string(),
-                row.email_encrypted.as_str().to_string(),
-            )
-        })
-        .collect())
+    rows.iter().map(readable_signer).collect()
+}
+
+/// A document never goes to a provider with a signer missing or wrong (#519).
+fn readable_signer(row: &SignerSecrets) -> laravel::Result<(String, String)> {
+    let name = row.name_encrypted.read("signature_signers", row.id);
+    let email = row.email_encrypted.read("signature_signers", row.id);
+    match (name, email) {
+        (Ok(Some(name)), Ok(Some(email))) => Ok((name.clone(), email.clone())),
+        _ => Err(laravel::abort_with(422, UNREADABLE_SIGNER)),
+    }
 }
 
 /// The contact a signer belongs to, always of `firm_id`. An explicit id must exist in the firm (else a validation error,

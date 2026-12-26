@@ -2,6 +2,8 @@ use super::*;
 use crate::support::key_rotation::{rewrap, rotate_column};
 use laravel::time::civil::Date;
 
+const AGREEMENTS: &str = "case_fee_agreements";
+
 /// The terms in force for a case: its latest version already effective.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct CurrentTerms {
@@ -56,10 +58,10 @@ pub async fn retention_clause(firm_id: i64, agreement_id: i64) -> laravel::Resul
     let value = db::query!(
         "SELECT retention_clause_encrypted FROM case_fee_agreements WHERE firm_id={firm_id} AND id={agreement_id}"
     )
-    .scalar::<Option<Encrypted<String>>>()
+    .scalar::<LenientEncrypted<String>>()
     .await?
     .ok_or_else(|| laravel::abort(404))?;
-    Ok(value.map(|text| text.as_str().to_owned()))
+    Ok(value.shown(AGREEMENTS, agreement_id))
 }
 
 /// Re-encrypt case-fee references after APP_KEY rotation; plaintext remains internal to this service.
@@ -301,7 +303,7 @@ pub(super) fn agreement_from_row(row: StoredAgreement) -> laravel::Result<FeeAgr
         amount_cents: row.amount_cents.map(|n| n.to_string()),
         success_bps: row.success_bps,
         minimum_cents: row.minimum_cents.map(|n| n.to_string()),
-        contract_reference: row.contract_reference.map(|s| s.as_str().to_owned()),
+        contract_reference: row.contract_reference.shown(AGREEMENTS, row.id),
         contract_reference_date: row.contract_reference_date,
         contract_filed_on: row.contract_filed_on,
         has_retention_clause: row.retention_clause.is_some(),

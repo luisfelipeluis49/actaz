@@ -1,10 +1,11 @@
 use laravel::db;
 
 use super::{
-    ReconciliationEntry, StatementLinePage, StatementLineView, StoredReconciliationEntry, StoredStatementLine,
-    StoredSuggestion, Suggestion,
+    ENTRIES, ReconciliationEntry, STATEMENT_LINES, StatementLinePage, StatementLineView, StoredReconciliationEntry,
+    StoredStatementLine, StoredSuggestion, Suggestion,
 };
 use crate::services::finance;
+use crate::support::lenient_encrypted::shown;
 
 const PAGE_SIZE: i64 = 100;
 
@@ -93,12 +94,14 @@ async fn statement_line_views(firm_id: i64, rows: Vec<StoredStatementLine>) -> l
             id: row.id,
             posted_on: row.posted_on,
             amount_cents: row.amount_cents.to_string(),
-            memo: row.memo_encrypted.as_str().to_owned(),
+            memo: shown(&row.memo_encrypted, STATEMENT_LINES, row.id),
             status: row.status,
             ignored_reason: row.ignored_reason,
             suggestions,
             matched_entry_id: row.matched_entry_id,
-            matched_entry_description: row.matched_description.map(|value| value.as_str().to_owned()),
+            matched_entry_description: row
+                .matched_description
+                .shown(ENTRIES, row.matched_entry_id.unwrap_or_default()),
             matched_entry_case_reference: None,
             matched_entry_legal_case_id: row.matched_legal_case_id,
         });
@@ -141,12 +144,12 @@ pub(super) async fn suggestions(firm_id: i64, line_id: i64) -> laravel::Result<V
 impl From<StoredSuggestion> for Suggestion {
     fn from(row: StoredSuggestion) -> Self {
         Self {
+            description: shown(&row.description, ENTRIES, row.entry_id),
             entry_id: row.entry_id,
             occurred_on: row.occurred_on,
             paid_on: row.paid_on,
             amount_cents: row.amount_cents,
             direction: row.direction,
-            description: row.description.as_str().to_owned(),
             date_distance: row.date_distance,
             legal_case_id: row.legal_case_id,
             case_reference: None,
@@ -172,7 +175,7 @@ pub async fn reconciliation_entry(firm_id: i64, entry_id: i64) -> laravel::Resul
         amount_cents: row.amount_cents,
         direction: row.direction,
         occurred_on: row.occurred_on,
-        description: row.description.as_str().to_owned(),
+        description: shown(&row.description, ENTRIES, row.id),
         reverses_entry_id: row.reverses_entry_id,
         legal_case_id: row.legal_case_id,
         case_reference: None,

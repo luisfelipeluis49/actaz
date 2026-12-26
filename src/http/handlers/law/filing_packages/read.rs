@@ -288,7 +288,7 @@ fn assemble_detail_view(
     names: &HashMap<i64, String>,
     case_unresolved_handoff: Option<UnresolvedCaseHandoff>,
 ) -> laravel::Result<PackageDetailView> {
-    let meta = pkg.resolved_metadata()?;
+    let meta = pkg.shown_metadata()?;
     let profile = profile_for_code(&pkg.court_code);
     Ok(PackageDetailView {
         id: pkg.id,
@@ -382,7 +382,7 @@ async fn load_attachments(user: &User, firm_id: i64, package_id: i64) -> laravel
             None => false,
         };
         let label = if visible {
-            row.resolved_label()
+            row.shown_label()
         } else {
             SEALED_ATTACHMENT_PLACEHOLDER.to_string()
         };
@@ -462,7 +462,7 @@ async fn load_available_documents(user: &User, legal_case: &LegalCase) -> larave
     let mut visible = Vec::new();
     for doc in docs {
         if doc.is_visible_to(user).await? {
-            let title = vault::title(&doc).unwrap_or_else(|_| "Documento".to_string());
+            let title = vault::shown_title(&doc);
             visible.push(AvailableDocumentView {
                 id: doc.id,
                 title,

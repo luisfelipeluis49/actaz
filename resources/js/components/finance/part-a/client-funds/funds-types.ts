@@ -71,7 +71,8 @@ export type ClientFundsProps = {
     cases: Case[];
     accounts: Account[];
     expenses: FundExpense[];
-    bank_details: [number, string][];
+    /** Null: there are some, but no key opens them. */
+    bank_details: [number, string | null][];
     can_manage: boolean;
 };
 

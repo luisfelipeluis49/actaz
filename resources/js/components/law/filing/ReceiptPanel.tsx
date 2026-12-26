@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { unreadableText } from '../../../i18n/unreadable';
 import { formatDateTime, filingText as t, toBrasiliaInput } from '../../../i18n/filingPackages';
 import { useUploadCheck } from '../../../lib/useUploadCheck';
 import { Button, buttonClasses, FormField, Input } from '../../ui';
@@ -19,10 +20,16 @@ type ReceiptData = { revision: string; protocol_number: string; filed_at: string
 
 const RECEIPT_ACCEPT = 'application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png';
 
+/** The number that the court gave, to start from. Not one to confirm, and not the notice that it cannot be read. */
+function knownProtocol(pkg: PackageDetail) {
+    const known = !pkg.protocol_unconfirmed && pkg.protocol_number !== unreadableText.placeholder;
+    return known ? (pkg.protocol_number ?? '') : '';
+}
+
 function useReceiptForm(pkg: PackageDetail) {
     const form = useForm<ReceiptData>({
         revision: String(pkg.revision),
-        protocol_number: pkg.protocol_unconfirmed ? '' : (pkg.protocol_number ?? ''),
+        protocol_number: knownProtocol(pkg),
         filed_at: pkg.protocol_unconfirmed ? '' : toBrasiliaInput(pkg.court_filed_at),
         receipt: null,
     });

@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::{Timestamp, civil};
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const LGPD_MANAGE_PERMISSION: &str = "lgpd.gerir";
 
@@ -54,20 +54,24 @@ pub struct DataSubjectRequest {
     pub status: String,
     pub identity_verified_at: Option<Timestamp>,
     pub identity_verified_by_user_id: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub identity_verification_method_encrypted: Option<Encrypted<String>>,
+    pub identity_verification_method_encrypted: LenientEncrypted<String>,
     pub created_by_user_id: Option<i64>,
     pub decided_by_user_id: Option<i64>,
     pub decided_at: Option<Timestamp>,
+    #[default]
     #[serde(skip)]
-    pub decision_reason_encrypted: Option<Encrypted<String>>,
+    pub decision_reason_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub response_text_encrypted: Option<Encrypted<String>>,
+    pub response_text_encrypted: LenientEncrypted<String>,
     pub response_sent_at: Option<Timestamp>,
     pub response_channel: Option<String>,
     /// An answer sent before the decision on a deletion request, which stays open (ADR 0063 §5).
+    #[default]
     #[serde(skip)]
-    pub interim_response_encrypted: Option<Encrypted<String>>,
+    pub interim_response_encrypted: LenientEncrypted<String>,
     pub interim_response_sent_at: Option<Timestamp>,
     pub export_vault_document_id: Option<i64>,
     pub export_status: Option<String>,
@@ -152,7 +156,8 @@ pub struct DataSubjectRequestEvent {
     pub event_type: String,
     pub from_status: Option<String>,
     pub to_status: Option<String>,
+    #[default]
     #[serde(skip)]
-    pub summary_encrypted: Option<Encrypted<String>>,
+    pub summary_encrypted: LenientEncrypted<String>,
     pub created_at: Timestamp,
 }

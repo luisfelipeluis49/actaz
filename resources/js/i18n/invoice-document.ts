@@ -28,6 +28,9 @@ export const invoiceDocumentText = {
     noAccount: 'As faturas ainda não dizem ao cliente onde pagar.',
     clientMoney:
         'As faturas não mostram onde pagar: a conta escolhida guarda dinheiro de clientes que ainda não foi repassado. Repasse esse dinheiro ou escolha outra conta.',
+    lostAccount:
+        'As faturas não mostram todos os dados de pagamento: o número da conta ou a chave PIX está guardado, mas não pôde ser lido.',
+    lostAccountAdmin: 'Digite esses dados de novo em Financeiro, na aba Contas, ou fale com o suporte.',
     noAccountAdmin: 'Escolha a conta e a chave PIX em Financeiro, na aba Contas.',
     noAccountOther: 'Peça a um administrador para escolher a conta e a chave PIX em Financeiro, na aba Contas.',
     openAccounts: 'Abrir Financeiro',
@@ -43,6 +46,7 @@ export const invoiceDocumentText = {
     branch: 'Agência',
     accountNumber: 'Número da conta',
     accountNumberHint: 'Com o dígito, como no extrato. Exemplo: 12345-X.',
+    lostPixKey: 'A chave guardada está ilegível. Digite a chave de novo. Em branco, ela fica como está.',
     keepNumber: (last: string | null) => `Deixe em branco para manter o número atual${last ? ` (final ${last})` : ''}.`,
     show: 'Mostrar esta conta nas faturas',
     showHint: 'Só uma conta aparece. Escolher esta tira a outra das faturas, inclusive das já emitidas.',

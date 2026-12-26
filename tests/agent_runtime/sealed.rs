@@ -2,6 +2,7 @@ use super::{
     app_with_gemini, case_tool_call, completion, enable_erp_ai, grant_agent_use, procedural_deadline_request,
     seeded_user, setup_firm_and_admin, system_prompt,
 };
+use crate::common::encrypted::{plain, text};
 use app::models::deadline::{NewDeadline, create_deadline_for_case_by};
 use app::models::{
     AgentMessageRecord, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, CaseFeeAgreement,
@@ -217,19 +218,19 @@ pub(super) fn assert_secret_free(text: &str, location: &str) {
 async fn assert_stored_agent_rows_secret_free() -> laravel::Result<()> {
     for r in &AgentRun::query().get().await? {
         assert_secret_free(
-            r.answer_encrypted.as_ref().map(|e| e.as_str()).unwrap_or(""),
+            plain(&r.answer_encrypted).map(String::as_str).unwrap_or(""),
             "agent_runs",
         );
     }
     for m in &AgentMessageRecord::query().get().await? {
-        assert_secret_free(m.content_encrypted.as_str(), "agent_messages");
+        assert_secret_free(text(&m.content_encrypted), "agent_messages");
     }
     let tool_calls = AgentToolCall::query().get().await?;
     assert_eq!(tool_calls.len(), 5);
     for tc in &tool_calls {
         assert_eq!(tc.outcome, "sealed_placeholder");
         assert_secret_free(
-            tc.result_encrypted.as_ref().map(|e| e.as_str()).unwrap_or(""),
+            plain(&tc.result_encrypted).map(String::as_str).unwrap_or(""),
             "agent_tool_calls",
         );
     }

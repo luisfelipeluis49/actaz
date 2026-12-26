@@ -1,3 +1,4 @@
+use crate::common::encrypted::text;
 use app::jobs::{DeliverMailOutbox, SweepDeadlineReminders, SweepHearingReminders};
 use app::mail::OutboxPlainMail;
 use app::models::deadline_workflow::WorkflowStatus;
@@ -175,8 +176,8 @@ async fn assert_allowed_redacted(allowed_id: i64) -> laravel::Result<usize> {
         .await?;
     assert!(!outbox_rows.is_empty());
     for row in &outbox_rows {
-        assert_no_secret_leaked(row.subject_encrypted.as_str());
-        assert_no_secret_leaked(row.body_encrypted.as_str());
+        assert_no_secret_leaked(text(&row.subject_encrypted));
+        assert_no_secret_leaked(text(&row.body_encrypted));
     }
     Ok(outbox_rows.len())
 }
@@ -242,7 +243,7 @@ async fn sealed_rotate_keys_rotates_mail_outbox_ciphertexts(app: Application) ->
     assert!(!after.recipient_email_encrypted.uses_previous_key());
     assert!(!after.subject_encrypted.uses_previous_key());
     assert!(!after.body_encrypted.uses_previous_key());
-    assert_eq!(after.recipient_email_encrypted.as_str(), "rotacao@example.com");
+    assert_eq!(text(&after.recipient_email_encrypted), "rotacao@example.com");
     Ok(())
 }
 

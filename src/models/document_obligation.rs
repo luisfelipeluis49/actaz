@@ -7,6 +7,7 @@ use laravel::model::model;
 use laravel::time::{Timestamp, civil};
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const KIND_VENCIMENTO_DOCUMENTO: &str = "vencimento_documento";
 pub const KIND_RENOVACAO_CONTRATO: &str = "renovacao_contrato";
@@ -50,9 +51,10 @@ pub struct DocumentObligation {
     pub firm_id: i64,
     pub kind: String,
     #[serde(skip)]
-    pub title_encrypted: laravel::crypt::Encrypted<String>,
+    pub title_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub notes_encrypted: Option<laravel::crypt::Encrypted<String>>,
+    pub notes_encrypted: LenientEncrypted<String>,
     pub legal_case_id: Option<i64>,
     pub contact_id: Option<i64>,
     pub vault_document_id: Option<i64>,

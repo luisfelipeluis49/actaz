@@ -1,8 +1,10 @@
 //! Encrypted columns in tests: what they hold, and a value under a key that nobody has (#519).
 
+use app::models::User;
 use app::support::lenient_encrypted::LenientEncrypted;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::{self, AssertSqlSafe};
+use laravel::testing::prelude::*;
 
 pub const PLACEHOLDER: &str = "Texto ilegível: fale com o suporte";
 pub const NOT_READABLE: &str = "Este dado está guardado, mas não pôde ser lido.";
@@ -26,8 +28,23 @@ pub fn lost() -> laravel::Result<String> {
 pub async fn lose(table: &str, column: &str, id: i64) -> laravel::Result<String> {
     let lost = lost()?;
     let sql = format!("UPDATE {table} SET {column} = $1 WHERE id = $2");
-    let changed =
-        db::transaction(async |tx| tx.query(AssertSqlSafe(sql.clone())).bind(&lost).bind(id).update().await).await?;
+    // Some records may never change: only a key can be lost.
+    let triggers = |state: &str| AssertSqlSafe(format!("ALTER TABLE {table} {state} TRIGGER USER"));
+    let changed = db::transaction(async |tx| {
+        // PostgreSQL refuses to change a table while a check of it still waits for the end of the transaction.
+        tx.query("SET CONSTRAINTS ALL IMMEDIATE").statement().await?;
+        tx.query(triggers("DISABLE")).statement().await?;
+        let changed = tx
+            .query(AssertSqlSafe(sql.clone()))
+            .bind(&lost)
+            .bind(id)
+            .update()
+            .await?;
+        tx.query(triggers("ENABLE")).statement().await?;
+        tx.query("SET CONSTRAINTS ALL DEFERRED").statement().await?;
+        Ok(changed)
+    })
+    .await?;
     assert_eq!(changed, 1, "{table} {id}");
     Ok(lost)
 }
@@ -43,4 +60,13 @@ pub async fn stored(table: &str, column: &str, id: i64) -> laravel::Result<Optio
     })
     .await?;
     Ok(value.flatten())
+}
+
+/// The page opens although one text is lost: it says so there, and it still has the `healthy` one.
+pub async fn assert_opens(app: &Application, user: &User, path: &str, healthy: &str) {
+    let page = app.get(path).acting_as(user).await;
+    page.assert_ok();
+    let text = page.text();
+    assert!(text.contains(PLACEHOLDER), "{path} says that a text cannot be read");
+    assert!(text.contains(healthy), "{path} still has {healthy:?}");
 }

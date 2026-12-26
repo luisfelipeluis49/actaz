@@ -1,5 +1,7 @@
 use super::*;
 
+const SPLITS: &str = "sucumbencia_split_agreements";
+
 pub async fn split_agreements(firm_id: i64) -> laravel::Result<Vec<SplitAgreement>> {
     let rows = db::query!("SELECT s.id,s.member_id,u.name AS member_name,fu.vinculo,s.firm_bps,s.lawyer_bps,
         s.signed_reference_encrypted AS signed_reference,s.valid_from::text AS valid_from,s.valid_until::text AS valid_until
@@ -15,7 +17,7 @@ pub async fn split_agreements(firm_id: i64) -> laravel::Result<Vec<SplitAgreemen
             vinculo: row.vinculo,
             firm_bps: row.firm_bps,
             lawyer_bps: row.lawyer_bps,
-            signed_reference: row.signed_reference.as_str().to_owned(),
+            signed_reference: shown(&row.signed_reference, SPLITS, row.id),
             valid_from: row.valid_from,
             valid_until: row.valid_until,
         })
@@ -35,7 +37,7 @@ pub async fn split_agreement(firm_id: i64, agreement_id: i64) -> laravel::Result
         vinculo: row.vinculo,
         firm_bps: row.firm_bps,
         lawyer_bps: row.lawyer_bps,
-        signed_reference: row.signed_reference.as_str().to_owned(),
+        signed_reference: shown(&row.signed_reference, SPLITS, row.id),
         valid_from: row.valid_from,
         valid_until: row.valid_until,
     })

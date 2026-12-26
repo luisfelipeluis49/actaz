@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use laravel::config::Section;
 use laravel::container::Inject;
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use laravel::prelude::*;
 use laravel::time::civil::Date;
@@ -25,6 +24,9 @@ use crate::services::case_act_explanations::{
 use crate::services::whatsapp::{
     FakeWhatsappClient, MetaWhatsappClient, WhatsappClient, WhatsappClientOverride, WhatsappTransport,
 };
+use crate::support::lenient_encrypted::{LenientEncrypted, NotThePlaceholder, shown};
+
+const EXPLANATIONS: &str = "case_act_explanations";
 
 #[derive(Serialize)]
 pub struct CaseActExplanationView {
@@ -36,6 +38,8 @@ pub struct CaseActExplanationView {
     pub act_date: Option<Date>,
     pub draft_text: String,
     pub approved_text: Option<String>,
+    /// The text of the item cannot be opened: the review form starts empty.
+    pub text_unreadable: bool,
     pub status: String,
     pub status_label: &'static str,
     pub used_fallback: bool,
@@ -69,7 +73,7 @@ pub struct DossierExplanationsProps {
 struct MovementPreviewRow {
     id: i64,
     occurred_date: Date,
-    description_encrypted: Encrypted<String>,
+    description_encrypted: LenientEncrypted<String>,
 }
 
 /// Builds the `act_explanations` and `explainable_acts` props for `Erp/Law/Cases/Show`.
@@ -108,6 +112,11 @@ async fn load_case_explanations(legal_case: &LegalCase) -> laravel::Result<Vec<C
 
 fn explanation_view(row: CaseActExplanation, can_send_whatsapp: bool) -> CaseActExplanationView {
     let guard_rejected_tokens = row.guard_rejected_tokens();
+    let text_unreadable = if row.approved_text_encrypted.is_some() {
+        row.approved_text_encrypted.is_unreadable()
+    } else {
+        row.draft_text_encrypted.is_unreadable()
+    };
     CaseActExplanationView {
         id: row.id,
         source_kind: row.source_kind,
@@ -115,8 +124,9 @@ fn explanation_view(row: CaseActExplanation, can_send_whatsapp: bool) -> CaseAct
         act_kind_label: act_kind_label_pt(&row.act_kind),
         act_kind: row.act_kind,
         act_date: row.act_date,
-        draft_text: row.draft_text_encrypted.as_str().to_string(),
-        approved_text: row.approved_text_encrypted.map(|v| v.as_str().to_string()),
+        draft_text: shown(&row.draft_text_encrypted, EXPLANATIONS, row.id),
+        approved_text: row.approved_text_encrypted.shown(EXPLANATIONS, row.id),
+        text_unreadable,
         status_label: status_label_pt(&row.status),
         status: row.status,
         used_fallback: row.used_fallback,
@@ -175,7 +185,10 @@ async fn load_recent_movements(firm_id: i64, case_id: i64) -> laravel::Result<Ve
             source_kind: SOURCE_PROCESS_MOVEMENT,
             source_id: r.id,
             act_date: Some(r.occurred_date),
-            preview: r.description_encrypted.as_str().chars().take(180).collect(),
+            preview: shown(&r.description_encrypted, "process_movements", r.id)
+                .chars()
+                .take(180)
+                .collect(),
         })
         .collect())
 }
@@ -194,7 +207,7 @@ pub struct StoreExplanationInput {
 #[laravel::input]
 #[validate(authenticated)]
 pub struct ApproveExplanationForm {
-    #[validate(required, max_length(4000))]
+    #[validate(required, max_length(4000), NotThePlaceholder)]
     pub approved_text: String,
     #[serde(default)]
     pub publish_to_portal: bool,

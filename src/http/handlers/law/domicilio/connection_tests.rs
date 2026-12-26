@@ -31,12 +31,9 @@ pub async fn store(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(DomicilioPolicy::manage, ctx.firm.id).await?;
     let client = DomicilioClient::find_for_firm(ctx.firm.id, id).await?;
-    let Some(mut credential) = DomicilioCredential::for_client(client.id).await? else {
-        return Err(super::field_error(
-            "connection",
-            "Cadastre as credenciais antes de testar.",
-        ));
-    };
+    let mut credential = DomicilioCredential::for_client(client.id)
+        .await?
+        .ok_or_else(|| super::field_error("connection", "Cadastre as credenciais antes de testar."))?;
     let representative = testing_representative(&client, user.id).await?;
 
     let mut auth =

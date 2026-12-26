@@ -186,6 +186,11 @@ pub(super) async fn refresh(
         None
     };
 
+    if publication.content_sha256 == item.content_sha256 && publication.content().is_err() {
+        // The source sent the same content again, so what no key opens is written anew (#519).
+        publication.write_content(content_of(item), true).await?;
+    }
+
     if publication.content_sha256 == item.content_sha256 && late_case.is_none() {
         update!(publication { last_seen_at: now }).await?;
         return Ok(());
@@ -216,14 +221,18 @@ async fn revise(
     }
 
     let previous_sha256 = publication.content_sha256.clone();
-    let previous_payload = publication.content().raw_payload;
     let sealed = publication.sealed_content.is_some();
-    archive_revision(publication, previous_payload, sealed).await?;
+    match publication.content() {
+        Ok(previous) => archive_revision(publication, previous.raw_payload, sealed).await?,
+        Err(Unreadable) => archive_unreadable(publication).await?,
+    }
 
     update_fields(publication, item, now).await?;
     // Plain or encrypted, as the linked case requires (#28); `sync_sealing` then covers the new revision.
     let content = PublicationContent {
-        case_number: publication.real_case_number(),
+        case_number: publication
+            .real_case_number()
+            .unwrap_or_else(|_| item.case_number.clone()),
         ..content_of(item)
     };
     publication.write_content(content, sealed).await?;
@@ -284,6 +293,20 @@ async fn archive_revision(
         sealed_payload: sealed.then(|| SealedPayload(previous_payload)),
         content_sha256: publication.content_sha256.clone(),
     })
+    .await?;
+    Ok(())
+}
+
+/// The revision keeps the bytes that no key opens: the content before the change may still be recovered (#519).
+async fn archive_unreadable(publication: &Publication) -> laravel::Result<()> {
+    let (firm_id, id) = (publication.firm_id, publication.id);
+    db::query!(
+        "INSERT INTO publication_revisions
+            (firm_id, publication_id, raw_payload, sealed_payload, content_sha256, created_at, updated_at)
+         SELECT firm_id, id, jsonb_build_object(), sealed_content, content_sha256, now(), now()
+         FROM publications WHERE firm_id = {firm_id} AND id = {id}"
+    )
+    .insert()
     .await?;
     Ok(())
 }

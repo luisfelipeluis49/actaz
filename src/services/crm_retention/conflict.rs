@@ -1,4 +1,4 @@
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, query};
 use laravel::time::civil::Date;
 use serde_json::json;
@@ -6,14 +6,14 @@ use serde_json::json;
 use crate::models::record_activity;
 use crate::services::crm_conflicts;
 use crate::support::civil_periods::add_years_cc132;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 use super::Basis;
 
-#[derive(db::FromRow)]
 struct Party {
     name: String,
     name_key: String,
-    document: Option<Encrypted<String>>,
+    document: Option<String>,
 }
 
 struct ConflictRecordInput<'a> {
@@ -58,13 +58,24 @@ pub(super) async fn keep_conflict(firm_id: i64, contact_id: i64, today: Date) ->
 }
 
 async fn load_opposing_parties(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<Party>> {
-    query!(
-        "SELECT p.name, p.name_key, p.document FROM opportunity_opposing_parties p
+    let rows = query!(
+        "SELECT p.id, p.name, p.name_key, p.document FROM opportunity_opposing_parties p
          JOIN opportunities o ON o.firm_id = p.firm_id AND o.id = p.opportunity_id
          WHERE o.firm_id = {firm_id} AND o.contact_id = {contact_id} ORDER BY p.id"
     )
-    .select_as::<Party>()
-    .await
+    .select_as::<(i64, String, String, LenientEncrypted<String>)>()
+    .await?;
+    let parties = rows.into_iter().map(|(id, name, name_key, document)| Party {
+        name,
+        name_key,
+        // The name goes on answering the conflict checks when no key opens the number.
+        document: document
+            .read("opportunity_opposing_parties", id)
+            .ok()
+            .flatten()
+            .cloned(),
+    });
+    Ok(parties.collect())
 }
 
 async fn has_issued_proposal(firm_id: i64, contact_id: i64) -> laravel::Result<bool> {
@@ -183,7 +194,7 @@ async fn save_conflict_record(input: ConflictRecordInput<'_>) -> laravel::Result
     let opposing_parties = parties
         .iter()
         .map(|party| {
-            let (document, document_index) = protect_document(firm_id, party.document.as_deref().map(String::as_str))?;
+            let (document, document_index) = protect_document(firm_id, party.document.as_deref())?;
             Ok(json!({"name_key": party.name_key, "document": document, "document_index": document_index}))
         })
         .collect::<laravel::Result<Vec<_>>>()?;
@@ -216,8 +227,8 @@ fn protect_document(firm_id: i64, document: Option<&str>) -> laravel::Result<(Op
 pub struct ConflictRecord {
     pub id: i64,
     pub kind: String,
-    pub subject_name: Encrypted<String>,
-    pub opposing_party_names: Encrypted<String>,
+    pub subject_name: LenientEncrypted<String>,
+    pub opposing_party_names: LenientEncrypted<String>,
     pub triage_date: Date,
     pub erased_on: Date,
 }

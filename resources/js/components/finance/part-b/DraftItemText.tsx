@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
 import { invoiceDocumentText as text } from '../../../i18n/invoice-document';
+import { unreadableText } from '../../../i18n/unreadable';
 import { Button, FormField, Textarea } from '../../ui';
 import { brDate, type DraftItem } from './invoicing-types';
 
@@ -29,7 +30,9 @@ function TextForm({ item, url, close }: { item: DraftItem; url: string; close: (
     const note = item.work_note;
     return (
         <form className="grid w-full gap-3" onSubmit={submit}>
-            {note && <WorkNote note={note} onUse={() => form.setData('text', note.slice(0, LONGEST))} />}
+            {note && note !== unreadableText.placeholder && (
+                <WorkNote note={note} onUse={() => form.setData('text', note.slice(0, LONGEST))} />
+            )}
             <FormField label={text.itemText} hint={text.itemTextHint} error={form.errors.text}>
                 <Textarea
                     rows={2}

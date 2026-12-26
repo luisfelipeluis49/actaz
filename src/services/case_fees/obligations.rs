@@ -171,7 +171,7 @@ pub async fn destaque_requests(firm_id: i64, case_id: i64) -> laravel::Result<Ve
             agreement_id: row.agreement_id,
             event_id: row.event_id,
             status: row.status,
-            lifting_reference: row.lifting_reference.as_str().to_owned(),
+            lifting_reference: shown(&row.lifting_reference, "case_fee_destaque_requests", row.id),
             ended_mandate_confirmed: row.ended_mandate_confirmed,
             ended_mandate: row.ended_mandate,
             issuance_already_recorded: row.issuance_already_recorded,

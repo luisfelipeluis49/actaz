@@ -8,6 +8,7 @@ use crate::common::members::{ADMIN_EMAIL, seeded_firm, seeded_user};
 mod fake_filer;
 mod lifecycle;
 mod security_and_sod;
+mod unreadable;
 
 pub const VALID_TJSP_CNJ: &str = "1000123-35.2024.8.26.0100";
 pub const VALID_TRT2_CNJ: &str = "0001234-32.2023.5.02.0001";

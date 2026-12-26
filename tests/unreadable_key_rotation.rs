@@ -1,5 +1,6 @@
 //! `sealed:rotate-keys` goes on after a stored value that no key opens, leaves it as it is and reports it (#519).
 
+use crate::common::encrypted::plain;
 use app::models::legal_case::CaseText;
 use app::models::{Contact, Deadline, Firm, FirmUser, LegalCase, Publication, WhatsappThread};
 use app::services::vault::{self, NewDocument};
@@ -302,12 +303,9 @@ async fn the_publications_and_filing_proofs_of_sealed_cases_rotate(app: Applicat
     // The file of the proof is not in the Vault yet, so the run is not complete (`key_rotation::losses`).
     app.command("sealed:rotate-keys").await.assert_exit_code(1);
 
-    let sealed = Publication::find_or_fail(publication.id)
-        .await?
-        .sealed_content
-        .expect("sealed");
+    let sealed = Publication::find_or_fail(publication.id).await?.sealed_content;
     assert!(!sealed.uses_previous_key());
-    assert_eq!(sealed.raw_text, "Teor sigiloso");
+    assert_eq!(plain(&sealed).expect("sealed").raw_text, "Teor sigiloso");
     let protocol =
         db::query!("SELECT protocol_number FROM filing_proofs WHERE firm_id = {firm_id} AND id = {proof_id}")
             .scalar::<Encrypted<String>>()

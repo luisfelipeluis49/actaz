@@ -1,4 +1,4 @@
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::civil;
 use serde_json::json;
@@ -8,11 +8,15 @@ use crate::models::{DISPOSE_PERMISSION, STATE_DESCARTADO, VaultDocument, record_
 use crate::services::crm_funnel::field_error;
 use crate::services::retention::{self, with_erasure};
 use crate::services::vault;
+use crate::support::lenient_encrypted::LenientEncrypted;
+
+const UNREADABLE_REASON: &str =
+    "O motivo deste pedido está ilegível, e o termo de eliminação não pode ser escrito. Recuse o pedido e abra outro.";
 
 #[derive(FromRow)]
 struct LockedReq {
     requested_by_id: Option<i64>,
-    reason_encrypted: Encrypted<String>,
+    reason_encrypted: LenientEncrypted<String>,
     status: String,
     revision: i64,
 }
@@ -237,7 +241,11 @@ async fn insert_disposal_term(
     actor_user_id: i64,
     term_items: Vec<serde_json::Value>,
 ) -> laravel::Result<i64> {
-    let reason_copy = crypt::encrypt_string(req.reason_encrypted.as_str())?;
+    let reason = req
+        .reason_encrypted
+        .read("vault_disposal_requests", request_id)
+        .map_err(|_| laravel::abort_with(422, UNREADABLE_REASON))?;
+    let reason_copy = crypt::encrypt_string(reason.map(String::as_str).unwrap_or_default())?;
     let items_json = serde_json::Value::Array(term_items);
     tx.query(
         "INSERT INTO vault_disposal_terms (

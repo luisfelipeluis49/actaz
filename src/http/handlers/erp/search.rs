@@ -138,5 +138,14 @@ async fn documents(user: &User, firm_id: i64, words: &[String]) -> laravel::Resu
         href: format!("/erp/juridico/documentos?documento={}", document.id),
         is_sealed: false,
     };
-    Ok(found.into_iter().map(hit).collect())
+    let mut hits: Vec<Hit> = found.hits.into_iter().map(hit).collect();
+    if found.has_unreadable_titles {
+        hits.push(Hit {
+            label: "Há documentos com o título ilegível".to_owned(),
+            detail: Some("Eles não puderam ser buscados. Fale com o suporte.".to_owned()),
+            href: "/erp/juridico/documentos".to_owned(),
+            is_sealed: false,
+        });
+    }
+    Ok(hits)
 }

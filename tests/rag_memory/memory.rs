@@ -2,6 +2,7 @@ use super::{
     PREVIOUS_KEY, RagFixture, RecordingLlmProvider, app_with_ai_enabled, app_with_previous_key,
     firm_memory_chunk_count, memory_exists, seed_approved_memory, setup_fixture,
 };
+use crate::common::encrypted::text;
 use app::models::firm_memory::{SCOPE_FIRM, SCOPE_PERSONAL, STATUS_PROPOSED, STATUS_REJECTED};
 use app::models::{Firm, FirmMemory, LegalCase, RagChunk};
 use app::services::agents::{DEFAULT_EMBEDDING_DIMENSIONS, FakeLlmProvider};
@@ -185,9 +186,9 @@ async fn assert_key_rotation_reencrypts_memory_and_chunks(
     assert!(!mem_after.title_encrypted.uses_previous_key());
     assert!(!mem_after.content_encrypted.uses_previous_key());
     assert!(!chunk_after.content_encrypted.uses_previous_key());
-    assert_eq!(mem_after.title_encrypted.as_str(), "Título sob chave antiga");
-    assert_eq!(mem_after.content_encrypted.as_str(), "Memória sob chave antiga");
-    assert_eq!(chunk_after.content_encrypted.as_str(), "Chunk sob chave antiga");
+    assert_eq!(text(&mem_after.title_encrypted), "Título sob chave antiga");
+    assert_eq!(text(&mem_after.content_encrypted), "Memória sob chave antiga");
+    assert_eq!(text(&chunk_after.content_encrypted), "Chunk sob chave antiga");
 
     Ok(())
 }

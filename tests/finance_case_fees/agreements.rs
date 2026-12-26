@@ -19,7 +19,7 @@ async fn agreement_versions_are_append_only_and_retention_is_decryptable(_: Appl
     Ok(())
 }
 
-fn contract_v1_input(
+pub(super) fn contract_v1_input(
     case_id: i64,
     client_id: i64,
     membership_id: i64,

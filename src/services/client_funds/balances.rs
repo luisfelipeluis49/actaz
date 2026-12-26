@@ -119,8 +119,8 @@ pub async fn fee_authorizations(firm_id: i64) -> laravel::Result<Vec<FeeAuthoriz
         client_name: String,
         legal_case_id: Option<i64>,
         kind: String,
-        document_reference: Encrypted<String>,
-        clause: Option<Encrypted<String>>,
+        document_reference: LenientEncrypted<String>,
+        clause: LenientEncrypted<String>,
         signed_on: Option<String>,
         revoked_at: Option<String>,
     }
@@ -128,7 +128,7 @@ pub async fn fee_authorizations(firm_id: i64) -> laravel::Result<Vec<FeeAuthoriz
         FROM fee_retention_authorizations a JOIN contacts c ON c.firm_id=a.firm_id AND c.id=a.contact_id WHERE a.firm_id={firm_id} ORDER BY a.created_at DESC,a.id DESC")
         .select_as::<StoredAuthorization>().await?.into_iter().map(|row| Ok(FeeAuthorizationRow {
             id:row.id,contact_id:row.contact_id,client_name:row.client_name,legal_case_id:row.legal_case_id,
-            kind:row.kind,document_reference:row.document_reference.as_str().to_owned(),
-            clause:row.clause.map(|value|value.as_str().to_owned()),signed_on:row.signed_on,revoked:row.revoked_at.is_some(),
+            kind:row.kind,document_reference:shown(&row.document_reference,queries::AUTHORIZATIONS,row.id),
+            clause:row.clause.shown(queries::AUTHORIZATIONS,row.id),signed_on:row.signed_on,revoked:row.revoked_at.is_some(),
         })).collect()
 }

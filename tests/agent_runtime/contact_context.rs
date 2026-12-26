@@ -7,6 +7,7 @@ use super::seed::{
     seed_proposal, seed_run, seed_session, seed_subtask, send,
 };
 use super::{app_with_gemini, enable_erp_ai, setup_firm_and_admin};
+use crate::common::encrypted::text;
 use app::config::filesystems::VAULT_DISK;
 use app::models::{
     AgentProposal, AgentRun, AgentRunAttachment, AgentSession, AgentSubtask, Contact, Firm, LegalCase, User,
@@ -264,11 +265,11 @@ async fn a_merge_moves_the_conversations_to_the_kept_contact(app: Application) -
 /// Nothing about the contact is left in the three runs, and nothing of them can go on.
 async fn assert_work_erased(app: &Application, user: &User, runs: &[AgentRun; 3], left: &str) -> laravel::Result<()> {
     let session = AgentSession::find_or_fail(runs[0].session_id).await?;
-    assert_eq!((session.contact_id, session.title_encrypted.as_str()), (None, left));
+    assert_eq!((session.contact_id, text(&session.title_encrypted)), (None, left));
     for (run, status) in runs.iter().zip(["completed", "cancelled", "cancelled"]) {
         let after = AgentRun::find_or_fail(run.id).await?;
         assert_eq!((after.contact_id, after.status.as_str()), (None, status));
-        assert_eq!(after.prompt_encrypted.as_str(), left);
+        assert_eq!(text(&after.prompt_encrypted), left);
         assert!(after.answer_encrypted.is_none() && after.plan_json_encrypted.is_none());
     }
     let step = AgentSubtask::query()
@@ -276,7 +277,7 @@ async fn assert_work_erased(app: &Application, user: &User, runs: &[AgentRun; 3]
         .first_or_fail()
         .await?;
     assert_eq!(
-        (step.status.as_str(), step.objective_encrypted.as_str()),
+        (step.status.as_str(), text(&step.objective_encrypted)),
         ("failed", left)
     );
     let proposal = AgentProposal::query()
@@ -285,7 +286,7 @@ async fn assert_work_erased(app: &Application, user: &User, runs: &[AgentRun; 3]
         .await?;
     assert_eq!((proposal.status.as_str(), proposal.decided_by_id), ("rejected", None));
     assert_eq!(
-        (proposal.title_encrypted.as_str(), proposal.payload_encrypted.as_str()),
+        (text(&proposal.title_encrypted), text(&proposal.payload_encrypted)),
         (left, left)
     );
     let shown = panel(app, user).await;
@@ -320,7 +321,7 @@ async fn erasing_a_lead_erases_the_assistant_work_about_them(app: Application) -
     assert!(erased.erased_at.is_some() && erased.title_encrypted.is_empty());
     disk.assert_missing(&document.storage_path).await;
     let untouched = AgentRun::find_or_fail(bystander.id).await?;
-    assert_eq!(untouched.prompt_encrypted.as_str(), "Pedido de teste");
+    assert_eq!(text(&untouched.prompt_encrypted), "Pedido de teste");
     Ok(())
 }
 

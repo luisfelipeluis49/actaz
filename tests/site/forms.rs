@@ -1,3 +1,4 @@
+use crate::common::encrypted::plain;
 use app::models::{Contact, contact_consent::ConsentPurpose};
 use app::services::contact_intake::current_consent;
 use laravel::testing::prelude::*;
@@ -73,9 +74,9 @@ async fn assert_consent_evidence(lead: &Contact) -> laravel::Result<()> {
         text["service_sensitive_data"].as_str().unwrap().as_bytes(),
     ));
     assert_eq!(evidence.text_hash, expected_hash);
-    assert_eq!(evidence.ip_address.as_deref().map(String::as_str), Some("192.0.2.7"));
+    assert_eq!(plain(&evidence.ip_address).map(String::as_str), Some("192.0.2.7"));
     assert_eq!(
-        evidence.user_agent.as_deref().map(String::as_str),
+        plain(&evidence.user_agent).map(String::as_str),
         Some("ActaZ test browser")
     );
     Ok(())

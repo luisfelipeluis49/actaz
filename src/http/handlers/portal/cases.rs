@@ -96,7 +96,7 @@ async fn portal_movements(
                 & Publication::legal_case_id.eq(Some(case_id))
                 & Publication::portal_visible.eq(true)
                 & Publication::portal_summary_approved_at.is_not_null()
-                & Publication::portal_summary_encrypted.is_not_null(),
+                & Publication::portal_summary_encrypted.expr().is_not_null(),
         )
         .order_by(Publication::availability_date.desc())
         .order_by(Publication::id.desc())
@@ -106,7 +106,7 @@ async fn portal_movements(
     Ok(publications
         .into_iter()
         .filter_map(|p| {
-            let summary = p.portal_summary_encrypted.as_ref()?.as_str().to_string();
+            let summary = p.portal_summary_encrypted.for_client("publications", p.id)?;
             Some(PortalMovementView {
                 id: p.id,
                 availability_date: p.availability_date,
@@ -147,20 +147,20 @@ async fn portal_deadlines(
     Ok(deadlines.into_iter().map(deadline_view).collect())
 }
 
+const REQUIREMENTS: &str = "document_requirements";
+
 fn document_request_view(r: DocumentRequirement, own_files: Vec<PortalOwnFileView>) -> PortalDocumentRequestView {
     let can_upload = portal::OPEN_REQUEST_STATUSES.contains(&r.status.as_str());
     let client_message = if matches!(r.status.as_str(), "requer_atencao" | "recusado") {
-        r.portal_client_message_encrypted
-            .as_ref()
-            .map(|m| m.as_str().to_string())
+        r.portal_client_message_encrypted.for_client(REQUIREMENTS, r.id)
     } else {
         None
     };
     PortalDocumentRequestView {
         id: r.id,
-        label: r.label_encrypted.as_str().to_string(),
+        label: r.label_encrypted.for_client(REQUIREMENTS, r.id).unwrap_or_default(),
         expected_kind_label: expected_kind_label_pt(&r.expected_kind),
-        instruction: r.portal_instruction_encrypted.as_ref().map(|i| i.as_str().to_string()),
+        instruction: r.portal_instruction_encrypted.for_client(REQUIREMENTS, r.id),
         due_on: r.portal_due_on,
         status_label: requirement_portal_status_pt(&r.status),
         client_message,
@@ -204,7 +204,7 @@ async fn portal_explanations(
                 & CaseActExplanation::contact_id.eq(Some(client.contact.id))
                 & CaseActExplanation::portal_visible.eq(true)
                 & CaseActExplanation::status.is_in(vec![STATUS_APPROVED.to_string(), STATUS_SENT.to_string()])
-                & CaseActExplanation::approved_text_encrypted.is_not_null(),
+                & CaseActExplanation::approved_text_encrypted.expr().is_not_null(),
         )
         .order_by(CaseActExplanation::act_date.desc())
         .order_by(CaseActExplanation::id.desc())
@@ -214,7 +214,7 @@ async fn portal_explanations(
     Ok(rows
         .into_iter()
         .filter_map(|e| {
-            let explanation = e.approved_text_encrypted.as_ref()?.as_str().to_string();
+            let explanation = e.approved_text_encrypted.for_client("case_act_explanations", e.id)?;
             Some(PortalCaseActExplanationView {
                 id: e.id,
                 source_kind: e.source_kind,

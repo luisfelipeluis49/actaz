@@ -33,18 +33,21 @@ fn stored_citations(run: &AgentRun, is_redacted: bool) -> StoredCitations {
     if is_redacted {
         return StoredCitations::default();
     }
-    run.citations_json_encrypted
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or_default()
+    match run.citations_json() {
+        Ok(raw) => raw.and_then(|raw| serde_json::from_str(raw).ok()).unwrap_or_default(),
+        // Nobody can tell what the answer rests on, so the page warns as for an answer without sources (#519).
+        Err(_) => StoredCitations {
+            has_uncited_claims: true,
+            ..StoredCitations::default()
+        },
+    }
 }
 
 fn redacted_answer(run: &AgentRun, is_redacted: bool) -> Option<&str> {
     if is_redacted {
-        run.answer_encrypted.as_ref().map(|_| REDACTED_CASE_PLACEHOLDER)
-    } else {
-        run.answer_encrypted.as_deref().map(String::as_str)
+        return run.answer_encrypted.is_some().then_some(REDACTED_CASE_PLACEHOLDER);
     }
+    run.answer().unwrap_or(Some(UNREADABLE_TEXT))
 }
 
 fn attach_workflow_fields(value: &mut Value, run: &AgentRun) {
@@ -73,9 +76,10 @@ fn run_json(run: AgentRun, parts: RunParts, now: Timestamp) -> Value {
     let mut item = json!({
         "id": run.id,
         "status": run.status,
-        "prompt": run.prompt_encrypted.as_str(),
+        "prompt": shown(&run.prompt_encrypted, "agent_runs", run.id),
         "plan_revision": run.plan_revision,
         "plan": plan_items(&run, is_redacted),
+        "plan_unreadable": run.plan_json_encrypted.is_unreadable(),
         "plan_revisions": parts.revisions.into_iter().map(revision_item).collect::<Vec<_>>(),
         "proposals": proposals.map(|(p, url)| proposal_item(p, url, is_redacted)).collect::<Vec<_>>(),
         "answer": redacted_answer(&run, is_redacted),
@@ -151,17 +155,24 @@ fn agent_label(agent_type: &str) -> &'static str {
 }
 
 fn subtask_item(st: AgentSubtask, activity: Vec<Value>, is_redacted: bool) -> Value {
+    let hidden = || REDACTED_CASE_PLACEHOLDER.to_owned();
+    let objective = if is_redacted {
+        hidden()
+    } else {
+        shown(&st.objective_encrypted, "agent_subtasks", st.id)
+    };
+    let output = if is_redacted {
+        st.output_encrypted.is_some().then(hidden)
+    } else {
+        st.output_encrypted.shown("agent_subtasks", st.id)
+    };
     json!({
         "id": st.id,
         "agent_type": st.agent_type,
         "agent_label": agent_label(&st.agent_type),
         "status": st.status,
-        "objective": if is_redacted { REDACTED_CASE_PLACEHOLDER } else { st.objective_encrypted.as_str() },
-        "output": if is_redacted {
-            st.output_encrypted.as_ref().map(|_| REDACTED_CASE_PLACEHOLDER)
-        } else {
-            st.output_encrypted.as_deref().map(String::as_str)
-        },
+        "objective": objective,
+        "output": output,
         "error_message": st.error_message,
         "steps_used": st.steps_used,
         "tokens_used": st.tokens_used,
@@ -172,8 +183,9 @@ fn subtask_item(st: AgentSubtask, activity: Vec<Value>, is_redacted: bool) -> Va
 }
 
 fn plan_items(run: &AgentRun, is_redacted: bool) -> Vec<Value> {
-    run.plan_json_encrypted
-        .as_deref()
+    run.plan_json()
+        .ok()
+        .flatten()
         .and_then(|raw| serde_json::from_str::<Vec<SubtaskPlan>>(raw).ok())
         .unwrap_or_default()
         .into_iter()
@@ -200,8 +212,9 @@ fn answer_lint_hints(run: &AgentRun, is_redacted: bool) -> Vec<DraftLintHint> {
     if is_redacted {
         return Vec::new();
     }
-    run.answer_encrypted
-        .as_deref()
+    run.answer()
+        .ok()
+        .flatten()
         .map(|answer| draft_lint::lint_pt_br(answer, &DraftLintConfig::default()))
         .unwrap_or_default()
 }
@@ -217,11 +230,25 @@ fn proposal_lint_hints(kind: &str, payload: &Value, is_redacted: bool) -> Vec<Dr
         .unwrap_or_default()
 }
 
+/// The card shows no facts of a payload that is hidden or cannot be opened.
+fn proposal_payload(p: &AgentProposal, is_redacted: bool) -> Value {
+    if is_redacted {
+        return json!({ "redacted": REDACTED_CASE_PLACEHOLDER });
+    }
+    match p.payload_encrypted.read("agent_proposals", p.id) {
+        Ok(raw) => raw
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_else(|| json!({})),
+        Err(_) => json!({ "redacted": UNREADABLE_TEXT }),
+    }
+}
+
 fn proposal_item(p: AgentProposal, executed_url: Option<String>, is_redacted: bool) -> Value {
-    let payload: Value = if is_redacted {
-        json!({ "redacted": REDACTED_CASE_PLACEHOLDER })
+    let payload = proposal_payload(&p, is_redacted);
+    let title = if is_redacted {
+        REDACTED_CASE_PLACEHOLDER.to_owned()
     } else {
-        serde_json::from_str(p.payload_encrypted.as_str()).unwrap_or_else(|_| json!({}))
+        shown(&p.title_encrypted, "agent_proposals", p.id)
     };
     let draft_lint_hints = proposal_lint_hints(&p.kind, &payload, is_redacted);
     json!({
@@ -230,7 +257,7 @@ fn proposal_item(p: AgentProposal, executed_url: Option<String>, is_redacted: bo
         "agent_label": agent_label(&p.agent_type),
         "kind": p.kind,
         "status": p.status,
-        "title": if is_redacted { REDACTED_CASE_PLACEHOLDER } else { p.title_encrypted.as_str() },
+        "title": title,
         "legal_case_id": p.legal_case_id,
         "payload": payload,
         "draft_lint_hints": draft_lint_hints,

@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { formatDateBr, lgpdText } from '../../../i18n/lgpd';
+import { unreadableText } from '../../../i18n/unreadable';
 import {
     Button,
     FormField,
@@ -68,7 +69,12 @@ function AloneReason(props: { value: string; onChange: (value: string) => void; 
     );
 }
 
-function DecisionFields(props: { choice: Choice; reason: string; onReason: (value: string) => void }) {
+function DecisionFields(props: {
+    choice: Choice;
+    reason: string;
+    onReason: (value: string) => void;
+    reasonHint?: string;
+}) {
     const { choice, reason, onReason } = props;
     return (
         <div className="grid gap-3 sm:grid-cols-2">
@@ -79,7 +85,7 @@ function DecisionFields(props: { choice: Choice; reason: string; onReason: (valu
                     options={DECISIONS}
                 />
             </FormField>
-            <FormField id="del-reason" label="Motivo legal (obrigatório em retenção/recusa)">
+            <FormField id="del-reason" label="Motivo legal (obrigatório em retenção/recusa)" hint={props.reasonHint}>
                 <Input
                     value={reason}
                     onChange={(e) => onReason(e.target.value)}
@@ -110,6 +116,7 @@ function DeletionForm({ request, choice }: { request: LgpdRequestDetail; choice:
                 choice={choice}
                 reason={form.data.reason}
                 onReason={(value) => form.setData('reason', value)}
+                reasonHint={request.decision_reason_unreadable ? unreadableText.fieldHint : undefined}
             />
             {request.decides_alone && (
                 <AloneReason

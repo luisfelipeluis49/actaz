@@ -84,8 +84,8 @@ struct RevisionEntry<'a> {
     run_id: i64,
     revision: i64,
     action: &'a str,
-    before: Option<String>,
-    after: String,
+    before: LenientEncrypted<String>,
+    after: LenientEncrypted<String>,
     now: laravel::time::Timestamp,
 }
 
@@ -198,6 +198,7 @@ async fn save_edited_plan(
         ensure_decidable(&run, input.plan_revision, EDIT_MESSAGES)?;
         let validated_plan = validate_plan(input.subtasks, run.workflow_key.as_deref(), workflows_enabled)?;
         let after_json = serde_json::to_string(&validated_plan).map_err(|_| laravel::abort(500))?;
+        let new_plan = encrypted_plan(after_json).await?;
         let (next_revision, now) = (run.plan_revision + 1, laravel::now().timestamp());
         record_revision(RevisionEntry {
             firm_id,
@@ -205,13 +206,13 @@ async fn save_edited_plan(
             run_id: run.id,
             revision: next_revision,
             action: "edited",
-            before: run.plan_json_encrypted.as_deref().map(|s| s.to_string()),
-            after: after_json.clone(),
+            before: run.plan_json_encrypted.clone(),
+            after: new_plan.clone(),
             now,
         })
         .await?;
         update!(run {
-            plan_json_encrypted: Some(after_json),
+            plan_json_encrypted: new_plan,
             plan_revision: next_revision,
             updated_at: now,
         })
@@ -287,7 +288,7 @@ async fn approve_run(
         if run.workflow_key.is_some() && !workflows_enabled {
             return Err(invalid_field("plan", WORKFLOW_DISABLED_MSG));
         }
-        let plan_json = executable_plan_json(&run, workflows_enabled)?;
+        ensure_executable_plan(&run, workflows_enabled)?;
         let (next_revision, now) = (run.plan_revision + 1, laravel::now().timestamp());
         record_revision(RevisionEntry {
             firm_id,
@@ -295,8 +296,8 @@ async fn approve_run(
             run_id: run.id,
             revision: next_revision,
             action: "approved",
-            before: Some(plan_json.clone()),
-            after: plan_json,
+            before: run.plan_json_encrypted.clone(),
+            after: run.plan_json_encrypted.clone(),
             now,
         })
         .await?;
@@ -313,14 +314,15 @@ async fn approve_run(
     .await
 }
 
+const UNREADABLE_PLAN: &str = "O plano guardado está ilegível. Cancele-o e faça o pedido de novo.";
+
 /// The stored plan of a run about to execute; it must exist and be valid.
-fn executable_plan_json(run: &AgentRun, workflows_enabled: bool) -> laravel::Result<String> {
+fn ensure_executable_plan(run: &AgentRun, workflows_enabled: bool) -> laravel::Result<()> {
     let plan_json = run
-        .plan_json_encrypted
-        .as_deref()
-        .map(|s| s.to_string())
+        .plan_json()
+        .map_err(|_| invalid_field("plan", UNREADABLE_PLAN))?
         .ok_or_else(|| invalid_field("plan", "Plano ausente para execução."))?;
-    let parsed = serde_json::from_str::<Vec<SubtaskPlan>>(&plan_json)
+    let parsed = serde_json::from_str::<Vec<SubtaskPlan>>(plan_json)
         .map_err(|_| invalid_field("plan", "Plano inválido para execução."))?;
     if parsed.is_empty() || parsed.len() > MAX_SUBTASKS {
         return Err(invalid_field("plan", "O plano deve conter entre 1 e 4 subtarefas."));
@@ -328,7 +330,7 @@ fn executable_plan_json(run: &AgentRun, workflows_enabled: bool) -> laravel::Res
     for item in &parsed {
         ensure_subagent_allowed(item.agent_type, run.workflow_key.as_deref(), workflows_enabled)?;
     }
-    Ok(plan_json)
+    Ok(())
 }
 
 pub async fn cancel_plan(
@@ -352,11 +354,16 @@ const CANCEL_MESSAGES: [&str; 2] = [
     "Este plano já foi alterado em outra aba. Recarregue a página.",
 ];
 
-fn stored_plan_or_empty(run: &AgentRun) -> String {
-    run.plan_json_encrypted
-        .as_deref()
-        .map_or("[]", |s| s.as_str())
-        .to_string()
+/// The plan as it is stored, also one that no key opens: the history keeps its bytes.
+async fn stored_plan_or_empty(run: &AgentRun) -> laravel::Result<LenientEncrypted<String>> {
+    if run.plan_json_encrypted.is_some() {
+        return Ok(run.plan_json_encrypted.clone());
+    }
+    encrypted_plan("[]".to_owned()).await
+}
+
+async fn encrypted_plan(plan_json: String) -> laravel::Result<LenientEncrypted<String>> {
+    LenientEncrypted::default().after_form(Some(plan_json)).await
 }
 
 async fn cancel_run(
@@ -369,7 +376,7 @@ async fn cancel_run(
     db::transaction(async |tx| {
         let mut run = lock_run(tx, firm_id, session_id, run_id).await?;
         ensure_decidable(&run, expected_revision, CANCEL_MESSAGES)?;
-        let plan_json = stored_plan_or_empty(&run);
+        let plan_json = stored_plan_or_empty(&run).await?;
         let (next_revision, now) = (run.plan_revision + 1, laravel::now().timestamp());
         record_revision(RevisionEntry {
             firm_id,
@@ -377,7 +384,7 @@ async fn cancel_run(
             run_id: run.id,
             revision: next_revision,
             action: "cancelled",
-            before: Some(plan_json.clone()),
+            before: plan_json.clone(),
             after: plan_json,
             now,
         })

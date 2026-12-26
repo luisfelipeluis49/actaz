@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 use serde::Serialize;
 
@@ -23,6 +23,7 @@ use crate::services::agents::{
     EmbeddingPurpose, EmbeddingRequest, LlmProvider, MessageRole, ModelTier,
 };
 use crate::services::vault;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub mod jobs;
 mod maintenance;
@@ -84,8 +85,20 @@ struct RawChunkRow {
     source_id: i64,
     chunk_index: i32,
     legal_case_id: Option<i64>,
-    content_encrypted: Encrypted<String>,
+    content_encrypted: LenientEncrypted<String>,
     distance: f64,
+}
+
+impl RawChunkRow {
+    /// The text of the chunk. One that no key opens is left out of the results: they go to the AI, and the document it
+    /// comes from is still in its own list (#519).
+    fn text(&self) -> Option<String> {
+        self.content_encrypted
+            .read("rag_chunks", self.id)
+            .ok()
+            .flatten()
+            .cloned()
+    }
 }
 
 pub fn default_dimensions() -> u16 {

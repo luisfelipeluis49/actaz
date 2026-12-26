@@ -14,6 +14,7 @@ mod http;
 mod lifecycle;
 mod privacy;
 mod sweep;
+mod unreadable;
 
 const DEFAULT_LEADS: [i64; 4] = [1, 7, 15, 30];
 

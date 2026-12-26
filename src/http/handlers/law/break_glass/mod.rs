@@ -17,6 +17,7 @@ use crate::models::{
     BreakGlassRequest, BreakGlassRequestPolicy, CaseMember, ConfidentialAccessLog, ConfidentialAccessLogPolicy,
     InAppNotification, LEVEL_CONFIDENCIAL, LegalCase, User, record_activity,
 };
+use crate::support::lenient_encrypted::{NotThePlaceholder, shown};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -24,7 +25,8 @@ pub struct RequestBreakGlassInput {
     #[validate(
         required.message("Informe a justificativa do acesso emergencial."),
         min_length(10).message("A justificativa deve ter pelo menos :min caracteres."),
-        max_length(2000).message("Use no máximo :max caracteres.")
+        max_length(2000).message("Use no máximo :max caracteres."),
+        NotThePlaceholder
     )]
     pub justification: String,
 }
@@ -36,7 +38,7 @@ pub struct DecideBreakGlassInput {
     pub expected_revision: i64,
     #[validate(min_value(1), max_value(72))]
     pub duration_hours: Option<i64>,
-    #[validate(max_length(500))]
+    #[validate(max_length(500), NotThePlaceholder)]
     pub note: Option<String>,
 }
 
@@ -235,7 +237,7 @@ async fn request_row(r: BreakGlassRequest, can_decide: bool, now_secs: i64) -> l
         legal_case_id: r.legal_case_id,
         requester_user_id: r.requester_user_id,
         requester_name,
-        justification: r.justification_encrypted.as_str().to_string(),
+        justification: shown(&r.justification_encrypted, "break_glass_requests", r.id),
         status: if is_expired {
             "expired".to_string()
         } else {

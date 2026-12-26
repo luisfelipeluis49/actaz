@@ -25,6 +25,9 @@ pub const UNREADABLE_TEXT: &str = "Texto ilegível: fale com o suporte";
 /// In what leaves the system for the person themselves (an export, a table), in the place of such a value.
 pub const NOT_READABLE: &str = "Este dado está guardado, mas não pôde ser lido.";
 
+/// What a client reads in the place of such a value: the fault is ours, so the words say whom to ask.
+pub const UNAVAILABLE_TO_CLIENT: &str = "Texto indisponível no momento. Fale com o escritório.";
+
 const PLACEHOLDER_REFUSED: &str = "Estas palavras são o aviso de um texto ilegível. Digite outro texto.";
 
 /// The values already in the log of this process, so that a page that is opened again and again does not fill it.
@@ -95,6 +98,14 @@ impl LenientEncrypted<String> {
         }
     }
 
+    /// The text for the portal of the client.
+    pub fn for_client(&self, table: &'static str, id: i64) -> Option<String> {
+        match self.read(table, id) {
+            Ok(text) => text.cloned(),
+            Err(Unreadable) => Some(UNAVAILABLE_TO_CLIENT.to_owned()),
+        }
+    }
+
     /// The text for something that leaves the system: it says that the value could not be read, in other words than
     /// the page.
     pub fn exported(&self, table: &'static str, id: i64) -> Option<String> {
@@ -126,6 +137,16 @@ impl<T: Encryptable + PartialEq> LenientEncrypted<T> {
 /// [`LenientEncrypted::exported`] for a column that is never NULL.
 pub fn exported(text: &LenientEncrypted<String>, table: &'static str, id: i64) -> String {
     text.exported(table, id).unwrap_or_default()
+}
+
+/// A text that [`shown`] made for a page, for something that leaves the system: `instead` stands in the place of the
+/// words of the page.
+pub fn outside(text: String, instead: &str) -> String {
+    if is_placeholder(&text) {
+        instead.to_owned()
+    } else {
+        text
+    }
 }
 
 /// One line in the log for each record and process: table and ID, never content. For a value that another type holds,

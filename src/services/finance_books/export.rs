@@ -1,10 +1,10 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use serde_json::json;
 
 use super::*;
 use crate::models::LegalCase;
 use crate::services::finance;
+use crate::support::lenient_encrypted::{LenientEncrypted, exported};
 
 #[derive(FromRow)]
 struct ExportLedgerRow {
@@ -19,7 +19,7 @@ struct ExportLedgerRow {
     case_reference: Option<String>,
     sealed: bool,
     case_id: Option<i64>,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
 }
 
 #[derive(FromRow)]
@@ -36,7 +36,7 @@ struct ExportTitleRow {
     status: String,
     sealed: bool,
     case_id: Option<i64>,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
 }
 
 const RESTRICTED_LABEL: &str = "Processo restrito";
@@ -99,7 +99,7 @@ fn ledger_line(row: ExportLedgerRow, visible: bool) -> String {
     let description = if restricted {
         RESTRICTED_LABEL
     } else {
-        row.description.as_str()
+        &exported(&row.description, "finance_entries", row.id)
     };
     let case_reference = if restricted {
         RESTRICTED_LABEL.to_owned()
@@ -195,7 +195,7 @@ fn title_line(row: &ExportTitleRow, restricted: bool) -> String {
     let description = if restricted {
         RESTRICTED_LABEL
     } else {
-        row.description.as_str()
+        &exported(&row.description, "finance_titles", row.id)
     };
     let document_number = if restricted {
         ""

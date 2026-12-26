@@ -27,7 +27,7 @@ pub(super) async fn upload(
         .get("title")
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| req.label_encrypted.as_str().to_string());
+        .unwrap_or_else(|| req.label_or_kind());
     if title.chars().count() > 255 {
         return Err(field_error("title", "Use até 255 caracteres."));
     }
@@ -150,7 +150,10 @@ pub(super) async fn decide(
     user.authorize(DocumentRequirementPolicy::decide, &req).await?;
 
     let status = decision_status(&input.status)?;
-    let review_notes = validated_notes(input.notes.as_deref())?;
+    let review_notes = req
+        .review_notes_encrypted
+        .after_form(validated_notes(input.notes.as_deref())?)
+        .await?;
 
     update!(req {
         status: status.to_string(),

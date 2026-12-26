@@ -3,6 +3,7 @@ use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::Value;
 
+use super::connections::is_webhook_token;
 use super::{Connection, HmacSha256, PaymentProvider, process_webhook};
 
 pub async fn submit_webhook(public_id: &str, token: &str, payload: Value) -> laravel::Result<()> {
@@ -13,7 +14,7 @@ pub async fn submit_webhook(public_id: &str, token: &str, payload: Value) -> lar
 pub async fn authenticate_webhook(public_id: &str, token: &str) -> laravel::Result<Connection> {
     let connection = db::query!("SELECT id,public_id::text AS public_id,firm_id,provider,environment,credentials_encrypted,webhook_token_encrypted,settlement_account_id,provider_account_id,credential_version,status FROM payment_provider_connections WHERE public_id::text={public_id}")
         .select_one_as::<Connection>().await?.ok_or_else(|| laravel::abort(401))?;
-    if connection.provider != "asaas" || !constant_time_token_eq(connection.webhook_token_encrypted.as_str(), token) {
+    if connection.provider != "asaas" || !is_webhook_token(&connection, token) {
         return Err(laravel::abort(401));
     }
     Ok(connection)

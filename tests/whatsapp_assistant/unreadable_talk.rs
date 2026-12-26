@@ -7,8 +7,11 @@ use laravel::testing::prelude::*;
 use serde_json::json;
 
 use super::app_with_whatsapp_and_gemini;
-use super::kept_apart::{ANSWER, PHONE, Talk};
+use super::kept_apart::{ANSWER, Talk};
 use crate::common::encrypted::{NOT_READABLE, PLACEHOLDER, lose, stored, text};
+
+/// `PHONE` as the conversation keeps it.
+const SAVED_PHONE: &str = "+5511966665555";
 
 async fn thread(talk: &Talk) -> laravel::Result<WhatsappThread> {
     WhatsappThread::query()
@@ -37,10 +40,22 @@ async fn send(talk: &Talk, thread_id: i64, body: &str) -> laravel::testing::Test
         .await
 }
 
+async fn the_lost_thread_opens(talk: &Talk, thread_id: i64) {
+    talk.app
+        .get(format!("/erp/crm/whatsapp/{thread_id}"))
+        .acting_as(&talk.admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("active_thread.display_name", PLACEHOLDER)
+        .equals("active_thread.phone", PLACEHOLDER)
+        .equals("active_thread.number_left", false);
+}
+
 #[laravel::test(app = app_with_whatsapp_and_gemini)]
 async fn the_inbox_opens_and_names_what_is_lost(app: Application) -> laravel::Result<()> {
     let talk = Talk::start(app).await?;
-    talk.asks(1, "Como está meu processo?", ANSWER).await;
+    talk.asks(0, "Como está meu processo?", ANSWER).await;
     let healthy = thread(&talk).await?;
     let message = WhatsappMessage::query()
         .filter(WhatsappMessage::thread_id.eq(healthy.id) & WhatsappMessage::direction.eq("inbound"))
@@ -60,24 +75,15 @@ async fn the_inbox_opens_and_names_what_is_lost(app: Application) -> laravel::Re
     let props = page.assert_inertia();
     props
         .has_count("threads", 2)
-        .equals("active_thread.phone", PHONE)
+        .equals("active_thread.phone", SAVED_PHONE)
         .equals("messages.0.body", PLACEHOLDER)
         .equals("messages.1.body", "Seu processo está em andamento.");
     page.assert_see("Carlos Cliente");
 
-    talk.app
-        .get(format!("/erp/crm/whatsapp/{}", lost.id))
-        .acting_as(&talk.admin)
-        .await
-        .assert_ok()
-        .assert_inertia()
-        .equals("active_thread.display_name", PLACEHOLDER)
-        .equals("active_thread.phone", PLACEHOLDER)
-        .equals("active_thread.number_left", false);
-
+    the_lost_thread_opens(&talk, lost.id).await;
     let exported = retention::export_for_contact(talk.firm.id, talk.client.id).await?;
     assert_eq!(exported[0].messages[0].body, NOT_READABLE);
-    assert_eq!(exported[0].phone, PHONE);
+    assert_eq!(exported[0].phone, SAVED_PHONE);
     Ok(())
 }
 
@@ -98,7 +104,7 @@ async fn a_lost_number_stops_only_the_sending_and_comes_back(app: Application) -
     let (_, answer) = talk.asks(2, "E agora?", ANSWER).await;
     assert_eq!(answer, "Seu processo está em andamento.");
     let after = thread(&talk).await?;
-    assert_eq!((after.id, text(&after.phone_encrypted)), (id, PHONE));
+    assert_eq!((after.id, text(&after.phone_encrypted)), (id, SAVED_PHONE));
     let left = ActivityLog::query()
         .filter(ActivityLog::action.eq("whatsapp.thread.number_left"))
         .count()

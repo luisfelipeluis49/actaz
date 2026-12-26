@@ -352,3 +352,29 @@ async fn the_record_of_an_ex_client_keeps_the_registered_document(_: Application
     assert_eq!(kept, [(Some(index),), (None,)]);
     Ok(())
 }
+
+/// The conflict check goes on finding the other side by its name when no key opens the number (#519).
+#[laravel::test]
+async fn an_unreadable_number_of_the_other_side_does_not_stop_the_deletion(app: Application) -> laravel::Result<()> {
+    let firm_id = seed().await?;
+    let admin = member("admin").await?;
+    let (id, opportunity) = contact(firm_id, "lost").await?;
+    let number = crate::common::encrypted::lost()?;
+    query!(
+        "INSERT INTO opportunity_opposing_parties (firm_id, opportunity_id, name, name_key, document, document_index)
+         VALUES ({firm_id}, {opportunity}, 'Parte de Teste', 'parte de teste', {number}, repeat('a', 64))"
+    )
+    .insert()
+    .await?;
+
+    assert_eq!(sweep_firm(firm_id, date(2032, 3, 16)).await?, 1);
+
+    let kept = query!("SELECT count(*) FROM crm_conflict_records WHERE firm_id = {firm_id}")
+        .scalar::<i64>()
+        .await?;
+    assert_eq!(kept, Some(1));
+    let page = app.get("/erp/crm/registros-de-conflito").acting_as(&admin).await;
+    page.assert_ok();
+    assert!(page.text().contains("Parte de Teste"), "client {id}");
+    Ok(())
+}

@@ -13,6 +13,7 @@ use crate::models::{LgpdGovernanceRecord, LgpdGovernanceRecordPolicy, User, Vaul
 use crate::services::crm_funnel::field_error;
 use crate::services::vault::{self, MAX_DOCUMENT_BYTES, NewDocument};
 use crate::support::civil_periods::add_years_cc132;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -32,7 +33,7 @@ pub struct UpdateGovernanceInput {
     pub ripd_date: Option<civil::Date>,
     #[validate(date)]
     pub last_reviewed_on: Option<civil::Date>,
-    #[validate(max_length(4000))]
+    #[validate(max_length(4000), NotThePlaceholder)]
     pub notes: Option<String>,
 }
 
@@ -47,7 +48,9 @@ struct GovernanceView {
     ripd_date: Option<civil::Date>,
     last_reviewed_on: Option<civil::Date>,
     needs_review: bool,
+    /// `None` also when the text cannot be opened, so that the form starts empty.
     notes: Option<String>,
+    notes_unreadable: bool,
     revision: i64,
 }
 
@@ -56,6 +59,11 @@ struct VaultDocOption {
     id: i64,
     title: String,
     created_at: laravel::time::Timestamp,
+}
+
+fn readable_notes(record: &LgpdGovernanceRecord) -> Option<String> {
+    let notes = record.notes_encrypted.read("lgpd_governance_records", record.id);
+    notes.ok().flatten().cloned()
 }
 
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
@@ -68,6 +76,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let ripd_document_title = ripd_document_title(ctx.firm.id, record.ripd_vault_document_id).await?;
     let vault_docs = load_vault_doc_options(ctx.firm.id).await?;
 
+    let notes = readable_notes(&record);
     let view = GovernanceView {
         dpo_name: record.dpo_name,
         dpo_email: record.dpo_email,
@@ -78,7 +87,8 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
         ripd_date: record.ripd_date,
         last_reviewed_on: record.last_reviewed_on,
         needs_review,
-        notes: record.notes_encrypted.map(|n| n.as_str().to_string()),
+        notes,
+        notes_unreadable: record.notes_encrypted.is_unreadable(),
         revision: record.revision,
     };
 
@@ -103,7 +113,7 @@ async fn ripd_document_title(firm_id: i64, doc_id: Option<i64>) -> laravel::Resu
         .filter(VaultDocument::firm_id.eq(firm_id) & VaultDocument::id.eq(doc_id) & VaultDocument::deleted_at.is_null())
         .first()
         .await?;
-    Ok(document.and_then(|d| vault::title(&d).ok()))
+    Ok(document.map(|d| vault::shown_title(&d)))
 }
 
 async fn load_vault_doc_options(firm_id: i64) -> laravel::Result<Vec<VaultDocOption>> {
@@ -118,12 +128,10 @@ async fn load_vault_doc_options(firm_id: i64) -> laravel::Result<Vec<VaultDocOpt
         .get()
         .await?
         .into_iter()
-        .filter_map(|d| {
-            vault::title(&d).ok().map(|title| VaultDocOption {
-                id: d.id,
-                title,
-                created_at: d.created_at,
-            })
+        .map(|d| VaultDocOption {
+            id: d.id,
+            title: vault::shown_title(&d),
+            created_at: d.created_at,
         })
         .collect();
     Ok(docs)
@@ -172,6 +180,7 @@ async fn persist_governance_update(user: &User, firm_id: i64, input: &UpdateGove
         } else {
             locked.reviewed_by_user_id
         };
+        let notes = locked.notes_encrypted.after_form(notes).await?;
         update!(locked {
             dpo_name: dpo_name,
             dpo_email: dpo_email,

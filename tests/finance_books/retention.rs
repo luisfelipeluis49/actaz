@@ -163,7 +163,8 @@ async fn assert_released_after_proceeding_closed(
         .await?
         .unwrap();
     assert_eq!(receipt_audit, json!({"kind":"receipt","expense_id":expense}));
-    assert_eq!(finance_books::tax_proceeding(firm.id).await?, (false, None));
+    let proceeding = finance_books::tax_proceeding(firm.id).await?;
+    assert!(!proceeding.open && proceeding.note.is_none() && !proceeding.note_unreadable);
     let audit=query!("SELECT metadata FROM activity_log WHERE firm_id={firm.id} AND action='finance.retention.tax_proceeding_updated' ORDER BY id DESC LIMIT 1")
         .scalar::<serde_json::Value>().await?.unwrap();
     assert_eq!(

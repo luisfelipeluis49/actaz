@@ -27,6 +27,7 @@ export const assistenteText = {
         all_subtasks_failed: 'Todos os agentes especializados falharam ao executar esta solicitação.',
         persistence_error: 'Não foi possível salvar os dados desta execução.',
         invalid_plan: 'O plano informado não é válido para execução.',
+        unreadable_prompt: 'O pedido guardado está ilegível, e a tarefa não foi executada. Faça o pedido de novo.',
         sealed_attachment_blocked:
             'Anexos vinculados a processo em segredo de justiça não são enviados ao provedor de IA.',
         attachment_limit_exceeded: 'O tamanho total dos anexos excedeu o limite permitido para envio ao modelo.',
