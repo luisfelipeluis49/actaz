@@ -185,6 +185,7 @@ mod client_portal;
 mod client_portal_guards;
 mod client_view;
 mod contributions;
+mod expense_differences;
 mod expense_emission;
 mod expense_reservations;
 mod guards;

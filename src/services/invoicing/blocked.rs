@@ -14,7 +14,8 @@ pub struct BlockedRow {
     pub case_label: String,
     pub client_id: Option<i64>,
     pub client_name: Option<String>,
-    /// `sem_contato`, `contato_lead` or `sem_comprovante`: the first thing to solve.
+    /// `sem_contato`, `contato_lead` or `sem_comprovante`: the first thing to solve. `reembolso_desfeito`: the client was
+    /// charged for a part of the expense, and the other party's refund of the rest was undone.
     pub missing: String,
     pub done_on: String,
     pub minutes: Option<i32>,
@@ -25,6 +26,7 @@ pub struct BlockedRow {
 pub async fn blocked(firm_id: i64) -> laravel::Result<Vec<BlockedRow>> {
     let mut rows = blocked_time(firm_id).await?;
     rows.extend(blocked_expenses(firm_id).await?);
+    rows.extend(undone_refunds(firm_id).await?);
     Ok(rows)
 }
 
@@ -64,6 +66,26 @@ async fn blocked_expenses(firm_id: i64) -> laravel::Result<Vec<BlockedRow>> {
                WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
              AND case_expense_outstanding_cents(e.firm_id,e.id)>0
          ) waiting WHERE missing IS NOT NULL ORDER BY client_name, legal_case_id, done_on, id"
+    )
+    .select_as::<BlockedRow>()
+    .await
+}
+
+/// The client is the one who has the rest of the expense, also when the case has another client now.
+async fn undone_refunds(firm_id: i64) -> laravel::Result<Vec<BlockedRow>> {
+    db::query!(
+        "SELECT * FROM (
+           SELECT 'despesa' AS kind, e.id, lc.id AS legal_case_id, COALESCE(lc.case_number, lc.title) AS case_label,
+             c.id AS client_id, c.name AS client_name, 'reembolso_desfeito' AS missing,
+             e.incurred_on::text AS done_on, NULL::integer AS minutes,
+             case_expense_difference_cents(e.firm_id,e.id)::text AS amount_cents
+           FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
+           JOIN case_expense_title_links l ON l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active
+           LEFT JOIN finance_title_links tl ON tl.firm_id=l.firm_id AND tl.title_id=l.title_id
+           LEFT JOIN contacts c ON c.firm_id=tl.firm_id AND c.id=tl.contact_id
+           WHERE e.firm_id={firm_id} AND EXISTS(SELECT 1 FROM case_expense_opponent_reimbursements op
+             WHERE op.firm_id=e.firm_id AND op.expense_id=e.id)
+         ) charged WHERE amount_cents<>'0' ORDER BY client_name, legal_case_id, done_on, id"
     )
     .select_as::<BlockedRow>()
     .await

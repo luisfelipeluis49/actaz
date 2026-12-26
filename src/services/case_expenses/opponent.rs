@@ -251,6 +251,7 @@ async fn firm_share_tx(
         None if pending_advance => {
             let already_received = tx.query("SELECT COALESCE(sum(op.firm_cents) FILTER (WHERE op.firm_entry_id IS NOT NULL AND NOT EXISTS(
                     SELECT 1 FROM finance_entries rev WHERE rev.firm_id=op.firm_id AND rev.reverses_entry_id=op.firm_entry_id)),0)::bigint
+                  + case_expense_settled_differences_cents($1,$2,FALSE)
                 FROM case_expense_opponent_reimbursements op WHERE op.firm_id=$1 AND op.expense_id=$2")
                 .bind(firm_id).bind(receipt.expense_id).scalar::<i64>().await?.unwrap_or(0);
             Ok(expense.amount_cents.saturating_sub(already_received))
