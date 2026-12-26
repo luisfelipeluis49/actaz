@@ -1,5 +1,4 @@
 use laravel::db;
-use laravel::model::create;
 
 use crate::models::FirmSecurityPolicy;
 
@@ -135,22 +134,22 @@ pub async fn requires_two_factor_enrolment(user_id: i64, firm_id: i64) -> larave
     Ok(!user_has_enabled_2fa(user_id).await?)
 }
 
+/// The policy of the firm, with the defaults of the table when nobody saved one. Two people can open the page for the
+/// first time at the same moment: the second one reads the row of the first.
 pub async fn ensure_policy_row(firm_id: i64) -> laravel::Result<FirmSecurityPolicy> {
     if let Some(existing) = FirmSecurityPolicy::for_firm(firm_id).await? {
         return Ok(existing);
     }
     let now = laravel::now().timestamp();
-    create!(FirmSecurityPolicy {
-        firm_id,
-        default_case_confidentiality_level: crate::models::LEVEL_CONFIDENCIAL.to_string(),
-        default_vault_confidentiality_level: crate::models::LEVEL_NORMAL.to_string(),
-        require_2fa_for_admins: false,
-        min_password_length: 8,
-        require_password_complexity: false,
-        anpd_notification_deadline_text: crate::models::security_governance::DEFAULT_ANPD_DEADLINE_TEXT.to_string(),
-        revision: 1,
-        created_at: now,
-        updated_at: now,
-    })
-    .await
+    let deadline_text = crate::models::security_governance::DEFAULT_ANPD_DEADLINE_TEXT;
+    db::query!(
+        "INSERT INTO firm_security_policies (firm_id, anpd_notification_deadline_text, created_at, updated_at)
+         VALUES ({firm_id}, {deadline_text}, {now}, {now})
+         ON CONFLICT (firm_id) DO NOTHING"
+    )
+    .statement()
+    .await?;
+    FirmSecurityPolicy::for_firm(firm_id)
+        .await?
+        .ok_or_else(|| laravel::abort(500))
 }
