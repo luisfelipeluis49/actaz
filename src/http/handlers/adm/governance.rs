@@ -1,7 +1,7 @@
 use laravel::auth::Authenticated;
 use laravel::db;
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::time::civil;
 use serde::Serialize;
@@ -330,22 +330,26 @@ async fn attach_ripd_document(
     Ok(())
 }
 
-async fn ensure_record(firm_id: i64) -> laravel::Result<LgpdGovernanceRecord> {
-    if let Some(existing) = LgpdGovernanceRecord::query()
+async fn record_of(firm_id: i64) -> laravel::Result<Option<LgpdGovernanceRecord>> {
+    LgpdGovernanceRecord::query()
         .filter(LgpdGovernanceRecord::firm_id.eq(firm_id))
         .first()
-        .await?
-    {
+        .await
+}
+
+/// Two people can open the page for the first time at the same moment: the second one reads the record of the first.
+async fn ensure_record(firm_id: i64) -> laravel::Result<LgpdGovernanceRecord> {
+    if let Some(existing) = record_of(firm_id).await? {
         return Ok(existing);
     }
     let now = laravel::now().timestamp();
-    create!(LgpdGovernanceRecord {
-        firm_id,
-        revision: 1,
-        created_at: now,
-        updated_at: now,
-    })
-    .await
+    db::query!(
+        "INSERT INTO lgpd_governance_records (firm_id, created_at, updated_at) VALUES ({firm_id}, {now}, {now})
+         ON CONFLICT (firm_id) DO NOTHING"
+    )
+    .statement()
+    .await?;
+    record_of(firm_id).await?.ok_or_else(|| laravel::abort(500))
 }
 
 fn clean_opt(val: Option<&str>) -> Option<String> {
