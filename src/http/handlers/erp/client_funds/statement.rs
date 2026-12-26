@@ -421,16 +421,18 @@ fn write_for_client(
     neutral(&mut statement.proof_reference);
     statement.tax_description.iter_mut().for_each(neutral);
     for item in items {
+        item.case_reference.iter_mut().for_each(neutral);
         item.authorization_reference.iter_mut().for_each(neutral);
         item.authorization_clause.iter_mut().for_each(neutral);
     }
     for expense in expenses {
+        expense.case_reference.iter_mut().for_each(neutral);
         neutral(&mut expense.description);
         expense.proof_reference.iter_mut().for_each(neutral);
     }
 }
 
-/// Puts the number of each case on its lines. One case that the person may not see hides the whole statement.
+/// Puts the name of each case on its lines. One case that the person may not see hides the whole statement.
 async fn name_visible_cases(
     user: &User,
     ctx: &FirmContext,
@@ -452,7 +454,7 @@ async fn name_visible_cases(
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
         }
-        *reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
+        *reference = Some(case_name(&case));
     }
     Ok(())
 }

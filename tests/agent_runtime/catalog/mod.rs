@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 mod actions;
 mod agenda;
+mod agreed_fees;
 mod approvals;
 mod calculators;
 mod cases;

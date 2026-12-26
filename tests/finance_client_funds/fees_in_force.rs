@@ -1,5 +1,6 @@
 //! A statement keeps a fee by a clause of any agreement in force on the day of the transfer (#519, ADR 0099).
 use super::authorization::create_with_agreement_and_titles;
+use super::expenses::statement_for;
 use super::*;
 use crate::common::members::member_with_permissions;
 
@@ -141,5 +142,46 @@ async fn the_form_keeps_a_fee_by_an_agreement_or_an_invoice(app: Application) ->
         .assert_status(404);
     let statements = query!("SELECT count(*) FROM client_fund_statements WHERE firm_id={firm.id}");
     assert_eq!(statements.scalar::<i64>().await?, Some(2));
+    Ok(())
+}
+
+/// "Processo restrito" is for a case that the person may not see. One without a number yet has its title.
+#[laravel::test]
+async fn a_case_without_a_number_has_its_title(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let c = context(&admin, (firm.id, member_id)).await?;
+    let title = "Inventário ainda sem número";
+    let case =
+        create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(c.contact), title, case_number: None });
+    let case = case.await?;
+    three_agreements(&c, case.id).await?;
+    let money = c.fund(Some(case.id), "2027-05-10", 10_000).await?;
+    let accounts = (c.holding, c.office);
+    let statement = statement_for(
+        firm.id,
+        &admin,
+        member_id,
+        accounts,
+        &[money],
+        &[],
+        "2027-05-20",
+        "TRF-9",
+    )
+    .await?;
+
+    let page = app.get(PATH).acting_as(&admin).await.assert_ok().assert_inertia();
+    for list in ["cases", "retention_agreements", "receipts"] {
+        let rows = page.prop(list).unwrap().as_array().unwrap().clone();
+        let id = if list == "cases" { "id" } else { "legal_case_id" };
+        let own = rows.iter().find(|row| row[id] == case.id).expect(list);
+        let name = own.get("case_reference").or(own.get("reference"));
+        assert_eq!(name, Some(&json!(title)), "{list}");
+    }
+    app.get(format!("{PATH}/prestacoes/{statement}"))
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("items.0.case_reference", title);
     Ok(())
 }

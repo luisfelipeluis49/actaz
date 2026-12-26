@@ -277,7 +277,7 @@ async fn retained_expense_uses_its_reimbursement_title_once(_: Application) -> l
     assert_reversal_restores_fund(firm.id, &admin, member_id, statement_id, settlement_id).await
 }
 
-async fn partially_reimbursed_expense(
+pub(super) async fn partially_reimbursed_expense(
     firm_id: i64,
     admin: &User,
     member_id: i64,

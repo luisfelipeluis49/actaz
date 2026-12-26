@@ -35,10 +35,8 @@ async fn hide_restricted_receipt_cases(
             let case = LegalCase::find_visible(user.id, ctx.firm.id, case_id).await?;
             if case.is_sealed {
                 SealedCaseView::record(user.id, &case, "client_fund_receipt").await?;
-                row.case_reference = case.text().case_number.or(Some("Processo restrito".to_owned()));
-            } else {
-                row.case_reference = case.case_number;
             }
+            row.case_reference = Some(case_name(&case));
         } else {
             row.legal_case_id = None;
             row.case_reference = Some("Processo restrito".to_owned());
@@ -115,10 +113,7 @@ async fn case_choices(
     let mut case_options = Vec::new();
     let mut retention_agreements = Vec::new();
     for case in cases {
-        let reference = case
-            .text()
-            .case_number
-            .unwrap_or_else(|| "Processo restrito".to_owned());
+        let reference = case_name(&case);
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_case_option").await?;
         }
