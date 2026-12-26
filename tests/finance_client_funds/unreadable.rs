@@ -51,7 +51,7 @@ async fn the_printed_statement_never_has_the_words_of_the_office(app: Applicatio
     Ok(())
 }
 
-/// A case without a number is named by its title, and the title of a sealed one can be lost.
+/// In the office a case without a number is named by its title, and the title of a sealed one can be lost.
 #[laravel::test]
 async fn the_printed_statement_has_no_lost_title_of_a_case(app: Application) -> laravel::Result<()> {
     let (firm, admin, member_id) = setup().await?;
@@ -80,8 +80,7 @@ async fn the_printed_statement_has_no_lost_title_of_a_case(app: Application) -> 
     assert_opens(&app, &admin, &in_office, PLACEHOLDER).await;
     let printed = app.get(format!("{in_office}/imprimir")).acting_as(&admin).await;
     printed.assert_ok();
-    let text = printed.text();
-    assert!(text.contains(NEUTRAL) && !text.contains(PLACEHOLDER), "{text}");
+    assert!(!printed.text().contains(PLACEHOLDER), "{}", printed.text());
     Ok(())
 }
 

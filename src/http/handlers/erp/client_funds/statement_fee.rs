@@ -32,11 +32,10 @@ pub(super) async fn visible_fee_choices(
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_case_option").await?;
         }
-        let text = case.text();
         visible.push(FeeChoiceView {
             case_id: choice.case_id,
             contact_ids: choice.contact_ids,
-            reference: text.case_number.unwrap_or_else(|| "Processo sem número".to_owned()),
+            reference: case_name(&case),
             sources: choice.sources,
         });
     }

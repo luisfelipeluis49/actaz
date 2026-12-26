@@ -55,7 +55,7 @@ async fn the_assistant_knows_every_fee_that_counts_today(app: Application) -> la
     let rows = output.result["agreements"].as_array().expect("agreements");
     let days: Vec<Value> = rows
         .iter()
-        .map(|row| json!([row["fee_kind"], row["in_force"], row["ended_on"]]))
+        .map(|row| json!([row["fee_kind"], row["in_force"], row["ends_before"]]))
         .collect();
     let expected = [
         json!(["contratual_fixo", false, null]),

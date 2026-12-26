@@ -24,7 +24,9 @@ pub(super) const TOOLS: &[ToolSpec] = &[
         name: "get_case_financial_summary",
         title: "Consultando o financeiro do processo",
         description: "Lê resumo financeiro do processo (acordos de honorários, eventos e despesas). Só os acordos com \
-                      in_force true valem hoje, e podem ser vários ao mesmo tempo.",
+                      in_force true valem hoje, e podem ser vários ao mesmo tempo. ends_before é o primeiro dia sem \
+                      o acordo, passado ou futuro. never_applied true: foi substituído antes de começar. Pausas \
+                      da cobrança não aparecem aqui.",
         input_schema: cases::case_id_schema,
         effect: ToolEffect::Read,
         permission: Some("finance.view"),
@@ -349,12 +351,12 @@ fn title_entry(title: &FinanceTitle, cases: &HashMap<i64, Option<String>>) -> Va
     })
 }
 
-/// A case can have several fees at once, and the newest version is often not the only one that counts. A version that was
-/// replaced before it began has no days.
+/// A case can have several fees at once, and the newest version is often not the only one that counts.
 fn fee_agreement_json(a: &CaseFeeAgreement, days: Option<&Validity>, today: Date) -> Value {
     json!({
         "in_force": days.is_some_and(|days| days.covers(today)),
-        "ended_on": days.and_then(|days| days.until).map(|day| day.to_string()),
+        "ends_before": days.and_then(|days| days.until).map(|day| day.to_string()),
+        "never_applied": days.is_none(),
         "id": a.id,
         "fee_kind": a.fee_kind,
         "amount_cents": a.amount_cents,

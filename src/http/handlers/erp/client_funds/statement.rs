@@ -396,7 +396,7 @@ pub(super) async fn render_statement(user: User, id: i64, component: &str) -> la
         .ok_or_else(|| laravel::abort(404))?;
     let mut items = client_funds::statement_items(ctx.firm.id, id).await?;
     let mut expenses = client_funds::statement_expenses(ctx.firm.id, id).await?;
-    name_visible_cases(&user, &ctx, &mut items, &mut expenses).await?;
+    name_visible_cases(&user, &ctx, (&mut items, &mut expenses), component == PRINT).await?;
     if component == PRINT {
         write_for_client(&mut statement, &mut items, &mut expenses);
     }
@@ -421,23 +421,25 @@ fn write_for_client(
     neutral(&mut statement.proof_reference);
     statement.tax_description.iter_mut().for_each(neutral);
     for item in items {
-        item.case_reference.iter_mut().for_each(neutral);
         item.authorization_reference.iter_mut().for_each(neutral);
         item.authorization_clause.iter_mut().for_each(neutral);
     }
     for expense in expenses {
-        expense.case_reference.iter_mut().for_each(neutral);
         neutral(&mut expense.description);
         expense.proof_reference.iter_mut().for_each(neutral);
     }
 }
 
-/// Puts the name of each case on its lines. One case that the person may not see hides the whole statement.
+/// Puts the name of each case on its lines. One case that the person may not see hides the whole statement. The client
+/// reads a number and never the firm's own title of the case, and neither of them once the case is sealed.
 async fn name_visible_cases(
     user: &User,
     ctx: &FirmContext,
-    items: &mut [client_funds::StatementItemRow],
-    expenses: &mut [client_funds::StatementExpenseRow],
+    (items, expenses): (
+        &mut [client_funds::StatementItemRow],
+        &mut [client_funds::StatementExpenseRow],
+    ),
+    for_client: bool,
 ) -> laravel::Result<()> {
     let receipts = items
         .iter_mut()
@@ -454,7 +456,11 @@ async fn name_visible_cases(
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_statement").await?;
         }
-        *reference = Some(case_name(&case));
+        *reference = if for_client {
+            case.case_number
+        } else {
+            Some(case_name(&case))
+        };
     }
     Ok(())
 }

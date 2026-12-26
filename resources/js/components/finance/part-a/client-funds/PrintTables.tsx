@@ -6,12 +6,25 @@ import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { authorizationText, originLabel, type StatementExpense, type StatementItem } from './statement-types';
 
 /**
- * Plain native tables for the printable statement: no scroll region or focus stop, and borders
- * that fall back to a light, ink-friendly look under `print:`.
+ * Plain native tables for the printable statement, with borders that fall back to a light, ink-friendly look under
+ * `print:`. On a phone they scroll sideways, so the keyboard reaches them.
  */
 const money = formatFinanceCents;
 const rowClass = 'border-t border-border print:border-black/25';
 const cell = 'py-2 pr-3 align-top';
+
+function PrintTable({ label, minWidth, children }: { label: string; minWidth: string; children: ReactNode }) {
+    return (
+        <div
+            role="region"
+            aria-label={label}
+            tabIndex={0}
+            className="ax-focus-ring overflow-x-auto print:overflow-visible"
+        >
+            <table className={`w-full ${minWidth} text-left text-sm print:min-w-0`}>{children}</table>
+        </div>
+    );
+}
 
 function PrintHead({ labels }: { labels: ReactNode[] }) {
     return (
@@ -56,16 +69,14 @@ export function PrintItemsTable({ items }: { items: StatementItem[] }) {
         text.netPassedOn,
     ];
     return (
-        <div className="overflow-x-auto print:overflow-visible">
-            <table className="w-full min-w-[760px] text-left text-sm print:min-w-0">
-                <PrintHead labels={labels} />
-                <tbody>
-                    {items.map((item) => (
-                        <PrintItemRow key={item.receipt_id} item={item} />
-                    ))}
-                </tbody>
-            </table>
-        </div>
+        <PrintTable label={text.includedReceipts} minWidth="min-w-[760px]">
+            <PrintHead labels={labels} />
+            <tbody>
+                {items.map((item) => (
+                    <PrintItemRow key={item.receipt_id} item={item} />
+                ))}
+            </tbody>
+        </PrintTable>
     );
 }
 
@@ -94,15 +105,13 @@ export function PrintExpensesTable({ expenses }: { expenses: StatementExpense[] 
         text.value,
     ];
     return (
-        <div className="overflow-x-auto print:overflow-visible">
-            <table className="w-full min-w-[840px] text-left text-sm print:min-w-0">
-                <PrintHead labels={labels} />
-                <tbody>
-                    {expenses.map((expense) => (
-                        <PrintExpenseRow key={expense.expense_id} expense={expense} />
-                    ))}
-                </tbody>
-            </table>
-        </div>
+        <PrintTable label={text.reimbursedExpenses} minWidth="min-w-[840px]">
+            <PrintHead labels={labels} />
+            <tbody>
+                {expenses.map((expense) => (
+                    <PrintExpenseRow key={expense.expense_id} expense={expense} />
+                ))}
+            </tbody>
+        </PrintTable>
     );
 }

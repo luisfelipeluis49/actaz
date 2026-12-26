@@ -177,15 +177,19 @@ async fn account_choices(ctx: &FirmContext) -> laravel::Result<Vec<AccountChoice
         .collect())
 }
 
-/// Case expenses that are advanced by the firm, reimbursable, have receipts and are not yet in a statement.
+/// Case expenses that a statement can pay now, each with what is left of it: the rules of `load_expenses_tx`.
 async fn expense_choices(user: &User, ctx: &FirmContext) -> laravel::Result<Vec<ExpenseChoice>> {
     let firm_id = ctx.firm.id;
-    let expenses=db::query!("SELECT e.id,lc.contact_id,c.name AS client_name,e.amount_cents::text AS amount_cents,e.legal_case_id
+    let expenses=db::query!("SELECT e.id,lc.contact_id,c.name AS client_name,owed.cents::text AS amount_cents,e.legal_case_id
         FROM case_expenses e JOIN legal_cases lc ON lc.firm_id=e.firm_id AND lc.id=e.legal_case_id
         JOIN contacts c ON c.firm_id=lc.firm_id AND c.id=lc.contact_id
-        WHERE e.firm_id={firm_id} AND e.funding_state='adiantada_escritorio_pendente' AND e.status IN ('registrada','em_reembolso')
+        CROSS JOIN LATERAL (SELECT case_expense_outstanding_cents(e.firm_id,e.id) AS cents) owed
+        WHERE e.firm_id={firm_id} AND owed.cents>0 AND e.funding_state='adiantada_escritorio_pendente' AND e.status IN ('registrada','em_reembolso')
           AND e.reimbursable AND EXISTS(SELECT 1 FROM case_expense_receipts r WHERE r.firm_id=e.firm_id AND r.expense_id=e.id)
-          AND NOT EXISTS(SELECT 1 FROM client_fund_statement_expenses s WHERE s.firm_id=e.firm_id AND s.expense_id=e.id)
+          AND e.invoice_id IS NULL AND e.client_fund_statement_id IS NULL
+          AND NOT EXISTS(SELECT 1 FROM case_expense_title_links l
+            JOIN finance_title_links tl ON tl.firm_id=l.firm_id AND tl.title_id=l.title_id AND tl.contact_id<>lc.contact_id
+            WHERE l.firm_id=e.firm_id AND l.expense_id=e.id AND l.active)
         ORDER BY e.id")
         .select_as::<(i64,i64,String,String,i64)>().await?;
     let mut expense_options = Vec::new();

@@ -16,7 +16,10 @@ struct Paid {
 impl Paid {
     /// R$ 60,00 of R$ 100,00 on a statement, after a refund of R$ 40,00 that is undone.
     async fn new() -> laravel::Result<Self> {
-        let paid = Self::with_a_refund().await?;
+        Self::undone(Self::with_a_refund(false).await?).await
+    }
+
+    async fn undone(paid: Self) -> laravel::Result<Self> {
         assert_eq!(paid.listed().await?, [], "nothing is owed while the refund stands");
         let refund =
             query!("SELECT firm_entry_id FROM case_expense_opponent_reimbursements WHERE expense_id={paid.expense}");
@@ -26,12 +29,16 @@ impl Paid {
         Ok(paid)
     }
 
-    async fn with_a_refund() -> laravel::Result<Self> {
+    /// `on_receivable`: the client was sent a receivable for the rest, and the statement pays that one.
+    async fn with_a_refund(on_receivable: bool) -> laravel::Result<Self> {
         let (firm, admin, member) = setup().await?;
         let firm = firm.id;
         let client = client(firm, "Cliente do repasse").await?;
         let case = create!(LegalCase::factory() { firm_id: firm, contact_id: Some(client) }).await?;
         let expense = partially_reimbursed_expense(firm, &admin, member, case.id).await?;
+        if on_receivable {
+            case_expenses::request_reimbursement(firm, &[expense], "2027-05-30", member, admin.id).await?;
+        }
         let holding = account(firm, &admin, "transitoria_terceiros", "Custódia").await?;
         let office = account(firm, &admin, "banco", "Sociedade").await?;
         let (case, day) = (Some(case.id), "2027-05-10");
@@ -142,5 +149,44 @@ async fn a_refund_recorded_again_pays_the_difference_and_not_the_client(_: Appli
         Some((4_000, 1_000)),
         "what is above the difference is the client's"
     );
+    Ok(())
+}
+
+/// The receivable and the statement that paid it are one charge, not two.
+#[laravel::test]
+async fn a_receivable_paid_by_a_statement_counts_once(_: Application) -> laravel::Result<()> {
+    let paid = Paid::undone(Paid::with_a_refund(true).await?).await?;
+    let owed = ("reembolso_desfeito".to_owned(), Some(paid.client), "4000".to_owned());
+    assert_eq!(paid.listed().await?, [owed]);
+    Ok(())
+}
+
+#[laravel::test]
+async fn a_difference_that_was_given_up_is_never_asked_for_again(_: Application) -> laravel::Result<()> {
+    let paid = Paid::new().await?;
+    case_expenses::give_up_difference(&paid.shown(4_000)).await?;
+    assert_eq!(paid.listed().await?, []);
+    paid.reverse_statement().await?;
+    assert_eq!(
+        (paid.queued().await?, paid.listed().await?),
+        (vec!["6000".to_owned()], vec![])
+    );
+    Ok(())
+}
+
+/// The form of the next statement offers what is left of the expense, and not its whole amount.
+#[laravel::test]
+async fn an_expense_of_a_reversed_statement_is_offered_again(app: Application) -> laravel::Result<()> {
+    let paid = Paid::with_a_refund(false).await?;
+    let offered = async || {
+        let page = app.get(PATH).acting_as(&paid.admin).await.assert_ok().assert_inertia();
+        let rows = page.prop("expenses").unwrap().as_array().unwrap().clone();
+        rows.iter()
+            .map(|row| json!([row["id"], row["amount_cents"]]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offered().await, Vec::<serde_json::Value>::new());
+    paid.reverse_statement().await?;
+    assert_eq!(offered().await, [json!([paid.expense, "6000"])]);
     Ok(())
 }
