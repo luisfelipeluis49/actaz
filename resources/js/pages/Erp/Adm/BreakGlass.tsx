@@ -1,6 +1,6 @@
 import { Head, router } from '@inertiajs/react';
 
-import { PageFlash } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { useGuardedVisit } from '../../../components/adm/useGuardedVisit';
 import {
     Badge,

@@ -1,7 +1,8 @@
 import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { PageFlash, SectionCard, textLink } from '../../../../components/adm/AdmUi';
+import { SectionCard, textLink } from '../../../../components/adm/AdmUi';
+import { PageFlash } from '../../../../components/PageFlash';
 import { type IssAnswers, TaxConfigForm, type TaxProfile } from '../../../../components/adm/impostos/ConfigForm';
 import { RegimeForm } from '../../../../components/adm/impostos/RegimeForm';
 import { TAX_PAGE } from '../../../../components/adm/impostos/TaxReport';

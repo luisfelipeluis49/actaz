@@ -1,6 +1,6 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 
-import { PageError, PageFlash } from '../../../components/adm/AdmUi';
+import { PageError, PageFlash } from '../../../components/PageFlash';
 import LeadDistribution from '../../../components/adm/LeadDistribution';
 import { InviteForm, PendingInvites } from '../../../components/adm/users/InviteSection';
 import { MembersTable } from '../../../components/adm/users/MembersTable';

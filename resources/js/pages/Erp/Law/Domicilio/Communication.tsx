@@ -11,8 +11,9 @@ import {
     OpenSection,
     type LinkedDeadline,
 } from '../../../../components/domicilio/CommunicationSections';
-import { Toast, type CommunicationRow } from '../../../../components/domicilio/shared';
+import { type CommunicationRow } from '../../../../components/domicilio/shared';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -43,7 +44,7 @@ export default function DomicilioCommunication(props: Props) {
             }
         >
             <Head title={`${c.type_label} — Domicílio — ActaZ`} />
-            <Toast />
+            <FlashToast />
             <AlertBanner c={c} canWork={can_work} taskError={errors.task} />
             <DetailsSection c={c} client={client} details={details} deadline={deadline} />
             {content && <DocumentsSection content={content} />}

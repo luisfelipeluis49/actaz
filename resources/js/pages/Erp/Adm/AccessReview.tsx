@@ -1,6 +1,6 @@
-import { Form, Head, Link, usePage } from '@inertiajs/react';
+import { Form, Head, Link } from '@inertiajs/react';
 
-import { KpiCard, Notice, textLink } from '../../../components/adm/AdmUi';
+import { KpiCard, textLink } from '../../../components/adm/AdmUi';
 import {
     Badge,
     Button,
@@ -17,6 +17,7 @@ import {
     Textarea,
 } from '../../../components/ui';
 import ErpLayout from '../../../layouts/ErpLayout';
+import FlashToast from '../../../components/FlashToast';
 
 interface AccessReviewMemberRow {
     membership_id: number;
@@ -206,8 +207,6 @@ function BackToTeam() {
 }
 
 export default function AccessReview({ firm, report, reviews }: Props) {
-    const { status } = usePage<{ status?: string }>().props;
-    const toast = typeof status === 'string' ? status : null;
     return (
         <ErpLayout
             firmName={firm.name}
@@ -222,11 +221,7 @@ export default function AccessReview({ firm, report, reviews }: Props) {
         >
             <Head title="Revisão de Acessos — ActaZ" />
             <div className="space-y-6">
-                {toast && (
-                    <Notice tone="success" role="status">
-                        {toast}
-                    </Notice>
-                )}
+                <FlashToast />
                 <Summary report={report} />
                 <MembersReport members={report.members} />
                 <ConfirmReview />

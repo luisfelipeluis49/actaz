@@ -1,24 +1,11 @@
-import { Link, usePage } from '@inertiajs/react';
+import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-import { Notice, Section } from '../ui';
+import { Section } from '../ui';
 
 export { EmptyState, Notice, type NoticeTone } from '../ui';
 
 /** Shared solid building blocks for the Law screens (prazos, publicações, Domicílio, vencimentos). */
-
-/** The flash `status` from the server, announced politely. Renders nothing without one. */
-export function FlashStatus({ className = 'mb-4' }: { className?: string }) {
-    const { status } = usePage<{ status?: string }>().props;
-    if (typeof status !== 'string' || status === '') {
-        return null;
-    }
-    return (
-        <Notice tone="success" role="status" className={className}>
-            {status}
-        </Notice>
-    );
-}
 
 /** Text link styling for links inside content (tables, cards, banners). */
 export const linkClass = 'ax-focus-ring rounded-sm font-medium text-primary underline-offset-2 hover:underline';

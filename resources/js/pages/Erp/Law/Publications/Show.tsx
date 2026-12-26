@@ -2,7 +2,7 @@ import { Head } from '@inertiajs/react';
 
 import { formatPlainDateBR } from '../../../../components/deadlines/CalculationTrail';
 import { publicationReviewStrings } from '../../../../components/deadlines/PublicationReviews';
-import { FlashStatus, LeadLink, Notice } from '../../../../components/deadlines/surface';
+import { LeadLink, Notice } from '../../../../components/deadlines/surface';
 import {
     type PublicationCourt,
     PublicationDeadlineForm,
@@ -21,6 +21,7 @@ import {
 } from '../../../../components/publications/PublicationSidePanels';
 import type { OpenDeadline } from '../../../../components/publications/StayingDeadlines';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -97,7 +98,7 @@ export default function PublicationsShow(props: Props) {
             lead={<LeadLink href="/erp/juridico/publicacoes">‹ Voltar às publicações</LeadLink>}
         >
             <Head title="Publicação — ActaZ" />
-            <FlashStatus />
+            <FlashToast />
             <CancelledNotice publication={props.publication} />
 
             <div className="grid gap-6 lg:grid-cols-3">

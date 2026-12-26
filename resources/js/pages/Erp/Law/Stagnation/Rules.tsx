@@ -4,10 +4,10 @@ import { Lively } from '@/components/motion';
 import { Notice, Section } from '@/components/ui';
 
 import { LeadLink } from '../../../../components/deadlines/surface';
-import FlashStatus from '../../../../components/law/cases/FlashStatus';
 import { type AreaOption, NewRuleForm, RuleEditor, type RuleRow } from '../../../../components/stagnation/RuleForms';
 import { stagnationStrings } from '../../../../i18n/stagnation';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 const t = stagnationStrings.rules;
 
@@ -50,7 +50,7 @@ export default function StagnationRules({ firm, rules, practice_areas }: Props) 
         >
             <Head title={`${t.title} — ActaZ`} />
             <div className="max-w-3xl space-y-6">
-                <FlashStatus className="" />
+                <FlashToast />
                 <RuleList rules={rules} />
                 {canAdd && (
                     <Section id="stagnation-rule-new" title={t.add} variant="plain">

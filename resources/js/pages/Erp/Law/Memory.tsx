@@ -1,12 +1,12 @@
-import { Head, usePage } from '@inertiajs/react';
+import { Head } from '@inertiajs/react';
 
 import { MemoryCreateForm } from '../../../components/law/tools/memory/MemoryCreateForm';
 import { MemoryList } from '../../../components/law/tools/memory/MemoryList';
 import { MemoryProposals } from '../../../components/law/tools/memory/MemoryProposals';
 import type { MemoryRow } from '../../../components/law/tools/memory/types';
-import { Notice } from '../../../components/law/tools/Notice';
 import { memoryPtBR as t } from '../../../i18n/memory';
 import ErpLayout from '../../../layouts/ErpLayout';
+import FlashToast from '../../../components/FlashToast';
 
 interface Props {
     firm: { id: number; name: string };
@@ -16,15 +16,10 @@ interface Props {
 }
 
 export default function Memory({ firm, memories, proposals, can_manage }: Props) {
-    const { status } = usePage<{ status?: string }>().props;
     return (
         <ErpLayout firmName={firm.name} title={t.pageTitle} description={t.pageDescription}>
             <Head title={`${t.pageTitle} — ActaZ`} />
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status" className="mb-5">
-                    {status}
-                </Notice>
-            )}
+            <FlashToast />
             <div className="space-y-6">
                 {can_manage && <MemoryCreateForm />}
                 <MemoryProposals proposals={proposals} />

@@ -6,12 +6,12 @@ import {
     CommunicationsTable,
     label,
     NATURE,
-    Toast,
     type CommunicationRow,
 } from '../../../../components/domicilio/shared';
 import { Badge, Button, FormField, Input, Select } from '../../../../components/ui';
 import { formatTimestampBR } from '../../../../i18n/cases';
 import ErpLayout from '../../../../layouts/ErpLayout';
+import FlashToast from '../../../../components/FlashToast';
 
 interface ClientRow {
     id: number;
@@ -207,7 +207,7 @@ export default function DomicilioIndex({
             description={sync_enabled ? INTRO : `${INTRO} A consulta automática está desligada neste ambiente.`}
         >
             <Head title="Domicílio Judicial Eletrônico — ActaZ" />
-            <Toast />
+            <FlashToast />
             <AlertsSection alerts={alerts} />
             <ClientsSection clients={clients} />
             {can_manage && <NewClientSection contacts={contacts} />}

@@ -7,6 +7,7 @@ export * from './inertia-stub.mjs';
 const record = (method, url, data, options) => globalThis.__INERTIA_CALLS__.push([method, url, data, options]);
 
 export const router = {
+    replaceProp: () => {},
     on,
     get: (url, data, options) => record('get', url, data, options),
     post: (url, data = {}, options = {}) => record('post', url, data, options),

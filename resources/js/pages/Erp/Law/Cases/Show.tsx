@@ -28,7 +28,7 @@ import {
     type TaskRow,
     TasksSection,
 } from '../../../../components/law/cases/CaseWork';
-import FlashToast from '../../../../components/law/cases/FlashToast';
+import FlashToast from '../../../../components/FlashToast';
 import {
     type CaseConflictsModel,
     type ConflictStatus,

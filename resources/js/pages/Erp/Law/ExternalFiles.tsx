@@ -1,4 +1,4 @@
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 import { ExternalBrowser } from '../../../components/law/tools/external/ExternalBrowser';
@@ -9,6 +9,7 @@ import { Reveal } from '../../../components/motion';
 import { Button, Card, Section } from '../../../components/ui';
 import { connectorsPtBR as t } from '../../../i18n/connectors';
 import ErpLayout from '../../../layouts/ErpLayout';
+import FlashToast from '../../../components/FlashToast';
 
 interface Props extends ImportOptions {
     firm: { id: number; name: string };
@@ -98,15 +99,10 @@ function Content(props: Props) {
 }
 
 export default function ExternalFiles(props: Props) {
-    const { status } = usePage<{ status?: string }>().props;
     return (
         <ErpLayout firmName={props.firm.name} title={t.pageTitle} description={t.pageDescription}>
             <Head title={`${t.pageTitle} — ActaZ`} />
-            {typeof status === 'string' && (
-                <Notice tone="success" role="status" className="mb-5">
-                    {status}
-                </Notice>
-            )}
+            <FlashToast tone="info" />
             <Content {...props} />
         </ErpLayout>
     );

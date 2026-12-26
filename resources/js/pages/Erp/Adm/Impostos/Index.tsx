@@ -1,6 +1,7 @@
 import { Head, Link } from '@inertiajs/react';
 
-import { Notice, PageFlash } from '../../../../components/adm/AdmUi';
+import { Notice } from '../../../../components/adm/AdmUi';
+import { PageFlash } from '../../../../components/PageFlash';
 import {
     type Computation,
     type Confirmation,

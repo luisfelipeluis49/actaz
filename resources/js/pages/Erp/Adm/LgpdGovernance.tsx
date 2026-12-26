@@ -1,7 +1,8 @@
 import { Head, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
-import { Notice, PageFlash, SectionCard } from '../../../components/adm/AdmUi';
+import { Notice, SectionCard } from '../../../components/adm/AdmUi';
+import { PageFlash } from '../../../components/PageFlash';
 import { Button, FormField, Input, Textarea } from '../../../components/ui';
 import { securityText } from '../../../i18n/security';
 import ErpLayout from '../../../layouts/ErpLayout';

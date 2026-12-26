@@ -176,7 +176,9 @@ await test('inbox: header, filter bar, unread indicator and mark-read actions', 
     const view = await renderInbox(inboxProps(), { status: 'Preferências de notificação atualizadas.' });
     const main = view.container.querySelector('main');
     assert.equal(main.querySelector('h1').textContent, 'Notificações');
-    assert.equal(main.querySelector('[role="status"]').textContent, 'Preferências de notificação atualizadas.');
+    const said = [...document.querySelectorAll('[role="status"]')].filter((e) => /atualizadas/.test(e.textContent));
+    assert.equal(said.length, 1);
+    assert.ok(!main.contains(said[0]), 'a toast, not a line at the top of the page');
     assert.match(main.querySelector('[data-inbox="unread-badge"]').textContent, /1 não lida/);
     const filters = main.querySelector('nav[aria-label="Filtrar notificações"]');
     assert.equal(filters.querySelector('a[aria-current="page"]').textContent, 'Todas');

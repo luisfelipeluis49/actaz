@@ -26,11 +26,11 @@ import { useTimeline } from '../../../components/crm/contact/useTimeline';
 import { monthOf } from '../../../components/crm/dates';
 import { ContactFollowUps } from '../../../components/crm/followups/ContactFollowUps';
 import type { FollowUp } from '../../../components/crm/followups/types';
-import FlashStatus from '../../../components/law/cases/FlashStatus';
 import { Button, buttonClasses, Menu, Notice } from '../../../components/ui';
 import { contactSources, contactTypes, retentionText } from '../../../i18n/crm';
 import { clientCasesText, contactMergeText, contactText as text, interactionText } from '../../../i18n/crm-contact';
 import ErpLayout from '../../../layouts/ErpLayout';
+import FlashToast from '../../../components/FlashToast';
 
 interface Props extends Identity {
     firm: { name: string };
@@ -214,7 +214,7 @@ export default function ContactDetail(props: Props) {
             actions={<Actions props={props} log={log} onTask={setTask} />}
         >
             <Head title={contact.name} />
-            <FlashStatus className="mb-6" />
+            <FlashToast />
             {contact.anonymized_at && <Notice className="mb-6">{retentionText.anonymized}</Notice>}
             <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <div className="min-w-0 space-y-6">
