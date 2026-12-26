@@ -191,10 +191,9 @@ await test('the answer to a PIN stays on the page when its field is gone', async
 await test('after the redirect the page says that the number is registered, without a field', async () => {
     const connected = { ...waiting, status: 'connected', last_error_code: null };
     const view = await render(connected, true, { status: 'A Meta registrou o número. Guarde o PIN.' });
-    assert.equal(
-        view.container.querySelector('[role="status"]').textContent,
-        'A Meta registrou o número. Guarde o PIN.',
-    );
+    const answers = [...document.querySelectorAll('[role="status"]')].filter((e) => /Guarde o PIN/.test(e.textContent));
+    assert.equal(answers.length, 1);
+    assert.ok(!document.querySelector('main').contains(answers[0]), 'a toast, not a line at the top of a long page');
     assert.ok(status(view).includes('Conectado'));
     assert.equal(pinField(view), null);
 });
