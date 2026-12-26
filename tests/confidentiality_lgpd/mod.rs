@@ -5,6 +5,7 @@ use laravel::model::create;
 mod authentication;
 mod case_access;
 mod case_access_rules;
+mod first_visits;
 mod governance;
 mod routes;
 mod visibility;

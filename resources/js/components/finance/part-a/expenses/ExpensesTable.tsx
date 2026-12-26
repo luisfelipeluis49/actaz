@@ -201,7 +201,11 @@ function Head({ showCase }: { showCase: boolean }) {
 export function ExpensesTable({ expenses, accounts, ...shared }: ExpensesTableProps) {
     const [opened, setOpened] = useState<number | null>(null);
     return (
-        <Table caption="Despesas de processos, com valor, situação e comprovantes" captionHidden>
+        <Table
+            caption="Despesas de processos, com valor, situação e comprovantes"
+            captionHidden
+            wrapperClassName="@container"
+        >
             <Head showCase={shared.showCase} />
             <TableBody>
                 {expenses.map((expense) => {
@@ -213,7 +217,10 @@ export function ExpensesTable({ expenses, accounts, ...shared }: ExpensesTablePr
                             {isOpened && (
                                 <tr>
                                     <td colSpan={shared.showCase ? 7 : 6} className="bg-surface-subtle px-5 py-5">
-                                        <ExpenseDetails {...{ expense, accounts, ...shared }} />
+                                        {/* On a phone the table scrolls sideways: the details stay as wide as the screen. */}
+                                        <div className="sticky left-5 w-[calc(100cqw-2.625rem)]">
+                                            <ExpenseDetails {...{ expense, accounts, ...shared }} />
+                                        </div>
                                     </td>
                                 </tr>
                             )}
