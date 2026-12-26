@@ -96,8 +96,8 @@ async fn nothing_crosses_from_one_firm_to_another(app: Application) -> laravel::
     Ok(())
 }
 
-/// A publication whose text cannot be decrypted breaks the blocks that read it, and only those. The unreadable text of a
-/// sealed case breaks none (#519).
+/// Publications that cannot be read from the database break the blocks that read them, and only those. An unreadable
+/// text breaks none (#519).
 #[laravel::test]
 async fn a_failing_block_is_reported_and_the_page_still_opens(app: Application) -> laravel::Result<()> {
     let office = office(&app).await?;
@@ -110,7 +110,13 @@ async fn a_failing_block_is_reported_and_the_page_still_opens(app: Application) 
     db::query!("UPDATE publications SET sealed_content = 'ilegível' WHERE id = {publication.id}")
         .update()
         .await?;
+    let response = app.get("/erp").acting_as(&office.admin).await;
+    response.assert_ok().assert_nothing_reported();
+    response.assert_inertia().has_count("publications", 1);
 
+    db::query!("ALTER TABLE publications RENAME COLUMN sealed_content TO moved_content")
+        .statement()
+        .await?;
     let response = app.get("/erp").acting_as(&office.admin).await;
     response.assert_ok().assert_reported::<db::DatabaseError>();
     response

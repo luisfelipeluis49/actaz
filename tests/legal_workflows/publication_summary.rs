@@ -1,3 +1,4 @@
+use crate::common::encrypted::{plain, text};
 use std::sync::Arc;
 
 use app::models::{Deadline, LegalCase, Publication, User};
@@ -90,16 +91,8 @@ async fn run_open_case_summary(
 
     let finished = submit_and_approve_summary(app, firm_id, admin, case_id, "Resumir publicações recentes").await?;
     assert_eq!(finished.status, "completed");
-    assert!(
-        finished
-            .answer_encrypted
-            .as_deref()
-            .unwrap()
-            .starts_with(DRAFT_DISCLAIMER_PREFIX)
-    );
-    let citations: StoredCitations = finished
-        .citations_json_encrypted
-        .as_deref()
+    assert!(text(&finished.answer_encrypted).starts_with(DRAFT_DISCLAIMER_PREFIX));
+    let citations: StoredCitations = plain(&finished.citations_json_encrypted)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
     assert!(

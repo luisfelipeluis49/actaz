@@ -1,4 +1,5 @@
 use super::{ScriptedProvider, app_with_gemini, case_tool_call, completion, enable_erp_ai, setup_firm_and_admin};
+use crate::common::encrypted::text;
 use app::models::{
     AgentMessageRecord, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, AgentToolCallCase,
     FirmMemory, LegalCase, User,
@@ -124,12 +125,12 @@ async fn assert_sealing_scrubs_unlinked_run(firm_id: i64, admin: &User) -> larav
 
 async fn assert_sealed_rows(session_id: i64, run_id: i64, msg_id: i64) -> laravel::Result<()> {
     let sealed_run = AgentRun::find_or_fail(run_id).await?;
-    assert_eq!(sealed_run.prompt_encrypted.as_str(), "[sigiloso]");
+    assert_eq!(text(&sealed_run.prompt_encrypted), "[sigiloso]");
     assert!(sealed_run.answer_encrypted.is_none());
     let sealed_msg = AgentMessageRecord::find_or_fail(msg_id).await?;
-    assert_eq!(sealed_msg.content_encrypted.as_str(), "[sigiloso]");
+    assert_eq!(text(&sealed_msg.content_encrypted), "[sigiloso]");
     let sealed_session = AgentSession::find_or_fail(session_id).await?;
-    assert_eq!(sealed_session.title_encrypted.as_str(), "[sigiloso]");
+    assert_eq!(text(&sealed_session.title_encrypted), "[sigiloso]");
     Ok(())
 }
 
@@ -189,7 +190,7 @@ async fn assert_purge_scrubs_unlinked_run(firm_id: i64, admin: &User) -> laravel
     app::services::retention::purge_case(civil::date(2026, 12, 5), &archived_case).await?;
 
     let purged_run = AgentRun::find_or_fail(erase_run.id).await?;
-    assert_eq!(purged_run.prompt_encrypted.as_str(), "[eliminado]");
+    assert_eq!(text(&purged_run.prompt_encrypted), "[eliminado]");
     assert!(purged_run.answer_encrypted.is_none());
     assert_single_tool_call_scrubbed(erase_run.id).await
 }
@@ -247,8 +248,8 @@ async fn case_erasure_scrubs_proposals_linked_directly_to_case_in_general_sessio
     app::services::retention::purge_case(civil::date(2026, 12, 5), &old_case).await?;
 
     let scrubbed = AgentProposal::find(proposal.id).await?.unwrap();
-    assert_eq!(scrubbed.title_encrypted.as_str(), "[eliminado]");
-    assert_eq!(scrubbed.payload_encrypted.as_str(), "[eliminado]");
+    assert_eq!(text(&scrubbed.title_encrypted), "[eliminado]");
+    assert_eq!(text(&scrubbed.payload_encrypted), "[eliminado]");
 
     Ok(())
 }

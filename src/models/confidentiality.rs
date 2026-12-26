@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::model::{create, model};
 use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::models::{FirmUser, LegalCase, LegalCasePolicy, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 use crate::support::pseudonym::readable_name;
 
 pub const LEVEL_NORMAL: &str = "normal";
@@ -182,12 +182,13 @@ pub struct BreakGlassRequest {
     pub legal_case_id: i64,
     pub requester_user_id: i64,
     #[serde(skip)]
-    pub justification_encrypted: Encrypted<String>,
+    pub justification_encrypted: LenientEncrypted<String>,
     pub status: String,
     pub decided_by_user_id: Option<i64>,
     pub decided_at: Option<Timestamp>,
+    #[default]
     #[serde(skip)]
-    pub decision_note_encrypted: Option<Encrypted<String>>,
+    pub decision_note_encrypted: LenientEncrypted<String>,
     pub expires_at: Option<Timestamp>,
     pub revision: i64,
     pub created_at: Timestamp,

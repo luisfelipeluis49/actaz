@@ -217,13 +217,12 @@ impl PjeBrowserCourtFiler {
     ) -> Result<BrowserAuthMaterial, CourtFilerError> {
         let material = match credential.kind.as_str() {
             KIND_CLOUD_A3 => {
-                let ref_enc = credential
-                    .cloud_credential_ref_encrypted
-                    .as_ref()
+                let credential_ref = credential
+                    .cloud_reference()
                     .ok_or_else(|| CourtFilerError::validation("missing_cloud_credential_ref"))?;
                 BrowserAuthMaterial::CloudA3 {
                     provider: credential.provider.clone(),
-                    credential_ref: SecretBytes::from_string(ref_enc.as_str().to_string()),
+                    credential_ref: SecretBytes::from_string(credential_ref.clone()),
                 }
             }
             KIND_A1_PFX => match credentials::decrypt_a1_material(credential) {

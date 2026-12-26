@@ -1,3 +1,4 @@
+use crate::common::encrypted::text;
 use std::sync::Arc;
 
 use app::models::case_act_explanation::CaseActExplanation;
@@ -131,16 +132,13 @@ async fn rotate_encrypted_fields_rewraps_all_three_columns_from_previous_key(_ap
     let after = CaseActExplanation::find_or_fail(approved.id).await?;
     assert!(!after.structured_facts_json_encrypted.uses_previous_key());
     assert!(!after.draft_text_encrypted.uses_previous_key());
-    assert!(!after.approved_text_encrypted.as_ref().unwrap().uses_previous_key());
+    assert!(!after.approved_text_encrypted.uses_previous_key());
     assert_eq!(
-        after.structured_facts_json_encrypted.as_str(),
+        text(&after.structured_facts_json_encrypted),
         "{\"act_kind\":\"despacho\"}"
     );
-    assert_eq!(after.draft_text_encrypted.as_str(), "Rascunho antigo");
-    assert_eq!(
-        after.approved_text_encrypted.as_ref().unwrap().as_str(),
-        "Aprovado antigo"
-    );
+    assert_eq!(text(&after.draft_text_encrypted), "Rascunho antigo");
+    assert_eq!(text(&after.approved_text_encrypted), "Aprovado antigo");
     Ok(())
 }
 
@@ -161,7 +159,7 @@ async fn scrub_for_contact_in_resets_guard_tokens_and_clears_publication_summary
     assert!(after.contact_id.is_none());
     assert!(!after.portal_visible);
     assert!(after.guard_rejected_tokens().is_empty());
-    assert_eq!(after.draft_text_encrypted.as_str(), "[removido]");
+    assert_eq!(text(&after.draft_text_encrypted), "[removido]");
     let pub_row = app::models::Publication::find_or_fail(fix.publication.id).await?;
     assert!(!pub_row.portal_visible);
     assert!(pub_row.portal_summary_encrypted.is_none());

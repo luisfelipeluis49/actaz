@@ -1,5 +1,6 @@
 import { Link } from '@inertiajs/react';
 
+import { formatIsoDateBR } from '../../../../i18n/cases';
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { Badge, type BadgeTone, Card, TableBody, TableCell, TableRow } from '../../../ui';
@@ -57,15 +58,15 @@ function ReceiptRow({ receipt }: { receipt: Receipt }) {
             </th>
             <TableCell>{receipt.case_reference ?? '—'}</TableCell>
             <TableCell>{originLabel(receipt.origin)}</TableCell>
-            <TableCell className="tabular-nums">{receipt.cleared_on}</TableCell>
+            <TableCell className="tabular-nums">{formatIsoDateBR(receipt.cleared_on)}</TableCell>
             <TableCell className="tabular-nums">{money(receipt.gross_cents)}</TableCell>
             <TableCell className="tabular-nums">{money(receipt.balance_cents)}</TableCell>
             <TableCell className="tabular-nums">
                 <span className="block">
-                    {text.tableLabels.warning}: {receipt.warning_on}
+                    {text.tableLabels.warning}: {formatIsoDateBR(receipt.warning_on)}
                 </span>
                 <span>
-                    {text.tableLabels.critical}: {receipt.critical_on}
+                    {text.tableLabels.critical}: {formatIsoDateBR(receipt.critical_on)}
                 </span>
             </TableCell>
             <TableCell>
@@ -120,7 +121,7 @@ function StatementRow({ statement }: { statement: FundStatement }) {
                 </Link>
             </th>
             <TableCell>{statement.client_name}</TableCell>
-            <TableCell className="tabular-nums">{statement.transferred_on}</TableCell>
+            <TableCell className="tabular-nums">{formatIsoDateBR(statement.transferred_on)}</TableCell>
             <TableCell className="tabular-nums">{money(statement.gross_cents)}</TableCell>
             <TableCell className="tabular-nums">{money(statement.net_cents)}</TableCell>
             <TableCell>{statement.proof_reference}</TableCell>

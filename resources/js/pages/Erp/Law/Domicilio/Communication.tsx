@@ -10,6 +10,7 @@ import {
     LinkSection,
     OpenSection,
     type LinkedDeadline,
+    UnreadableDocuments,
 } from '../../../../components/domicilio/CommunicationSections';
 import { type CommunicationRow } from '../../../../components/domicilio/shared';
 import ErpLayout from '../../../../layouts/ErpLayout';
@@ -21,6 +22,7 @@ interface Props {
     client: CompanySummary;
     details: CommunicationDetails;
     content: { links: string[]; additional_links: string[] } | null;
+    content_unreadable: boolean;
     deadline: LinkedDeadline | null;
     confirmation_text: string;
     open_blockers: string[];
@@ -48,6 +50,7 @@ export default function DomicilioCommunication(props: Props) {
             <AlertBanner c={c} canWork={can_work} taskError={errors.task} />
             <DetailsSection c={c} client={client} details={details} deadline={deadline} />
             {content && <DocumentsSection content={content} />}
+            {props.content_unreadable && <UnreadableDocuments />}
             {!c.opened_at && (
                 <OpenSection
                     id={c.id}

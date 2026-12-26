@@ -39,8 +39,8 @@ export type FiscalSettings = { legal_form: string; tax_regime: string; revenue_r
 export type LedgerPage = {
     firm: { name: string };
     accounts: LedgerAccount[];
-    /** By account; only for who may change them. */
-    pix_keys: Record<number, string>;
+    /** By account; only for who may change them. Null: there is one, but no key opens it. */
+    pix_keys: Record<number, string | null>;
     categories: LedgerCategory[];
     /** The latest ones, newest first, up to `ENTRY_LIMIT`. */
     entries: LedgerEntry[];

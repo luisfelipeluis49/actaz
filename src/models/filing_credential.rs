@@ -1,11 +1,11 @@
 //! Certificate custody vault credentials and append-only usage logs (#359, ADR 0079).
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{Firm, FirmPolicy, FirmUser, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const KIND_CLOUD_A3: &str = "cloud_a3";
 pub const KIND_A1_PFX: &str = "a1_pfx";
@@ -61,11 +61,21 @@ pub struct FilingCredential {
     pub pin_ciphertext: Option<Vec<u8>>,
     #[default]
     #[serde(skip)]
-    pub cloud_credential_ref_encrypted: Option<Encrypted<String>>,
+    pub cloud_credential_ref_encrypted: LenientEncrypted<String>,
     pub revoked_at: Option<Timestamp>,
     pub revoked_by_user_id: Option<i64>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
+}
+
+impl FilingCredential {
+    /// The reference at the provider of the cloud certificate. One that no key opens is as good as none.
+    pub fn cloud_reference(&self) -> Option<&String> {
+        self.cloud_credential_ref_encrypted
+            .read("filing_credentials", self.id)
+            .ok()
+            .flatten()
+    }
 }
 
 #[model]

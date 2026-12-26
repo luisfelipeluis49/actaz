@@ -1,3 +1,4 @@
+use crate::common::encrypted::plain;
 use app::mail::OutboxPlainMail;
 use app::models::portal::PortalAuditLog;
 use app::models::{Contact, Deadline, DocumentRequirement, LegalCase, Publication, User, VaultDocument};
@@ -282,10 +283,7 @@ async fn assert_upload_has_the_client_address(firm_id: i64) -> laravel::Result<(
         .filter(PortalAuditLog::firm_id.eq(firm_id) & PortalAuditLog::action.eq("portal.document.uploaded"))
         .first_or_fail()
         .await?;
-    assert_eq!(
-        audit.ip_address_encrypted.as_ref().map(|ip| ip.as_str()),
-        Some(CLIENT_IP)
-    );
+    assert_eq!(plain(&audit.ip_address_encrypted).map(String::as_str), Some(CLIENT_IP));
     Ok(())
 }
 

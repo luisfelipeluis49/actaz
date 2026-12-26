@@ -1,6 +1,7 @@
 import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 
+import { hintFor } from '../../i18n/unreadable';
 import { checkboxClass } from '../finance/part-a/shared';
 import { shortDate, today } from '../finance/part-b/dates';
 import { bind } from '../finance/part-b/forms/bind';
@@ -43,7 +44,7 @@ const startOf = ({ entry, date }: EntryDialogProps): EntryData => ({
     legal_case_id: String(entry?.legal_case_id ?? ''),
     worked_on: entry?.worked_on ?? date ?? today(),
     duration: entry ? duration(entry.minutes) : '',
-    description: entry?.description ?? '',
+    description: entry?.description_unreadable ? '' : (entry?.description ?? ''),
     billable: entry?.billable ?? true,
 });
 
@@ -110,6 +111,14 @@ function CaseField({ form, entries, cases }: { form: EntryForm } & Pick<EntryDia
     );
 }
 
+function WorkField({ form, lost }: { form: EntryForm; lost?: boolean }) {
+    return (
+        <FormField label="O que foi feito" hint={hintFor(lost)} error={form.errors.description} className={WIDE}>
+            <Textarea {...bind(form, 'description')} maxLength={500} rows={3} required={!lost} />
+        </FormField>
+    );
+}
+
 export function EntryDialog(asked: EntryDialogProps) {
     /* As asked: a saved entry is already in the list while the dialog folds back, and would count twice. */
     const [props] = useState(asked);
@@ -132,9 +141,7 @@ export function EntryDialog(asked: EntryDialogProps) {
             <FormField label="Duração" hint={durationHint(data, props)} error={errors.duration}>
                 <Input {...bind(form, 'duration')} placeholder="1h30" autoComplete="off" required />
             </FormField>
-            <FormField label="O que foi feito" error={errors.description} className={WIDE}>
-                <Textarea {...bind(form, 'description')} maxLength={500} rows={3} required />
-            </FormField>
+            <WorkField form={form} lost={entry?.description_unreadable} />
             <label className={`flex min-h-8 cursor-pointer items-center gap-2.5 text-sm ${WIDE}`}>
                 <input
                     type="checkbox"

@@ -215,3 +215,29 @@ async fn revoking_a_sealed_case_authorization_requires_case_visibility(app: Appl
     );
     Ok(())
 }
+
+/// The title of an invoice names no case. The page needs the cases to offer it for the money of one of them (#519).
+#[laravel::test]
+async fn an_invoiced_fee_names_only_the_cases_that_the_person_sees(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let contact = client(firm.id, "Cliente com duas faturas").await?;
+    let open = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(contact) }).await?;
+    let sealed = seal_case(firm.id, &admin, contact).await?;
+    let (_, open_title) = invoice_fee_title(firm.id, contact, open.id, member_id, admin.id).await?;
+    let (_, sealed_title) = invoice_fee_title(firm.id, contact, sealed, member_id, admin.id).await?;
+    let viewer = restricted_viewer(firm.id).await?;
+    for (person, of_the_sealed) in [(&admin, json!([sealed])), (&viewer, json!([]))] {
+        let page = app.get(PATH).acting_as(person).await.assert_ok().assert_inertia();
+        let titles = page.prop("fee_titles").unwrap().as_array().unwrap().clone();
+        let shown: Vec<_> = titles
+            .iter()
+            .map(|title| json!([title["id"], title["legal_case_id"], title["case_ids"]]))
+            .collect();
+        let expected = [
+            json!([open_title, null, [open.id]]),
+            json!([sealed_title, null, of_the_sealed]),
+        ];
+        assert_eq!(shown, expected);
+    }
+    Ok(())
+}

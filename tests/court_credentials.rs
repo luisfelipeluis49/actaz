@@ -2,6 +2,7 @@
 //! password is confirmed, every reveal logged without the value, and sealed cases' credentials following the
 //! case's allow-list.
 
+use crate::common::encrypted::{PLACEHOLDER, lose, plain, stored, text};
 use app::models::{ActivityLog, CourtCredential, Firm, FirmUser, LegalCase, Profile, User};
 use laravel::db;
 use laravel::model::create;
@@ -70,9 +71,9 @@ async fn credential(firm_id: i64, legal_case_id: Option<i64>) -> laravel::Result
         legal_case_id,
         court_ref: Some("8.26".to_string()),
         portal_name: "e-SAJ TJSP",
-        login: LOGIN,
-        password: PASSWORD,
-        notes: NOTES,
+        login: LOGIN.to_string(),
+        password: PASSWORD.to_string(),
+        notes: Some(NOTES.to_string()),
     })
     .await
 }
@@ -123,7 +124,7 @@ async fn storing_a_credential_encrypts_it_at_rest_and_logs_no_values(app: Applic
         .first()
         .await?
         .expect("credential");
-    assert_eq!(stored.login.as_str(), LOGIN);
+    assert_eq!(text(&stored.login), LOGIN);
     assert_eq!(stored.court_ref.as_deref(), Some("5.02"));
     assert_no_secret(&format!("{stored:?}"));
 
@@ -314,9 +315,9 @@ async fn updating_keeps_login_password_and_notes_when_left_blank(app: Applicatio
 
     let updated = CourtCredential::find_or_fail(credential.id).await?;
     assert_eq!(updated.portal_name, "e-SAJ");
-    assert_eq!(updated.login.as_str(), LOGIN);
-    assert_eq!(updated.password.as_str(), PASSWORD);
-    assert_eq!(updated.notes.as_deref().map(String::as_str), Some(NOTES));
+    assert_eq!(text(&updated.login), LOGIN);
+    assert_eq!(text(&updated.password), PASSWORD);
+    assert_eq!(plain(&updated.notes).map(String::as_str), Some(NOTES));
     let log = ActivityLog::query()
         .filter(ActivityLog::action.eq("court_credential.updated"))
         .first()
@@ -334,7 +335,7 @@ async fn updating_keeps_login_password_and_notes_when_left_blank(app: Applicatio
         .await
         .assert_redirect();
     let updated = CourtCredential::find_or_fail(credential.id).await?;
-    assert_eq!(updated.login.as_str(), "novo.login");
+    assert_eq!(text(&updated.login), "novo.login");
     assert!(updated.notes.is_none());
 
     Ok(())
@@ -382,5 +383,41 @@ async fn the_vault_link_is_only_offered_to_profiles_that_may_open_it(app: Applic
         .assert_inertia()
         .satisfies("auth.permissions", move |keys: Vec<String>| has_vault(keys));
 
+    Ok(())
+}
+
+/// The words of the notice are no login (#519): somebody would type them into the portal of the court.
+#[laravel::test]
+async fn a_lost_password_is_named_and_never_handed_out(app: Application) -> laravel::Result<()> {
+    let f = fixture().await?;
+    let damaged = credential(f.firm_a.id, None).await?;
+    credential(f.firm_a.id, None).await?;
+    let kept = lose("court_credentials", "password", damaged.id).await?;
+    lose("court_credentials", "notes", damaged.id).await?;
+
+    let page = app.get("/erp/juridico/cofre").acting_as(&f.admin_a).await;
+    page.assert_ok().assert_inertia().has_count("credentials", 2);
+    let answer = app
+        .post(format!("/erp/juridico/cofre/{}/revelacao", damaged.id))
+        .acting_as(&f.admin_a)
+        .json(json!({ "password": USER_PASSWORD }))
+        .await;
+    answer
+        .assert_ok()
+        .assert_json_path("login", LOGIN)
+        .assert_json_path("password", json!(null))
+        .assert_json_path("notes_unreadable", true);
+    assert!(!answer.text().contains(PLACEHOLDER));
+
+    app.put(format!("/erp/juridico/cofre/{}", damaged.id))
+        .acting_as(&f.admin_a)
+        .form([
+            ("portal_name", "e-SAJ novo"),
+            ("portal_login", ""),
+            ("portal_password", ""),
+        ])
+        .await
+        .assert_redirect();
+    assert_eq!(stored("court_credentials", "password", damaged.id).await?, Some(kept));
     Ok(())
 }

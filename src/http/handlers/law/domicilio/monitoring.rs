@@ -9,6 +9,7 @@ use super::{field_error, log_admin};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::User;
 use crate::models::domicilio::{DomicilioClient, DomicilioCredential, DomicilioPolicy, DomicilioRepresentative};
+use crate::services::domicilio::sync::auth_for;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -23,15 +24,16 @@ async fn ensure_ready(client: &DomicilioClient) -> laravel::Result<()> {
             "Complete a autorização (os três itens do checklist) antes de ligar o monitoramento.",
         ));
     }
-    if DomicilioCredential::for_client(client.id).await?.is_none() {
+    let Some(credential) = DomicilioCredential::for_client(client.id).await? else {
         return Err(field_error(
             "enabled",
             "Cadastre as credenciais da API antes de ligar o monitoramento.",
         ));
-    }
-    if DomicilioRepresentative::for_listing(client).await?.is_none() {
+    };
+    let Some(representative) = DomicilioRepresentative::for_listing(client).await? else {
         return Err(field_error("enabled", "Cadastre ao menos um representante ativo."));
-    }
+    };
+    auth_for(client, &credential, &representative).map_err(|reason| field_error("enabled", reason))?;
     Ok(())
 }
 

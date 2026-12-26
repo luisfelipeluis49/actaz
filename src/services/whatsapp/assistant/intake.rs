@@ -58,11 +58,10 @@ async fn link_captured(firm_id: i64, thread: &mut WhatsappThread, outcome: &Capt
 
 fn lead_sender(thread: &WhatsappThread, name: Option<&str>, phone_verified: bool) -> CaptureSender {
     let fallback_name = thread
-        .contact_name_encrypted
-        .as_ref()
-        .map(|n| n.as_str().to_string())
+        .profile_name()
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Lead WhatsApp".to_string());
+        .unwrap_or("Lead WhatsApp")
+        .to_string();
     let lead_name = name
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -71,7 +70,7 @@ fn lead_sender(thread: &WhatsappThread, name: Option<&str>, phone_verified: bool
     CaptureSender {
         name: Some(lead_name),
         // The contact gets the number people dial. The thread keeps the one Meta sent, and answers go there.
-        phone: sender_phone_for_contact(thread.phone_encrypted.as_str()),
+        phone: thread.read_phone().ok().and_then(sender_phone_for_contact),
         phone_verified,
         ..Default::default()
     }
@@ -121,7 +120,7 @@ pub(super) async fn record_known_contact_capture(
             name: Some(contact.name.clone()),
             email: contact.email.clone(),
             email_verified: contact.email.is_some(),
-            phone: sender_phone_for_contact(thread.phone_encrypted.as_str()),
+            phone: thread.read_phone().ok().and_then(sender_phone_for_contact),
             phone_verified: true,
             ..Default::default()
         },

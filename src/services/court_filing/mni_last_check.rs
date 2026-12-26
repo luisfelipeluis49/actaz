@@ -58,7 +58,10 @@ pub(super) async fn ensure_own_certificate(
         .await
         .map_err(|_| CourtFilerError::failure(CHECK_FAILED, true))?
         .ok_or_else(|| CourtFilerError::validation(CERTIFICATE_CPF_NOT_RECORDED))?;
-    if certificate_cpf != Some(recorded.cpf.as_str()) {
+    // One that cannot be read proves nothing: it must be recorded again (#519).
+    let recorded_cpf = recorded.cpf.read("filing_member_cpfs", recorded.id).ok().flatten();
+    let recorded_cpf = recorded_cpf.ok_or_else(|| CourtFilerError::validation(CERTIFICATE_CPF_NOT_RECORDED))?;
+    if certificate_cpf != Some(recorded_cpf.as_str()) {
         return Err(CourtFilerError::validation(CERTIFICATE_CPF_MISMATCH));
     }
     Ok(())

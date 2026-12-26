@@ -228,12 +228,12 @@ impl PjeMniCourtFiler {
         request: &FilingRequest,
         credential: &FilingCredential,
     ) -> Result<MniClientAuth, CourtFilerError> {
-        let Some(ref_enc) = credential.cloud_credential_ref_encrypted.as_ref() else {
+        let Some(credential_ref) = credential.cloud_reference() else {
             return Err(CourtFilerError::validation("missing_cloud_credential_ref"));
         };
         match self
             .cloud_signer
-            .sign_hash(&credential.provider, ref_enc.as_str(), &request.confirmation_sha256)
+            .sign_hash(&credential.provider, credential_ref, &request.confirmation_sha256)
             .await
         {
             Ok(sig) => {

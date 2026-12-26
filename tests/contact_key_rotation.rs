@@ -1,3 +1,4 @@
+use crate::common::encrypted::text;
 use app::models::contact_consent::ContactConsent;
 use app::models::{Contact, Firm};
 use laravel::crypt::{Cipher, Encrypter};
@@ -47,11 +48,11 @@ fn assert_rotated_fields(
     assert_eq!(contact.read_description(), Ok(Some("Private description")));
     assert!(!contact.subject.uses_previous_key() && !contact.description.uses_previous_key());
     for (field, plaintext) in [
-        (grant.ip_address.clone().unwrap(), "192.0.2.10"),
-        (grant.user_agent.clone().unwrap(), "CRM rotation test"),
+        (&grant.ip_address, "192.0.2.10"),
+        (&grant.user_agent, "CRM rotation test"),
     ] {
         assert!(!field.uses_previous_key());
-        assert_eq!(field.as_str(), plaintext);
+        assert_eq!(text(field), plaintext);
     }
     assert_eq!(&serde_json::to_value(grant)?, evidence);
     Ok(())
@@ -67,7 +68,7 @@ async fn rotates_triage_and_consent_ciphertext_without_changing_evidence(app: Ap
         .filter(ContactConsent::firm_id.eq(firm.id) & ContactConsent::id.eq(grant_id))
         .first_or_fail()
         .await?;
-    assert!(existing.ip_address.as_ref().unwrap().uses_previous_key());
+    assert!(existing.ip_address.uses_previous_key());
     let evidence = serde_json::to_value(&existing)?;
 
     app.command("sealed:rotate-keys").await.assert_successful();

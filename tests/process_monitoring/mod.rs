@@ -108,3 +108,4 @@ async fn notifications(user_id: i64) -> laravel::Result<Vec<(String, String)>> {
 mod actions_and_lgpd;
 mod enabling_and_sweep;
 mod sealed_opt_in;
+mod unreadable;

@@ -3,17 +3,27 @@ import { type FormEvent, useState } from 'react';
 
 import { formatTimestampBR } from '../../../../i18n/cases';
 import { memoryPtBR as t } from '../../../../i18n/memory';
+import { unreadableText } from '../../../../i18n/unreadable';
 import { Lively } from '../../../motion';
 import { Badge, Button, Input, Section, Select, Textarea, useConfirm } from '../../../ui';
 import { type MemoryRow, scopeLabel, scopeOptions } from './types';
 
 function useEditMemory(item: MemoryRow, onDone: () => void) {
-    const form = useForm({ title: item.title, scope: item.scope as string, content: item.content });
+    const form = useForm({
+        title: item.title_unreadable ? '' : item.title,
+        scope: item.scope as string,
+        content: item.content_unreadable ? '' : item.content,
+    });
     const submit = (event: FormEvent) => {
         event.preventDefault();
         form.put(`/erp/juridico/memoria/${item.id}`, { onSuccess: onDone });
     };
     return { form, submit };
+}
+
+function LostTextHint({ item }: { item: MemoryRow }) {
+    if (!item.title_unreadable && !item.content_unreadable) return null;
+    return <p className="text-xs text-foreground-muted">{unreadableText.fieldHint}</p>;
 }
 
 function EditMemoryForm({ item, onDone }: { item: MemoryRow; onDone: () => void }) {
@@ -23,7 +33,7 @@ function EditMemoryForm({ item, onDone }: { item: MemoryRow; onDone: () => void 
             <div className="grid gap-3 sm:grid-cols-3">
                 <Input
                     aria-label={t.titleLabel}
-                    required
+                    required={!item.title_unreadable}
                     maxLength={160}
                     value={form.data.title}
                     onChange={(e) => form.setData('title', e.target.value)}
@@ -38,12 +48,13 @@ function EditMemoryForm({ item, onDone }: { item: MemoryRow; onDone: () => void 
             </div>
             <Textarea
                 aria-label={t.contentLabel}
-                required
+                required={!item.content_unreadable}
                 rows={3}
                 maxLength={4000}
                 value={form.data.content}
                 onChange={(e) => form.setData('content', e.target.value)}
             />
+            <LostTextHint item={item} />
             <div className="flex gap-2">
                 <Button type="submit" disabled={form.processing}>
                     {t.saveChanges}

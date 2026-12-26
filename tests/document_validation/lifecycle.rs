@@ -1,4 +1,5 @@
 use super::{ScriptedProvider, app_with_gemini, seed_requirement, setup_fixture, store_case_pdf};
+use crate::common::encrypted::text;
 use app::models::{
     Contact, DocumentRequirement, DocumentValidationResult, FirmUser, LegalCase, Profile, User, VaultDocument,
 };
@@ -6,10 +7,10 @@ use app::services::agent_runtime::RuntimeLlmOverride;
 use app::services::agents::{AgentCompletion, LlmError};
 use app::services::document_validation;
 use app::services::{crm_retention, member_removal, retention};
+use laravel::db;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::civil;
-use laravel::{crypt, db};
 use std::sync::Arc;
 
 #[laravel::test(app = app_with_gemini)]
@@ -106,35 +107,29 @@ async fn assert_member_removal_keeps_findings(firm_id: i64, departed: &User, req
         .expect("membership");
     member_removal::remove(membership.user_id, &membership, &Default::default()).await?;
     let after_member = DocumentRequirement::find_or_fail(req_id).await?;
-    assert_eq!(
-        after_member.review_notes_encrypted.as_ref().unwrap().as_str(),
-        "[removido]"
-    );
+    assert_eq!(text(&after_member.review_notes_encrypted), "[removido]");
     let after_member_res = DocumentValidationResult::query()
         .filter(DocumentValidationResult::requirement_id.eq(req_id))
         .first()
         .await?
         .expect("result");
-    assert_ne!(
-        after_member_res.summary_encrypted.as_ref().unwrap().as_str(),
-        "[removido]"
-    );
+    assert_ne!(text(&after_member_res.summary_encrypted), "[removido]");
     assert_eq!(after_member_res.requested_by_id, Some(departed.id));
     Ok(())
 }
 
 /// Sealing the case scrubs requirement labels and validation summaries.
 async fn seal_case_scrubs_labels(legal_case: &mut LegalCase, req_id: i64) -> laravel::Result<()> {
-    let text = legal_case.text();
-    legal_case.write_text(text, true).await?;
+    let case_text = legal_case.text();
+    legal_case.write_text(case_text, true).await?;
     let after_seal = DocumentRequirement::find_or_fail(req_id).await?;
-    assert_eq!(after_seal.label_encrypted.as_str(), "[sigiloso]");
+    assert_eq!(text(&after_seal.label_encrypted), "[sigiloso]");
     let seal_res = DocumentValidationResult::query()
         .filter(DocumentValidationResult::requirement_id.eq(req_id))
         .first()
         .await?
         .expect("result");
-    assert_eq!(seal_res.summary_encrypted.as_ref().unwrap().as_str(), "[sigiloso]");
+    assert_eq!(text(&seal_res.summary_encrypted), "[sigiloso]");
     assert!(seal_res.detected_issue_date.is_none());
     Ok(())
 }
@@ -150,7 +145,7 @@ async fn erase_case_scrubs_requirements(legal_case: &mut LegalCase, req_id: i64)
     let today: civil::Date = "2026-12-06".parse().unwrap();
     retention::purge_case(today, legal_case).await?;
     let after_erase = DocumentRequirement::find_or_fail(req_id).await?;
-    assert_eq!(after_erase.label_encrypted.as_str(), "[eliminado]");
+    assert_eq!(text(&after_erase.label_encrypted), "[eliminado]");
     Ok(())
 }
 
@@ -199,7 +194,7 @@ async fn seed_lead_requirement(
         manual_validation: true,
         reviewed_by_id: None::<i64>,
         reviewed_at: None::<laravel::time::Timestamp>,
-        review_notes_encrypted: None::<crypt::Encrypted<String>>,
+        review_notes_encrypted: None::<String>,
         created_by_id: Some(admin_id),
     })
     .await
@@ -313,16 +308,10 @@ async fn assert_client_sweep_scrubs(firm_id: i64, req_id: i64, res_id: i64) -> l
     let future_sweep: civil::Date = "2035-01-01".parse().unwrap();
     assert!(crm_retention::sweep_firm(firm_id, future_sweep).await? >= 1);
     let scrubbed_client_req = DocumentRequirement::find_or_fail(req_id).await?;
-    assert_eq!(scrubbed_client_req.label_encrypted.as_str(), "[eliminado]");
-    assert_eq!(
-        scrubbed_client_req.review_notes_encrypted.as_ref().unwrap().as_str(),
-        "[eliminado]"
-    );
+    assert_eq!(text(&scrubbed_client_req.label_encrypted), "[eliminado]");
+    assert_eq!(text(&scrubbed_client_req.review_notes_encrypted), "[eliminado]");
     let scrubbed_client_res = DocumentValidationResult::find_or_fail(res_id).await?;
-    assert_eq!(
-        scrubbed_client_res.summary_encrypted.as_ref().unwrap().as_str(),
-        "[eliminado]"
-    );
+    assert_eq!(text(&scrubbed_client_res.summary_encrypted), "[eliminado]");
     assert!(scrubbed_client_res.detected_issue_date.is_none());
     Ok(())
 }

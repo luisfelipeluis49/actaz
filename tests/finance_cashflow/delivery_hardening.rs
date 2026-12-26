@@ -139,13 +139,11 @@ async fn seed_opted_in_thread(firm_id: i64, cid: i64, phone: &str, admin_id: i64
         contact_id: Some(cid),
         phone_hash: format!("h-{firm_id}-{cid}"),
         phone_encrypted: phone.to_string(),
-        contact_name_encrypted: None,
         opted_in_at: None,
         opted_out_at: None,
         window_expires_at: None,
         last_inbound_at: None,
         last_message_at: None,
-        ai_intake_state_encrypted: None,
     })
     .await?;
     opt_in::record_thread_opt_in(firm_id, thread.id, admin_id, Some("Opt-in"), false).await?;

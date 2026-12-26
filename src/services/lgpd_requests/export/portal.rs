@@ -1,9 +1,9 @@
 //! What the portal holds about the person: the access, the log, and what is released to them (#62, ADR 0058).
 
-use laravel::crypt::Encrypted;
 use laravel::db;
 
 use crate::services::portal;
+use crate::support::lenient_encrypted::{LenientEncrypted, exported};
 
 use super::types::{
     ExportedPortal, ExportedPortalAccess, ExportedPortalAudit, ExportedPortalDocument, ExportedPortalInvoice,
@@ -44,17 +44,17 @@ pub(super) async fn load_portal(firm_id: i64, contact_id: i64) -> laravel::Resul
 /// What is stored, also of a case whose portal is off at the moment.
 async fn load_documents(firm_id: i64, contact_id: i64) -> laravel::Result<Vec<ExportedPortalDocument>> {
     let releases = db::query!(
-        "SELECT name_encrypted, legal_case_id, EXTRACT(EPOCH FROM released_at)::bigint
+        "SELECT id, name_encrypted, legal_case_id, EXTRACT(EPOCH FROM released_at)::bigint
          FROM portal_document_releases
          WHERE firm_id = {firm_id} AND contact_id = {contact_id}
          ORDER BY released_at DESC, id DESC"
     )
-    .select_as::<(Encrypted<String>, i64, i64)>()
+    .select_as::<(i64, LenientEncrypted<String>, i64, i64)>()
     .await?;
     Ok(releases
         .into_iter()
-        .map(|(name, legal_case_id, released_at)| ExportedPortalDocument {
-            name: name.into_inner(),
+        .map(|(id, name, legal_case_id, released_at)| ExportedPortalDocument {
+            name: exported(&name, "portal_document_releases", id),
             legal_case_id,
             released_at,
         })

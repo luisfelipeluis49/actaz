@@ -188,7 +188,7 @@ fn receipt_view(row: StoredReceipt) -> laravel::Result<ClientFundReceipt> {
         gross_cents: row.gross_cents,
         balance_cents: row.balance_cents,
         cleared_on: row.cleared_on,
-        description: row.description.as_str().to_owned(),
+        description: shown(&row.description, "client_fund_receipts", row.id),
         warning_on: deadline.warning_on.to_string(),
         critical_on: deadline.critical_on.to_string(),
         deadline_status: deadline_status.to_owned(),
@@ -206,7 +206,7 @@ pub(super) struct StoredReceipt {
     pub(super) gross_cents: String,
     pub(super) balance_cents: String,
     pub(super) cleared_on: String,
-    pub(super) description: Encrypted<String>,
+    pub(super) description: LenientEncrypted<String>,
 }
 
 pub(super) fn validate_receipt(input: &NewReceipt<'_>) -> laravel::Result<()> {

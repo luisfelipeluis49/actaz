@@ -1,12 +1,12 @@
 //! Assisted court-filing packages, attachments, and attempts (#212, ADR 0079).
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::models::{FirmUser, LegalCase, User};
+use crate::support::lenient_encrypted::{LenientEncrypted, UNREADABLE_TEXT, Unreadable, report_unreadable};
 
 pub const STATUS_DRAFT: &str = "draft";
 pub const STATUS_READY_FOR_CONFIRMATION: &str = "ready_for_confirmation";
@@ -78,7 +78,7 @@ pub struct FilingPackage {
     pub notes: Option<String>,
     #[default]
     #[serde(skip)]
-    pub sealed_metadata_encrypted: Option<Encrypted<String>>,
+    pub sealed_metadata_encrypted: LenientEncrypted<String>,
     #[default]
     pub status: String,
     #[default]
@@ -97,12 +97,12 @@ pub struct FilingPackage {
     pub filed_at: Option<Timestamp>,
     #[default]
     #[serde(skip)]
-    pub protocol_number_encrypted: Option<Encrypted<String>>,
+    pub protocol_number_encrypted: LenientEncrypted<String>,
     /// Second distinct protocol returned in the same inconclusive court reply (#457).
     /// Persisted encrypted so page reloads show every number until a human resolves the handoff.
     #[default]
     #[serde(skip)]
-    pub secondary_protocol_encrypted: Option<Encrypted<String>>,
+    pub secondary_protocol_encrypted: LenientEncrypted<String>,
     /// True when `protocol_number_encrypted` was extracted from an unclear/non-success reply
     /// rather than a clean `sucesso=true` response (#457). Unconfirmed numbers do not lock out
     /// a different manual receipt or an explicit court-check clearance with a written reason.
@@ -120,7 +120,7 @@ pub struct FilingPackage {
     /// Lawyer's written court-check discard justification, stored encrypted for every case (#457).
     #[default]
     #[serde(skip)]
-    pub court_check_reason_encrypted: Option<Encrypted<String>>,
+    pub court_check_reason_encrypted: LenientEncrypted<String>,
     #[default]
     pub revision: i64,
     pub created_at: Timestamp,
@@ -138,7 +138,7 @@ pub struct FilingPackageAttachment {
     pub label: String,
     #[default]
     #[serde(skip)]
-    pub sealed_label_encrypted: Option<Encrypted<String>>,
+    pub sealed_label_encrypted: LenientEncrypted<String>,
     pub document_sha256: String,
     pub size_bytes: i64,
     pub mime_type: String,
@@ -158,10 +158,10 @@ pub struct FilingAttempt {
     /// The number of this answer of the court, kept whatever happens to the package afterwards (#457).
     #[default]
     #[serde(skip)]
-    pub protocol_number_encrypted: Option<Encrypted<String>>,
+    pub protocol_number_encrypted: LenientEncrypted<String>,
     #[default]
     #[serde(skip)]
-    pub secondary_protocol_encrypted: Option<Encrypted<String>>,
+    pub secondary_protocol_encrypted: LenientEncrypted<String>,
     #[default]
     #[serde(skip)]
     pub recovery_key: Option<String>,
@@ -170,12 +170,18 @@ pub struct FilingAttempt {
     pub created_at: Timestamp,
 }
 
+const PACKAGES: &str = "filing_packages";
+const ATTACHMENTS: &str = "filing_package_attachments";
+const LOST_METADATA: &str =
+    "Os dados guardados deste pacote estão ilegíveis. Cancele-o e crie outro, ou fale com o suporte.";
+const LOST_LABEL: &str = "O nome de um anexo deste pacote está ilegível. Remova o anexo e inclua o documento de novo.";
+
 impl FilingAttempt {
+    /// For the page: a number that no key opens is named as such, because the lawyer must know that there is one.
     pub fn court_numbers(&self) -> Vec<String> {
         [&self.protocol_number_encrypted, &self.secondary_protocol_encrypted]
             .into_iter()
-            .flatten()
-            .map(|n| n.as_str().to_string())
+            .filter_map(|number| number.shown("filing_attempts", self.id))
             .collect()
     }
 }
@@ -248,10 +254,29 @@ impl FilingPackage {
         matches!(self.status.as_str(), STATUS_FILED | STATUS_CANCELLED)
     }
 
+    /// What a page shows. Never for the court: see [`FilingPackage::resolved_metadata`].
+    pub fn shown_metadata(&self) -> laravel::Result<ResolvedPackageMetadata> {
+        if !self.sealed_metadata_encrypted.is_unreadable() {
+            return self.resolved_metadata();
+        }
+        report_unreadable(PACKAGES, self.id);
+        Ok(ResolvedPackageMetadata {
+            title: UNREADABLE_TEXT.to_owned(),
+            cnj_number: UNREADABLE_TEXT.to_owned(),
+            classe_processual: None,
+            assunto_processual: None,
+            notes: Some(UNREADABLE_TEXT.to_owned()),
+        })
+    }
+
+    /// Refuses a package whose sealed data no key opens: nothing is sent to a court on a guess.
     pub fn resolved_metadata(&self) -> laravel::Result<ResolvedPackageMetadata> {
-        if let Some(encrypted) = &self.sealed_metadata_encrypted {
-            let meta: SealedFilingPackageMetadata =
-                serde_json::from_str(encrypted.as_str()).map_err(|_| laravel::abort(500))?;
+        let sealed = self
+            .sealed_metadata_encrypted
+            .read(PACKAGES, self.id)
+            .map_err(|_| laravel::abort_with(422, LOST_METADATA))?;
+        if let Some(encrypted) = sealed {
+            let meta: SealedFilingPackageMetadata = serde_json::from_str(encrypted).map_err(|_| laravel::abort(500))?;
             return Ok(ResolvedPackageMetadata {
                 title: meta.title,
                 cnj_number: meta.cnj_number,
@@ -269,28 +294,39 @@ impl FilingPackage {
         })
     }
 
+    /// For the page: `Some` with the words of the fault when there is a number that no key opens. A rule reads
+    /// [`FilingPackage::saved_protocol`].
     pub fn protocol_number_text(&self) -> Option<String> {
-        self.protocol_number_encrypted.as_ref().map(|v| v.as_str().to_string())
+        self.protocol_number_encrypted.shown(PACKAGES, self.id)
+    }
+
+    /// The number of the court: `Err` when there is one that no key opens.
+    pub fn saved_protocol(&self) -> Result<Option<&String>, Unreadable> {
+        self.protocol_number_encrypted.read(PACKAGES, self.id)
     }
 
     pub fn secondary_protocol_text(&self) -> Option<String> {
-        self.secondary_protocol_encrypted
-            .as_ref()
-            .map(|v| v.as_str().to_string())
+        self.secondary_protocol_encrypted.shown(PACKAGES, self.id)
     }
 
     pub fn court_check_reason_text(&self) -> Option<String> {
-        self.court_check_reason_encrypted
-            .as_ref()
-            .map(|v| v.as_str().to_string())
+        self.court_check_reason_encrypted.shown(PACKAGES, self.id)
     }
 }
 
 impl FilingPackageAttachment {
-    pub fn resolved_label(&self) -> String {
+    /// The label for the court.
+    pub fn resolved_label(&self) -> laravel::Result<String> {
+        match self.sealed_label_encrypted.read(ATTACHMENTS, self.id) {
+            Ok(sealed) => Ok(sealed.unwrap_or(&self.label).clone()),
+            Err(_) => Err(laravel::abort_with(422, LOST_LABEL)),
+        }
+    }
+
+    /// The label for a page.
+    pub fn shown_label(&self) -> String {
         self.sealed_label_encrypted
-            .as_ref()
-            .map(|v| v.as_str().to_string())
+            .shown(ATTACHMENTS, self.id)
             .unwrap_or_else(|| self.label.clone())
     }
 }

@@ -58,15 +58,13 @@ fn lgpd_request_view(r: crate::models::DataSubjectRequest, now: Timestamp) -> Po
         && r.export_status.as_deref() == Some("ready")
         && r.export_expires_at.is_some_and(|exp| exp > now);
     let response_text = if r.response_sent_at.is_some() && r.response_channel.as_deref() == Some("portal") {
-        r.response_text_encrypted.as_ref().map(|t| t.as_str().to_string())
+        r.response_text_encrypted.for_client("data_subject_requests", r.id)
     } else {
         None
     };
-    let interim_text = r
-        .interim_response_encrypted
-        .as_ref()
-        .filter(|_| r.channel == "client_portal" && r.response_sent_at.is_none())
-        .map(|text| text.as_str().to_string());
+    let interim_text = (r.channel == "client_portal" && r.response_sent_at.is_none())
+        .then(|| r.interim_response_encrypted.for_client("data_subject_requests", r.id))
+        .flatten();
     PortalLgpdRequestView {
         id: r.id,
         request_type: r.request_type,

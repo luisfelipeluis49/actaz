@@ -32,10 +32,10 @@ pub(super) struct StoredAgreement {
     pub(super) amount_cents: Option<i64>,
     pub(super) success_bps: Option<i32>,
     pub(super) minimum_cents: Option<i64>,
-    pub(super) contract_reference: Option<Encrypted<String>>,
+    pub(super) contract_reference: LenientEncrypted<String>,
     pub(super) contract_reference_date: Option<String>,
     pub(super) contract_filed_on: Option<String>,
-    pub(super) retention_clause: Option<Encrypted<String>>,
+    pub(super) retention_clause: LenientEncrypted<String>,
     pub(super) effective_on: String,
     pub(super) supersedes_id: Option<i64>,
     pub(super) adds_to_previous: Option<bool>,
@@ -110,7 +110,7 @@ pub(super) struct StoredTransition {
     pub(super) from_stage: Option<String>,
     pub(super) to_stage: String,
     pub(super) transitioned_on: String,
-    pub(super) evidence_reference: Option<Encrypted<String>>,
+    pub(super) evidence_reference: LenientEncrypted<String>,
 }
 
 #[derive(Debug, Serialize, FromRow)]
@@ -159,7 +159,7 @@ pub(super) struct StoredDestaqueRequest {
     pub(super) agreement_id: i64,
     pub(super) event_id: i64,
     pub(super) status: String,
-    pub(super) lifting_reference: Encrypted<String>,
+    pub(super) lifting_reference: LenientEncrypted<String>,
     pub(super) ended_mandate_confirmed: bool,
     pub(super) ended_mandate: bool,
     pub(super) issuance_already_recorded: bool,
@@ -180,7 +180,7 @@ pub(super) struct StoredSplit {
     pub(super) vinculo: String,
     pub(super) firm_bps: i32,
     pub(super) lawyer_bps: i32,
-    pub(super) signed_reference: Encrypted<String>,
+    pub(super) signed_reference: LenientEncrypted<String>,
     pub(super) valid_from: String,
     pub(super) valid_until: Option<String>,
 }

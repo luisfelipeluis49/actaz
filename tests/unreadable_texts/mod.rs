@@ -5,8 +5,11 @@ mod acts;
 mod case_form;
 mod case_pages;
 mod contact_texts;
+mod hidden_subject;
 mod log_lines;
 mod merge;
+mod notice_words;
+mod office_pages;
 mod searches;
 
 use app::models::{Contact, Firm, LegalCase, User};

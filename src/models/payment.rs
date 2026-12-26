@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FinancePolicy, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[model(table = "payment_provider_connections")]
 pub struct PaymentProviderConnection {
@@ -13,9 +13,9 @@ pub struct PaymentProviderConnection {
     pub provider: String,
     pub environment: String,
     #[serde(skip)]
-    pub credentials_encrypted: Encrypted<String>,
+    pub credentials_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub webhook_token_encrypted: Encrypted<String>,
+    pub webhook_token_encrypted: LenientEncrypted<String>,
     pub settlement_account_id: i64,
     pub provider_account_id: Option<String>,
     pub credential_version: i64,
@@ -40,14 +40,18 @@ pub struct FinanceCharge {
     pub amount_cents: i64,
     pub due_on: String,
     pub status: String,
+    #[default]
     #[serde(skip)]
-    pub payment_payload_encrypted: Option<Encrypted<String>>,
+    pub payment_payload_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub payment_line_encrypted: Option<Encrypted<String>>,
+    pub payment_line_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub payer_name_encrypted: Option<Encrypted<String>>,
+    pub payer_name_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub payer_document_encrypted: Option<Encrypted<String>>,
+    pub payer_document_encrypted: LenientEncrypted<String>,
     pub generic_description: String,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -61,7 +65,7 @@ pub struct PaymentWebhookInbox {
     pub provider: String,
     pub provider_event_id: String,
     #[serde(skip)]
-    pub payload_encrypted: Encrypted<String>,
+    pub payload_encrypted: LenientEncrypted<String>,
     pub status: String,
     pub attempts: i16,
     pub charge_id: Option<i64>,

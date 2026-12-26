@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::{Timestamp, ToSpan};
 use serde_json::json;
@@ -14,6 +13,7 @@ use crate::services::whatsapp::meta::{MetaWhatsappClient, WhatsappError, Whatsap
 use crate::services::whatsapp::sender::is_same_number;
 use crate::services::whatsapp::templates::{TEMPLATE_LANGUAGE_PT_BR, validate_template_send};
 use crate::services::whatsapp::{WhatsappTransport, retention};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 use super::super::window::{is_within_send_window, local_time, next_window_timestamp};
 use super::{
@@ -41,7 +41,15 @@ struct WhatsappDispatchPlan {
 #[derive(FromRow)]
 struct OptedInThread {
     id: i64,
-    phone_encrypted: Encrypted<String>,
+    phone_encrypted: LenientEncrypted<String>,
+}
+
+impl OptedInThread {
+    /// The number of the conversation; `None` when no key opens it.
+    fn phone(&self) -> Option<&str> {
+        let phone = self.phone_encrypted.read("whatsapp_threads", self.id);
+        Some(phone.ok().flatten()?.as_str())
+    }
 }
 
 enum PrepareOutcome {
@@ -173,13 +181,18 @@ async fn load_opted_in_thread_tx(
     if threads.is_empty() {
         return Ok(Err("whatsapp_sem_opt_in"));
     }
-    match threads
-        .into_iter()
-        .find(|t| is_same_number(contact_phone, t.phone_encrypted.as_str()))
-    {
-        Some(thread) => Ok(Ok(thread)),
-        None => Ok(Err("destinatario_alterado")),
-    }
+    Ok(thread_of_phone(threads, contact_phone))
+}
+
+fn thread_of_phone(threads: Vec<OptedInThread>, contact_phone: &str) -> Result<OptedInThread, &'static str> {
+    let is_unreadable = threads.iter().any(|thread| thread.phone().is_none());
+    let mut threads = threads.into_iter();
+    let same = threads.find(|thread| thread.phone().is_some_and(|phone| is_same_number(contact_phone, phone)));
+    same.ok_or(if is_unreadable {
+        "whatsapp_numero_ilegivel"
+    } else {
+        "destinatario_alterado"
+    })
 }
 
 const MARK_DISPATCH_SQL: &str = "UPDATE collection_outbox
@@ -242,7 +255,7 @@ fn build_dispatch_plan(
         title_id: row.title_id,
         contact_id: row.contact_id,
         thread_id: thread.id,
-        to_phone: thread.phone_encrypted.as_str().trim().to_string(),
+        to_phone: thread.phone().unwrap_or_default().trim().to_string(),
         due_date_br,
         timezone: row.contact_timezone.clone(),
         attempt_num,

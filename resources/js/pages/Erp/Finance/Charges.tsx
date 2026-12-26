@@ -1,6 +1,7 @@
 import { Head, Link, usePage } from '@inertiajs/react';
 import ErpLayout from '../../../layouts/ErpLayout';
 import { paymentChargeText as t } from '../../../i18n/finance';
+import { unreadableText } from '../../../i18n/unreadable';
 import { Notice } from '../../../components/finance/part-a/shared';
 import { BoletoGateSection } from '../../../components/finance/part-a/charges/BoletoGateSection';
 import { ChargeCreateSection, PayerDocumentsSection } from '../../../components/finance/part-a/charges/ChargeForms';
@@ -53,6 +54,16 @@ function ChargesNotices({ flashToast, connection }: { flashToast: string | null;
             {connection?.environment === 'sandbox' && (
                 <Notice tone="warning" role="status" className="font-medium">
                     {t.testBanner}
+                </Notice>
+            )}
+            {connection?.status === 'active' && connection.key_unreadable && (
+                <Notice tone="warning" role="status">
+                    {unreadableText.paymentKey}
+                </Notice>
+            )}
+            {connection?.status === 'active' && connection.token_unreadable && (
+                <Notice tone="warning" role="status">
+                    {unreadableText.paymentToken}
                 </Notice>
             )}
         </>

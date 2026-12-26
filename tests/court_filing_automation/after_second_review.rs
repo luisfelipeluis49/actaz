@@ -173,6 +173,6 @@ async fn the_numbers_of_an_attempt_and_the_cpf_of_a_member_are_rotated(_app: App
         .await?
         .expect("CPF");
     assert!(!recorded.cpf.uses_previous_key());
-    assert_eq!(recorded.cpf.as_str(), "52998224725");
+    assert_eq!(crate::common::encrypted::text(&recorded.cpf), "52998224725");
     Ok(())
 }

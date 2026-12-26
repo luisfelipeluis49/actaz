@@ -1,11 +1,14 @@
 import { type FormEvent, useEffect, useId, useState } from 'react';
 
+import { unreadableText } from '../../i18n/unreadable';
 import { Button, Input } from '../ui';
 
+/** `null` for a stored value that no key opens. */
 interface Revealed {
-    login: string;
-    password: string;
+    login: string | null;
+    password: string | null;
     notes: string | null;
+    notes_unreadable: boolean;
 }
 
 function xsrfToken() {
@@ -28,7 +31,8 @@ async function requestReveal(credentialId: number, password: string): Promise<Re
     });
     const body = (await response.json().catch(() => null)) as (Revealed & { errors?: Record<string, string[]> }) | null;
     if (response.ok && body) {
-        return { ok: true, revealed: { login: body.login, password: body.password, notes: body.notes } };
+        const { login, password: secret, notes, notes_unreadable } = body;
+        return { ok: true, revealed: { login, password: secret, notes, notes_unreadable } };
     }
     if (response.status === 422) {
         return { ok: false, error: body?.errors?.password?.[0] ?? 'Senha incorreta.' };
@@ -79,6 +83,12 @@ function useCredentialReveal(credentialId: number) {
 
 type RevealState = ReturnType<typeof useCredentialReveal>;
 
+/** An unreadable value stands in plain letters, so that nobody takes the words for the secret. */
+function SecretValue({ value }: { value: string | null }) {
+    if (value === null) return <dd className="text-danger">{unreadableText.placeholder}</dd>;
+    return <dd className="font-mono break-all">{value}</dd>;
+}
+
 function RevealedPanel({
     revealed,
     portalName,
@@ -88,6 +98,7 @@ function RevealedPanel({
     portalName: string;
     onHide: () => void;
 }) {
+    const notes = revealed.notes_unreadable ? unreadableText.placeholder : revealed.notes;
     return (
         <div
             className="mt-2 rounded-control border border-warning/40 bg-warning-subtle p-3 text-sm text-foreground"
@@ -96,13 +107,13 @@ function RevealedPanel({
         >
             <dl className="grid gap-1 sm:grid-cols-[auto_1fr] sm:gap-x-3">
                 <dt className="font-medium">Login</dt>
-                <dd className="font-mono break-all">{revealed.login}</dd>
+                <SecretValue value={revealed.login} />
                 <dt className="font-medium">Senha</dt>
-                <dd className="font-mono break-all">{revealed.password}</dd>
-                {revealed.notes && (
+                <SecretValue value={revealed.password} />
+                {notes && (
                     <>
                         <dt className="font-medium">Observações</dt>
-                        <dd className="whitespace-pre-line">{revealed.notes}</dd>
+                        <dd className="whitespace-pre-line">{notes}</dd>
                     </>
                 )}
             </dl>

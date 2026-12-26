@@ -5,7 +5,6 @@ use app::models::{Firm, FirmMemory, FirmUser, Profile, User};
 use app::services::agents::{
     AgentCompletion, BoxFuture, CompletionRequest, Embedding, EmbeddingRequest, FakeLlmProvider, LlmError, LlmProvider,
 };
-use laravel::crypt;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
@@ -13,6 +12,7 @@ use std::sync::{Arc, Mutex};
 
 mod memory;
 mod rag;
+mod unreadable;
 
 const PREVIOUS_KEY: &str = "test-only-old-key-for-rag-rotate";
 
@@ -131,7 +131,7 @@ async fn enable_erp_ai(firm: &mut Firm, admin: &User) -> laravel::Result<()> {
     Ok(())
 }
 
-/// An approved memory owned by `owner_id`; `title`/`content` are encrypted before storing.
+/// An approved memory owned by `owner_id`; the model encrypts `title` and `content`.
 async fn seed_approved_memory(
     firm_id: i64,
     owner_id: i64,
@@ -146,8 +146,8 @@ async fn seed_approved_memory(
         legal_case_id: legal_case_id,
         scope: scope.to_string(),
         status: STATUS_APPROVED.to_string(),
-        title_encrypted: crypt::encrypt_string(title)?,
-        content_encrypted: crypt::encrypt_string(content)?,
+        title_encrypted: title.to_string(),
+        content_encrypted: content.to_string(),
         proposed_by_agent: None::<String>,
         approved_by_id: Some(owner_id),
         approved_at: Some(now),

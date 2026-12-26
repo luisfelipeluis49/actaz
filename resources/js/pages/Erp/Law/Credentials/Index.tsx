@@ -10,6 +10,7 @@ import {
 import { Lively, Reveal } from '../../../../components/motion';
 import { Button, Section, useConfirm } from '../../../../components/ui';
 import { formatTimestampBR } from '../../../../i18n/cases';
+import { unreadableText } from '../../../../i18n/unreadable';
 import ErpLayout from '../../../../layouts/ErpLayout';
 import FlashToast from '../../../../components/FlashToast';
 
@@ -35,6 +36,7 @@ function CredentialSummary({ credential }: { credential: CredentialRow }) {
                 {credential.created_by_name ? ` · por ${credential.created_by_name}` : ''}
                 {credential.holder_name ? ` · titular: ${credential.holder_name}` : ''}
             </p>
+            {credential.is_unreadable && <p className="text-xs text-danger">{unreadableText.credential}</p>}
         </div>
     );
 }

@@ -1,4 +1,3 @@
-use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::db::Transaction;
 use serde_json::Value;
@@ -8,6 +7,7 @@ use super::{
     Connection, PaymentProvider, create_refund_review_task, finish_inbox_tx, lock_firm_share_tx, record_webhook_result,
     require_webhook_claim_tx, transition_charge_status_tx,
 };
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 const REFUND_EVENTS: [&str; 8] = [
     "PAYMENT_REFUNDED",
@@ -112,7 +112,7 @@ pub(super) async fn process_webhook<P: PaymentProvider>(
     provider: &P,
 ) -> Result<(), String> {
     let inbox = db::query!("SELECT id,firm_id,connection_id,provider,provider_event_id,payload_encrypted FROM payment_webhook_inbox WHERE id={inbox_id} AND status='processando' AND claim_token={claim_token}::uuid AND processing_lease_until>now()")
-        .select_one_as::<(i64,i64,i64,String,String,Encrypted<String>)>().await
+        .select_one_as::<(i64,i64,i64,String,String,LenientEncrypted<String>)>().await
         .map_err(db_error)?;
     let Some((_, firm_id, connection_id, provider_name, _, encrypted_payload)) = inbox else {
         return Ok(());
@@ -124,7 +124,11 @@ pub(super) async fn process_webhook<P: PaymentProvider>(
         connection_id,
         provider_name,
     };
-    let payload: Value = serde_json::from_str(encrypted_payload.as_str()).map_err(|_| "invalid_payload".to_owned())?;
+    let payload = encrypted_payload
+        .read("payment_webhook_inbox", inbox_id)
+        .map_err(|_| "unreadable_payload".to_owned())?;
+    let payload: Value = serde_json::from_str(payload.map(String::as_str).unwrap_or_default())
+        .map_err(|_| "invalid_payload".to_owned())?;
     let event = Event::from_payload(&payload);
     if event.is_ignorable() {
         return ignore_webhook(&hook).await;

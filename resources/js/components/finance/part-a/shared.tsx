@@ -7,6 +7,9 @@ export { Notice } from '../../ui';
 
 /** Native checkbox/radio styled with the theme accent (the `Input` primitive is for text controls). */
 export const checkboxClass = 'mt-0.5 size-5 shrink-0 accent-primary';
+/** The label around a checkbox: a box as high as a finger needs. */
+export const optionClass =
+    'flex min-h-11 items-center gap-3 rounded-control border border-border bg-surface p-3 text-sm';
 /** Row header cell (`<th scope="row">`) matching `TableCell` spacing. */
 export const rowHeaderClass = 'px-4 py-3 text-left align-top font-medium';
 

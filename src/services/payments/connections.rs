@@ -1,11 +1,28 @@
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use serde_json::json;
 
-use super::{Connection, Credentials, audit, ensure_account, validation_error};
+use super::{Connection, Credentials, audit, constant_time_token_eq, ensure_account, validation_error};
+use crate::support::lenient_encrypted::LenientEncrypted;
+
+const CONNECTIONS: &str = "payment_provider_connections";
+const UNREADABLE_KEY: &str =
+    "A chave guardada do provedor está ilegível. Um administrador precisa informar a chave de novo.";
+const UNREADABLE_REVEAL: &str = "O token guardado está ilegível. Gere outro token.";
 
 pub fn credentials(connection: &Connection) -> laravel::Result<Credentials> {
-    serde_json::from_str(connection.credentials_encrypted.as_str()).map_err(Into::into)
+    let stored = connection
+        .credentials_encrypted
+        .read(CONNECTIONS, connection.id)
+        .map_err(|_| laravel::abort_with(422, UNREADABLE_KEY))?;
+    serde_json::from_str(stored.map(String::as_str).unwrap_or_default()).map_err(Into::into)
+}
+
+/// Whether a request that says it comes from the provider carries the token of the connection. A token that no key
+/// opens proves nothing, so the request is refused.
+pub(super) fn is_webhook_token(connection: &Connection, token: &str) -> bool {
+    let expected = connection.webhook_token_encrypted.read(CONNECTIONS, connection.id);
+    matches!(expected, Ok(Some(expected)) if constant_time_token_eq(expected, token))
 }
 
 pub async fn create_connection(
@@ -187,10 +204,15 @@ pub async fn consume_secret_reveal(
             .bind(firm_id)
             .bind(reveal_id)
             .bind(actor_user_id)
-            .select_one_as::<(Encrypted<String>,String)>()
+            .select_one_as::<(LenientEncrypted<String>,String)>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-        Ok((row.0.as_str().to_owned(), row.1))
+        let (secret, public_id) = row;
+        if secret.is_unreadable() {
+            return Err(laravel::abort_with(422, UNREADABLE_REVEAL));
+        }
+        let secret = secret.read("payment_secret_reveals", 0).ok().flatten().cloned();
+        Ok((secret.ok_or_else(|| laravel::abort(404))?, public_id))
     })
     .await
 }

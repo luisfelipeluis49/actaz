@@ -157,9 +157,8 @@ impl Inbound<'_> {
             return IntakeState::default();
         }
         thread
-            .ai_intake_state_encrypted
-            .as_ref()
-            .and_then(|enc| serde_json::from_str(enc.as_str()).ok())
+            .intake_state()
+            .and_then(|state| serde_json::from_str(state).ok())
             .unwrap_or_default()
     }
 

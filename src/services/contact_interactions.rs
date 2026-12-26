@@ -13,6 +13,7 @@ use crate::models::contact_interaction::{ContactInteraction, ContactInteractionP
 use crate::models::firm_context::FirmContext;
 use crate::models::opportunity::{Opportunity, OpportunityPolicy};
 use crate::services::crm_funnel::lock_opportunity;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 use crate::support::local_time::TIMEZONE;
 use crate::support::validation::field_error;
 
@@ -26,7 +27,7 @@ pub struct StoreInteractionInput {
     pub direction: Option<String>,
     #[validate(date_format("%Y-%m-%dT%H:%M").message("Informe a data e a hora da interação."))]
     pub occurred_at: String,
-    #[validate(required.message("Informe o resumo da interação."), max_length(2000).message("Use até :max caracteres."))]
+    #[validate(required.message("Informe o resumo da interação."), max_length(2000).message("Use até :max caracteres."), NotThePlaceholder)]
     pub summary: String,
     #[serde(default)]
     pub for_scheduling: bool,

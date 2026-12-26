@@ -10,6 +10,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::models::{Deadline, FirmUser, User};
+use crate::support::lenient_encrypted::{UNREADABLE_TEXT, report_unreadable};
 
 /// Upload limit for a proof (5 MiB), well under the 16 MB multipart default so the validator answers first.
 pub const MAX_PROOF_KILOBYTES: u64 = 5 * 1024;
@@ -152,6 +153,14 @@ impl FilingProof {
         .await
     }
 
+    /// For the page, which has other proofs beside this one.
+    fn shown(&self, text: laravel::Result<String>) -> String {
+        text.unwrap_or_else(|_| {
+            report_unreadable("filing_proofs", self.id);
+            UNREADABLE_TEXT.to_owned()
+        })
+    }
+
     fn reveal(&self, value: &str) -> laravel::Result<String> {
         if self.is_encrypted {
             return crypt::decrypt_string(value);
@@ -191,7 +200,7 @@ impl FilingProof {
     pub fn view(&self) -> laravel::Result<FilingProofView> {
         Ok(FilingProofView {
             id: self.id,
-            protocol_number: self.protocol_number_text()?,
+            protocol_number: self.shown(self.protocol_number_text()),
             filed_at: self.filed_at,
             uploaded_by_id: self.uploaded_by_id,
             size: self.size,
@@ -200,7 +209,9 @@ impl FilingProof {
             review_status: self.review_status.clone(),
             reviewed_by_id: self.reviewed_by_id,
             reviewed_at: self.reviewed_at,
-            return_reason: self.return_reason_text()?,
+            return_reason: self
+                .return_reason_text()
+                .unwrap_or_else(|error| Some(self.shown(Err(error)))),
             created_at: self.created_at,
         })
     }

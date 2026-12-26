@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::{encrypt_description, parse_duration};
 use crate::models::{FirmUser, LegalCase, User};
+use crate::support::lenient_encrypted::{is_placeholder, placeholder_refused};
 use crate::support::validation::field_error;
 
 /// Whether the user may open their own timesheet (`/erp/horas`).
@@ -186,6 +187,9 @@ pub fn parse_description(value: Option<&str>) -> laravel::Result<String> {
         .ok_or_else(|| field_error("description", "Informe a atividade."))?;
     if description.chars().count() > 500 {
         return Err(field_error("description", "A descrição deve ter até 500 caracteres."));
+    }
+    if is_placeholder(description) {
+        return Err(placeholder_refused());
     }
     Ok(description.to_string())
 }

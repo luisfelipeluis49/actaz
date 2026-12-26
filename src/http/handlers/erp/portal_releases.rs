@@ -10,6 +10,7 @@ use crate::models::{
 };
 use crate::services::portal::{self, CaseRelease, NewDocumentRelease, RequestNotice};
 use crate::services::vault;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 const MAX_OPTIONS: u64 = 200;
 
@@ -21,7 +22,7 @@ pub struct DocumentReleaseInput {
     /// The version the page showed.
     #[validate(required.message("Escolha o documento de novo."))]
     pub version_number: i32,
-    #[validate(required.message("Escreva o nome que o cliente vai ler."), max_length(200).message("Use até :max caracteres."))]
+    #[validate(required.message("Escreva o nome que o cliente vai ler."), max_length(200).message("Use até :max caracteres."), NotThePlaceholder)]
     pub name: String,
 }
 
@@ -35,6 +36,8 @@ pub fn routes(route: &mut Router) {
 pub struct ReleasableDocument {
     id: i64,
     title: String,
+    /// The page then leaves the name for the client empty.
+    title_unreadable: bool,
     version_number: i32,
 }
 
@@ -93,7 +96,8 @@ async fn releasable_documents(
         if document.is_visible_to(user).await? {
             options.push(ReleasableDocument {
                 id: document.id,
-                title: vault::title(&document)?,
+                title: vault::shown_title(&document),
+                title_unreadable: vault::title(&document).is_err(),
                 version_number: document.current_version_number,
             });
         }

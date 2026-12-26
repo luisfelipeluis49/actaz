@@ -343,12 +343,14 @@ async fn portal_publications(firm_id: i64, case_id: i64) -> laravel::Result<Vec<
     Ok(publications
         .into_iter()
         .map(|p| {
+            let summary = p.portal_summary_encrypted.read("publications", p.id);
             json!({
                 "id": p.id,
                 "availability_date": p.availability_date,
                 "document_type": p.document_type,
                 "portal_visible": p.portal_visible,
-                "portal_summary": p.portal_summary_encrypted.as_ref().map(|s| s.as_str().to_string()),
+                "portal_summary": summary.ok().flatten(),
+                "portal_summary_unreadable": summary.is_err(),
                 "portal_summary_approved_at": p.portal_summary_approved_at,
             })
         })

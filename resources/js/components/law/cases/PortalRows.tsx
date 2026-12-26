@@ -5,6 +5,7 @@ import { Badge, Button, DateBlock, FormField, Input, Notice, Textarea } from '@/
 
 import { formatIsoDateBR } from '../../../i18n/cases';
 import { portalStrings } from '../../../i18n/portal';
+import { hintFor, unreadableText } from '../../../i18n/unreadable';
 import { linkClass } from '../../deadlines/surface';
 import type { PortalDeadlineRow, PortalPublicationRow, PortalRequirementRow } from '../CasePortalPanel';
 import CheckLine from './CheckLine';
@@ -90,7 +91,7 @@ function PublicationForm({ caseId, pub, onDone }: { caseId: number; pub: PortalP
         <form onSubmit={save} className="space-y-4">
             <FormField
                 label="Resumo para o cliente"
-                hint="Sem o resumo, o andamento não pode ser mostrado."
+                hint={hintFor(pub.portal_summary_unreadable, 'Sem o resumo, o andamento não pode ser mostrado.')}
                 error={errors.portal_summary ?? errors.portal_visible}
             >
                 <Textarea
@@ -114,7 +115,8 @@ function PublicationForm({ caseId, pub, onDone }: { caseId: number; pub: PortalP
 
 /** Visibility and client-facing summary of one publication on the client portal. */
 export function PublicationPortalRowItem({ caseId, pub }: { caseId: number; pub: PortalPublicationRow }) {
-    const { availability_date, document_type, portal_visible, portal_summary } = pub;
+    const { availability_date, document_type, portal_visible } = pub;
+    const portal_summary = pub.portal_summary_unreadable ? unreadableText.placeholder : pub.portal_summary;
     return (
         <li className="py-3">
             <FormFromButton
@@ -176,13 +178,38 @@ function useRequestForm(caseId: number, req: PortalRequirementRow, onDone: () =>
     return { form, save };
 }
 
-function RequestFields({ form }: Pick<ReturnType<typeof useRequestForm>, 'form'>) {
+type RequestFieldsProps = Pick<ReturnType<typeof useRequestForm>, 'form'> & { req: PortalRequirementRow };
+
+function AdjustmentField({ form: { data, setData, errors }, req }: RequestFieldsProps) {
+    return (
+        <FormField
+            label="Se o documento precisar de ajuste (opcional)"
+            hint={hintFor(
+                req.portal_client_message_unreadable,
+                'O cliente lê isto quando o documento enviado é recusado ou precisa de atenção.',
+            )}
+            error={errors.portal_client_message}
+            className="col-span-full"
+        >
+            <Input
+                maxLength={1000}
+                value={data.portal_client_message}
+                onChange={(event) => setData('portal_client_message', event.target.value)}
+            />
+        </FormField>
+    );
+}
+
+function RequestFields({ form, req }: RequestFieldsProps) {
     const { data, setData, errors } = form;
     return (
         <div className="grid gap-4 @2xl:grid-cols-[1fr_12rem]">
             <FormField
                 label="O que o cliente precisa enviar"
-                hint="Por exemplo: frente e verso, em PDF ou foto legível."
+                hint={hintFor(
+                    req.portal_instruction_unreadable,
+                    'Por exemplo: frente e verso, em PDF ou foto legível.',
+                )}
                 error={errors.portal_instruction}
             >
                 <Input
@@ -198,18 +225,7 @@ function RequestFields({ form }: Pick<ReturnType<typeof useRequestForm>, 'form'>
                     onChange={(event) => setData('portal_due_on', event.target.value)}
                 />
             </FormField>
-            <FormField
-                label="Se o documento precisar de ajuste (opcional)"
-                hint="O cliente lê isto quando o documento enviado é recusado ou precisa de atenção."
-                error={errors.portal_client_message}
-                className="col-span-full"
-            >
-                <Input
-                    maxLength={1000}
-                    value={data.portal_client_message}
-                    onChange={(event) => setData('portal_client_message', event.target.value)}
-                />
-            </FormField>
+            <AdjustmentField form={form} req={req} />
         </div>
     );
 }
@@ -231,7 +247,7 @@ function RequestForm({ caseId, req, onDone }: { caseId: number; req: PortalRequi
                     {errors.portal_requested}
                 </Notice>
             )}
-            <RequestFields form={form} />
+            <RequestFields form={form} req={req} />
             <FormEnd onCancel={onDone}>
                 <Button type="submit" size="sm" loading={processing} loadingLabel="Salvando…">
                     {t.saveRequest}
@@ -243,7 +259,8 @@ function RequestForm({ caseId, req, onDone }: { caseId: number; req: PortalRequi
 
 /** Asks the client, through the portal, for one required document (#29). */
 export function RequirementPortalRowItem({ caseId, req }: { caseId: number; req: PortalRequirementRow }) {
-    const { label, portal_requested, portal_due_on, portal_instruction } = req;
+    const { label, portal_requested, portal_due_on } = req;
+    const portal_instruction = req.portal_instruction_unreadable ? unreadableText.placeholder : req.portal_instruction;
     return (
         <li className="py-3">
             <FormFromButton

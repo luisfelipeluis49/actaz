@@ -24,6 +24,18 @@ async fn lock_while_running(tx: &mut db::Transaction<'_>, run: &AgentRun) -> lar
     Ok(locked.is_some())
 }
 
+/// Starts the run. Without a question that can be read there is nothing to ask a model.
+async fn started_with_question(run: &mut AgentRun, tokens_used: &AtomicU64) -> laravel::Result<bool> {
+    if !persist_run_start(run).await? {
+        return Ok(false);
+    }
+    if run.prompt_encrypted.is_unreadable() {
+        mark_run_failed(run, "unreadable_prompt", tokens_used.load(Ordering::Relaxed)).await?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare_and_orchestrate<'a>(
@@ -38,7 +50,7 @@ pub(super) fn prepare_and_orchestrate<'a>(
     deadline: Instant,
 ) -> Pin<Box<dyn Future<Output = laravel::Result<Option<OrchestratedRun>>> + Send + 'a>> {
     Box::pin(async move {
-        if !Box::pin(persist_run_start(run)).await? {
+        if !Box::pin(started_with_question(run, tokens_used)).await? {
             return Ok(None);
         }
         let Some(attachments) = Box::pin(attachments_or_fail(user, run, tokens_used)).await? else {
@@ -99,7 +111,7 @@ async fn create_subtasks(
                 run_id: run.id,
                 agent_type: item.agent_type.as_str().to_string(),
                 status: SUBTASK_STATUS_QUEUED.to_string(),
-                objective_encrypted: item.objective.clone(),
+                objective_encrypted: from_outside(item.objective.clone()),
                 steps_used: 0,
                 tokens_used: 0,
             })
@@ -243,8 +255,9 @@ async fn load_approved_plan(
     tokens_used: &AtomicU64,
 ) -> laravel::Result<Option<PreparedPlan>> {
     let parsed = run
-        .plan_json_encrypted
-        .as_deref()
+        .plan_json()
+        .ok()
+        .flatten()
         .and_then(|raw| serde_json::from_str::<Vec<SubtaskPlan>>(raw).ok())
         .filter(|plan| !plan.is_empty() && plan.len() <= budgets.max_subtasks);
     let Some(subtasks) = parsed else {
@@ -358,7 +371,7 @@ async fn persist_run_completion(
 ) -> laravel::Result<()> {
     update!(while_running(run) {
         status: final_status.to_string(),
-        answer_encrypted: Some(synthesis),
+        answer_encrypted: Some(from_outside(synthesis)),
         citations_json_encrypted: Some(citations_json),
         tokens_used: tokens_used,
         finished_at: Some(laravel::now().timestamp()),

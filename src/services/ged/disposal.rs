@@ -138,7 +138,7 @@ async fn load_due_candidates(firm_id: i64) -> laravel::Result<Vec<VaultDocument>
 async fn due_document_title(user: &User, doc: &VaultDocument) -> String {
     let visible = doc.is_visible_to(user).await.unwrap_or(false);
     if visible {
-        vault::title(doc).unwrap_or_else(|_| format!("Documento #{}", doc.id))
+        vault::title_or_number(doc)
     } else {
         format!("Documento restrito #{}", doc.id)
     }

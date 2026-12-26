@@ -2,6 +2,7 @@ import { Form, Link, router } from '@inertiajs/react';
 import { useState, type ReactNode } from 'react';
 
 import { formatIsoDateBR, formatTimestampBR } from '../../i18n/cases';
+import { unreadableText } from '../../i18n/unreadable';
 import { linkClass, Notice, SectionCard } from '../deadlines/surface';
 import { useSubmitOnce } from '../law/useSubmitOnce';
 import { Button, Dialog, FormField, Select } from '../ui';
@@ -146,6 +147,15 @@ export function DocumentsSection({ content }: { content: { links: string[]; addi
                     </li>
                 ))}
             </ul>
+        </SectionCard>
+    );
+}
+
+/** The communication was opened and its links are stored, but no key opens them (#519). */
+export function UnreadableDocuments() {
+    return (
+        <SectionCard id="content" title="Documentos" className="mb-6">
+            <p className="text-sm text-foreground">{unreadableText.placeholder}</p>
         </SectionCard>
     );
 }

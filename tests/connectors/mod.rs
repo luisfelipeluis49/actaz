@@ -20,6 +20,7 @@ mod import;
 mod proposals;
 mod rotation;
 mod transport;
+mod unreadable;
 
 struct Fixture {
     firm_a: Firm,

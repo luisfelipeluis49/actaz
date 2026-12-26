@@ -4,6 +4,7 @@ pub mod agents;
 pub mod certs;
 pub mod crm;
 pub mod dates;
+pub mod encrypted;
 pub mod finance;
 pub mod gemini_transport;
 pub mod inertia;

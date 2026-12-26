@@ -159,7 +159,7 @@ async fn assert_case_fee_basis_recorded(
     Ok(())
 }
 
-async fn seed_fee_agreements(c: &Ctx<'_>, case_id: i64) -> laravel::Result<i64> {
+pub(super) async fn seed_fee_agreements(c: &Ctx<'_>, case_id: i64) -> laravel::Result<i64> {
     let agreement_id = fee_agreement(
         c,
         case_id,

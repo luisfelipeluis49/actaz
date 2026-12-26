@@ -72,7 +72,7 @@ pub(super) async fn handle_filer_error(
     if err.handoff_required {
         let secondary_protocol = err.secondary_protocol.or_else(|| {
             let answered = ctx.protocol_plain?;
-            conflicting_protocol_sha256(updated_pkg.protocol_number_encrypted.as_deref(), answered)?;
+            conflicting_protocol_sha256(&updated_pkg, answered)?;
             Some(answered.to_string())
         });
         return Ok(SubmitOutcome::HandoffRequired {
@@ -130,7 +130,7 @@ pub(super) async fn record_error_attempt_tx(
     }
     let conflict_sha = ctx
         .protocol_plain
-        .and_then(|plain| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), plain))
+        .and_then(|plain| conflicting_protocol_sha256(&locked, plain))
         .or_else(|| ctx.secondary_protocol_plain.map(protocol_sha256));
     let secondary_encrypted = resolve_secondary_encrypted(&locked, ctx)?;
     let updated =
@@ -146,7 +146,7 @@ fn resolve_secondary_encrypted(locked: &FilingPackage, ctx: &ErrorAttemptCtx<'_>
     let Some(incoming) = ctx.protocol_plain else {
         return Ok(None);
     };
-    if conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), incoming).is_some() {
+    if conflicting_protocol_sha256(locked, incoming).is_some() {
         return Ok(Some(crypt::encrypt_string(incoming)?));
     }
     Ok(None)

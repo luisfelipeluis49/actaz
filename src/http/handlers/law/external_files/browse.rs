@@ -145,11 +145,10 @@ async fn find_connection(configured: bool, firm_id: i64, user_id: i64) -> larave
 fn connection_summary(connection: Option<&ConnectorConnection>) -> (&'static str, Option<String>) {
     let status = match connection {
         None => "disconnected",
-        Some(c) if c.status == STATUS_CONNECTED => "connected",
+        // Tokens that no key opens cannot be used, so the person has to connect again.
+        Some(c) if c.status == STATUS_CONNECTED && c.has_readable_tokens() => "connected",
         Some(_) => STATUS_RECONNECT_REQUIRED,
     };
-    let account_label = connection
-        .and_then(|c| c.account_label_encrypted.as_ref())
-        .map(|enc| enc.as_str().to_string());
+    let account_label = connection.and_then(|c| c.account_label_encrypted.shown("connector_connections", c.id));
     (status, account_label)
 }

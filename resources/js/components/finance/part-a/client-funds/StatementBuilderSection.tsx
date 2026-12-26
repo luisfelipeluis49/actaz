@@ -3,7 +3,8 @@ import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { EventTargetField } from '../../../law/cases/fees/EventTarget';
 import { kinds } from '../../../law/cases/fees/types';
 import { Button, Card, cn, FormField, Input, Select } from '../../../ui';
-import { checkboxClass, MutedText, SectionTitle } from '../shared';
+import { checkboxClass, MutedText, optionClass, SectionTitle } from '../shared';
+import { FeeRetentionOptions } from './FeeRetentionOptions';
 import { AccountSelect, Refusals, SelectField } from './FundsFields';
 import { authorizationKindLabel, type ClientFundsProps } from './funds-types';
 import { targetsOf } from './StatementFee';
@@ -13,7 +14,6 @@ type Props = { props: ClientFundsProps; builder: StatementBuilder };
 const money = formatFinanceCents;
 /** An amount of the preview; a dash while the typed text is unclear, so that no total looks final. */
 const known = (cents: bigint | null) => (cents === null ? '—' : money(cents.toString()));
-const optionClass = 'flex min-h-11 items-center gap-3 rounded-control border border-border bg-surface p-3 text-sm';
 
 function ReceiptSelection({ props, builder }: Props) {
     return (
@@ -271,10 +271,12 @@ export function StatementBuilderSection({ props, builder }: Props) {
             <form onSubmit={builder.submitStatement} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <MoneyFields builder={builder} />
                 <TransferFields props={props} builder={builder} />
+                <FeeRetentionOptions builder={builder} />
                 <StatementSummary builder={builder} />
                 <Refusals errors={statementForm.errors} shown={SHOWN} />
                 <Button
                     type="submit"
+                    className="sm:col-span-2 sm:justify-self-start"
                     disabled={
                         statementForm.processing || builder.sending || !picked.length || (net !== null && net < 0n)
                     }

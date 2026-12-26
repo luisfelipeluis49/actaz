@@ -59,6 +59,9 @@ impl CaseAttributes {
         }
         let mut attributes = Self::from_input(input);
         attributes.text = attributes.text.filter(|text| !keeps_stored_text(text, current));
+        if let (Some(text), Some(current)) = (&mut attributes.text, current) {
+            keep_hidden_subject(text, &attributes.case_type, current);
+        }
         if let Some(text) = &attributes.text {
             ensure_whole_text(text, &attributes.case_type, current)?;
         }
@@ -108,6 +111,17 @@ impl CaseAttributes {
 /// The page shows a text that no key opens as empty fields, so saving them empty changes nothing.
 fn keeps_stored_text(typed: &CaseText, current: Option<&LegalCase>) -> bool {
     typed.is_blank() && current.is_some_and(LegalCase::has_unreadable_text)
+}
+
+/// The form of a judicial case has no field for the subject, except while its text is unreadable. The stored one stays:
+/// a save never removes what its form does not show (#519).
+fn keep_hidden_subject(typed: &mut CaseText, case_type: &str, current: &LegalCase) {
+    if case_type != CASE_TYPE_JUDICIAL || typed.subject.is_some() {
+        return;
+    }
+    if let Ok(stored) = current.real_text() {
+        typed.subject = stored.subject;
+    }
 }
 
 /// What was typed replaces the whole text, also one that cannot be read. The number is asked for when the case had one:

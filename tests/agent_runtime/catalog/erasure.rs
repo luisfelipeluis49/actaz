@@ -1,6 +1,7 @@
 //! Erasing or merging a contact reaches the runs that read it or proposed something about it (#393, LGPD art. 18).
 
 use super::{Desk, case_and_client, refusal, setup_firm_and_admin};
+use crate::common::encrypted::{plain, text};
 use app::models::{AgentProposal, AgentRun, AgentToolCall, Contact, User};
 use app::services::{contact_merge, crm_retention, lgpd_requests};
 use laravel::model::{create, update};
@@ -32,7 +33,7 @@ async fn read_by_name(desk: &mut Desk<'_>, name: &str) -> laravel::Result<()> {
 /// Nothing the run read or wrote is left; `placeholder` stands in for its request.
 async fn assert_scrubbed(run_id: i64, placeholder: &str) -> laravel::Result<()> {
     let run = AgentRun::find_or_fail(run_id).await?;
-    assert_eq!(run.prompt_encrypted.as_str(), placeholder);
+    assert_eq!(text(&run.prompt_encrypted), placeholder);
     assert!(run.answer_encrypted.is_none());
     let calls = AgentToolCall::query()
         .filter(AgentToolCall::run_id.eq(run_id))
@@ -70,12 +71,12 @@ async fn erasing_a_contact_scrubs_the_runs_that_read_it(_: Application) -> larav
     assert_scrubbed(proposing.run.id, "[eliminado]").await?;
     for proposal in [proposal, visit] {
         let scrubbed = AgentProposal::find_or_fail(proposal.id).await?;
-        assert_eq!(scrubbed.title_encrypted.as_str(), "[eliminado]");
-        assert_eq!(scrubbed.payload_encrypted.as_str(), "[eliminado]");
+        assert_eq!(text(&scrubbed.title_encrypted), "[eliminado]");
+        assert_eq!(text(&scrubbed.payload_encrypted), "[eliminado]");
         assert_eq!(refusal(&admin, firm.id, proposal.id).await, 422, "{}", proposal.kind);
     }
     let kept = AgentRun::find_or_fail(unrelated.run.id).await?;
-    assert_eq!(kept.answer_encrypted.as_deref().map(String::as_str), Some(ANSWER));
+    assert_eq!(plain(&kept.answer_encrypted).map(String::as_str), Some(ANSWER));
     assert!(Contact::find(other.id).await?.is_some());
     Ok(())
 }
@@ -91,7 +92,7 @@ async fn a_merge_carries_the_runs_to_the_kept_contact(_: Application) -> laravel
 
     Box::pin(contact_merge::merge(&admin, firm.id, duplicate.id, kept.id)).await?;
     let untouched = AgentRun::find_or_fail(desk.run.id).await?;
-    assert_eq!(untouched.answer_encrypted.as_deref().map(String::as_str), Some(ANSWER));
+    assert_eq!(plain(&untouched.answer_encrypted).map(String::as_str), Some(ANSWER));
 
     erase(firm.id, &kept, &admin).await?;
     assert_scrubbed(desk.run.id, "[eliminado]").await

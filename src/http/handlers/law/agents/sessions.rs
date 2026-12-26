@@ -85,7 +85,7 @@ pub async fn store(
 fn session_item(s: AgentSession) -> Value {
     json!({
         "id": s.id,
-        "title": s.title_encrypted.as_str(),
+        "title": shown(&s.title_encrypted, "agent_sessions", s.id),
         "legal_case_id": s.legal_case_id,
         "created_at": s.created_at.to_string(),
         "updated_at": s.updated_at.to_string(),

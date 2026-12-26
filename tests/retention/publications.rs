@@ -91,7 +91,7 @@ async fn a_sealed_publication_loses_its_encrypted_content_too(app: Application) 
 
     let row = Publication::find_or_fail(publication.id).await?;
     assert!(is_scrubbed(&row));
-    assert!(row.content().raw_text.is_empty());
+    assert!(row.content().expect("readable").raw_text.is_empty());
     // The publication page says why the text is gone.
     app.get(format!("/erp/juridico/publicacoes/{}", publication.id))
         .acting_as(&admin)

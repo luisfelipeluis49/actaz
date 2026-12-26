@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { Button, FormField, Notice, Textarea, useConfirm } from '@/components/ui';
 
 import { explanationText } from '../../../i18n/caseActExplanations';
+import { unreadableText } from '../../../i18n/unreadable';
 import CheckLine from '../cases/CheckLine';
 import { FormEnd } from '../cases/FormFromButton';
 import type { CaseActExplanationView } from './types';
@@ -94,7 +95,7 @@ function ChannelFields({
 /** The approve form state; the payload always carries the revision of the latest render. */
 function useApproveForm({ caseId, explanation, onDone }: Props) {
     const form = useForm<ApproveData>({
-        approved_text: explanation.approved_text ?? explanation.draft_text,
+        approved_text: explanation.text_unreadable ? '' : (explanation.approved_text ?? explanation.draft_text),
         publish_to_portal: explanation.status === 'draft' ? true : explanation.portal_visible,
         send_whatsapp: false,
     });
@@ -116,6 +117,14 @@ function useApproveForm({ caseId, explanation, onDone }: Props) {
     return { form, errors, approve };
 }
 
+function RejectButton(props: { onClick: () => void; loading: boolean }) {
+    return (
+        <Button {...props} variant="ghost" size="sm" className="text-danger!" loadingLabel={t.rejecting}>
+            {t.reject}
+        </Button>
+    );
+}
+
 /** Editable review of a draft (or a not-yet-sent approval): the lawyer edits the text, picks channels and approves. */
 export default function ExplanationReviewForm(props: Props) {
     const { form, errors, approve } = useApproveForm(props);
@@ -123,7 +132,12 @@ export default function ExplanationReviewForm(props: Props) {
     const { data, setData, processing } = form;
     return (
         <form onSubmit={approve} noValidate className="space-y-4" data-review-form={props.explanation.id}>
-            <FormField label={t.textLabel} hint={t.textHint} error={errors.approved_text} required>
+            <FormField
+                label={t.textLabel}
+                hint={props.explanation.text_unreadable ? unreadableText.replaceHint : t.textHint}
+                error={errors.approved_text}
+                required
+            >
                 <Textarea
                     name="approved_text"
                     rows={6}
@@ -135,21 +149,7 @@ export default function ExplanationReviewForm(props: Props) {
             <ChannelFields data={data} canSendWhatsapp={props.explanation.can_send_whatsapp} setChannel={setData} />
             <Alert messages={fallbackErrorMessages(errors, ['approved_text'])} />
             <Alert messages={fallbackErrorMessages(rejectErrors)} />
-            <FormEnd
-                onCancel={props.onDone}
-                start={
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-danger!"
-                        onClick={reject}
-                        loading={rejecting}
-                        loadingLabel={t.rejecting}
-                    >
-                        {t.reject}
-                    </Button>
-                }
-            >
+            <FormEnd onCancel={props.onDone} start={<RejectButton onClick={reject} loading={rejecting} />}>
                 <Button type="submit" size="sm" loading={processing} loadingLabel={t.approving}>
                     {data.send_whatsapp ? t.approveAndSend : t.approve}
                 </Button>

@@ -31,7 +31,7 @@ pub(super) async fn released_files(
         .into_iter()
         .map(|document| PortalReleasedFileView {
             format: extension_of(&document.mime_type).to_uppercase(),
-            name: document.name.into_inner(),
+            name: document.name_for_client(),
             released_at: document.released_at,
             id: document.public_id,
         })
@@ -64,7 +64,10 @@ pub async fn download_released_file(
     let bytes = released_bytes(firm_id, &document).await?;
     portal::record_download(firm_id, contact_id, &public_id, meta.as_pair()).await?;
     let extension = extension_of(&document.mime_type);
-    let stem = file_stem(document.name.as_str(), extension).unwrap_or_else(|| "documento".to_owned());
+    let stem = document
+        .file_name()
+        .and_then(|name| file_stem(name, extension))
+        .unwrap_or_else(|| "documento".to_owned());
     Ok(Download::new(format!("{stem}.{extension}"), bytes)
         .content_type(document.mime_type)
         .with_headers([

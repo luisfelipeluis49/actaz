@@ -6,6 +6,7 @@ use laravel::crypt;
 use laravel::db::{self, query};
 
 use crate::support::key_rotation::rotate_column_in_batches;
+use crate::support::lenient_encrypted::{NOT_READABLE, is_placeholder};
 
 fn all_digits(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_digit())
@@ -58,7 +59,9 @@ pub fn amount_cents(rate_cents: i64, minutes: i32) -> Option<i64> {
     i64::try_from(rounded).ok()
 }
 
+/// One cell of a file. The words of the page about an unreadable text are not part of it (#519).
 pub fn csv_cell(value: &str) -> String {
+    let value = if is_placeholder(value) { NOT_READABLE } else { value };
     let escaped = if value
         .chars()
         .next()
@@ -133,7 +136,8 @@ pub fn status_label(status: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{amount_cents, csv_cell, format_hours, parse_duration};
+    use super::{NOT_READABLE, amount_cents, csv_cell, format_hours, parse_duration};
+    use crate::support::lenient_encrypted::UNREADABLE_TEXT;
 
     #[test]
     fn strict_duration_formats_and_bounds() {
@@ -164,5 +168,6 @@ mod tests {
         assert_eq!(csv_cell("=1+1"), "\"'=1+1\"");
         assert_eq!(csv_cell("-1"), "\"'-1\"");
         assert_eq!(csv_cell("a\"b"), "\"a\"\"b\"");
+        assert_eq!(csv_cell(UNREADABLE_TEXT), format!("\"{NOT_READABLE}\""));
     }
 }

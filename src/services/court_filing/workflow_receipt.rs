@@ -138,7 +138,7 @@ fn finalize_conflict_sha(locked: &FilingPackage, protocol_plain: &str) -> Option
     if locked.protocol_unconfirmed {
         return None;
     }
-    conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), protocol_plain)
+    conflicting_protocol_sha256(locked, protocol_plain)
 }
 
 async fn lock_claimed_for_finalize_tx(

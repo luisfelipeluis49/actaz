@@ -25,7 +25,7 @@ export type CaseReleases = {
     /** Without this right `options` is empty, whatever the case has. */
     can_see_vault: boolean;
     /** Documents of this case that may still go to the client. */
-    options: { id: number; title: string; version_number: number }[];
+    options: { id: number; title: string; title_unreadable: boolean; version_number: number }[];
 };
 
 type Props = CaseReleases & { caseId: number; portalEnabled: boolean };
@@ -39,7 +39,7 @@ function useRelease({ caseId, options, onDone }: FormProps) {
     const optionOf = (id: string) => options.find((option) => String(option.id) === id);
     const choose = (id: string) => {
         const option = optionOf(id);
-        form.setData({ vault_document_id: id, name: option?.title ?? '' });
+        form.setData({ vault_document_id: id, name: option && !option.title_unreadable ? option.title : '' });
         setSeenVersion(option?.version_number ?? null);
     };
     const submit = (event: FormEvent) => {

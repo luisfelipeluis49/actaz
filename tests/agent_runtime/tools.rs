@@ -1,4 +1,5 @@
 use super::{app_with_gemini, completion, enable_erp_ai, has_tool_result, setup_firm_and_admin, system_prompt};
+use crate::common::encrypted::text;
 use app::models::{
     AgentRun, AgentSession, AgentSubtask, Deadline, Firm, FirmUser, LegalCase, Permission, Profile, ProfilePermission,
     User,
@@ -422,8 +423,7 @@ async fn assert_rag_run_cites_only_open_case(
     )
     .await?;
     assert_eq!(finished.status, "completed");
-    let stored: StoredCitations =
-        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    let stored: StoredCitations = serde_json::from_str(text(&finished.citations_json_encrypted)).unwrap();
     let cites = |case_id: i64| {
         let ref_key = format!("processo:{case_id}");
         stored.citations.iter().any(|c| c.ref_key == ref_key)

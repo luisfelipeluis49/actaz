@@ -21,6 +21,7 @@ use crate::services::whatsapp::{
     FakeWhatsappClient, MetaWhatsappClient, WhatsappClient, WhatsappClientOverride, WhatsappTransport, opt_in,
     retention, sender, templates,
 };
+use crate::support::lenient_encrypted::{NotThePlaceholder, shown};
 
 #[laravel::input]
 #[serde(deny_unknown_fields)]
@@ -39,6 +40,7 @@ impl ValidatesRequest for ManualReplyInput {
             [
                 Rule::required().message("Digite a mensagem antes de enviar."),
                 Rule::max_length(4096).message("A mensagem deve ter no máximo 4096 caracteres."),
+                Rule::custom(NotThePlaceholder),
             ],
         ))
     }
@@ -255,14 +257,13 @@ fn thread_json(
     let display_name = t
         .contact_id
         .and_then(|cid| contact_names.get(&cid).cloned())
-        .or_else(|| t.contact_name_encrypted.as_ref().map(|n| n.as_str().to_string()))
-        .unwrap_or_else(|| t.phone_encrypted.as_str().to_string());
+        .unwrap_or_else(|| t.shown_name());
     let opted_out = t.is_opted_out() || t.contact_id.is_some_and(|cid| opted_out_contacts.contains(&cid));
     json!({
         "id": t.id,
         "contact_id": t.contact_id,
         "display_name": display_name,
-        "phone": t.phone_encrypted.as_str(),
+        "phone": t.shown_phone(),
         "window_open": t.is_window_open(now) && !opted_out,
         "window_expires_at": t.window_expires_at.as_ref().map(|ts| ts.as_second()),
         "opted_in": t.is_opted_in() && !opted_out,
@@ -309,7 +310,7 @@ async fn thread_messages_json(firm_id: i64, thread_id: i64) -> laravel::Result<V
                 "message_type": m.message_type,
                 "sender_kind": m.sender_kind,
                 "sender_user_name": m.sender_user_id.and_then(|uid| user_names.get(&uid).cloned()),
-                "body": m.body_encrypted.as_str(),
+                "body": shown(&m.body_encrypted, "whatsapp_messages", m.id),
                 "template_name": m.template_name,
                 "vault_document_id": m.vault_document_id,
                 "media_mime_type": m.media_mime_type,

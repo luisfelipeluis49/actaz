@@ -12,6 +12,7 @@ use crate::models::seccional_fee_minimum::{SeccionalFeeMinimum, SeccionalFeeMini
 use crate::services::crm_funnel::field_error;
 use crate::services::crm_proposals::{self as proposals, ProposalTerms};
 use crate::support::fees::MAX_CENTS;
+use crate::support::lenient_encrypted::report_unreadable;
 use crate::support::oab::{OAB_SECTIONS, is_oab_section};
 
 const TEMPLATES: &str = "/erp/crm/propostas/modelos";
@@ -48,8 +49,15 @@ async fn templates(Authenticated(user): Authenticated<User>) -> laravel::Result<
         .await?;
     let mut templates = Vec::with_capacity(rows.len());
     for row in rows {
-        let defaults: ProposalTerms = laravel::crypt::decrypt(&row.defaults)?;
-        templates.push(json!({"id": row.id, "name": row.name, "practice_area": row.practice_area, "terms": defaults}));
+        // Terms that no key opens must not take the other templates away: the editor starts from the usual ones.
+        let terms = laravel::crypt::decrypt::<ProposalTerms>(&row.defaults).ok();
+        if terms.is_none() {
+            report_unreadable("proposal_templates", row.id);
+        }
+        templates.push(json!({
+            "id": row.id, "name": row.name, "practice_area": row.practice_area,
+            "terms_unreadable": terms.is_none(), "terms": terms.unwrap_or_default(),
+        }));
     }
     Ok(inertia::render(
         "Erp/Crm/Proposals/Templates",

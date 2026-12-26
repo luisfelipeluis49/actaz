@@ -11,6 +11,7 @@ use crate::models::rag_chunk::SOURCE_VAULT_DOCUMENT;
 use crate::models::{LEVEL_SIGILOSO, VaultDocument};
 use crate::services::agent_runtime::case_context::visible_case_titles;
 use crate::services::document_obligations::{ObligationView, views_for};
+use crate::support::lenient_encrypted::outside;
 use crate::support::local_time::local_today;
 
 use super::*;
@@ -149,7 +150,7 @@ impl Restrictions {
             "source_ref": format!("vencimento:{}", row.id),
             "id": row.id,
             "kind": row.kind_label,
-            "title": row.title,
+            "title": title_of(row),
             "due_on": row.due_on.to_string(),
             "overdue": row.due_on < today,
             "assigned_to_user": row.responsible_user_id == Some(user_id),
@@ -159,12 +160,16 @@ impl Restrictions {
     }
 }
 
+fn title_of(row: &ObligationView) -> String {
+    outside(row.title.clone(), "sem título")
+}
+
 fn obligation_citation(row: &ObligationView) -> ToolCitation {
     ToolCitation::internal(
         format!("vencimento:{}", row.id),
         "vencimento",
         row.id,
-        format!("{}: {}", row.kind_label, row.title),
+        format!("{}: {}", row.kind_label, title_of(row)),
         "/erp/juridico/vencimentos".to_string(),
     )
 }

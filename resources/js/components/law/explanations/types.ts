@@ -22,6 +22,8 @@ export interface CaseActExplanationView {
     act_date: string | null;
     draft_text: string;
     approved_text: string | null;
+    /** No key opens the text of this item: what is here says so, and the review form starts empty. */
+    text_unreadable?: boolean;
     status: CaseActExplanationStatus;
     status_label: string;
     used_fallback: boolean;

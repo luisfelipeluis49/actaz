@@ -7,6 +7,7 @@ import { Lively } from '../../../components/motion';
 import { Button, FormField, Input, Select, Textarea } from '../../../components/ui';
 import { formatTimestampBR } from '../../../i18n/cases';
 import { securityText } from '../../../i18n/security';
+import { hintFor } from '../../../i18n/unreadable';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Incident {
@@ -20,6 +21,7 @@ interface Incident {
     severity: string;
     relevant_risk: boolean;
     containment_measures: string;
+    containment_unreadable: boolean;
     status: string;
     anpd_deadline_at: string | null;
     anpd_overdue: boolean;
@@ -41,12 +43,22 @@ const STATUS_OPTIONS = [
     { value: 'encerrado', label: 'Encerrado' },
 ];
 
+type ContainmentProps = { value: string; onChange: (value: string) => void; error?: string; lost: boolean };
+
+function ContainmentField({ value, onChange, error, lost }: ContainmentProps) {
+    return (
+        <FormField label="Medidas de contenção" hint={hintFor(lost)} error={error}>
+            <Textarea rows={3} value={value} onChange={(e) => onChange(e.target.value)} />
+        </FormField>
+    );
+}
+
 function UpdateForm({ incident }: { incident: Incident }) {
     const form = useForm({
         expected_revision: incident.revision,
         status: incident.status,
         relevant_risk: incident.relevant_risk,
-        containment_measures: incident.containment_measures,
+        containment_measures: incident.containment_unreadable ? '' : incident.containment_measures,
         event_note: '',
     });
     const submit = (e: FormEvent) => {
@@ -63,13 +75,12 @@ function UpdateForm({ incident }: { incident: Incident }) {
                         options={STATUS_OPTIONS}
                     />
                 </FormField>
-                <FormField label="Medidas de contenção">
-                    <Textarea
-                        rows={3}
-                        value={form.data.containment_measures}
-                        onChange={(e) => form.setData('containment_measures', e.target.value)}
-                    />
-                </FormField>
+                <ContainmentField
+                    value={form.data.containment_measures}
+                    onChange={(value) => form.setData('containment_measures', value)}
+                    error={form.errors.containment_measures}
+                    lost={incident.containment_unreadable}
+                />
                 <FormField label="Nota de atualização (histórico imutável)">
                     <Input value={form.data.event_note} onChange={(e) => form.setData('event_note', e.target.value)} />
                 </FormField>

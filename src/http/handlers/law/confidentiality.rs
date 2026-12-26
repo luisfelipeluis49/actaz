@@ -13,6 +13,7 @@ use crate::models::{
     LegalCase, LegalCasePolicy, SealedCaseView, SealedCaseViewPolicy, User,
 };
 use crate::services::retention;
+use crate::support::lenient_encrypted::shown;
 
 #[derive(Serialize)]
 pub struct Confidentiality {
@@ -156,7 +157,7 @@ async fn confidential_access(
         break_glass_requests.push(BreakGlassCaseRow {
             id: bg.id,
             requester_name,
-            justification: bg.justification_encrypted.as_str().to_string(),
+            justification: shown(&bg.justification_encrypted, "break_glass_requests", bg.id),
             status: bg.status,
             expires_at: bg.expires_at,
             revision: bg.revision,

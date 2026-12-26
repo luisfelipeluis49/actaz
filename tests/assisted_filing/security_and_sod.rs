@@ -99,7 +99,7 @@ fn assert_sealed_columns_hidden(
     assert_eq!(pkg.resolved_metadata()?.title, "Título confidencial do menor");
     assert_eq!(pkg.resolved_metadata()?.cnj_number, VALID_TJSP_CNJ);
     assert_eq!(att.label, "Anexo sigiloso");
-    assert_eq!(att.resolved_label(), "Laudo médico sigiloso");
+    assert_eq!(att.resolved_label()?, "Laudo médico sigiloso");
     Ok(())
 }
 

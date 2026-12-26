@@ -118,13 +118,11 @@ async fn create_thread_with_opt_in(
         contact_id: Some(contact_id),
         phone_hash: format!("hash-{firm_id}-{contact_id}"),
         phone_encrypted: phone.to_string(),
-        contact_name_encrypted: None,
         opted_in_at: None,
         opted_out_at: None,
         window_expires_at: None,
         last_inbound_at: None,
         last_message_at: None,
-        ai_intake_state_encrypted: None,
     })
     .await?;
     if opted_in {

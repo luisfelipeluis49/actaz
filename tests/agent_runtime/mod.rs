@@ -39,6 +39,7 @@ mod sealed;
 mod seed;
 mod structural_guard;
 mod tools;
+mod unreadable;
 
 #[derive(Default)]
 struct ScriptedProvider {

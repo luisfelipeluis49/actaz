@@ -1,6 +1,7 @@
 //! PII redaction gate on the agent runtime (#213, ADR 0075): orchestrator, subtask, synthesiser, tool results,
 //! tool-call arguments, a resumed run, and what ends up persisted.
 
+use crate::common::encrypted::text;
 use std::sync::Arc;
 
 use app::models::{AgentMessageRecord, AgentProposal, AgentRun, AgentSession, LegalCase, User};
@@ -81,7 +82,7 @@ async fn messages_of(run: &AgentRun) -> laravel::Result<Vec<String>> {
         .await?;
     Ok(rows
         .iter()
-        .map(|row| row.content_encrypted.as_str().to_string())
+        .map(|row| text(&row.content_encrypted).to_string())
         .collect())
 }
 
@@ -135,12 +136,12 @@ async fn every_runtime_call_sees_placeholders_and_redacted_tool_results(app: App
 #[laravel::test(app = app_with_gemini)]
 async fn answer_and_plan_are_persisted_with_real_values(app: Application) -> laravel::Result<()> {
     let (_, finished) = fresh_run(&app).await?;
-    let answer = finished.answer_encrypted.as_ref().unwrap().as_str().to_string();
+    let answer = text(&finished.answer_encrypted).to_string();
     assert!(
         answer.contains(CNJ) && answer.contains(CPF) && answer.contains("[CPF_9]"),
         "{answer}"
     );
-    let plan = finished.plan_json_encrypted.as_ref().unwrap().as_str().to_string();
+    let plan = text(&finished.plan_json_encrypted).to_string();
     assert!(
         plan.contains(CNJ) && plan.contains(CPF) && !plan.contains("[CNJ_"),
         "{plan}"
@@ -200,7 +201,7 @@ async fn the_tool_runs_with_restored_arguments(app: Application) -> laravel::Res
         .get()
         .await?;
     assert_eq!(proposals.len(), 1);
-    let title = proposals[0].title_encrypted.as_str().to_string();
+    let title = text(&proposals[0].title_encrypted).to_string();
     assert!(
         title.contains(EMAIL) && title.contains(CPF),
         "the tool ran with real values: {title}"

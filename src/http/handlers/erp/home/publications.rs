@@ -6,6 +6,7 @@ use serde::Serialize;
 use super::{Viewer, case_label};
 use crate::models::Publication;
 use crate::services::publications::inbox::{scope, show_path};
+use crate::support::lenient_encrypted::UNREADABLE_TEXT;
 
 const LISTED: u64 = 3;
 /// The inbox's default filter.
@@ -40,7 +41,9 @@ pub async fn newest(viewer: &Viewer<'_>) -> laravel::Result<Option<Vec<Publicati
         .get()
         .await?;
     // A court communication carries its case number (Res. CNJ 455/2022, Art. 12 §1º); the case is only a fallback.
-    let unnumbered = publications.iter().filter(|p| p.real_case_number().is_none());
+    let unnumbered = publications
+        .iter()
+        .filter(|p| !matches!(p.real_case_number(), Ok(Some(_))));
     let cases = viewer
         .visible_cases(unnumbered.filter_map(|p| p.legal_case_id).collect())
         .await?;
@@ -50,7 +53,9 @@ pub async fn newest(viewer: &Viewer<'_>) -> laravel::Result<Option<Vec<Publicati
             .into_iter()
             .map(|publication| {
                 let linked = publication.legal_case_id.and_then(|id| cases.get(&id));
-                let label = publication.real_case_number().or_else(|| linked.map(case_label));
+                let number = publication.real_case_number();
+                let lost = number.is_err().then(|| UNREADABLE_TEXT.to_owned());
+                let label = number.ok().flatten().or_else(|| linked.map(case_label)).or(lost);
                 entry(publication, label)
             })
             .collect(),

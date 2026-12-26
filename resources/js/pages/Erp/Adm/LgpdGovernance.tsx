@@ -5,6 +5,7 @@ import { Notice, SectionCard } from '../../../components/adm/AdmUi';
 import { PageFlash } from '../../../components/PageFlash';
 import { Button, FormField, Input, Textarea } from '../../../components/ui';
 import { securityText } from '../../../i18n/security';
+import { unreadableText } from '../../../i18n/unreadable';
 import ErpLayout from '../../../layouts/ErpLayout';
 
 interface Governance {
@@ -18,6 +19,7 @@ interface Governance {
     last_reviewed_on: string | null;
     needs_review: boolean;
     notes: string | null;
+    notes_unreadable: boolean;
     revision: number;
 }
 
@@ -69,9 +71,13 @@ function GovernanceFields({ form }: { form: GovernanceForm }) {
     );
 }
 
-function NotesField({ form }: { form: GovernanceForm }) {
+function NotesField({ form, unreadable }: { form: GovernanceForm; unreadable: boolean }) {
     return (
-        <FormField label="Observações internas">
+        <FormField
+            label="Observações internas"
+            hint={unreadable ? unreadableText.fieldHint : undefined}
+            error={form.errors.notes}
+        >
             <Textarea rows={3} value={form.data.notes} onChange={(e) => form.setData('notes', e.target.value)} />
         </FormField>
     );
@@ -104,7 +110,7 @@ export default function LgpdGovernance({ governance }: { governance: Governance 
                                 Documento RIPD no Cofre: <strong>{governance.ripd_document_title}</strong>
                             </p>
                         )}
-                        <NotesField form={form} />
+                        <NotesField form={form} unreadable={governance.notes_unreadable} />
                         <Button type="submit" loading={form.processing}>
                             Salvar governança
                         </Button>

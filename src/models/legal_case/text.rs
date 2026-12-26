@@ -1,5 +1,5 @@
 use super::*;
-use crate::support::lenient_encrypted::{PLACEHOLDER_REFUSED, UNREADABLE_TEXT, Unreadable, is_placeholder};
+use crate::support::lenient_encrypted::{UNREADABLE_TEXT, Unreadable, is_placeholder, placeholder_refused};
 
 /// Why an act that needs the title or the number of the case is refused (#519).
 pub const UNREADABLE_CASE: &str = "Não foi possível ler o texto deste processo (título, número e partes), e esta ação precisa dele. Fale com o suporte.";
@@ -83,7 +83,7 @@ impl CaseText {
 
     pub fn stored(self, firm_id: i64, sealed: bool) -> laravel::Result<StoredText> {
         if is_placeholder(&self.title) {
-            return Err(laravel::Error::msg(PLACEHOLDER_REFUSED));
+            return Err(placeholder_refused());
         }
         let case_number_index = match self.case_number.as_deref().map(CnjNumber::parse) {
             Some(Ok(number)) => Some(cnj_index(firm_id, &number)?),

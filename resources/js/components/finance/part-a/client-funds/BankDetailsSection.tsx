@@ -3,6 +3,7 @@ import { type FormEvent, useState } from 'react';
 
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { clientFundsText as text } from '../../../../i18n/client-funds';
+import { unreadableText } from '../../../../i18n/unreadable';
 import { Button, Card, FormField, Input } from '../../../ui';
 import { MutedText, SectionTitle } from '../shared';
 import { ClientSelect } from './FundsFields';
@@ -42,7 +43,10 @@ export function BankDetailsSection({ props }: { props: ClientFundsProps }) {
             <MutedText>{text.bankDetailsExplanation}</MutedText>
             <form onSubmit={submitBank} className="grid items-end gap-3 sm:grid-cols-[1fr_2fr_auto]">
                 <ClientSelect clients={props.clients} value={bankClient} onChange={pickClient} />
-                <FormField label={text.bankAccountOrPix}>
+                <FormField
+                    label={text.bankAccountOrPix}
+                    hint={bankMap.get(Number(bankClient)) === null ? unreadableText.replaceHint : undefined}
+                >
                     <Input maxLength={500} value={bankInput} onChange={(event) => setBankInput(event.target.value)} />
                 </FormField>
                 <Button type="submit" disabled={busy.saving || !bankClient}>

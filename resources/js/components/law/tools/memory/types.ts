@@ -4,6 +4,9 @@ export interface MemoryRow {
     id: number;
     title: string;
     content: string;
+    /** No key opens what is stored: the form shows an empty field and may leave it so. */
+    title_unreadable?: boolean;
+    content_unreadable?: boolean;
     scope: 'firm' | 'personal';
     status: string;
     proposed_by_agent: string | null;

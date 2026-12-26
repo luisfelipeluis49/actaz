@@ -1,6 +1,7 @@
 import { FormField, Input, Select } from '@/components/ui';
 
 import { documentValidationPtBR as t } from '../../../i18n/documentValidation';
+import { hintFor } from '../../../i18n/unreadable';
 import type { CaseContactOption, ExpectedKindOption } from '../CaseDocumentRequirements';
 
 export type RequirementData = { label: string; expected_kind: string; max_age_days: string; contact_id: string };
@@ -23,15 +24,18 @@ interface Props {
     setField: (field: keyof RequirementData, value: string) => void;
     expectedKinds: ExpectedKindOption[];
     contacts: CaseContactOption[];
+    /** The stored name cannot be read: the field starts empty and may stay so. */
+    labelLost?: boolean;
 }
 
 /** Label, expected kind, maximum age and holder of a required document (add and edit forms). */
-export default function RequirementFields({ idPrefix, data, errors, setField, expectedKinds, contacts }: Props) {
+export default function RequirementFields(props: Props) {
+    const { idPrefix, data, errors, setField, expectedKinds, contacts, labelLost } = props;
     return (
         <div className="grid items-start gap-4 sm:grid-cols-2">
-            <FormField id={`${idPrefix}-label`} label={t.labelField} error={errors.label}>
+            <FormField id={`${idPrefix}-label`} label={t.labelField} hint={hintFor(labelLost)} error={errors.label}>
                 <Input
-                    required
+                    required={!labelLost}
                     placeholder={t.labelPlaceholder}
                     value={data.label}
                     onChange={(e) => setField('label', e.target.value)}

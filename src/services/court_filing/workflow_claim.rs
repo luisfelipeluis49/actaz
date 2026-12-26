@@ -77,7 +77,7 @@ async fn prepare_filing_request_tx(
     let manifest_verification = manifest.manifest_verification;
     let previous_status = locked.status.clone();
     let claimed_revision = claim_submitting_tx(tx, locked.firm_id, locked.id, locked.revision).await?;
-    let request = build_filing_request(locked, case_state, manifest, manual_receipt);
+    let request = build_filing_request(locked, case_state, manifest, manual_receipt)?;
     Ok(ClaimedSubmission {
         request,
         claimed_revision,
@@ -132,6 +132,8 @@ pub(super) async fn load_attachment_rows(
 ///   verified number the lawyer typed from the court portal, even if it differs.
 /// - When the saved protocol is CONFIRMED, refuses any different number (comparing letters and
 ///   digits only) and canonicalizes formatting differences to the saved value.
+const LOST_PROTOCOL: &str = "O número que o tribunal devolveu está guardado, mas ilegível. Fale com o suporte antes de registrar o comprovante.";
+
 fn reconcile_manual_protocol(locked: &FilingPackage, receipt: &mut ManualReceiptInput) -> laravel::Result<()> {
     if !is_plausible_protocol(&receipt.protocol_number) {
         return Err(invalid(
@@ -143,7 +145,10 @@ fn reconcile_manual_protocol(locked: &FilingPackage, receipt: &mut ManualReceipt
         receipt.protocol_number = receipt.protocol_number.trim().to_string();
         return Ok(());
     }
-    let Some(saved) = locked.protocol_number_text() else {
+    let saved = locked
+        .saved_protocol()
+        .map_err(|_| invalid("protocol_number", LOST_PROTOCOL))?;
+    let Some(saved) = saved.cloned() else {
         return Ok(());
     };
     if normalized_protocol_key(&saved) != normalized_protocol_key(&receipt.protocol_number) {
@@ -298,14 +303,14 @@ fn build_filing_request(
     case_state: LockedCaseState,
     manifest: VerifiedManifest,
     manual_receipt: Option<ManualReceiptInput>,
-) -> FilingRequest {
+) -> laravel::Result<FilingRequest> {
     let specs = manifest
         .attachments
         .into_iter()
         .map(|(a, level)| build_attachment_spec(a, level))
-        .collect();
+        .collect::<laravel::Result<_>>()?;
     let case_is_sealed = case_state.effective_sealed();
-    FilingRequest {
+    Ok(FilingRequest {
         firm_id: locked.firm_id,
         package_id: locked.id,
         legal_case_id: locked.legal_case_id,
@@ -321,13 +326,13 @@ fn build_filing_request(
         confirmed_by_user_id: manifest.confirmed_by_user_id,
         attachments: specs,
         manual_receipt,
-    }
+    })
 }
 
-fn build_attachment_spec(att: FilingPackageAttachment, level: String) -> FilingAttachmentSpec {
-    let label = att.resolved_label();
+fn build_attachment_spec(att: FilingPackageAttachment, level: String) -> laravel::Result<FilingAttachmentSpec> {
+    let label = att.resolved_label()?;
     let is_sealed = level == LEVEL_SIGILOSO || att.sealed_label_encrypted.is_some();
-    FilingAttachmentSpec {
+    Ok(FilingAttachmentSpec {
         vault_document_id: att.vault_document_id,
         position: att.position,
         role: att.role,
@@ -337,7 +342,7 @@ fn build_attachment_spec(att: FilingPackageAttachment, level: String) -> FilingA
         document_sha256: att.document_sha256,
         size_bytes: att.size_bytes,
         mime_type: att.mime_type,
-    }
+    })
 }
 
 fn verify_confirmation(package: &FilingPackage, actor: &User, is_manual: bool) -> laravel::Result<(i64, String)> {

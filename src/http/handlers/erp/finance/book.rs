@@ -7,7 +7,7 @@ use serde_json::json;
 use super::*;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{FinancePolicy, User};
-use crate::services::{crm_funnel::field_error, finance, finance_books};
+use crate::services::{crm_funnel::field_error, finance, finance_books, timesheets};
 
 #[laravel::query]
 struct BookFilters {
@@ -99,16 +99,7 @@ fn book_csv(rows: &[finance::BookRow]) -> laravel::Result<String> {
 }
 
 pub fn csv_text_cell(value: &str) -> String {
-    let needs_prefix = value
-        .chars()
-        .next()
-        .is_some_and(|first| matches!(first, '=' | '+' | '-' | '@' | '\t' | '\r'));
-    let escaped = if needs_prefix {
-        format!("'{value}")
-    } else {
-        value.to_owned()
-    };
-    format!("\"{}\"", escaped.replace('"', "\"\""))
+    timesheets::csv_cell(value)
 }
 
 fn validate_book_filters(filters: &BookFilters) -> laravel::Result<()> {

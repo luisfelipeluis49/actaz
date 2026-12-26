@@ -95,7 +95,7 @@ async fn case_documents(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
 
 fn document_entry(document: &VaultDocument) -> (ToolCitation, Value) {
     let ref_key = format!("documento:{}", document.id);
-    let title = vault::title(document).unwrap_or_else(|_| format!("Documento #{}", document.id));
+    let title = vault::title_or_number(document);
     let citation = ToolCitation::internal(
         ref_key.clone(),
         "documento",
@@ -132,7 +132,7 @@ async fn required_documents(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
         let finding = latest_validation_finding(ctx.firm_id, requirement.id).await?;
         items.push(json!({
             "id": requirement.id,
-            "label": requirement.label_encrypted.as_str(),
+            "label": requirement.label_or_kind(),
             "expected_kind": requirement.expected_kind,
             "status": requirement.status,
             "manual_validation": requirement.manual_validation,
@@ -147,6 +147,9 @@ async fn required_documents(ctx: &ToolContext<'_>, args: &Value) -> ToolResult {
     ))
 }
 
+/// "No issues" would be wrong: the check found something that nobody can read now (#519).
+const UNREADABLE_ISSUES: &str = "A lista de problemas desta verificação não pôde ser lida.";
+
 async fn latest_validation_finding(firm_id: i64, requirement_id: i64) -> laravel::Result<Option<Value>> {
     let latest = DocumentValidationResult::query()
         .filter(
@@ -156,7 +159,7 @@ async fn latest_validation_finding(firm_id: i64, requirement_id: i64) -> laravel
         .first()
         .await?;
     Ok(latest.map(|res| {
-        let issues: Vec<String> = serde_json::from_str(res.issues_json_encrypted.as_str()).unwrap_or_default();
+        let issues = res.issues().unwrap_or_else(|_| vec![UNREADABLE_ISSUES.to_owned()]);
         json!({
             "outcome": res.outcome,
             "detected_kind": res.detected_kind,

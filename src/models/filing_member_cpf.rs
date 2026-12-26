@@ -1,8 +1,9 @@
 //! The CPF recorded for a firm member who files with a certificate of their own (#457, ADR 0079).
 
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
+
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[model]
 pub struct FilingMemberCpf {
@@ -11,7 +12,7 @@ pub struct FilingMemberCpf {
     pub user_id: i64,
     /// 11 digits, encrypted with `APP_KEY`. Only compared with the CPF inside a certificate.
     #[serde(skip)]
-    pub cpf: Encrypted<String>,
+    pub cpf: LenientEncrypted<String>,
     /// The last two digits, for display (`***.***.***-12`).
     pub cpf_hint: String,
     pub recorded_by_user_id: Option<i64>,

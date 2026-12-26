@@ -6,6 +6,7 @@ use crate::services::vault;
 
 use super::locks::case_is_sealed;
 use super::{EventRow, EventView, PDF_MIME, SignerRow, SignerView};
+use crate::support::lenient_encrypted::shown;
 use crate::support::pseudonym::readable_name;
 
 /// Read model for the Assinaturas page: the request, its signers (decrypted for members with the permission only)
@@ -36,7 +37,7 @@ pub async fn views_for(user: &User, firm_id: i64, can_manage: bool, limit: i64) 
             None => None,
         };
         let document_title = match &document {
-            Some(doc) if doc.is_visible_to(user).await? => Some(vault::title(doc)?),
+            Some(doc) if doc.is_visible_to(user).await? => Some(vault::shown_title(doc)),
             Some(_) => continue,
             None => None,
         };
@@ -56,7 +57,7 @@ pub async fn views_for(user: &User, firm_id: i64, can_manage: bool, limit: i64) 
 
 pub async fn signer_views(firm_id: i64, request_id: i64) -> laravel::Result<Vec<SignerView>> {
     let rows = query!(
-        "SELECT position, name_encrypted, email_encrypted, status,
+        "SELECT id, position, name_encrypted, email_encrypted, status,
                 to_char(signed_at AT TIME ZONE 'America/Sao_Paulo', 'DD/MM/YYYY HH24:MI') AS signed_at
             FROM signature_signers WHERE firm_id = {firm_id} AND request_id = {request_id} ORDER BY position"
     )
@@ -66,8 +67,8 @@ pub async fn signer_views(firm_id: i64, request_id: i64) -> laravel::Result<Vec<
         .into_iter()
         .map(|row| SignerView {
             position: row.position,
-            name: row.name_encrypted.as_str().to_string(),
-            email: row.email_encrypted.as_str().to_string(),
+            name: shown(&row.name_encrypted, "signature_signers", row.id),
+            email: shown(&row.email_encrypted, "signature_signers", row.id),
             status: row.status,
             signed_at: row.signed_at,
         })
@@ -128,7 +129,7 @@ pub async fn eligible_documents(user: &User, firm_id: i64) -> laravel::Result<Ve
         {
             continue;
         }
-        out.push((doc.id, vault::title(&doc)?));
+        out.push((doc.id, vault::shown_title(&doc)));
     }
     Ok(out)
 }

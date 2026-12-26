@@ -1,6 +1,7 @@
 use crate::config::services::Whatsapp as WhatsappConfig;
 use crate::models::WhatsappConnection;
 use crate::support::br_phone::{comparable_phone, international, normalize_phone};
+use crate::support::lenient_encrypted::from_outside;
 use hmac::{Hmac, KeyInit, Mac};
 use laravel::crypt;
 use laravel::db;
@@ -318,8 +319,8 @@ fn normalize_message(
         from: from.to_string(),
         timestamp,
         message_type: if is_text_like { "text" } else { "media" }.to_string(),
-        body,
-        profile_name: profile_names.get(from).cloned(),
+        body: from_outside(body),
+        profile_name: profile_names.get(from).cloned().map(from_outside),
         media_id: media.id,
         media_mime_type: media.mime_type,
         media_filename: media.filename,

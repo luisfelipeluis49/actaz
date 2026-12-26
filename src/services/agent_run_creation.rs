@@ -13,6 +13,7 @@ use crate::services::agent_routing::UserRoutingMode;
 use crate::services::agent_runtime::{DEFAULT_TOKEN_BUDGET, LegalWorkflowSpec};
 use crate::services::vault::{self, NewDocument, PreparedDocument};
 use crate::services::{crm_funnel, crm_retention};
+use crate::support::lenient_encrypted::from_outside;
 
 const TITLE_CHARS: usize = 80;
 
@@ -50,7 +51,7 @@ pub async fn start_session(new: NewSession, request: NewRequest<'_>) -> laravel:
             user_id: new.user_id,
             legal_case_id: new.legal_case_id,
             contact_id: new.contact_id,
-            title_encrypted: request.prompt.chars().take(TITLE_CHARS).collect::<String>(),
+            title_encrypted: from_outside(request.prompt.chars().take(TITLE_CHARS).collect()),
         })
         .await?;
         Box::pin(insert_run(tx, &session, request)).await

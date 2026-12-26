@@ -22,6 +22,7 @@ mod page;
 mod reconciled;
 mod records;
 mod refusals;
+mod unreadable;
 
 const PAGE: &str = "/erp/financeiro/fechamento";
 

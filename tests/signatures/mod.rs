@@ -12,6 +12,7 @@ use laravel::db;
 mod callback;
 mod send;
 mod state;
+mod unreadable;
 
 const PDF: &[u8] = b"%PDF-1.7\nSignature source document\n%%EOF";
 const PDF_SIGNED: &[u8] = b"%PDF-1.7\nSigned by the provider\n%%EOF";

@@ -9,7 +9,7 @@ use crate::models::deadline_workflow::invalid;
 use crate::models::filing_package::{STATUS_FILED, STATUS_SUBMITTING};
 use crate::models::{FilingPackage, User};
 use crate::services::court_filing::workflow_helpers::{
-    check_revision, insert_activity_tx, lock_package, protocol_sha256, reject_submitting,
+    check_revision, insert_activity_tx, lock_package, reject_submitting, stored_protocol_sha256,
 };
 
 const MIN_DISCARD_REASON_CHARS: usize = 5;
@@ -120,7 +120,8 @@ async fn record_court_check_tx(
 ) -> laravel::Result<()> {
     let locked = lock_package(tx, firm_id, package_id).await?;
     let discarded_sha = ensure_court_check_allowed(&locked, expected_revision, reason)?;
-    let discarded_secondary_sha = locked.secondary_protocol_text().as_deref().map(protocol_sha256);
+    let discarded_secondary_sha =
+        stored_protocol_sha256(locked.secondary_protocol_encrypted.read("filing_packages", locked.id));
     let reason_encrypted = reason.map(crypt::encrypt_string).transpose()?;
     tx.query(CLEAR_COURT_CHECK_SQL)
         .bind(actor_id)
@@ -158,7 +159,8 @@ fn ensure_court_check_allowed(
             "Este pacote não possui conferência pendente após envio inconclusivo.",
         ));
     }
-    let Some(saved) = locked.protocol_number_text() else {
+    // A number that no key opens is a number.
+    let Some(saved) = stored_protocol_sha256(locked.saved_protocol()) else {
         return Ok(None);
     };
     if !locked.protocol_unconfirmed {
@@ -168,7 +170,7 @@ fn ensure_court_check_allowed(
         ));
     }
     validate_discard_reason(reason)?;
-    Ok(Some(protocol_sha256(&saved)))
+    Ok(Some(saved))
 }
 
 fn validate_discard_reason(reason: Option<&str>) -> laravel::Result<()> {

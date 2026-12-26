@@ -1,3 +1,4 @@
+use crate::common::encrypted::text;
 use std::sync::Arc;
 
 use app::models::case_act_explanation::CaseActExplanation;
@@ -27,12 +28,7 @@ async fn hallucinated_date_and_article_trigger_guard_and_persist_static_fallback
     let rejected = explanation.guard_rejected_tokens();
     assert!(rejected.contains(&"15/09/2027".to_string()));
     assert!(rejected.contains(&"art. 999".to_string()));
-    assert!(
-        explanation
-            .draft_text_encrypted
-            .as_str()
-            .contains("explicação informativa preparada pelo escritório")
-    );
+    assert!(text(&explanation.draft_text_encrypted).contains("explicação informativa preparada pelo escritório"));
     Ok(())
 }
 

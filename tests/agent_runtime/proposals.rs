@@ -1,4 +1,5 @@
 use super::{ScriptedProvider, app_with_gemini, completion, disable_auto_run, enable_erp_ai, setup_firm_and_admin};
+use crate::common::encrypted::text;
 use app::models::{
     ActivityLog, AgentProposal, AgentRun, AgentSession, AgentSubtask, AgentToolCall, Firm, FirmMemory, FirmUser,
     LegalCase, Permission, Profile, ProfilePermission, Task, User, VaultDocument,
@@ -242,7 +243,7 @@ async fn assert_approvals_wrote_once(firm_id: i64, case_id: i64) -> laravel::Res
         .await?;
     let matching_mem = memories
         .iter()
-        .find(|m| m.title_encrypted.as_str() == "Tese de prescrição")
+        .find(|m| text(&m.title_encrypted) == "Tese de prescrição")
         .expect("approved memory");
     assert_eq!(matching_mem.legal_case_id, Some(case_id));
     assert_eq!(

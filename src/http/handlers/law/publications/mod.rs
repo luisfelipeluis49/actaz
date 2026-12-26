@@ -16,6 +16,7 @@ use serde::Serialize;
 
 use crate::http::handlers::deadlines::MemberOption;
 use crate::http::middleware::resolve_firm::FirmContext;
+use crate::models::publication::PublicationContent;
 use crate::models::sealed_case_view::SURFACE_PUBLICATION;
 use crate::models::{
     DeadlinePolicy, LegalCase, MemberOabRegistration, Publication, PublicationPolicy, PublicationRevision,
@@ -25,6 +26,7 @@ use crate::services::publications::freshness::{stale_tribunals_today, unsearched
 use crate::services::publications::html_to_text;
 use crate::services::publications::inbox::{FILTERS, scope};
 use crate::services::publications::moved_deadlines::open_of;
+use crate::support::lenient_encrypted::{UNREADABLE_TEXT, Unreadable};
 use crate::support::oab::{normalize_number, normalize_section};
 use crate::support::tribunals::publishing_court;
 use linked::linked_deadlines;
@@ -163,9 +165,16 @@ async fn filter_counts(user_id: i64, firm_id: i64) -> laravel::Result<Vec<Filter
     Ok(counts)
 }
 
+/// The CNJ number for a page.
+fn shown_number(publication: &Publication) -> Option<String> {
+    publication
+        .real_case_number()
+        .unwrap_or_else(|_| Some(UNREADABLE_TEXT.to_owned()))
+}
+
 fn publication_row(p: Publication, case_titles: &HashMap<i64, String>, names: &HashMap<i64, String>) -> PublicationRow {
     PublicationRow {
-        case_number: p.real_case_number(),
+        case_number: shown_number(&p),
         case_title: p.legal_case_id.and_then(|id| case_titles.get(&id).cloned()),
         suggested_user_name: p.suggested_user_id.and_then(|id| names.get(&id).cloned()),
         cancelled: p.is_cancelled(),
@@ -316,11 +325,14 @@ fn case_summary(legal_case: &LegalCase) -> CaseSummary {
 const PURGED_TEXT: &str =
     "Texto eliminado: prazo de retenção de 5 anos após o arquivamento definitivo do processo (LGPD).";
 
-fn visible_text(publication: &Publication, raw_text: &str) -> String {
-    match publication.content_purged_at {
-        Some(_) => PURGED_TEXT.to_string(),
-        None => html_to_text(raw_text),
+fn visible_text(publication: &Publication, content: Result<&PublicationContent, &Unreadable>) -> String {
+    if publication.content_purged_at.is_some() {
+        return PURGED_TEXT.to_string();
     }
+    content.map_or_else(
+        |_| UNREADABLE_TEXT.to_owned(),
+        |content| html_to_text(&content.raw_text),
+    )
 }
 
 fn lawyers_of(payload: &serde_json::Value) -> Vec<LawyerView> {
@@ -339,14 +351,18 @@ fn lawyers_of(payload: &serde_json::Value) -> Vec<LawyerView> {
 }
 
 fn view(publication: Publication, revisions: u64) -> PublicationView {
-    let content = publication.content();
+    let read = publication.content();
+    let text = visible_text(&publication, read.as_ref());
+    let case_number = shown_number(&publication);
+    // Without the content only the tribunal of the row says which court published.
+    let content = read.unwrap_or_default();
     let lawyers = lawyers_of(&content.raw_payload);
 
     PublicationView {
         court_ref: publishing_court(&publication.tribunal, content.case_number.as_deref()).code(),
         cancelled: publication.is_cancelled(),
         // Scrubbed by the retention job (#105, ADR 0019): say why the text is gone.
-        text: visible_text(&publication, &content.raw_text),
+        text,
         lawyers,
         revisions,
         id: publication.id,
@@ -355,7 +371,7 @@ fn view(publication: Publication, revisions: u64) -> PublicationView {
         source_url: content.source_url,
         tribunal: publication.tribunal,
         court_unit: publication.court_unit,
-        case_number: content.case_number,
+        case_number,
         communication_type: publication.communication_type,
         document_type: publication.document_type,
         procedural_class: publication.procedural_class,

@@ -378,7 +378,7 @@ async fn only_an_unrestricted_document_of_this_case_can_be_released(app: Applica
     let options = page.assert_inertia().prop("portal_releases.options").cloned();
     assert_eq!(
         options,
-        Some(json!([{ "id": own, "title": TITLE, "version_number": 1 }]))
+        Some(json!([{ "id": own, "title": TITLE, "title_unreadable": false, "version_number": 1 }]))
     );
     g.release_as(&app, own, NAME).await.assert_redirect();
     g.release_as(&app, own, NAME)

@@ -58,6 +58,7 @@ fn assemble_run_audit(run: &AgentRun, bundle: AuditBundle) -> RunAuditView {
         draft_disclaimer: workflow.map(|s| s.draft_disclaimer_pt),
         prompt,
         plan: plan_steps(run, allow_prose),
+        plan_unreadable: run.plan_json_encrypted.is_unreadable(),
         plan_auto_approved: run.plan_auto_approved,
         plan_revisions: bundle.plan_revisions,
         proposals: bundle.proposals,
@@ -67,7 +68,7 @@ fn assemble_run_audit(run: &AgentRun, bundle: AuditBundle) -> RunAuditView {
         citations,
         has_uncited_claims,
         fabricated_citations,
-        citation_verification_unavailable: bundle.tools.has_legacy,
+        citation_verification_unavailable: bundle.tools.has_legacy || citations_unreadable(run),
         error_code: run.error_code.clone(),
         token_budget: run.token_budget,
         tokens_used: run.tokens_used,
@@ -77,14 +78,18 @@ fn assemble_run_audit(run: &AgentRun, bundle: AuditBundle) -> RunAuditView {
     }
 }
 
+fn citations_unreadable(run: &AgentRun) -> bool {
+    run.citations_json_encrypted.is_unreadable() || run.answer_encrypted.is_unreadable()
+}
+
 /// The prompt and answer text, only for the run's owner when no linked case is inaccessible.
 fn visible_prose(run: &AgentRun, allow_prose: bool) -> (Option<String>, Option<String>) {
-    let prompt = allow_prose.then(|| run.prompt_encrypted.as_str().to_string());
-    let answer = run
-        .answer_encrypted
-        .as_deref()
-        .filter(|_| allow_prose)
-        .map(|s| s.to_string());
+    let prompt = allow_prose.then(|| exported(&run.prompt_encrypted, "agent_runs", run.id));
+    let answer = if allow_prose {
+        run.answer_encrypted.exported("agent_runs", run.id)
+    } else {
+        None
+    };
     (prompt, answer)
 }
 
@@ -214,8 +219,9 @@ fn tool_call_audit(tc: AgentToolCall, cited_refs: Vec<String>, touched_case_ids:
 }
 
 fn plan_steps(run: &AgentRun, allow_prose: bool) -> Vec<PlanStepAudit> {
-    run.plan_json_encrypted
-        .as_deref()
+    run.plan_json()
+        .ok()
+        .flatten()
         .and_then(|raw| serde_json::from_str::<Vec<crate::services::agent_runtime::SubtaskPlan>>(raw).ok())
         .unwrap_or_default()
         .into_iter()
@@ -270,8 +276,9 @@ fn audited_citations(
     is_redacted: bool,
 ) -> (Vec<ToolCitation>, bool, Vec<String>) {
     let mut citations_data: StoredCitations = run
-        .citations_json_encrypted
-        .as_deref()
+        .citations_json()
+        .ok()
+        .flatten()
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
     let fabricated = if has_legacy_tool_calls {
@@ -306,7 +313,7 @@ fn verify_citations(run: &AgentRun, citations_data: &mut StoredCitations, valid_
     let mut fabricated_set: HashSet<String> = std::mem::take(&mut citations_data.fabricated_citations)
         .into_iter()
         .collect();
-    if let Some(answer) = run.answer_encrypted.as_deref() {
+    if let Ok(Some(answer)) = run.answer() {
         let refs: Vec<String> = valid_refs.iter().cloned().collect();
         fabricated_set.extend(find_fabricated_citations(answer, &refs));
     }

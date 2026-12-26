@@ -74,7 +74,8 @@ pub async fn index_publication(
     if is_linked_case_sealed(firm_id, pub_row.legal_case_id).await? {
         return purge_nothing(firm_id, SOURCE_PUBLICATION, publication_id).await;
     }
-    let content = pub_row.content();
+    // A text that no key opens is of a sealed case: nothing of it is indexed.
+    let content = pub_row.content().unwrap_or_default();
     if content.raw_text.trim().is_empty() {
         return purge_nothing(firm_id, SOURCE_PUBLICATION, publication_id).await;
     }
@@ -110,11 +111,14 @@ pub async fn index_firm_memory(
     if is_linked_case_sealed(firm_id, memory.legal_case_id).await? {
         return purge_nothing(firm_id, SOURCE_FIRM_MEMORY, memory_id).await;
     }
-    let full_text = format!(
-        "{}\n\n{}",
-        memory.title_encrypted.as_str(),
-        memory.content_encrypted.as_str()
-    );
+    // Half of an entry could mislead who reads the answer: an entry with a damaged text is not indexed (#519).
+    let (Ok(Some(title)), Ok(Some(content))) = (
+        memory.title_encrypted.read("firm_memories", memory_id),
+        memory.content_encrypted.read("firm_memories", memory_id),
+    ) else {
+        return purge_nothing(firm_id, SOURCE_FIRM_MEMORY, memory_id).await;
+    };
+    let full_text = format!("{title}\n\n{content}");
     upsert_source_chunks(
         firm_id,
         SOURCE_FIRM_MEMORY,

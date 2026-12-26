@@ -1,6 +1,7 @@
 import { Form, router } from '@inertiajs/react';
 
 import { formatIsoDateBR } from '../../i18n/cases';
+import { unreadableText } from '../../i18n/unreadable';
 import { SectionCard } from '../deadlines/surface';
 import { Lively } from '../motion';
 import { Button, FormField, Input, Select, useConfirm } from '../ui';
@@ -26,6 +27,7 @@ export interface Representative {
     user_id: number;
     name: string;
     cpf: string;
+    cpf_unreadable: boolean;
     active: boolean;
 }
 
@@ -181,6 +183,7 @@ function RepresentativeList({
                     <span>
                         {r.name} · CPF {r.cpf}
                         {!r.active && ' · inativo'}
+                        {r.cpf_unreadable && ` · ${unreadableText.domicilioCpf}`}
                     </span>
                     {canManage && <RemoveRepresentative base={base} representative={r} />}
                 </li>

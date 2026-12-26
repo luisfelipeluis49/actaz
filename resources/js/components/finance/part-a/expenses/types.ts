@@ -17,6 +17,9 @@ export type Expense = {
     category_name: string;
     description: string;
     supplier: string | null;
+    /** There is a text, but no key opens it. */
+    description_unreadable: boolean;
+    supplier_unreadable: boolean;
     reimbursable: boolean;
     funding_state: string;
     status: string;

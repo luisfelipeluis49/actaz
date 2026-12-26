@@ -2,6 +2,7 @@ import { useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
 import { lgpdText } from '../../../i18n/lgpd';
+import { unreadableText } from '../../../i18n/unreadable';
 import { Badge, Button, buttonClasses, FormField, Input, Textarea } from '../../ui';
 import { Notice, SectionCard } from '../AdmUi';
 import type { LgpdContact, LgpdRequestDetail, RestrictedCount } from './types';
@@ -162,15 +163,18 @@ export function useAnswer(request: LgpdRequestDetail, decision?: string) {
 
 type Answer = ReturnType<typeof useAnswer>;
 
-function AnswerField({ answer }: { answer: Answer }) {
+function AnswerField({ request, answer }: Request & { answer: Answer }) {
     return (
-        <Textarea
-            aria-label="Resposta ao titular"
-            rows={4}
-            value={answer.value}
-            onChange={(e) => answer.setTyped(e.target.value)}
-            required
-        />
+        <>
+            {request.response_unreadable && <Notice tone="warning">{unreadableText.replaceHint}</Notice>}
+            <Textarea
+                aria-label="Resposta ao titular"
+                rows={4}
+                value={answer.value}
+                onChange={(e) => answer.setTyped(e.target.value)}
+                required
+            />
+        </>
     );
 }
 
@@ -186,7 +190,7 @@ export function AnswerAfterDecision({ request, answer }: Request & { answer: Ans
                 <Notice tone="warning" title={lgpdText.decisionMissing.title}>
                     {canDecide ? lgpdText.decisionMissing.decide : lgpdText.decisionMissing.other}
                 </Notice>
-                {canDecide && <AnswerField answer={answer} />}
+                {canDecide && <AnswerField request={request} answer={answer} />}
             </div>
         </SectionCard>
     );
@@ -259,7 +263,7 @@ export function ResponseSection({ request, answer }: Request & { answer: Answer 
                         {lgpdText.answerMissing.text}
                     </Notice>
                 )}
-                <AnswerField answer={answer} />
+                <AnswerField request={request} answer={answer} />
                 {form.errors.response_text && <Notice tone="danger">{form.errors.response_text}</Notice>}
                 <Button type="submit" loading={form.processing}>
                     Registrar e enviar resposta

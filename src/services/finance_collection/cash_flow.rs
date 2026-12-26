@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use laravel::time::civil::{Date, Weekday};
 use laravel::time::{Dates, ToSpan};
 use serde::Serialize;
 
 use crate::services::finance;
+use crate::support::lenient_encrypted::{LenientEncrypted, shown};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CashFlowRow {
@@ -77,7 +77,7 @@ struct StoredAgingRow {
     due_on: String,
     overdue_days: i64,
     outstanding_cents: String,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
     legal_case_id: Option<i64>,
 }
 
@@ -417,7 +417,7 @@ pub async fn aging(firm_id: i64, today: Date) -> laravel::Result<Vec<AgingRow>> 
             overdue_days: row.overdue_days,
             bucket: aging_bucket(row.overdue_days).to_owned(),
             outstanding_cents: row.outstanding_cents,
-            description: row.description.as_str().to_owned(),
+            description: shown(&row.description, "finance_titles", row.title_id),
             case_reference: None,
             legal_case_id: row.legal_case_id,
         })

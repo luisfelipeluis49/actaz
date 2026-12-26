@@ -1,12 +1,13 @@
 use super::*;
 
-pub async fn bank_details(firm_id: i64, contact_id: i64) -> laravel::Result<Option<String>> {
+/// The stored value, which a transfer is typed from: the caller decides what an unreadable one means.
+pub async fn bank_details(firm_id: i64, contact_id: i64) -> laravel::Result<LenientEncrypted<String>> {
     let value = db::query!(
         "SELECT details_encrypted FROM client_fund_bank_details WHERE firm_id={firm_id} AND contact_id={contact_id}"
     )
-    .scalar::<Encrypted<String>>()
+    .scalar::<LenientEncrypted<String>>()
     .await?;
-    Ok(value.map(|details| details.as_str().to_owned()))
+    Ok(value.unwrap_or_default())
 }
 
 pub async fn set_bank_details(firm_id: i64, contact_id: i64, details: &str, audit_user_id: i64) -> laravel::Result<()> {
@@ -59,10 +60,5 @@ pub async fn delete_bank_details(firm_id: i64, contact_id: i64, audit_user_id: i
 }
 
 pub fn csv_cell(value: &str) -> String {
-    let safe = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
-        format!("'{value}")
-    } else {
-        value.to_owned()
-    };
-    format!("\"{}\"", safe.replace('"', "\"\""))
+    crate::services::timesheets::csv_cell(value)
 }

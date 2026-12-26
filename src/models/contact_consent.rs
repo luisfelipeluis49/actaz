@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{ContactPolicy, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ConsentPurpose {
@@ -41,10 +41,12 @@ pub struct ContactConsent {
     pub text_hash: String,
     pub recorded_at: Timestamp,
     pub channel: String,
+    #[default]
     #[serde(skip)]
-    pub ip_address: Option<Encrypted<String>>,
+    pub ip_address: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub user_agent: Option<Encrypted<String>>,
+    pub user_agent: LenientEncrypted<String>,
     pub recorded_by_id: Option<i64>,
     pub revoked_at: Option<Timestamp>,
     pub grant_id: Option<i64>,

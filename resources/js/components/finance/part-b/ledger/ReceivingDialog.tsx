@@ -7,7 +7,7 @@ import { bind } from '../forms/bind';
 import { FormDialog, WIDE } from '../forms/FormDialog';
 import { LEDGER_URL, type LedgerAccount } from '../ledger-types';
 
-type ReceivingDialogProps = { account: LedgerAccount; pixKey: string | undefined; onClose: () => void };
+type ReceivingDialogProps = { account: LedgerAccount; pixKey: string | null | undefined; onClose: () => void };
 
 function useReceiving({ account, pixKey, onClose }: ReceivingDialogProps) {
     const form = useForm({
@@ -88,7 +88,12 @@ export function ReceivingDialog(props: ReceivingDialogProps) {
             onClose={onClose}
             submitLabel={text.saveReceiving}
         >
-            <FormField label={text.pixKey} hint={text.pixKeyHint} error={errors.pix_key} className={WIDE}>
+            <FormField
+                label={text.pixKey}
+                hint={props.pixKey === null ? text.lostPixKey : text.pixKeyHint}
+                error={errors.pix_key}
+                className={WIDE}
+            >
                 <Input maxLength={80} autoComplete="off" {...bind(texts, 'pix_key')} />
             </FormField>
             <FormField label={text.bankCode} error={errors.bank_code}>

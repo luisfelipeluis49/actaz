@@ -144,7 +144,13 @@ async fn apply_secret_rotation(firm_id: i64, webhook_id: i64, new_encrypted: &st
             .select_one_as::<OutboundWebhook>()
             .await?
             .ok_or_else(|| laravel::abort(404))?;
-        let previous_encrypted = crypt::encrypt_string(row.signing_secret_encrypted.as_str())?;
+        // A secret that no key opens signs nothing any more: there is no old signature to accept for a while.
+        let previous = row
+            .signing_secret_encrypted
+            .read("outbound_webhooks", row.id)
+            .ok()
+            .flatten();
+        let previous_encrypted = previous.map(|secret| crypt::encrypt_string(secret)).transpose()?;
         tx.query(
             "UPDATE outbound_webhooks
              SET previous_secret_encrypted = $1, previous_secret_expires_at = $2,

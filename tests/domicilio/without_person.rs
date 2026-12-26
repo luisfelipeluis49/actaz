@@ -87,7 +87,10 @@ async fn one_failing_client_does_not_stop_the_next_one(app: Application) -> lara
     assert_eq!(communication("C-1").await.domicilio_client_id, good.id);
     let broken = DomicilioClient::find_or_fail(broken).await?;
     let error = broken.last_list_error.expect("the page of the client says it");
-    assert!(error.starts_with("Erro interno"), "{error}");
+    assert!(
+        error.starts_with("As credenciais da API guardadas estão ilegíveis"),
+        "{error}"
+    );
     assert!(DomicilioClient::find_or_fail(good.id).await?.last_list_error.is_none());
     Ok(())
 }

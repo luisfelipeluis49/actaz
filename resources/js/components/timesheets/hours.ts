@@ -8,6 +8,8 @@ export type TimeEntry = {
     worked_on: string;
     minutes: number;
     description: string;
+    /** There is a text, but no key opens it. */
+    description_unreadable: boolean;
     billable: boolean;
     status: string;
     /** Only administrators are told who worked and for how much. */

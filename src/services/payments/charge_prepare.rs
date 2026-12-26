@@ -1,10 +1,14 @@
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::Transaction;
 use serde_json::json;
 
 use crate::services::client_documents::readable;
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 use super::{Connection, Credentials, NewCharge, Payer, audit, credentials, lock_firm_share_tx, validation_error};
+
+const UNREADABLE_PAYER: &str =
+    "Os dados do pagador guardados nesta cobrança estão ilegíveis. Cancele a cobrança e gere outra.";
 
 /// What the caller asked for; `amount_cents` defaults to the title's open balance.
 pub(super) struct ChargeRequest<'a> {
@@ -79,8 +83,8 @@ struct StoredCharge {
     kind: String,
     amount_cents: i64,
     due_on: String,
-    payer_name: Option<Encrypted<String>>,
-    payer_document: Option<Encrypted<String>>,
+    payer_name: LenientEncrypted<String>,
+    payer_document: LenientEncrypted<String>,
     multa_bps: i32,
     interest_monthly_bps: i32,
     cancellation_error: Option<String>,
@@ -314,7 +318,7 @@ async fn stored_charge_tx(
 ) -> laravel::Result<Option<StoredCharge>> {
     let row = tx.query("SELECT id,external_reference,provider_charge_id,status,kind,amount_cents,due_on::text,payer_name_encrypted,payer_document_encrypted,multa_bps_snapshot,encargos_mode_snapshot,interest_monthly_bps_snapshot,cancellation_error_code FROM finance_charges WHERE firm_id=$1 AND connection_id=$2 AND title_id=$3 AND status IN ('criando','aguardando_dados','pendente','confirmado','cancelamento_pendente','requer_conciliacao','erro') ORDER BY id DESC LIMIT 1 FOR UPDATE")
         .bind(firm_id).bind(connection_id).bind(title_id)
-        .select_one_as::<(i64,Option<String>,Option<String>,String,String,i64,String,Option<Encrypted<String>>,Option<Encrypted<String>>,i32,String,i32,Option<String>)>().await?;
+        .select_one_as::<(i64,Option<String>,Option<String>,String,String,i64,String,LenientEncrypted<String>,LenientEncrypted<String>,i32,String,i32,Option<String>)>().await?;
     Ok(row.map(|row| StoredCharge {
         id: row.0,
         external_reference: row.1,
@@ -350,8 +354,16 @@ impl Draft<'_> {
             );
         }
         let id = stored.id;
-        let name = stored.payer_name.map(|value| value.as_str().to_owned());
-        let document = stored.payer_document.map(|value| value.as_str().to_owned());
+        let (Ok(name), Ok(document)) = (
+            stored.payer_name.read("finance_charges", id),
+            stored.payer_document.read("finance_charges", id),
+        ) else {
+            return validation_error("title_id", UNREADABLE_PAYER);
+        };
+        let payer = Payer {
+            name: name.unwrap_or(&self.title.contact_name).clone(),
+            document: document.unwrap_or(&self.document).clone(),
+        };
         Ok(ChargeState {
             id,
             provider_charge_id: stored.provider_charge_id,
@@ -360,10 +372,7 @@ impl Draft<'_> {
                 .unwrap_or_else(|| format!("actaz-finance-charge-{id}")),
             status: stored.status,
             cancellation_error: stored.cancellation_error,
-            payer: Payer {
-                name: name.unwrap_or_else(|| self.title.contact_name.clone()),
-                document: document.unwrap_or_else(|| self.document.as_str().to_owned()),
-            },
+            payer,
             multa_bps: stored.multa_bps,
             interest_monthly_bps: stored.interest_monthly_bps,
         })

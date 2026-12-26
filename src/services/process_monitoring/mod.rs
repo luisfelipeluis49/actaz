@@ -62,6 +62,8 @@ pub const REASON_UNAVAILABLE: &str = "unavailable";
 pub const REASON_BAD_RESPONSE: &str = "bad_response";
 pub const REASON_PENDING: &str = "pending";
 pub const REASON_INVALID_CNJ: &str = "invalid_cnj";
+/// No key opens the stored number (#519). Switching the monitor on again takes the number from the case.
+pub const REASON_UNREADABLE_CNJ: &str = "unreadable_cnj";
 
 impl SourceError {
     pub fn is_rate_limited(&self) -> bool {
@@ -86,6 +88,9 @@ pub fn error_label(code: &str) -> &'static str {
         REASON_BAD_RESPONSE => "Resposta inesperada do provedor.",
         REASON_PENDING => "O provedor ainda está processando a consulta.",
         REASON_INVALID_CNJ => "O número CNJ do processo é inválido.",
+        REASON_UNREADABLE_CNJ => {
+            "O número CNJ guardado está ilegível, e o processo não é consultado. Desative e ative o monitoramento de novo."
+        }
         _ => "Falha na última verificação.",
     }
 }

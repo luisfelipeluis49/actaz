@@ -1,5 +1,6 @@
 //! Findings stored before #519 were encrypted twice; the migration takes the outer layer off.
 
+use crate::common::encrypted::{plain, text};
 use app::models::DocumentValidationResult;
 use laravel::model::create;
 use laravel::testing::prelude::*;
@@ -50,8 +51,8 @@ async fn findings_encrypted_twice_become_readable_and_the_others_stay(_app: Appl
         db::transaction(async |tx| migration::migrate(tx).await).await?;
         for id in stored {
             let row = DocumentValidationResult::find_or_fail(id).await?;
-            assert_eq!(row.issues_json_encrypted.as_str(), ISSUES);
-            assert_eq!(row.summary_encrypted.as_ref().map(|text| text.as_str()), Some(SUMMARY));
+            assert_eq!(text(&row.issues_json_encrypted), ISSUES);
+            assert_eq!(plain(&row.summary_encrypted).map(String::as_str), Some(SUMMARY));
         }
     }
     let tampered = db::query!("UPDATE document_validation_results SET outcome = 'ok'")

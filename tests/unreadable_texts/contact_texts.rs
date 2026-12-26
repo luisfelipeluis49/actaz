@@ -141,3 +141,30 @@ async fn the_export_for_the_person_says_that_the_text_could_not_be_read(app: App
     assert!(json.contains("Relato que se lê"), "what can be read is there");
     Ok(())
 }
+
+/// One entry of the timeline is lost; the others and the page stay, and the same words typed again are a new entry.
+#[laravel::test]
+async fn the_timeline_opens_with_a_lost_entry(app: Application) -> laravel::Result<()> {
+    let office = office().await?;
+    let (contact, _, _) = contact(&app, &office).await?;
+    let path = format!("/erp/crm/contacts/{}", contact.id);
+    for (time, summary) in [("10:00", "Primeira ligação"), ("11:00", "Segunda ligação")] {
+        app.post(format!("{path}/interactions"))
+            .acting_as(&office.admin)
+            .json(json!({
+                "kind": "nota", "direction": "interna", "occurred_at": format!("2026-12-01T{time}"), "summary": summary,
+            }))
+            .await
+            .assert_redirect();
+    }
+    let first =
+        db::query!("SELECT min(id) FROM contact_interactions WHERE contact_id = {contact.id} AND kind = 'nota'")
+            .scalar::<i64>()
+            .await?
+            .expect("entry");
+    crate::common::encrypted::lose("contact_interactions", "summary", first).await?;
+    let page = app.get(&path).acting_as(&office.admin).await;
+    page.assert_ok().assert_nothing_reported();
+    page.assert_see("Segunda ligação").assert_see(PLACEHOLDER);
+    Ok(())
+}

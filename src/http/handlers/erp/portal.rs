@@ -13,7 +13,7 @@ use crate::models::{
 };
 use crate::services::crm_funnel::field_error;
 use crate::services::portal::{self, InvitationOutcome, RequestNotice};
-use crate::support::lenient_encrypted::NotThePlaceholder;
+use crate::support::lenient_encrypted::{LenientEncrypted, NotThePlaceholder};
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -27,7 +27,7 @@ pub struct CasePortalInput {
 #[validate(authenticated)]
 pub struct PublicationPortalInput {
     pub portal_visible: bool,
-    #[validate(max_length(2000).message("Use até :max caracteres."))]
+    #[validate(max_length(2000).message("Use até :max caracteres."), NotThePlaceholder)]
     pub portal_summary: Option<String>,
 }
 
@@ -41,10 +41,10 @@ pub struct DeadlinePortalInput {
 #[validate(authenticated)]
 pub struct RequirementPortalInput {
     pub portal_requested: bool,
-    #[validate(max_length(1000).message("Use até :max caracteres."))]
+    #[validate(max_length(1000).message("Use até :max caracteres."), NotThePlaceholder)]
     pub portal_instruction: Option<String>,
     pub portal_due_on: Option<laravel::time::civil::Date>,
-    #[validate(max_length(1000).message("Use até :max caracteres."))]
+    #[validate(max_length(1000).message("Use até :max caracteres."), NotThePlaceholder)]
     pub portal_client_message: Option<String>,
 }
 
@@ -321,6 +321,10 @@ async fn save_publication_portal(
 ) -> laravel::Result<()> {
     let summary = non_blank(input.portal_summary.as_deref());
     require_summary(input.portal_visible, summary.as_deref())?;
+    if summary.is_none() && publication.portal_summary_encrypted.is_unreadable() {
+        // The form shows it as an empty field, so an empty one is no order to delete it (#519).
+        return update!(publication { portal_visible: false }).await;
+    }
     let approved_at = summary.as_ref().map(|_| laravel::now().timestamp());
     update!(publication {
         portal_visible: input.portal_visible,
@@ -442,6 +446,18 @@ fn ensure_client_can_answer(req: &DocumentRequirement, legal_case: &LegalCase) -
     ))
 }
 
+async fn texts_for_client(
+    req: &DocumentRequirement,
+    input: &RequirementPortalInput,
+) -> laravel::Result<(LenientEncrypted<String>, LenientEncrypted<String>)> {
+    let instruction = non_blank(input.portal_instruction.as_deref());
+    let message = non_blank(input.portal_client_message.as_deref());
+    Ok((
+        req.portal_instruction_encrypted.after_form(instruction).await?,
+        req.portal_client_message_encrypted.after_form(message).await?,
+    ))
+}
+
 async fn update_requirement_portal(
     Authenticated(user): Authenticated<User>,
     Params((case_id, id)): Params<(i64, i64)>,
@@ -460,14 +476,13 @@ async fn update_requirement_portal(
     }
     let new_request = input.portal_requested && !req.portal_requested;
     let notified_at = req.portal_notified_at.filter(|_| !new_request);
-    let instruction_encrypted = non_blank(input.portal_instruction.as_deref());
-    let client_message_encrypted = non_blank(input.portal_client_message.as_deref());
+    let (instruction, client_message) = texts_for_client(&req, &input).await?;
 
     update!(req {
         portal_requested: input.portal_requested,
-        portal_instruction_encrypted: instruction_encrypted,
+        portal_instruction_encrypted: instruction,
         portal_due_on: input.portal_due_on,
-        portal_client_message_encrypted: client_message_encrypted,
+        portal_client_message_encrypted: client_message,
         portal_notified_at: notified_at,
     })
     .await?;

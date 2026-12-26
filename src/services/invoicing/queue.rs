@@ -1,4 +1,5 @@
 use crate::services::case_expenses;
+use crate::support::lenient_encrypted::shown;
 use laravel::db;
 
 use super::{ExpenseQueueRow, GENERIC_SERVICE, InvoiceItemRow, InvoiceRow, QueueRow, StoredInvoiceItem};
@@ -131,7 +132,7 @@ pub async fn draft_items(
     let rows = db::query!(
         "SELECT ii.id,ii.invoice_id,ii.kind,ii.description,ii.quantity_minutes,ii.amount_cents,
            te.worked_on::text AS worked_on,
-           CASE WHEN {all_notes} OR fu.user_id={reader_id} OR lc.responsible_user_id={reader_id} THEN te.description END AS work_note,
+           CASE WHEN {all_notes} OR fu.user_id={reader_id} OR lc.responsible_user_id={reader_id} THEN te.description END AS work_note,ii.time_entry_id,
            COALESCE(te.legal_case_id,ii.fee_case_id,e.legal_case_id) AS legal_case_id
          FROM invoice_items ii
          LEFT JOIN time_entries te ON te.firm_id=ii.firm_id AND te.id=ii.time_entry_id
@@ -146,16 +147,20 @@ pub async fn draft_items(
 }
 
 fn draft_item(row: StoredInvoiceItem) -> InvoiceItemRow {
+    // An unreadable text gives no words to a form, so the person starts with an empty field.
+    let own_text = row.description.read("invoice_items", row.id).ok().flatten();
     InvoiceItemRow {
         id: row.id,
         invoice_id: row.invoice_id,
         kind: row.kind,
-        has_own_text: row.description.as_str() != GENERIC_SERVICE,
-        description: row.description.as_str().to_owned(),
+        has_own_text: own_text.is_some_and(|text| text != GENERIC_SERVICE),
+        description: shown(&row.description, "invoice_items", row.id),
         quantity_minutes: row.quantity_minutes,
         amount_cents: row.amount_cents.to_string(),
         worked_on: row.worked_on,
-        work_note: row.work_note.map(|note| note.as_str().to_owned()),
+        work_note: row
+            .work_note
+            .shown("time_entries", row.time_entry_id.unwrap_or_default()),
         legal_case_id: row.legal_case_id,
     }
 }

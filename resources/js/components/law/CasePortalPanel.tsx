@@ -22,6 +22,7 @@ export interface PortalPublicationRow {
     document_type: string | null;
     portal_visible: boolean;
     portal_summary: string | null;
+    portal_summary_unreadable: boolean;
     portal_summary_approved_at: string | null;
 }
 
@@ -39,8 +40,10 @@ export interface PortalRequirementRow {
     label: string;
     portal_requested?: boolean;
     portal_instruction?: string | null;
+    portal_instruction_unreadable?: boolean;
     portal_due_on?: string | null;
     portal_client_message?: string | null;
+    portal_client_message_unreadable?: boolean;
 }
 
 interface Props {

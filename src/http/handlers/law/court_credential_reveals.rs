@@ -11,6 +11,7 @@ use serde_json::json;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::court_credential::{CourtCredential, CourtCredentialPolicy};
 use crate::models::{User, record_activity};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -42,10 +43,13 @@ pub async fn store(
     )
     .await?;
 
+    // Never the words of the fault: somebody would type them into the portal of the court.
+    let open = |text: &LenientEncrypted<String>| text.read("court_credentials", credential.id).ok().flatten().cloned();
     let body = json!({
-        "login": credential.login.as_str(),
-        "password": credential.password.as_str(),
-        "notes": credential.notes.as_deref().map(String::as_str),
+        "login": open(&credential.login),
+        "password": open(&credential.password),
+        "notes": open(&credential.notes),
+        "notes_unreadable": credential.notes.is_unreadable(),
     });
 
     Ok(Json(body).with_headers([("cache-control", "no-store"), ("pragma", "no-cache")]))

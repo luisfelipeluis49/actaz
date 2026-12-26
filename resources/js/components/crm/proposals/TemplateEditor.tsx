@@ -3,6 +3,7 @@ import { type FormEvent, useEffect, useId, useState } from 'react';
 
 import { practiceAreas } from '../../../i18n/crm';
 import { templateText as text } from '../../../i18n/proposals';
+import { unreadableText } from '../../../i18n/unreadable';
 import { Swap } from '../../motion';
 import { FormField, Input, Notice, Select, useConfirm } from '../../ui';
 import { EditorFooter } from '../editor/EditorFooter';
@@ -12,7 +13,13 @@ import { withoutBlanks } from './payload';
 import { TermsFields } from './TermsFields';
 import { templatePath, type Terms } from './types';
 
-export type ProposalTemplate = { id: number; name: string; practice_area: string | null; terms: Terms };
+export type ProposalTemplate = {
+    id: number;
+    name: string;
+    practice_area: string | null;
+    terms: Terms;
+    terms_unreadable: boolean;
+};
 export type TemplateEntry = ProposalTemplate & { title: string; note: string };
 
 const areas = Object.entries(practiceAreas).map(([value, label]) => ({ value, label }));
@@ -105,16 +112,21 @@ function problemsOf(errors: Record<string, string | undefined>) {
     return Object.values(others).filter(Boolean).join(' ');
 }
 
-type TemplateFormProps = { id: string; form: TemplateForm; onSubmit: (event: FormEvent) => void };
+type TemplateFormProps = { id: string; form: TemplateForm; lost?: boolean; onSubmit: (event: FormEvent) => void };
 
 /** Its name and area, then the same terms a proposal has. */
-function TemplateFields({ id, form, onSubmit }: TemplateFormProps) {
+function TemplateFields({ id, form, lost, onSubmit }: TemplateFormProps) {
     const problems = problemsOf(form.errors);
     return (
         <form id={id} onSubmit={onSubmit} className="space-y-8">
             {problems && (
                 <Notice tone="danger" role="alert">
                     {problems}
+                </Notice>
+            )}
+            {lost && (
+                <Notice tone="warning" role="status">
+                    {unreadableText.templateTerms}
                 </Notice>
             )}
             <IdentityFields form={form} />
@@ -156,7 +168,7 @@ export function TemplateEditor(props: EditorProps) {
                 />
             }
         >
-            <TemplateFields id={formId} form={form} onSubmit={save} />
+            <TemplateFields id={formId} form={form} lost={template?.terms_unreadable} onSubmit={save} />
         </SplitDetail>
     );
 }

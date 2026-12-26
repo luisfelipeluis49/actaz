@@ -2,15 +2,13 @@ import { type InertiaFormProps, useForm } from '@inertiajs/react';
 import { type FormEvent, useState } from 'react';
 
 import { clientFundsText as text } from '../../../../i18n/client-funds';
-import { formatFinanceCents } from '../../../../i18n/finance-money.js';
 import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fund-account-warning.js';
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { Button, Card, FormField, Input, useConfirm } from '../../../ui';
 import { isZero, parseBrlCents, UNCLEAR_AMOUNT } from '../../part-b/money';
-import { checkboxClass, SectionTitle } from '../shared';
+import { SectionTitle } from '../shared';
 import { AccountSelect, CaseSelect, ClientSelect, Refusals, SelectField } from './FundsFields';
 import { type ClientFundsProps, path } from './funds-types';
-import type { StatementBuilder } from './useStatementBuilder';
 
 type ReceiptData = {
     contact_id: string;
@@ -22,55 +20,6 @@ type ReceiptData = {
     description: string;
 };
 type ReceiptFormState = InertiaFormProps<ReceiptData>;
-type Props = { props: ClientFundsProps; builder: StatementBuilder };
-
-function FreeStandingConfirm({ builder }: { builder: StatementBuilder }) {
-    const { statementForm } = builder;
-    return (
-        <label className="flex items-start gap-2 text-sm sm:col-span-2">
-            <input
-                className={checkboxClass}
-                type="checkbox"
-                checked={statementForm.data.confirm_free_standing_fee_retention}
-                onChange={(event) => statementForm.setData('confirm_free_standing_fee_retention', event.target.checked)}
-            />
-            <span>{text.confirmFreeStanding}</span>
-        </label>
-    );
-}
-
-/**
- * Fee-title retention options of the statement builder. They render inside the receipt form,
- * as in the original page, and read/write the statement form.
- */
-function FeeRetentionOptions({ builder }: { builder: StatementBuilder }) {
-    const { fees, feeTitlesForSelection, statementForm } = builder;
-    if (fees === 0n) return null;
-    if (feeTitlesForSelection.length === 0) return <FreeStandingConfirm builder={builder} />;
-    const toggle = (id: number, checked: boolean) => {
-        const next = checked
-            ? [...statementForm.data.fee_title_ids, id]
-            : statementForm.data.fee_title_ids.filter((item) => item !== id);
-        statementForm.setData('fee_title_ids', next);
-        if (next.length) statementForm.setData('confirm_free_standing_fee_retention', false);
-    };
-    return (
-        <fieldset className="grid gap-2 sm:col-span-2">
-            <legend className="text-sm font-medium text-foreground">{text.retentionTitles}</legend>
-            {feeTitlesForSelection.map((title) => (
-                <label key={title.id} className="flex items-center gap-2 text-sm">
-                    <input
-                        className={checkboxClass}
-                        type="checkbox"
-                        checked={statementForm.data.fee_title_ids.includes(title.id)}
-                        onChange={(event) => toggle(title.id, event.target.checked)}
-                    />
-                    {text.feeTitleLabel(title.id)} · {formatFinanceCents(title.outstanding_cents)}
-                </label>
-            ))}
-        </fieldset>
-    );
-}
 
 function OriginSelect({ form }: { form: ReceiptFormState }) {
     return (
@@ -177,7 +126,7 @@ function CustodyAccountField({ props, form }: { props: ClientFundsProps; form: R
     );
 }
 
-function ReceiptFields({ props, builder, form }: Props & { form: ReceiptFormState }) {
+function ReceiptFields({ props, form }: { props: ClientFundsProps; form: ReceiptFormState }) {
     return (
         <>
             <ClientSelect
@@ -185,7 +134,6 @@ function ReceiptFields({ props, builder, form }: Props & { form: ReceiptFormStat
                 value={form.data.contact_id}
                 onChange={(value) => form.setData('contact_id', value)}
             />
-            <FeeRetentionOptions builder={builder} />
             <CaseSelect
                 cases={props.cases}
                 contactId={form.data.contact_id}
@@ -212,7 +160,7 @@ function ReceiptFields({ props, builder, form }: Props & { form: ReceiptFormStat
 const SHOWN = ['gross_brl', 'gross_cents', 'cleared_on', 'description'];
 
 /** Registers money received on behalf of a client (managers only). */
-export function ReceiptFormSection({ props, builder }: Props) {
+export function ReceiptFormSection({ props }: { props: ClientFundsProps }) {
     const { receiptForm, submitReceipt, sending } = useReceiptForm(props);
     return (
         <Card as="section" aria-labelledby="receipt-heading" className="space-y-3 p-5">
@@ -220,7 +168,7 @@ export function ReceiptFormSection({ props, builder }: Props) {
                 {text.receipt}
             </SectionTitle>
             <form onSubmit={submitReceipt} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <ReceiptFields props={props} builder={builder} form={receiptForm} />
+                <ReceiptFields props={props} form={receiptForm} />
                 <Refusals errors={receiptForm.errors} shown={SHOWN} />
                 <Button type="submit" disabled={receiptForm.processing || sending}>
                     {text.registerReceipt}

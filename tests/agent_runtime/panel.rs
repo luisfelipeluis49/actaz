@@ -143,8 +143,8 @@ async fn a_run_that_ends_while_the_list_is_read_is_listed_once(app: Application)
 /// The fields of `AgentRun`, of its steps and of its proposals in the contract of #393.
 const RUN_FIELDS: &str = "answer attachments can_stop case citations contact created_at draft_disclaimer \
      draft_lint_hints error_code fabricated_citations finished_at has_uncited_claims id plan plan_revision \
-     plan_revisions prompt prompt_version proposals session_id session_title stalled started_at status subtasks \
-     token_budget tokens_used workflow_key workflow_label";
+     plan_revisions plan_unreadable prompt prompt_version proposals session_id session_title stalled started_at \
+     status subtasks token_budget tokens_used workflow_key workflow_label";
 const STEP_FIELDS: &str = "activity agent_label agent_type error_message finished_at id objective output started_at \
      status steps_used tokens_used";
 const PROPOSAL_FIELDS: &str = "agent_label agent_type created_at decided_at draft_lint_hints executed_record_id \

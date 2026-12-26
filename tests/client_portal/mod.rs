@@ -13,6 +13,7 @@ mod release;
 mod release_ends;
 mod release_guards;
 mod shared_email;
+mod unreadable;
 mod visibility;
 
 use crate::common::second_firm::create_firm_b_with_admin;

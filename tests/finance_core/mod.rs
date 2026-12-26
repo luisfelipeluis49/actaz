@@ -11,6 +11,7 @@ mod constraints;
 mod entries;
 mod receiving;
 mod settings;
+mod unreadable;
 
 const PATH: &str = "/erp/financeiro";
 

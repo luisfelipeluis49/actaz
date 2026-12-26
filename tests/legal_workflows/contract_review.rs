@@ -1,3 +1,4 @@
+use crate::common::encrypted::{plain, text};
 use std::sync::Arc;
 
 use app::models::{AgentRun, AgentToolCall, User};
@@ -32,8 +33,7 @@ async fn seed_playbook_clause(firm_id: i64, user_id: i64) -> laravel::Result<i64
 }
 
 fn parse_stored_citations(run: &AgentRun) -> StoredCitations {
-    run.citations_json_encrypted
-        .as_deref()
+    plain(&run.citations_json_encrypted)
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default()
 }
@@ -118,7 +118,7 @@ async fn assert_contract_run_outputs(finished: &AgentRun, clause_id: i64) -> lar
     assert_eq!(finished.status, "completed");
     assert_eq!(finished.workflow_key.as_deref(), Some("revisao_contratual"));
     assert_eq!(finished.prompt_version.as_deref(), Some(PROMPT_VERSION_V1));
-    let answer = finished.answer_encrypted.as_deref().unwrap();
+    let answer = text(&finished.answer_encrypted);
     assert!(answer.starts_with(DRAFT_DISCLAIMER_PREFIX));
     let citations = parse_stored_citations(finished);
     assert!(

@@ -72,6 +72,7 @@ export interface RunAuditView extends WorkflowRunFields {
     legal_case_id: number | null;
     prompt: string | null;
     plan: PlanStepAudit[];
+    plan_unreadable: boolean;
     plan_auto_approved: boolean;
     plan_revisions: PlanRevisionAudit[];
     proposals: ProposalAudit[];

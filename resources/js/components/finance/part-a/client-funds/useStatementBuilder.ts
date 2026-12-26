@@ -6,7 +6,7 @@ import { requiresClientFundAccountConfirmation } from '../../../../lib/client-fu
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
 import { useConfirm } from '../../../ui';
 import { optionalCents, UNCLEAR_AMOUNT } from '../../part-b/money';
-import { type ClientFundsProps, path, type RetentionAgreement } from './funds-types';
+import { type ClientFundsProps, type FeeTitle, path, type RetentionAgreement } from './funds-types';
 import { answerOf, type FeeChoice } from './StatementFee';
 
 type StatementData = {
@@ -97,6 +97,11 @@ function useStatementMoney(
 const inForceOn = (day: string) => (agreement: RetentionAgreement) =>
     agreement.valid_from <= day && (agreement.valid_until === null || day < agreement.valid_until);
 
+/** Money of a case pays the titles of that case and the invoices with work of it, as the server also checks. */
+const settlesCase = (title: FeeTitle, caseId: number | null) =>
+    title.legal_case_id === caseId ||
+    (title.legal_case_id === null && caseId !== null && title.case_ids.includes(caseId));
+
 /** Retention bases (authorizations, case fee agreements, fee titles) valid for the picked receipts. */
 function useRetentionOptions(props: ClientFundsProps, form: StatementForm, picked: ReturnType<typeof usePicked>) {
     const { pickedClient, pickedCaseId, pickedSameCase } = picked;
@@ -107,10 +112,7 @@ function useRetentionOptions(props: ClientFundsProps, form: StatementForm, picke
         .filter((agreement) => agreement.contact_id === pickedClient && agreement.legal_case_id === pickedCaseId)
         .filter(inForceOn(form.data.transferred_on));
     const feeTitlesForSelection = props.fee_titles.filter(
-        (title) =>
-            pickedSameCase &&
-            title.contact_id === pickedClient &&
-            title.legal_case_id === picked.picked[0]?.legal_case_id,
+        (title) => pickedSameCase && title.contact_id === pickedClient && settlesCase(title, pickedCaseId),
     );
     // An authorization without a case is for every case of the client: money of one can pay the fee of another.
     const authorization = authorizationsForClient.find(({ id }) => id === Number(form.data.authorization_id));

@@ -9,6 +9,10 @@ use super::helpers::{
     validate_expense,
 };
 use crate::services::finance;
+use crate::support::lenient_encrypted::LenientEncrypted;
+
+/// Stands in for a stored description that stays as it is, while the other fields are checked.
+const KEPT: &str = "-";
 
 /// The active payment of an expense: entry id, account, category, amount, occurred on, competence month, contact, case.
 pub(super) type CurrentPayment = (i64, i64, i64, i64, String, String, Option<i64>, Option<i64>);
@@ -144,10 +148,38 @@ async fn post_payment_tx(
 }
 
 pub async fn update(firm_id: i64, expense_id: i64, input: NewExpense<'_>) -> laravel::Result<()> {
-    validate_expense(&input)?;
-    let description = crypt::encrypt_string(input.description.trim())?;
-    let supplier = input.supplier.map(str::trim).map(crypt::encrypt_string).transpose()?;
+    let (description, supplier) = next_texts(firm_id, expense_id, &input).await?;
     db::transaction(async |tx| update_expense_tx(tx, firm_id, expense_id, &input, description, supplier).await).await
+}
+
+/// The columns after the save. The form shows an unreadable text as an empty field, so an empty one keeps the stored
+/// bytes (#519).
+async fn next_texts(
+    firm_id: i64,
+    expense_id: i64,
+    input: &NewExpense<'_>,
+) -> laravel::Result<(LenientEncrypted<String>, LenientEncrypted<String>)> {
+    let (description, supplier) = db::query!(
+        "SELECT description_encrypted,supplier_encrypted FROM case_expenses WHERE firm_id={firm_id} AND id={expense_id}"
+    )
+    .select_one_as::<(LenientEncrypted<String>, LenientEncrypted<String>)>()
+    .await?
+    .ok_or_else(|| laravel::abort(404))?;
+    let typed = input.description.trim();
+    if !(typed.is_empty() && description.is_unreadable()) {
+        validate_expense(input)?;
+    } else {
+        validate_expense(&NewExpense {
+            description: KEPT,
+            ..*input
+        })?;
+    }
+    let typed = (!typed.is_empty()).then(|| typed.to_owned());
+    let supplier_typed = input.supplier.map(|text| text.trim().to_owned());
+    Ok((
+        description.after_form(typed).await?,
+        supplier.after_form(supplier_typed).await?,
+    ))
 }
 
 /// Edits a registered expense, correcting its payment entry when the payment changed.
@@ -156,8 +188,8 @@ async fn update_expense_tx(
     firm_id: i64,
     expense_id: i64,
     input: &NewExpense<'_>,
-    description: String,
-    supplier: Option<String>,
+    description: LenientEncrypted<String>,
+    supplier: LenientEncrypted<String>,
 ) -> laravel::Result<()> {
     let current_payment = load_editable_expense_tx(tx, firm_id, expense_id, input.audit_user_id).await?;
     ensure_not_lowered_tx(tx, (firm_id, expense_id), input.amount_cents).await?;
@@ -384,8 +416,8 @@ async fn save_expense_fields_tx(
     firm_id: i64,
     expense_id: i64,
     input: &NewExpense<'_>,
-    description: String,
-    supplier: Option<String>,
+    description: LenientEncrypted<String>,
+    supplier: LenientEncrypted<String>,
 ) -> laravel::Result<()> {
     tx.query("SET LOCAL actaz.case_expense_state='on'").statement().await?;
     tx.query("UPDATE case_expenses SET legal_case_id=$1,incurred_on=$2::date,amount_cents=$3,category_id=$4,description_encrypted=$5,supplier_encrypted=$6,reimbursable=$7,funding_state=$8,paid_on=$9::date,updated_at=now() WHERE firm_id=$10 AND id=$11")

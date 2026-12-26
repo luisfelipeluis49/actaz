@@ -11,6 +11,7 @@ mod matching;
 mod parser;
 mod suggestions;
 mod summary;
+mod unreadable;
 mod upload;
 
 const PATH: &str = "/erp/financeiro/conciliacao";

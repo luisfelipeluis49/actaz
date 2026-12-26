@@ -4,6 +4,7 @@ use super::{
     app_with_gemini, enable_erp_ai_for_firm, ok_completion, orchestrator_plan, post_agent_session, set_identity,
     setup_firm_and_admin, swap_scripted,
 };
+use crate::common::encrypted::text;
 use crate::common::gemini_transport::{FakeGeminiTransport, interaction_reply, response};
 use app::config::services::Gemini;
 use app::models::{AgentMessageRecord, AgentRun, AgentSubtask, Firm, User};
@@ -85,7 +86,7 @@ async fn a_failed_call_stores_its_kind_and_the_run_says_what_to_do(app: Applicat
         let calls = calls(&run).await?;
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].finish_reason.as_deref(), Some(word));
-        assert_eq!(calls[0].content_encrypted.as_str(), "");
+        assert_eq!(text(&calls[0].content_encrypted), "");
     }
     Ok(())
 }
@@ -175,8 +176,8 @@ async fn a_cut_step_is_done_again_one_tier_up(app: Application) -> laravel::Resu
         .filter(AgentSubtask::run_id.eq(run.id))
         .first()
         .await?;
-    let output = step.and_then(|step| step.output_encrypted).expect("the step's output");
-    assert_eq!(output.as_str(), "Resumo [sem fonte vinculada]");
+    let output = step.expect("the step").output_encrypted;
+    assert_eq!(text(&output), "Resumo [sem fonte vinculada]");
     Ok(())
 }
 

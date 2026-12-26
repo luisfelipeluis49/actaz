@@ -2,6 +2,7 @@
 //! RAG index and query embeddings, Vault transcription, and document validation. Each test hands the service a
 //! provider built by `factory::wrap` over a capturing fake, as the jobs do, and greps what the fake saw.
 
+use crate::common::encrypted::text;
 use std::sync::Arc;
 
 use app::config::filesystems::VAULT_DISK;
@@ -170,7 +171,7 @@ async fn vault_transcription_keeps_media_and_restores_the_transcript(app: Applic
 
     assert!(first_request_has(&capture, |p| matches!(p, ContentPart::Image { .. })));
     let stored = VaultDocument::find_or_fail(image.id).await?;
-    let transcript = stored.transcript_encrypted.as_ref().unwrap().as_str().to_string();
+    let transcript = text(&stored.transcript_encrypted).to_string();
     assert!(transcript.contains(CPF), "transcript holds the real value");
     Ok(())
 }

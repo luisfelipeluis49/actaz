@@ -2,6 +2,7 @@ use super::{
     ScriptedProvider, case_tool_call, completion, enable_erp_ai, has_tool_result, queued_run, setup_firm_and_admin,
     system_prompt,
 };
+use crate::common::encrypted::text;
 use app::models::{AgentRun, AgentSession, AgentSubtask, AgentToolCall, LegalCase, User};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, execute_run_with_budgets};
 use app::services::agents::{
@@ -144,8 +145,7 @@ async fn assert_semaphore_cap(admin: &User, session: &AgentSession, case_id: i64
     let peak = sem_provider.max_active.load(Ordering::SeqCst);
     assert_eq!(peak, 2, "semaphore cap must bound concurrency to 2 (got {peak})");
 
-    let stored_citations: StoredCitations =
-        serde_json::from_str(finished_sem.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    let stored_citations: StoredCitations = serde_json::from_str(text(&finished_sem.citations_json_encrypted)).unwrap();
     assert!(
         stored_citations.citations.is_empty(),
         "unbracketed substring must not match [processo:ID]"
@@ -269,8 +269,7 @@ fn fabricated_citation_provider(case_id: i64) -> ScriptedProvider {
 }
 
 fn assert_only_real_citation_kept(finished: &AgentRun, case_id: i64) {
-    let stored: StoredCitations =
-        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    let stored: StoredCitations = serde_json::from_str(text(&finished.citations_json_encrypted)).unwrap();
     assert_eq!(stored.citations.len(), 1);
     assert_eq!(stored.citations[0].ref_key, format!("processo:{case_id}"));
     assert_eq!(stored.fabricated_citations, vec!["prazo:999999".to_string()]);

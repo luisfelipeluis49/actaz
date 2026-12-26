@@ -46,6 +46,7 @@ pub fn routes(route: &mut Router) {
 pub struct DocumentRequirementView {
     pub id: i64,
     pub label: String,
+    pub label_unreadable: bool,
     pub expected_kind: String,
     pub expected_kind_label: &'static str,
     pub max_age_days: Option<i32>,
@@ -62,8 +63,10 @@ pub struct DocumentRequirementView {
     pub history: Vec<ValidationResultView>,
     pub portal_requested: bool,
     pub portal_instruction: Option<String>,
+    pub portal_instruction_unreadable: bool,
     pub portal_due_on: Option<laravel::time::civil::Date>,
     pub portal_client_message: Option<String>,
+    pub portal_client_message_unreadable: bool,
 }
 
 #[derive(Serialize)]

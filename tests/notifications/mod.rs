@@ -3,6 +3,7 @@ mod events_and_sweeps;
 mod isolation_and_http;
 mod preferences_and_outbox;
 mod sealed_and_privacy;
+mod unreadable;
 
 use app::models::{Firm, LegalCase, User};
 use app::services::notifications;

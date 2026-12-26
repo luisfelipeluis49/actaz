@@ -97,7 +97,10 @@ async fn only_an_administrator_records_the_cpf_of_an_active_member(app: Applicat
         .assert_status(302);
     let recorded = FilingMemberCpf::for_member(firm.id, fx.lawyer.id).await?.expect("CPF");
     assert_eq!(
-        (recorded.cpf.as_str(), recorded.cpf_hint.as_str()),
+        (
+            crate::common::encrypted::text(&recorded.cpf),
+            recorded.cpf_hint.as_str()
+        ),
         ("11144477735", "35")
     );
     assert_eq!(recorded.recorded_by_user_id, Some(fx.admin.id));

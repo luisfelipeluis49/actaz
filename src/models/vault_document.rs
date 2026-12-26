@@ -1,5 +1,4 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::{create, model};
 use laravel::time::{Timestamp, civil};
 
@@ -7,6 +6,7 @@ use crate::models::{
     CONFIDENTIAL_VIEW_ALL_PERMISSION, FirmUser, LEVEL_CONFIDENCIAL, LEVEL_NORMAL, LEVEL_SIGILOSO, LegalCase,
     LegalCasePolicy, User,
 };
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const MANAGE_LIFECYCLE_PERMISSION: &str = "documentos.gerir_ciclo";
 pub const DISPOSE_PERMISSION: &str = "documentos.descartar";
@@ -68,7 +68,7 @@ pub struct VaultDocument {
     pub portal_requirement_id: Option<i64>,
     #[default]
     #[serde(skip)]
-    pub transcript_encrypted: Option<Encrypted<String>>,
+    pub transcript_encrypted: LenientEncrypted<String>,
     #[default]
     pub transcript_model: Option<String>,
     #[default]
@@ -97,12 +97,12 @@ pub struct VaultDocument {
     pub digitized_at: Option<civil::Date>,
     #[default]
     #[serde(skip)]
-    pub digitized_by_name_encrypted: Option<Encrypted<String>>,
+    pub digitized_by_name_encrypted: LenientEncrypted<String>,
     #[default]
     pub digitization_document_type: Option<String>,
     #[default]
     #[serde(skip)]
-    pub digitization_process_encrypted: Option<Encrypted<String>>,
+    pub digitization_process_encrypted: LenientEncrypted<String>,
     #[default]
     pub last_integrity_check_at: Option<Timestamp>,
     #[default]
@@ -115,7 +115,7 @@ pub struct VaultDocument {
     pub legal_hold: bool,
     #[default]
     #[serde(skip)]
-    pub legal_hold_reason_encrypted: Option<Encrypted<String>>,
+    pub legal_hold_reason_encrypted: LenientEncrypted<String>,
     #[default]
     pub legal_hold_by_id: Option<i64>,
     #[default]
@@ -143,7 +143,7 @@ pub struct VaultDocumentVersion {
     pub uploaded_by_id: Option<i64>,
     #[default]
     #[serde(skip)]
-    pub change_note_encrypted: Option<Encrypted<String>>,
+    pub change_note_encrypted: LenientEncrypted<String>,
     #[default]
     pub restored_from_version_id: Option<i64>,
     #[default]
@@ -163,7 +163,7 @@ pub struct VaultDocumentLifecycleLog {
     pub to_state: String,
     #[default]
     #[serde(skip)]
-    pub reason_encrypted: Option<Encrypted<String>>,
+    pub reason_encrypted: LenientEncrypted<String>,
     #[default]
     pub outside_platform_signed: bool,
     pub created_at: Timestamp,
@@ -189,7 +189,7 @@ pub struct VaultDisposalRequest {
     #[default]
     pub requested_by_pseudonym: Option<String>,
     #[serde(skip)]
-    pub reason_encrypted: Encrypted<String>,
+    pub reason_encrypted: LenientEncrypted<String>,
     #[default]
     pub status: String,
     #[default]
@@ -200,7 +200,7 @@ pub struct VaultDisposalRequest {
     pub decided_at: Option<Timestamp>,
     #[default]
     #[serde(skip)]
-    pub decision_note_encrypted: Option<Encrypted<String>>,
+    pub decision_note_encrypted: LenientEncrypted<String>,
     #[default]
     pub revision: i64,
     pub created_at: Timestamp,
@@ -219,7 +219,7 @@ pub struct VaultDisposalTerm {
     #[default]
     pub approved_by_pseudonym: Option<String>,
     #[serde(skip)]
-    pub reason_encrypted: Encrypted<String>,
+    pub reason_encrypted: LenientEncrypted<String>,
     pub items_json: serde_json::Value,
     pub disposed_at: Timestamp,
 }

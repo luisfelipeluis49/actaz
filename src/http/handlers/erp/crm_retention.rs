@@ -9,6 +9,9 @@ use crate::models::contact::find_contact;
 use crate::models::profile::FirmUserPolicy;
 use crate::models::{ContactPolicy, User};
 use crate::services::crm_retention::ConflictRecord;
+use crate::support::lenient_encrypted::{UNREADABLE_TEXT, shown};
+
+const CONFLICT_RECORDS: &str = "crm_conflict_records";
 use crate::services::{crm_funnel, crm_retention};
 
 pub async fn store(
@@ -36,6 +39,15 @@ pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<i
     records(&user, Some(id)).await
 }
 
+/// The names in the record, or the words of the page when no key opens them: the record stays in the list.
+fn opponents(row: &ConflictRecord) -> laravel::Result<Vec<String>> {
+    match row.opposing_party_names.read(CONFLICT_RECORDS, row.id) {
+        Ok(Some(names)) => serde_json::from_str(names).map_err(|_| laravel::abort(500)),
+        Ok(None) => Ok(Vec::new()),
+        Err(_) => Ok(vec![UNREADABLE_TEXT.to_owned()]),
+    }
+}
+
 async fn records(user: &User, id: Option<i64>) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(user).await?;
     let firm_id = ctx.firm.id;
@@ -54,12 +66,11 @@ async fn records(user: &User, id: Option<i64>) -> laravel::Result<Page> {
     let records = rows
         .iter()
         .map(|row| {
-            let opponents =
-                serde_json::from_str::<Vec<String>>(&row.opposing_party_names).map_err(|_| laravel::abort(500))?;
+            let opponents = opponents(row)?;
             Ok(json!({
                 "id": row.id,
                 "kind": row.kind.as_str(),
-                "name": row.subject_name.as_str(),
+                "name": shown(&row.subject_name, CONFLICT_RECORDS, row.id),
                 "opponents": opponents,
                 "triage_date": row.triage_date,
                 "erased_on": row.erased_on,

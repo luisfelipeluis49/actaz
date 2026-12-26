@@ -2,6 +2,7 @@ use super::{
     ScriptedProvider, app_with_gemini, enable_erp_ai_for_firm, ok_completion, orchestrator_plan, post_agent_session,
     set_identity, setup_firm_and_admin, swap_scripted,
 };
+use crate::common::encrypted::text;
 use app::models::{AgentMessageRecord, AgentRun, AgentSession, Firm, FirmUser, User};
 use app::services::agent_runtime::RuntimeLlmOverride;
 use app::services::agents::{AgentCompletion, LlmError, ModelTier};
@@ -154,7 +155,7 @@ async fn assert_escalation_audited(firm_id: i64) -> laravel::Result<()> {
         .expect("failed first attempt audited");
     assert_eq!(failed_attempt_msg.tier.as_deref(), Some("fast"));
     assert!(!failed_attempt_msg.routing_escalated);
-    assert_eq!(failed_attempt_msg.content_encrypted.as_str(), "");
+    assert_eq!(text(&failed_attempt_msg.content_encrypted), "");
 
     let esc_msg = AgentMessageRecord::query()
         .filter(

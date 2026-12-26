@@ -1,6 +1,7 @@
 import { useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
+import { unreadableText } from '../../../i18n/unreadable';
 import { Reveal } from '../../motion';
 import {
     Button,
@@ -36,10 +37,11 @@ type SettingsProps = {
     setOpen: (open: boolean) => void;
     canManage: boolean;
     note: string | null;
+    noteUnreadable: boolean;
     onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
-export function RetentionSettings({ open, setOpen, canManage, note, onSubmit }: SettingsProps) {
+export function RetentionSettings({ open, setOpen, canManage, note, noteUnreadable, onSubmit }: SettingsProps) {
     return (
         <Card>
             <form onSubmit={onSubmit} className="space-y-4 p-5">
@@ -55,10 +57,14 @@ export function RetentionSettings({ open, setOpen, canManage, note, onSubmit }: 
                 </label>
                 {open && (
                     <Reveal>
-                        <FormField label="Nota sobre o processo fiscal" id="retention-note">
+                        <FormField
+                            label="Nota sobre o processo fiscal"
+                            id="retention-note"
+                            hint={noteUnreadable ? unreadableText.note : undefined}
+                        >
                             <Textarea
                                 name="tax_proceeding_note"
-                                required
+                                required={!noteUnreadable}
                                 maxLength={240}
                                 disabled={!canManage}
                                 defaultValue={note ?? ''}

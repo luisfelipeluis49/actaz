@@ -128,7 +128,7 @@ pub(super) struct MovementRow {
     pub(super) id: i64,
     pub(super) occurred_at: String,
     pub(super) code: Option<String>,
-    pub(super) description_encrypted: Encrypted<String>,
+    pub(super) description_encrypted: LenientEncrypted<String>,
     pub(super) status: String,
     pub(super) revision: i64,
 }
@@ -163,7 +163,7 @@ pub async fn case_section(
             id: row.id,
             occurred_at: row.occurred_at,
             code: row.code,
-            description: row.description_encrypted.as_str().to_string(),
+            description: shown(&row.description_encrypted, "process_movements", row.id),
             status: row.status,
             revision: row.revision,
         })

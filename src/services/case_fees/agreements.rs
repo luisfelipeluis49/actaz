@@ -2,6 +2,8 @@ use super::*;
 use crate::services::fee_billing::read_versions;
 use crate::support::key_rotation::{rewrap, rotate_column};
 
+const AGREEMENTS: &str = "case_fee_agreements";
+
 pub async fn agreements(firm_id: i64, case_id: i64) -> laravel::Result<Vec<FeeAgreement>> {
     let rows = db::query!(
         "SELECT id,legal_case_id,client_contact_id,version,fee_kind,amount_cents,success_bps,minimum_cents,
@@ -32,15 +34,34 @@ pub async fn agreement(firm_id: i64, agreement_id: i64) -> laravel::Result<FeeAg
     agreement_from_row(row)
 }
 
-/// Read the encrypted contractual retention clause for the client-funds integration (#134).
-pub async fn retention_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<Option<String>> {
-    let value = db::query!(
+async fn stored_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<LenientEncrypted<String>> {
+    db::query!(
         "SELECT retention_clause_encrypted FROM case_fee_agreements WHERE firm_id={firm_id} AND id={agreement_id}"
     )
-    .scalar::<Option<Encrypted<String>>>()
+    .scalar::<LenientEncrypted<String>>()
     .await?
-    .ok_or_else(|| laravel::abort(404))?;
-    Ok(value.map(|text| text.as_str().to_owned()))
+    .ok_or_else(|| laravel::abort(404))
+}
+
+/// The contractual retention clause as a page or a statement shows it (#134).
+pub async fn retention_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<Option<String>> {
+    let clause = stored_clause(firm_id, agreement_id).await?;
+    Ok(clause.shown(AGREEMENTS, agreement_id))
+}
+
+/// Whether the agreement lets the firm keep its fee out of the client's money. Nobody keeps money on a clause that
+/// cannot be read.
+pub async fn ensure_retention_clause(firm_id: i64, agreement_id: i64) -> laravel::Result<()> {
+    let clause = stored_clause(firm_id, agreement_id).await?;
+    let problem = match clause.read(AGREEMENTS, agreement_id) {
+        Ok(Some(clause)) if !clause.trim().is_empty() => return Ok(()),
+        Ok(_) => "O acordo não contém uma cláusula de retenção válida.",
+        Err(_) => {
+            "Não foi possível ler a cláusula de retenção deste acordo. Registre uma nova versão do acordo com a cláusula \
+             antes de reter honorários."
+        }
+    };
+    Err(field_error("case_fee_agreement_id", problem))
 }
 
 /// Re-encrypt case-fee references after APP_KEY rotation; plaintext remains internal to this service.
@@ -284,7 +305,7 @@ pub(super) fn agreement_from_row(row: StoredAgreement) -> laravel::Result<FeeAgr
         amount_cents: row.amount_cents.map(|n| n.to_string()),
         success_bps: row.success_bps,
         minimum_cents: row.minimum_cents.map(|n| n.to_string()),
-        contract_reference: row.contract_reference.map(|s| s.as_str().to_owned()),
+        contract_reference: row.contract_reference.shown(AGREEMENTS, row.id),
         contract_reference_date: row.contract_reference_date,
         contract_filed_on: row.contract_filed_on,
         has_retention_clause: row.retention_clause.is_some(),

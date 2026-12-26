@@ -1,5 +1,6 @@
 use crate::models::{Firm, Task, WhatsappMessage, WhatsappThread};
 use crate::services::whatsapp::{WhatsappClient, sender};
+use crate::support::lenient_encrypted::from_outside;
 use laravel::model::{create, update};
 use laravel::time::Timestamp;
 use std::sync::Arc;
@@ -83,8 +84,8 @@ pub(super) async fn send_assistant_reply(
         return Ok(());
     }
     let contact_id = sender::message_owner(thread).await?;
-    let wamid = client.send_text(thread.phone_encrypted.as_str(), body).await?;
-
+    let body = from_outside(body.to_string());
+    let wamid = client.send_text(thread.phone_to_send()?, &body).await?;
     create!(WhatsappMessage {
         firm_id: firm_id,
         thread_id: thread.id,
@@ -94,7 +95,7 @@ pub(super) async fn send_assistant_reply(
         message_type: message_type.to_string(),
         sender_kind: sender_kind.to_string(),
         sender_user_id: None,
-        body_encrypted: body.to_string(),
+        body_encrypted: body,
         template_name: None,
         window_expires_at: thread.window_expires_at,
         event_timestamp: now,
@@ -120,11 +121,7 @@ pub(super) async fn create_handover_task(
         return Ok(());
     }
 
-    let contact_label = thread
-        .contact_name_encrypted
-        .as_ref()
-        .map(|n| n.as_str().to_string())
-        .unwrap_or_else(|| "Contato WhatsApp".to_string());
+    let contact_label = thread.profile_name().unwrap_or("Contato WhatsApp").to_string();
 
     create!(Task {
         firm_id: firm_id,

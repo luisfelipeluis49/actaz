@@ -1,6 +1,7 @@
 //! Fee agreements, recognition events, and sucumbência ownership for case fees (#42).
 use super::finance::{self, NewTitle};
-use laravel::crypt::{self, Encrypted};
+use crate::support::lenient_encrypted::{LenientEncrypted, shown};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 use serde::Serialize;
 use serde_json::json;

@@ -1,9 +1,12 @@
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 use laravel::validation::InvalidInput;
 use serde_json::json;
 
 use super::*;
+use crate::support::lenient_encrypted::{LenientEncrypted, shown};
+
+const ENTRIES: &str = "finance_entries";
 
 #[derive(FromRow)]
 struct StoredEntry {
@@ -17,11 +20,11 @@ struct StoredEntry {
     direction: String,
     occurred_on: String,
     competence_month: String,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
     contact_id: Option<i64>,
     legal_case_id: Option<i64>,
     reverses_entry_id: Option<i64>,
-    reversal_reason: Option<Encrypted<String>>,
+    reversal_reason: LenientEncrypted<String>,
     active_title_settlement_id: Option<i64>,
     corrects_month: Option<String>,
     transfer_group_id: Option<String>,
@@ -88,12 +91,12 @@ fn to_entry(row: StoredEntry) -> Entry {
         direction: row.direction,
         occurred_on: row.occurred_on,
         competence_month: row.competence_month,
-        description: row.description.as_str().to_owned(),
+        description: shown(&row.description, ENTRIES, row.id),
         contact_id: row.contact_id,
         legal_case_id: row.legal_case_id,
         case_reference: None,
         reverses_entry_id: row.reverses_entry_id,
-        reversal_reason: row.reversal_reason.map(|value| value.as_str().to_owned()),
+        reversal_reason: row.reversal_reason.shown(ENTRIES, row.id),
         active_title_settlement_id: row.active_title_settlement_id,
         corrects_month: row.corrects_month,
         transfer_group_id: row.transfer_group_id,

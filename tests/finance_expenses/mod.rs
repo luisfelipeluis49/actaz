@@ -16,6 +16,7 @@ mod lifecycle;
 mod opponent;
 mod receipts;
 mod settlement;
+mod unreadable;
 
 const OLD_KEY: &str = "fin-prev-key-1234567890123456789";
 

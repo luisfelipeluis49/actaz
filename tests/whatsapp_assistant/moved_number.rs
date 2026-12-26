@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::kept_apart::{ANSWER, NOTE, Talk};
 use super::{app_with_whatsapp_and_gemini, find_or_create_profile, grant_permission};
+use crate::common::encrypted::{plain, text};
 
 const INTAKE: &str = r#"{"reply":"Qual é o seu nome?","name":"Paula Nova","subject":null,"urgency":null,"handover":false,"confidence":"high"}"#;
 
@@ -216,7 +217,7 @@ async fn with_a_new_person(app: Application) -> laravel::Result<(Talk, Contact)>
 
 async fn told_the_assistant(talk: &Talk) -> laravel::Result<Option<String>> {
     let state = thread_of(talk.client.id).await?.ai_intake_state_encrypted;
-    Ok(state.map(|state| state.as_str().to_string()))
+    Ok(plain(&state).cloned())
 }
 
 /// The conversation stays, with the messages of the old contact only.
@@ -235,7 +236,7 @@ async fn erase_the_new_person(app: Application, completely: bool) -> laravel::Re
         .filter(WhatsappMessage::thread_id.eq(thread.id))
         .get()
         .await?;
-    assert!(!messages.iter().any(|m| m.body_encrypted.as_str().contains("Paula")));
+    assert!(!messages.iter().any(|m| text(&m.body_encrypted).contains("Paula")));
     Ok(())
 }
 

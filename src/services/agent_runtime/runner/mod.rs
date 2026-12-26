@@ -35,6 +35,7 @@ use crate::services::agents::{
 };
 use crate::services::rag::content_part_for_bytes;
 use crate::services::vault;
+use crate::support::lenient_encrypted::from_outside;
 
 use super::case_context::{CaseAccess, resolve_case};
 use super::registry::SubagentType;
@@ -214,7 +215,8 @@ fn execute_run_with_budgets_and_connector<'a>(
         if run.token_budget > 0 && budgets.token_budget == DEFAULT_TOKEN_BUDGET {
             budgets.token_budget = run.token_budget as u64;
         }
-        let prompt = run.prompt_encrypted.as_str().to_string();
+        let prompt = run.prompt_encrypted.read("agent_runs", run.id);
+        let prompt = prompt.ok().flatten().cloned().unwrap_or_default();
         let scope = RunScope {
             provider,
             user,

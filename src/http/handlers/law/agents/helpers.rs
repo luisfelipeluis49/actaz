@@ -43,6 +43,12 @@ pub(super) fn validate_prompt(raw: &str, required_msg: &str) -> laravel::Result<
     if len < 3 {
         return Err(invalid_field("prompt", "Escreva pelo menos 3 caracteres."));
     }
+    if is_placeholder(trimmed) {
+        return Err(invalid_field(
+            "prompt",
+            "Estas palavras são o aviso de um texto ilegível. Digite outro texto.",
+        ));
+    }
     if len > 4000 {
         return Err(invalid_field("prompt", "Use no máximo 4000 caracteres."));
     }

@@ -69,7 +69,8 @@ function MemberCpfTable({ members }: { members: MemberCpfView[] }) {
                     <TableRow key={member.user_id} data-member-cpf={member.user_id}>
                         <TableCell>{member.name}</TableCell>
                         <TableCell className="tabular-nums">
-                            {member.cpf_masked ?? <Badge tone="warning">{t.missing}</Badge>}
+                            {member.cpf_masked ?? <Badge tone="warning">{t.missing}</Badge>}{' '}
+                            {member.cpf_unreadable && <Badge tone="warning">{t.unreadable}</Badge>}
                         </TableCell>
                     </TableRow>
                 ))}

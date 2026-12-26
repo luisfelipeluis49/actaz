@@ -65,7 +65,7 @@ pub async fn transitions(firm_id: i64, event_id: i64) -> laravel::Result<Vec<Fee
             from_stage: row.from_stage,
             to_stage: row.to_stage,
             transitioned_on: row.transitioned_on,
-            evidence_reference: row.evidence_reference.map(|text| text.as_str().to_owned()),
+            evidence_reference: row.evidence_reference.shown("case_fee_event_transitions", row.id),
         })
         .collect())
 }

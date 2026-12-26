@@ -1,9 +1,9 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::Timestamp;
 
 use crate::models::{FirmUser, User};
+use crate::support::lenient_encrypted::{LenientEncrypted, Unreadable};
 
 pub const USE_AGENTS_PERMISSION: &str = "agentes.usar";
 pub const AUDIT_AGENTS_PERMISSION: &str = "agentes.auditar";
@@ -45,7 +45,7 @@ pub struct AgentSession {
     pub legal_case_id: Option<i64>,
     pub contact_id: Option<i64>,
     #[serde(skip)]
-    pub title_encrypted: Encrypted<String>,
+    pub title_encrypted: LenientEncrypted<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }
@@ -65,6 +65,24 @@ impl AgentSession {
             .first()
             .await?
             .ok_or_else(|| laravel::abort(404))
+    }
+}
+
+impl AgentRun {
+    /// The plan of the run. A stored one that no key opens is a fault to tell, never "no plan" (#519).
+    pub fn plan_json(&self) -> Result<Option<&str>, Unreadable> {
+        let plan = self.plan_json_encrypted.read("agent_runs", self.id)?;
+        Ok(plan.map(String::as_str))
+    }
+
+    pub fn answer(&self) -> Result<Option<&str>, Unreadable> {
+        let answer = self.answer_encrypted.read("agent_runs", self.id)?;
+        Ok(answer.map(String::as_str))
+    }
+
+    pub fn citations_json(&self) -> Result<Option<&str>, Unreadable> {
+        let citations = self.citations_json_encrypted.read("agent_runs", self.id)?;
+        Ok(citations.map(String::as_str))
     }
 }
 
@@ -118,13 +136,16 @@ pub struct AgentRun {
     pub contact_id: Option<i64>,
     pub status: String,
     #[serde(skip)]
-    pub prompt_encrypted: Encrypted<String>,
+    pub prompt_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub plan_json_encrypted: Option<Encrypted<String>>,
+    pub plan_json_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub answer_encrypted: Option<Encrypted<String>>,
+    pub answer_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub citations_json_encrypted: Option<Encrypted<String>>,
+    pub citations_json_encrypted: LenientEncrypted<String>,
     pub error_code: Option<String>,
     pub token_budget: i64,
     pub tokens_used: i64,
@@ -154,9 +175,10 @@ pub struct AgentSubtask {
     pub agent_type: String,
     pub status: String,
     #[serde(skip)]
-    pub objective_encrypted: Encrypted<String>,
+    pub objective_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub output_encrypted: Option<Encrypted<String>>,
+    pub output_encrypted: LenientEncrypted<String>,
     pub error_message: Option<String>,
     pub steps_used: i32,
     pub tokens_used: i64,
@@ -175,7 +197,7 @@ pub struct AgentMessageRecord {
     pub subtask_id: Option<i64>,
     pub role: String,
     #[serde(skip)]
-    pub content_encrypted: Encrypted<String>,
+    pub content_encrypted: LenientEncrypted<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
     #[default]
@@ -241,8 +263,9 @@ pub struct AgentToolCall {
     #[default]
     pub cited_refs_json: Option<String>,
     pub outcome: String,
+    #[default]
     #[serde(skip)]
-    pub result_encrypted: Option<Encrypted<String>>,
+    pub result_encrypted: LenientEncrypted<String>,
     pub created_at: Timestamp,
 }
 
@@ -276,10 +299,11 @@ pub struct AgentPlanRevision {
     pub user_id: i64,
     pub revision: i64,
     pub action: String,
+    #[default]
     #[serde(skip)]
-    pub before_plan_encrypted: Option<Encrypted<String>>,
+    pub before_plan_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub after_plan_encrypted: Encrypted<String>,
+    pub after_plan_encrypted: LenientEncrypted<String>,
     pub created_at: Timestamp,
 }
 
@@ -296,9 +320,9 @@ pub struct AgentProposal {
     #[default]
     pub status: String,
     #[serde(skip)]
-    pub title_encrypted: Encrypted<String>,
+    pub title_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub payload_encrypted: Encrypted<String>,
+    pub payload_encrypted: LenientEncrypted<String>,
     #[default]
     pub payload_hash: Option<String>,
     pub decided_by_id: Option<i64>,

@@ -24,8 +24,8 @@ pub(super) struct ReceivingForm {
     shown_on_invoices: bool,
 }
 
-/// The stored keys, only for who may change them.
-pub(super) async fn pix_keys_for(user: &User, firm_id: i64) -> laravel::Result<BTreeMap<i64, String>> {
+/// The stored keys, only for who may change them; `None` for one that cannot be read.
+pub(super) async fn pix_keys_for(user: &User, firm_id: i64) -> laravel::Result<BTreeMap<i64, Option<String>>> {
     if !FinancePolicy::administer_accounts(user, firm_id).await {
         return Ok(BTreeMap::new());
     }

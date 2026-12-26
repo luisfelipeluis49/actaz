@@ -16,6 +16,8 @@ use crate::services::ged;
 use crate::services::vault::{self, DOCUMENT_KINDS};
 use crate::support::pseudonym::readable_name;
 
+const DOCUMENTS: &str = "vault_documents";
+
 #[laravel::query]
 pub struct VaultFilterQuery {
     pub lifecycle_state: Option<String>,
@@ -71,15 +73,9 @@ impl DigitizationRow {
         Self {
             document_origin: document.document_origin.clone(),
             digitized_at: document.digitized_at,
-            digitized_by_name: document
-                .digitized_by_name_encrypted
-                .as_ref()
-                .map(|v| v.as_str().to_string()),
+            digitized_by_name: document.digitized_by_name_encrypted.shown(DOCUMENTS, document.id),
             digitization_document_type: document.digitization_document_type.clone(),
-            digitization_process: document
-                .digitization_process_encrypted
-                .as_ref()
-                .map(|v| v.as_str().to_string()),
+            digitization_process: document.digitization_process_encrypted.shown(DOCUMENTS, document.id),
         }
     }
 }
@@ -100,10 +96,7 @@ impl CustodyRow {
             last_integrity_status: document.last_integrity_status.clone(),
             retention_ends_on: document.retention_ends_on,
             legal_hold: document.legal_hold,
-            legal_hold_reason: document
-                .legal_hold_reason_encrypted
-                .as_ref()
-                .map(|v| v.as_str().to_string()),
+            legal_hold_reason: document.legal_hold_reason_encrypted.shown(DOCUMENTS, document.id),
         }
     }
 }
@@ -302,7 +295,7 @@ async fn document_row(
     let eff_review = document.requires_review || rc.firm_requires_review;
     Ok(DocumentRow {
         id: document.id,
-        title: vault::title(&document)?,
+        title: vault::shown_title(&document),
         kind: Some(document.kind.clone()),
         confidentiality_level: document.confidentiality_level.clone(),
         lifecycle_state: document.lifecycle_state.clone(),
@@ -380,7 +373,7 @@ async fn version_rows(firm_id: i64, document_id: i64) -> laravel::Result<Vec<Ver
             size_bytes: v.size_bytes,
             sha256: v.sha256,
             uploaded_by,
-            change_note: v.change_note_encrypted.map(|n| n.as_str().to_string()),
+            change_note: v.change_note_encrypted.shown("vault_document_versions", v.id),
             restored_from_version_id: v.restored_from_version_id,
             created_at: v.created_at,
         });
@@ -406,7 +399,7 @@ async fn lifecycle_log_rows(firm_id: i64, document_id: i64) -> laravel::Result<V
             from_state: log.from_state,
             to_state: log.to_state,
             actor,
-            reason: log.reason_encrypted.map(|r| r.as_str().to_string()),
+            reason: log.reason_encrypted.shown("vault_document_lifecycle_logs", log.id),
             outside_platform_signed: log.outside_platform_signed,
             created_at: log.created_at,
         });

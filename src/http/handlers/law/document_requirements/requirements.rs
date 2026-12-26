@@ -1,5 +1,4 @@
 use laravel::auth::Authenticated;
-use laravel::crypt;
 use laravel::db;
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -12,11 +11,14 @@ use crate::models::{
 };
 use crate::services::crm_funnel::field_error;
 use crate::services::portal;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct RequirementInput {
-    pub label: String,
+    /// A blank field arrives as `None`. Only an edit of an unreadable name may leave it blank.
+    #[validate(NotThePlaceholder)]
+    pub label: Option<String>,
     pub expected_kind: String,
     pub max_age_days: Option<i32>,
     #[validate(required.message("Selecione de quem é o documento."))]
@@ -33,12 +35,17 @@ pub struct AttachInput {
 #[validate(authenticated)]
 pub struct DecisionInput {
     pub status: String,
+    #[validate(NotThePlaceholder)]
     pub notes: Option<String>,
 }
 
-fn validate_requirement_fields(input: &RequirementInput) -> laravel::Result<(String, String, Option<i32>)> {
-    let label = input.label.trim().to_string();
-    if label.is_empty() || label.chars().count() > 255 {
+/// `keeps_label`: the stored name cannot be read, so the form shows it empty and may leave it so (#519).
+fn validate_requirement_fields(
+    input: &RequirementInput,
+    keeps_label: bool,
+) -> laravel::Result<(String, String, Option<i32>)> {
+    let label = input.label.as_deref().unwrap_or_default().trim().to_string();
+    if (label.is_empty() && !keeps_label) || label.chars().count() > 255 {
         return Err(field_error("label", "Informe um nome com até 255 caracteres."));
     }
     let expected_kind = input.expected_kind.trim().to_string();
@@ -106,7 +113,7 @@ pub(super) async fn store(
 ) -> laravel::Result<Redirect> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let legal_case = resolve_visible_case_and_authorize(&user, ctx.firm.id, case_id).await?;
-    let (label, expected_kind, max_age_days) = validate_requirement_fields(&input)?;
+    let (label, expected_kind, max_age_days) = validate_requirement_fields(&input, false)?;
 
     let contact = find_contact(ctx.firm.id, input.contact_id).await?;
 
@@ -122,7 +129,6 @@ pub(super) async fn store(
         manual_validation: false,
         reviewed_by_id: None::<i64>,
         reviewed_at: None::<laravel::time::Timestamp>,
-        review_notes_encrypted: None::<crypt::Encrypted<String>>,
         created_by_id: Some(user.id),
     })
     .await?;
@@ -130,6 +136,17 @@ pub(super) async fn store(
     record_created(ctx.firm.id, user.id, &legal_case, &req).await?;
 
     Ok(case_redirect(case_id))
+}
+
+/// What staff wrote to the former person is not for the new one.
+async fn forget_former_person(mut req: DocumentRequirement, former_person: i64) -> laravel::Result<()> {
+    update!(req {
+        portal_instruction_encrypted: None::<String>,
+        portal_client_message_encrypted: None::<String>,
+        portal_due_on: None::<civil::Date>,
+    })
+    .await?;
+    portal::withdraw_empty_notices(req.firm_id, former_person).await
 }
 
 pub(super) async fn update_requirement(
@@ -140,7 +157,12 @@ pub(super) async fn update_requirement(
     let ctx = FirmContext::resolve_for_user(&user).await?;
     let legal_case = resolve_visible_case_and_authorize(&user, ctx.firm.id, case_id).await?;
     let mut req = DocumentRequirement::find_in_case(ctx.firm.id, legal_case.id, id).await?;
-    let (label, expected_kind, max_age_days) = validate_requirement_fields(&input)?;
+    let keeps_label = req.label_encrypted.is_unreadable();
+    let (label, expected_kind, max_age_days) = validate_requirement_fields(&input, keeps_label)?;
+    let label = req
+        .label_encrypted
+        .after_form((!label.is_empty()).then_some(label))
+        .await?;
 
     let contact = find_contact(ctx.firm.id, input.contact_id).await?;
     // The request in the portal was made to the person of before; staff ask the new one again.
@@ -156,14 +178,7 @@ pub(super) async fn update_requirement(
     })
     .await?;
     if !same_person {
-        // What staff wrote to the former person is not for the new one.
-        update!(req {
-            portal_instruction_encrypted: None::<String>,
-            portal_client_message_encrypted: None::<String>,
-            portal_due_on: None::<civil::Date>,
-        })
-        .await?;
-        portal::withdraw_empty_notices(ctx.firm.id, former_person).await?;
+        forget_former_person(req, former_person).await?;
     }
 
     Ok(case_redirect(case_id))

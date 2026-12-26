@@ -1,4 +1,5 @@
 import { assistenteText as text } from '../../i18n/assistente';
+import { unreadableText } from '../../i18n/unreadable';
 import { Badge, buttonClasses, Card } from '../ui';
 import type { RunAuditView } from './audit-types';
 import { AuditLlmCalls } from './AuditLlmCalls';
@@ -39,7 +40,7 @@ function auditSections(run: RunAuditView) {
         {
             key: 'plan',
             title: text.planTitle,
-            empty: text.planEmpty,
+            empty: run.plan_unreadable ? unreadableText.planLost : text.planEmpty,
             isEmpty: run.plan.length === 0,
             body: <PlanSteps run={run} />,
         },

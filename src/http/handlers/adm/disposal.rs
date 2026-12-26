@@ -7,6 +7,7 @@ use serde::Serialize;
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{User, VaultDisposalRequest, VaultDisposalTerm, VaultDocumentPolicy};
 use crate::services::{ged, retention};
+use crate::support::lenient_encrypted::shown;
 use crate::support::pseudonym::readable_name;
 
 const PATH: &str = "/adm/eliminacao-documentos";
@@ -81,10 +82,10 @@ async fn load_disposal_requests(firm_id: i64, user_id: i64) -> laravel::Result<V
         requests.push(DisposalRequestView {
             id: req.id,
             status: req.status,
-            reason: req.reason_encrypted.as_str().to_string(),
+            reason: shown(&req.reason_encrypted, "vault_disposal_requests", req.id),
             requested_by_name,
             decided_by_name,
-            decision_note: req.decision_note_encrypted.map(|n| n.as_str().to_string()),
+            decision_note: req.decision_note_encrypted.shown("vault_disposal_requests", req.id),
             decided_at: req.decided_at,
             revision: req.revision,
             can_decide,
@@ -111,7 +112,7 @@ async fn load_disposal_terms(firm_id: i64) -> laravel::Result<Vec<DisposalTermVi
             disposal_request_id: term.disposal_request_id,
             requested_by_name,
             approved_by_name,
-            reason: term.reason_encrypted.as_str().to_string(),
+            reason: shown(&term.reason_encrypted, "vault_disposal_terms", term.id),
             items: term.items_json,
             disposed_at: term.disposed_at,
         });

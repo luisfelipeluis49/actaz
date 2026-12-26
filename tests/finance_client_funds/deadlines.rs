@@ -170,7 +170,7 @@ async fn bank_details_are_encrypted_and_purged_at_zero_balance(_: Application) -
         },
     )
     .await?;
-    assert_eq!(client_funds::bank_details(firm.id, contact).await?, None);
+    assert!(client_funds::bank_details(firm.id, contact).await?.is_none());
     Ok(())
 }
 

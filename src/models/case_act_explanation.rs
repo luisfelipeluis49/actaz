@@ -1,11 +1,11 @@
 //! Plain-language client explanations of judicial case acts (#220, ADR 0082).
 
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 use laravel::time::{Timestamp, civil};
 
 use crate::models::{LegalCase, LegalCasePolicy, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const SOURCE_PUBLICATION: &str = "publication";
 pub const SOURCE_PROCESS_MOVEMENT: &str = "process_movement";
@@ -73,11 +73,12 @@ pub struct CaseActExplanation {
     pub act_kind: String,
     pub act_date: Option<civil::Date>,
     #[serde(skip)]
-    pub structured_facts_json_encrypted: Encrypted<String>,
+    pub structured_facts_json_encrypted: LenientEncrypted<String>,
     #[serde(skip)]
-    pub draft_text_encrypted: Encrypted<String>,
+    pub draft_text_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub approved_text_encrypted: Option<Encrypted<String>>,
+    pub approved_text_encrypted: LenientEncrypted<String>,
     #[default]
     pub status: String,
     #[default]

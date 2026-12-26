@@ -1,6 +1,7 @@
 //! A statement keeps a fee by a clause of any agreement in force on the day of the transfer (#519, ADR 0099).
 use super::authorization::create_with_agreement_and_titles;
 use super::*;
+use crate::common::members::member_with_permissions;
 
 async fn agree(
     c: &Ctx<'_>,
@@ -90,5 +91,55 @@ async fn each_fee_in_force_can_be_kept_and_an_ended_one_cannot(_: Application) -
     let early = format!("{:?}", early.expect_err("the second retainer did not begin yet"));
     assert!(early.contains("não está em vigor na data do repasse"), "{early}");
     create_with_agreement_and_titles(&c, next, &receipts[2..], "2027-06-01", "TRF nova mensal").await?;
+    Ok(())
+}
+
+/// What the page sends for one receipt and one agreement, with `fees` over it.
+fn statement_form(c: &Ctx<'_>, (receipt, agreement): (i64, i64), fees: &serde_json::Value) -> serde_json::Value {
+    let mut form = json!({
+        "receipt_ids":[receipt],"authorization_id":null,"case_fee_agreement_id":agreement,"fee_cents":"5000",
+        "expense_ids":[],"tax_cents":"0","holding_account_id":c.holding,"firm_account_id":c.office,
+        "destination_account_id":c.destination,"transferred_on":"2027-05-20","proof_reference":"TRF-7"
+    });
+    let fees = fees.as_object().expect("fields").clone();
+    form.as_object_mut().expect("fields").extend(fees);
+    form
+}
+
+/// The page sends the agreement and the invoiced fees by their ids (#519).
+#[laravel::test]
+async fn the_form_keeps_a_fee_by_an_agreement_or_an_invoice(app: Application) -> laravel::Result<()> {
+    let (firm, admin, member_id) = setup().await?;
+    let c = context(&admin, (firm.id, member_id)).await?;
+    let case = create!(LegalCase::factory() { firm_id: firm.id, contact_id: Some(c.contact) }).await?;
+    let [monthly, ..] = three_agreements(&c, case.id).await?;
+    // Whoever wrote the agreement down may not release the money.
+    let releases = member_with_permissions(&firm, &["finance.view", "finance.manage"]).await?;
+    let post = async |receipt: i64, fees: serde_json::Value| {
+        app.post(format!("{PATH}/prestacoes"))
+            .acting_as(&releases)
+            .json(statement_form(&c, (receipt, monthly), &fees))
+            .await
+    };
+    let own = json!({"fee_case_id":case.id,"fee_target":"nenhum","confirm_free_standing_fee_retention":true});
+    let receipt = c.fund(Some(case.id), "2027-05-10", 10_000).await?;
+    post(receipt, own).await.assert_redirect();
+
+    // From here on an invoiced fee is open: the page asks for it.
+    let (_, invoiced) = invoice_fee_title(firm.id, c.contact, case.id, member_id, admin.id).await?;
+    let receipt = c.fund(Some(case.id), "2027-05-10", 10_000).await?;
+    post(receipt, json!({"fee_title_ids":[invoiced]}))
+        .await
+        .assert_redirect();
+
+    let receipt = c.fund(Some(case.id), "2027-05-10", 10_000).await?;
+    post(receipt, json!({"fee_title_ids":[999_999]}))
+        .await
+        .assert_status(404);
+    post(receipt, json!({"case_fee_agreement_id":999_999}))
+        .await
+        .assert_status(404);
+    let statements = query!("SELECT count(*) FROM client_fund_statements WHERE firm_id={firm.id}");
+    assert_eq!(statements.scalar::<i64>().await?, Some(2));
     Ok(())
 }

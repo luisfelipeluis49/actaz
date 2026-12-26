@@ -18,6 +18,7 @@ mod intake;
 mod interim_answers;
 mod pseudonymization;
 mod ready_answers;
+mod unreadable;
 
 struct LgpdFixture {
     firm_a: Firm,

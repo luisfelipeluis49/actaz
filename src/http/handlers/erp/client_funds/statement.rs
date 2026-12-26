@@ -1,4 +1,7 @@
 use super::*;
+use crate::support::lenient_encrypted::{UNAVAILABLE_TO_CLIENT, outside};
+
+const PRINT: &str = "Erp/Finance/ClientFundPrint";
 
 #[laravel::input]
 #[validate(authenticated)]
@@ -381,19 +384,22 @@ pub(super) async fn print_statement(
     Authenticated(user): Authenticated<User>,
     Params(id): Params<i64>,
 ) -> laravel::Result<Page> {
-    render_statement(user, id, "Erp/Finance/ClientFundPrint").await
+    render_statement(user, id, PRINT).await
 }
 
 pub(super) async fn render_statement(user: User, id: i64, component: &str) -> laravel::Result<Page> {
     let ctx = FirmContext::resolve_for_user(&user).await?;
     user.authorize(FinancePolicy::view, ctx.firm.id).await?;
     ensure_exists(ctx.firm.id, "client_fund_statements", id).await?;
-    let statement = client_funds::statement(ctx.firm.id, id)
+    let mut statement = client_funds::statement(ctx.firm.id, id)
         .await?
         .ok_or_else(|| laravel::abort(404))?;
     let mut items = client_funds::statement_items(ctx.firm.id, id).await?;
     let mut expenses = client_funds::statement_expenses(ctx.firm.id, id).await?;
     name_visible_cases(&user, &ctx, &mut items, &mut expenses).await?;
+    if component == PRINT {
+        write_for_client(&mut statement, &mut items, &mut expenses);
+    }
     let can_manage = user.authorize(FinancePolicy::manage, ctx.firm.id).await.is_ok();
     let fee_question = statement_question(&user, &ctx, id).await?;
     Ok(inertia::render(
@@ -403,6 +409,25 @@ pub(super) async fn render_statement(user: User, id: i64, component: &str) -> la
     .without_ssr()
     .encrypt_history(true)
     .with_header("cache-control", "private, no-store"))
+}
+
+/// The printed statement goes to the client, who reads whom to ask in the place of a text that no key opens (#519).
+fn write_for_client(
+    statement: &mut client_funds::ClientFundStatementRow,
+    items: &mut [client_funds::StatementItemRow],
+    expenses: &mut [client_funds::StatementExpenseRow],
+) {
+    let neutral = |text: &mut String| *text = outside(std::mem::take(text), UNAVAILABLE_TO_CLIENT);
+    neutral(&mut statement.proof_reference);
+    statement.tax_description.iter_mut().for_each(neutral);
+    for item in items {
+        item.authorization_reference.iter_mut().for_each(neutral);
+        item.authorization_clause.iter_mut().for_each(neutral);
+    }
+    for expense in expenses {
+        neutral(&mut expense.description);
+        expense.proof_reference.iter_mut().for_each(neutral);
+    }
 }
 
 /// Puts the number of each case on its lines. One case that the person may not see hides the whole statement.

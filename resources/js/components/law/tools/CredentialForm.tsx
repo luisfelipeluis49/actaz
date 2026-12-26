@@ -11,6 +11,7 @@ export interface CredentialRow {
     holder_user_id: number | null;
     holder_name: string | null;
     created_by_name: string | null;
+    is_unreadable: boolean;
     updated_at: string;
 }
 

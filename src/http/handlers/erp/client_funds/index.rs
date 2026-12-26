@@ -13,7 +13,7 @@ pub(super) async fn index(Authenticated(user): Authenticated<User>) -> laravel::
     let clients = client_choices(&ctx).await?;
     let accounts = account_choices(&ctx).await?;
     let expense_options = expense_choices(&user, &ctx).await?;
-    let fee_titles = visible_fee_titles(&user, &ctx).await?;
+    let fee_titles = visible_fee_titles(&user, &ctx, &case_options).await?;
     let can_manage = FinancePolicy::manage(&user, ctx.firm.id).await;
     let bank_details = bank_details_for_clients(&ctx, &clients, can_manage).await?;
     Ok(inertia::render("Erp/Finance/ClientFunds",props!{firm=>ctx.firm,receipts=>receipts,balances=>balances,statements=>statements,
@@ -207,14 +207,33 @@ async fn expense_choices(user: &User, ctx: &FirmContext) -> laravel::Result<Vec<
     Ok(expense_options)
 }
 
+/// An open fee title, with the cases of its invoice that the person may see.
+#[derive(serde::Serialize)]
+struct FeeTitleOption {
+    #[serde(flatten)]
+    title: client_funds::FeeRetentionTitleChoice,
+    case_ids: Vec<i64>,
+}
+
 async fn visible_fee_titles(
     user: &User,
     ctx: &FirmContext,
-) -> laravel::Result<Vec<client_funds::FeeRetentionTitleChoice>> {
+    visible_cases: &[CaseChoice],
+) -> laravel::Result<Vec<FeeTitleOption>> {
+    let mut billed = client_funds::cases_of_invoiced_titles(ctx.firm.id).await?;
+    billed.retain(|(_, case_id)| visible_cases.iter().any(|case| case.id == *case_id));
+    let option = |title: client_funds::FeeRetentionTitleChoice| FeeTitleOption {
+        case_ids: billed
+            .iter()
+            .filter(|(id, _)| *id == title.id)
+            .map(|(_, case)| *case)
+            .collect(),
+        title,
+    };
     let mut fee_titles = Vec::new();
     for title in client_funds::open_fee_retention_titles(ctx.firm.id).await? {
         let Some(case_id) = title.legal_case_id else {
-            fee_titles.push(title);
+            fee_titles.push(option(title));
             continue;
         };
         if !LegalCase::can_view_id(user.id, ctx.firm.id, Some(case_id)).await? {
@@ -224,24 +243,27 @@ async fn visible_fee_titles(
         if case.is_sealed {
             SealedCaseView::record(user.id, &case, "client_fund_fee_title").await?;
         }
-        fee_titles.push(title);
+        fee_titles.push(option(title));
     }
     Ok(fee_titles)
 }
 
-/// Bank details are only read for users who can manage client funds.
+/// Bank details are only read for users who can manage client funds. `None`: there are some, but no key opens them.
 async fn bank_details_for_clients(
     ctx: &FirmContext,
     clients: &[ClientChoice],
     can_manage: bool,
-) -> laravel::Result<Vec<(i64, String)>> {
+) -> laravel::Result<Vec<(i64, Option<String>)>> {
     if !can_manage {
         return Ok(Vec::new());
     }
     let mut details = Vec::new();
     for client in clients {
-        if let Some(value) = client_funds::bank_details(ctx.firm.id, client.id).await? {
-            details.push((client.id, value));
+        let stored = client_funds::bank_details(ctx.firm.id, client.id).await?;
+        match stored.read("client_fund_bank_details", client.id) {
+            Ok(None) => {}
+            Ok(Some(value)) => details.push((client.id, Some(value.clone()))),
+            Err(_) => details.push((client.id, None)),
         }
     }
     Ok(details)

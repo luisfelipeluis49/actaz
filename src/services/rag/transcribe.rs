@@ -30,7 +30,7 @@ pub async fn index_vault_document(
         }
         return Ok(0);
     };
-    let full_text = format!("{}\n\n{extracted}", vault::title(&doc)?);
+    let full_text = format!("{}\n\n{extracted}", vault::title_or_number(&doc));
     let chunks = (SOURCE_VAULT_DOCUMENT, document_id, doc.legal_case_id);
     upsert_source_chunks(
         firm_id, chunks.0, chunks.1, chunks.2, &full_text, provider, model, dimensions,
@@ -64,8 +64,10 @@ async fn is_excluded_from_index(firm_id: i64, document_id: i64, doc: &VaultDocum
 fn extract_or_transcript(doc: &VaultDocument, bytes: &[u8]) -> Option<String> {
     extract::extract_text(&doc.mime_type, bytes).or_else(|| {
         doc.transcript_encrypted
-            .as_ref()
-            .map(|transcript| transcript.as_str().trim())
+            .read("vault_documents", doc.id)
+            .ok()
+            .flatten()
+            .map(|transcript| transcript.trim())
             .filter(|text| !text.is_empty())
             .map(str::to_string)
     })
@@ -170,9 +172,8 @@ async fn record_transcription_usage(
 }
 
 fn has_transcript(doc: &VaultDocument) -> bool {
-    doc.transcript_encrypted
-        .as_ref()
-        .is_some_and(|t| !t.as_str().trim().is_empty())
+    let transcript = doc.transcript_encrypted.read("vault_documents", doc.id);
+    matches!(transcript, Ok(Some(text)) if !text.trim().is_empty())
 }
 
 async fn load_transcription_candidate(firm_id: i64, document_id: i64) -> laravel::Result<Option<VaultDocument>> {

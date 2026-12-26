@@ -2,11 +2,11 @@
 
 use std::fmt::Write as _;
 
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use serde::Serialize;
 
 use crate::models::filing_package::{petition_kind_label, status_label};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[derive(Serialize)]
 pub struct ExportedCourtFiling {
@@ -30,9 +30,9 @@ struct CourtFilingRow {
     petition_kind: String,
     status: String,
     filed_at: Option<i64>,
-    protocol_number_encrypted: Option<Encrypted<String>>,
+    protocol_number_encrypted: LenientEncrypted<String>,
     court_checked_at: Option<i64>,
-    court_check_reason_encrypted: Option<Encrypted<String>>,
+    court_check_reason_encrypted: LenientEncrypted<String>,
 }
 
 /// Never a draft, a title, a note or a certificate, and never a sealed or confidential case.
@@ -62,14 +62,13 @@ pub(super) async fn load_court_filings(firm_id: i64, contact_id: i64) -> laravel
             court_code: row.court_code,
             petition_kind: row.petition_kind,
             // A number that nobody confirmed stays inside the firm.
-            protocol_number: row
-                .protocol_number_encrypted
-                .filter(|_| row.status == "filed")
-                .map(|n| n.as_str().to_owned()),
+            protocol_number: (row.status == "filed")
+                .then(|| row.protocol_number_encrypted.exported("filing_packages", row.id))
+                .flatten(),
             status: row.status,
             filed_at: row.filed_at,
             court_checked_at: row.court_checked_at,
-            discard_reason: row.court_check_reason_encrypted.map(|r| r.as_str().to_owned()),
+            discard_reason: row.court_check_reason_encrypted.exported("filing_packages", row.id),
         })
         .collect())
 }

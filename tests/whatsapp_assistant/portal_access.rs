@@ -5,6 +5,8 @@ use laravel::model::create;
 use laravel::testing::prelude::*;
 use std::sync::Arc;
 
+use crate::common::encrypted::text;
+
 use super::{
     ScriptedProvider, app_with_whatsapp_and_gemini, completion, connect_whatsapp, current_hour_start, deliver_webhook,
     enable_firm_ai, seed_case, seed_client, seed_portal_access, seed_user_with_permission, webhook_payload,
@@ -155,7 +157,7 @@ async fn assert_over_cap_message_stored_without_contact(firm_id: i64) -> laravel
         .first_or_fail()
         .await?;
     assert_eq!(msg.contact_id, None);
-    assert_eq!(msg.body_encrypted.as_str(), "Mensagem 31");
+    assert_eq!(text(&msg.body_encrypted), "Mensagem 31");
     Ok(())
 }
 

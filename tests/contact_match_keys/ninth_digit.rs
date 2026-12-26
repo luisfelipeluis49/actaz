@@ -30,7 +30,10 @@ async fn whatsapp_finds_the_contact_and_keeps_the_number_of_meta(_: Application)
     let thread = deliver_whatsapp_and_load_thread(firm.id, "pn-nine", "wamid.nine", OLD_FORM).await?;
 
     assert_eq!(thread.contact_id, Some(maria.id));
-    assert_eq!(normalize_whatsapp_phone(thread.phone_encrypted.as_str()), OLD_FORM);
+    assert_eq!(
+        normalize_whatsapp_phone(crate::common::encrypted::text(&thread.phone_encrypted)),
+        OLD_FORM
+    );
     assert_eq!(Contact::query().filter(Contact::firm_id.eq(firm.id)).count().await?, 1);
     Ok(())
 }

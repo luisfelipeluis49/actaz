@@ -196,8 +196,7 @@ async fn insert_sealed_obligation(
     create!(DocumentObligation {
         firm_id,
         kind: KIND_VENCIMENTO_DOCUMENTO.to_string(),
-        title_encrypted: "Procuração do processo sigiloso",
-        notes_encrypted: None,
+        title_encrypted: "Procuração do processo sigiloso".to_string(),
         legal_case_id: Some(case_id),
         contact_id: None,
         vault_document_id: None,

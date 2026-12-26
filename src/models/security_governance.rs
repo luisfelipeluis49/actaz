@@ -4,6 +4,7 @@ use laravel::model::model;
 use laravel::time::{Timestamp, civil};
 
 use crate::models::{FirmUser, LGPD_MANAGE_PERMISSION, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const DEFAULT_ANPD_DEADLINE_TEXT: &str =
     "3 dias úteis (prazo referencial da ANPD — validar com advogado antes do lançamento)";
@@ -130,7 +131,7 @@ pub struct SecurityIncident {
     pub severity: String,
     pub relevant_risk: bool,
     #[serde(skip)]
-    pub containment_measures_encrypted: Encrypted<String>,
+    pub containment_measures_encrypted: LenientEncrypted<String>,
     pub status: String,
     pub anpd_notified_at: Option<Timestamp>,
     pub subjects_notified_at: Option<Timestamp>,
@@ -149,8 +150,9 @@ pub struct SecurityIncidentEvent {
     pub actor_user_id: Option<i64>,
     pub actor_pseudonym: Option<String>,
     pub event_type: String,
+    #[default]
     #[serde(skip)]
-    pub summary_encrypted: Option<Encrypted<String>>,
+    pub summary_encrypted: LenientEncrypted<String>,
     pub created_at: Timestamp,
 }
 
@@ -184,8 +186,9 @@ pub struct LgpdGovernanceRecord {
     pub ripd_date: Option<civil::Date>,
     pub last_reviewed_on: Option<civil::Date>,
     pub reviewed_by_user_id: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub notes_encrypted: Option<Encrypted<String>>,
+    pub notes_encrypted: LenientEncrypted<String>,
     pub revision: i64,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,

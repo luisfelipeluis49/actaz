@@ -236,7 +236,7 @@ pub(super) async fn record_late_reply_tx(
     }
     let replaced_unconfirmed_sha = replaced_unconfirmed_protocol_sha256(&locked, input.protocol_plain);
     let conflict_sha = (!locked.protocol_unconfirmed)
-        .then(|| conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain))
+        .then(|| conflicting_protocol_sha256(&locked, input.protocol_plain))
         .flatten();
     let attempt = insert_late_reply_attempt_tx(tx, &locked, actor_id, input).await?;
     let secondary_enc = conflict_sha.as_ref().map(|_| input.protocol_encrypted);
@@ -251,9 +251,10 @@ pub(super) async fn record_late_reply_tx(
         replaced_unconfirmed_sha,
     )
     .await?;
-    let persisted = updated
-        .protocol_number_text()
-        .unwrap_or_else(|| input.protocol_plain.to_string());
+    let persisted = match updated.saved_protocol() {
+        Ok(Some(saved)) => saved.clone(),
+        _ => input.protocol_plain.to_string(),
+    };
     Ok(LateReplyTxResult::Recorded {
         package: updated,
         attempt,
@@ -308,7 +309,7 @@ async fn record_late_reply_on_filed_tx(
     let conflict_sha = if locked.protocol_unconfirmed {
         None
     } else {
-        conflicting_protocol_sha256(locked.protocol_number_encrypted.as_deref(), input.protocol_plain)
+        conflicting_protocol_sha256(&locked, input.protocol_plain)
     };
     let matches_existing = conflict_sha.is_none();
     let (attempt_status, error_code) = if matches_existing {

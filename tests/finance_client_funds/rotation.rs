@@ -1,11 +1,11 @@
 use super::*;
 
-struct Protected {
-    contact: i64,
+pub(super) struct Protected {
+    pub(super) contact: i64,
     receipt: i64,
-    second_receipt: i64,
-    authorization: i64,
-    statement: i64,
+    pub(super) second_receipt: i64,
+    pub(super) authorization: i64,
+    pub(super) statement: i64,
 }
 
 struct Old {
@@ -19,7 +19,7 @@ struct Old {
     bank: String,
 }
 
-async fn seed_protected(firm_id: i64, admin: &User, member_id: i64) -> laravel::Result<Protected> {
+pub(super) async fn seed_protected(firm_id: i64, admin: &User, member_id: i64) -> laravel::Result<Protected> {
     let contact = client(firm_id, "Cliente com campos criptografados").await?;
     let holding = account(firm_id, admin, "transitoria_terceiros", "Custódia").await?;
     let office = account(firm_id, admin, "banco", "Sociedade").await?;

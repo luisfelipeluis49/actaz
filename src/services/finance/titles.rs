@@ -1,7 +1,8 @@
-use laravel::crypt::Encrypted;
 use laravel::db::{self, FromRow};
 use laravel::time::civil::Date;
 use serde::Serialize;
+
+use crate::support::lenient_encrypted::{LenientEncrypted, shown};
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct FinanceTitle {
@@ -44,7 +45,7 @@ struct StoredFinanceTitle {
     category_id: i64,
     category_name: String,
     default_account_id: Option<i64>,
-    description: Encrypted<String>,
+    description: LenientEncrypted<String>,
     document_number: Option<String>,
     issued_on: String,
     due_on: String,
@@ -298,7 +299,7 @@ fn to_finance_title(row: StoredFinanceTitle) -> laravel::Result<FinanceTitle> {
         category_id: row.category_id,
         category_name: row.category_name,
         default_account_id: row.default_account_id,
-        description: row.description.as_str().to_owned(),
+        description: shown(&row.description, "finance_titles", row.id),
         document_number: row.document_number,
         issued_on: row.issued_on,
         due_on: row.due_on,

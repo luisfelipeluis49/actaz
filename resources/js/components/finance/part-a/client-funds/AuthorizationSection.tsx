@@ -2,6 +2,7 @@ import { type InertiaFormProps, router, useForm } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 
 import { useSingleFlight } from '../../../../lib/useSingleFlight';
+import { formatIsoDateBR } from '../../../../i18n/cases';
 import { clientFundsText as text } from '../../../../i18n/client-funds';
 import { Button, Card, FormField, Input, TableBody, TableCell, TableRow, Textarea } from '../../../ui';
 import { FinanceTable, HeadRow, MutedText, rowHeaderClass, SectionTitle } from '../shared';
@@ -122,7 +123,7 @@ function AuthorizationRow({ authorization }: { authorization: Authorization }) {
             </th>
             <TableCell>{authorizationKindLabel(authorization.kind)}</TableCell>
             <TableCell>{authorization.document_reference}</TableCell>
-            <TableCell>{authorization.clause ?? authorization.signed_on}</TableCell>
+            <TableCell>{authorization.clause ?? formatIsoDateBR(authorization.signed_on)}</TableCell>
             <TableCell>{authorization.revoked ? text.revoked : text.valid}</TableCell>
             <TableCell>{!authorization.revoked && <RevokeButton authorizationId={authorization.id} />}</TableCell>
         </TableRow>

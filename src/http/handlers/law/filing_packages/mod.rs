@@ -86,7 +86,7 @@ pub async fn dossier_section(_user: &User, legal_case: &LegalCase) -> laravel::R
 }
 
 fn to_dossier_summary(pkg: FilingPackage) -> laravel::Result<DossierPackageSummary> {
-    let meta = pkg.resolved_metadata()?;
+    let meta = pkg.shown_metadata()?;
     let protocol_number = pkg.protocol_number_text();
     Ok(DossierPackageSummary {
         id: pkg.id,
@@ -140,7 +140,7 @@ pub(super) fn summary_row(
     pkg: FilingPackage,
     case_map: &HashMap<i64, (String, bool)>,
 ) -> laravel::Result<PackageSummaryRow> {
-    let meta = pkg.resolved_metadata()?;
+    let meta = pkg.shown_metadata()?;
     let protocol_number = pkg.protocol_number_text();
     let profile = profile_for_code(&pkg.court_code);
     let (case_title, case_is_sealed) = case_map

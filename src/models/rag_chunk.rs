@@ -1,7 +1,8 @@
-use laravel::crypt::Encrypted;
 use laravel::db;
 use laravel::model::model;
 use laravel::time::Timestamp;
+
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 pub const SOURCE_VAULT_DOCUMENT: &str = "vault_document";
 pub const SOURCE_LEGAL_CASE: &str = "legal_case";
@@ -21,7 +22,7 @@ pub struct RagChunk {
     pub embedding_dimensions: i32,
     pub content_hash: String,
     #[serde(skip)]
-    pub content_encrypted: Encrypted<String>,
+    pub content_encrypted: LenientEncrypted<String>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

@@ -1,6 +1,7 @@
 //! Citation verification for listing tools that return open cases and titles (#418).
 
 use super::{completion, enable_erp_ai, has_tool_result, setup_firm_and_admin, system_prompt};
+use crate::common::encrypted::text;
 use crate::common::finance::{category, member_id};
 use app::models::{AgentRun, AgentSession, Deadline, LegalCase, User};
 use app::services::agent_runtime::{RuntimeBudgets, StoredCitations, execute_run_with_budgets};
@@ -134,8 +135,7 @@ async fn seed_weekly_records(firm_id: i64, admin: &User) -> laravel::Result<(i64
 }
 
 fn assert_verified_and_fabricated(finished: &AgentRun, case_id: i64, deadline_id: i64, title_id: i64) {
-    let stored: StoredCitations =
-        serde_json::from_str(finished.citations_json_encrypted.as_ref().unwrap().as_str()).unwrap();
+    let stored: StoredCitations = serde_json::from_str(text(&finished.citations_json_encrypted)).unwrap();
     let keys: Vec<&str> = stored.citations.iter().map(|c| c.ref_key.as_str()).collect();
     assert!(keys.contains(&format!("processo:{case_id}").as_str()));
     assert!(keys.contains(&format!("prazo:{deadline_id}").as_str()));

@@ -1,8 +1,8 @@
 use laravel::auth::policy;
-use laravel::crypt::Encrypted;
 use laravel::model::model;
 
 use crate::models::{FirmUserPolicy, LegalCase, LegalCasePolicy, User};
+use crate::support::lenient_encrypted::LenientEncrypted;
 
 #[model]
 pub struct CaseFeeAgreement {
@@ -17,12 +17,14 @@ pub struct CaseFeeAgreement {
     pub success_bps: Option<i32>,
     pub minimum_cents: Option<i64>,
     pub hourly_config_id: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub contract_reference_encrypted: Option<Encrypted<String>>,
+    pub contract_reference_encrypted: LenientEncrypted<String>,
     pub contract_reference_date: Option<laravel::time::civil::Date>,
     pub contract_filed_on: Option<laravel::time::civil::Date>,
+    #[default]
     #[serde(skip)]
-    pub retention_clause_encrypted: Option<Encrypted<String>>,
+    pub retention_clause_encrypted: LenientEncrypted<String>,
     pub effective_on: laravel::time::civil::Date,
     pub created_by: i64,
     pub created_at: laravel::time::Timestamp,
@@ -60,10 +62,12 @@ pub struct CaseFeeEvent {
     pub responsible_membership_id: Option<i64>,
     pub receivable_title_id: Option<i64>,
     pub settlement_id: Option<i64>,
+    #[default]
     #[serde(skip)]
-    pub evidence_reference_encrypted: Option<Encrypted<String>>,
+    pub evidence_reference_encrypted: LenientEncrypted<String>,
+    #[default]
     #[serde(skip)]
-    pub cancel_reason_encrypted: Option<Encrypted<String>>,
+    pub cancel_reason_encrypted: LenientEncrypted<String>,
     pub created_by: i64,
     pub created_at: laravel::time::Timestamp,
     pub updated_at: laravel::time::Timestamp,
@@ -94,7 +98,7 @@ pub struct SucumbenciaSplitAgreement {
     pub firm_bps: i32,
     pub lawyer_bps: i32,
     #[serde(skip)]
-    pub signed_reference_encrypted: Encrypted<String>,
+    pub signed_reference_encrypted: LenientEncrypted<String>,
     pub valid_from: laravel::time::civil::Date,
     pub valid_until: Option<laravel::time::civil::Date>,
     pub created_by: i64,

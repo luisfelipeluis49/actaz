@@ -1,7 +1,8 @@
 //! Client funds, pass-on deadlines, and immutable accounting statements (#134).
 use crate::services::{case_expenses, case_fees, finance};
 use crate::support::deadlines::{CourtRef, NationalCalendar, NonWorkingDays, NonWorkingKind};
-use laravel::crypt::{self, Encrypted};
+use crate::support::lenient_encrypted::{LenientEncrypted, shown};
+use laravel::crypt;
 use laravel::db::{self, FromRow, Transaction};
 use laravel::time::ToSpan;
 use laravel::time::civil::{Date, Weekday};

@@ -3,6 +3,7 @@
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
+use app::support::lenient_encrypted::report_unreadable;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
@@ -62,6 +63,9 @@ async fn each_record_is_in_the_log_once(app: Application) -> laravel::Result<()>
     }
 
     let errors = Errors::default();
+    // `tracing` decides once for each line of code whether anybody listens. When another test runs into this line first,
+    // the answer can stay "nobody"; a listener that comes after the line is known asks again.
+    report_unreadable("legal_cases", 9_519_000_003);
     let logger = tracing::subscriber::set_default(errors.clone());
     for _ in 0..3 {
         app.get("/erp/juridico/processos")

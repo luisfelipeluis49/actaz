@@ -6,6 +6,9 @@ use crate::models::{
     VaultDocumentPolicy, expected_kind_label_pt,
 };
 use crate::services::vault;
+use crate::support::lenient_encrypted::{UNREADABLE_TEXT, shown};
+
+const REQUIREMENTS: &str = "document_requirements";
 
 pub async fn dossier_section(
     user: &User,
@@ -58,8 +61,8 @@ async fn validation_results_by_requirement(
 }
 
 fn validation_result_view(res: DocumentValidationResult) -> ValidationResultView {
-    let issues: Vec<String> = serde_json::from_str(res.issues_json_encrypted.as_str()).unwrap_or_default();
-    let summary = res.summary_encrypted.as_ref().map(|s| s.as_str().to_string());
+    let issues = res.issues().unwrap_or_else(|_| vec![UNREADABLE_TEXT.to_owned()]);
+    let summary = res.summary_encrypted.shown("document_validation_results", res.id);
     let detected_kind_label = expected_kind_label_pt(&res.detected_kind);
     ValidationResultView {
         id: res.id,
@@ -130,7 +133,7 @@ async fn document_titles(
 }
 
 fn document_title(document: &VaultDocument) -> String {
-    vault::title(document).unwrap_or_else(|_| format!("Documento #{}", document.id))
+    vault::shown_title(document)
 }
 
 struct RequirementNames {
@@ -163,9 +166,13 @@ fn requirement_view(
     history: Vec<ValidationResultView>,
     names: &RequirementNames,
 ) -> DocumentRequirementView {
+    // The panel of the portal fills its form with these two: a text that cannot be read is an empty field there.
+    let instruction = req.portal_instruction_encrypted.read(REQUIREMENTS, req.id);
+    let message = req.portal_client_message_encrypted.read(REQUIREMENTS, req.id);
     DocumentRequirementView {
         id: req.id,
-        label: req.label_encrypted.as_str().to_string(),
+        label: shown(&req.label_encrypted, REQUIREMENTS, req.id),
+        label_unreadable: req.label_encrypted.is_unreadable(),
         expected_kind_label: expected_kind_label_pt(&req.expected_kind),
         expected_kind: req.expected_kind,
         max_age_days: req.max_age_days,
@@ -177,19 +184,15 @@ fn requirement_view(
         vault_document_title: req.vault_document_id.and_then(|id| names.documents.get(&id).cloned()),
         reviewed_by_name: req.reviewed_by_id.and_then(|id| names.reviewers.get(&id).cloned()),
         reviewed_at: req.reviewed_at,
-        review_notes: req.review_notes_encrypted.as_ref().map(|n| n.as_str().to_string()),
+        review_notes: req.review_notes_encrypted.shown(REQUIREMENTS, req.id),
         latest_result,
         history,
         portal_requested: req.portal_requested,
-        portal_instruction: req
-            .portal_instruction_encrypted
-            .as_ref()
-            .map(|v| v.as_str().to_string()),
+        portal_instruction: instruction.ok().flatten().cloned(),
+        portal_instruction_unreadable: req.portal_instruction_encrypted.is_unreadable(),
         portal_due_on: req.portal_due_on,
-        portal_client_message: req
-            .portal_client_message_encrypted
-            .as_ref()
-            .map(|v| v.as_str().to_string()),
+        portal_client_message: message.ok().flatten().cloned(),
+        portal_client_message_unreadable: req.portal_client_message_encrypted.is_unreadable(),
     }
 }
 

@@ -1,5 +1,6 @@
 //! The client sees and downloads what they sent, and nothing else (#519).
 
+use crate::common::encrypted::{plain, text};
 use app::models::{DocumentRequirement, DocumentValidationResult, LegalCase, User, VaultDocument};
 use app::services::ged;
 use app::services::vault::{self, NewDocument};
@@ -247,8 +248,8 @@ async fn the_finding_of_an_upload_with_the_ai_off_is_readable(app: Application) 
         .filter(DocumentValidationResult::requirement_id.eq(sent.requirement_id))
         .first_or_fail()
         .await?;
-    let issues: Vec<String> = serde_json::from_str(finding.issues_json_encrypted.as_str())?;
-    let summary = finding.summary_encrypted.as_ref().map(|text| text.as_str().to_owned());
+    let issues: Vec<String> = serde_json::from_str(text(&finding.issues_json_encrypted))?;
+    let summary = plain(&finding.summary_encrypted).cloned();
     for text in issues.iter().chain(summary.iter()) {
         assert!(!text.starts_with("eyJ"), "{text}");
     }

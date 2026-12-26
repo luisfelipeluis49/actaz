@@ -68,9 +68,9 @@ pub struct StoreContactInput {
     pub email: Option<String>,
     #[validate(max_length(50).message("Use até :max caracteres."))]
     pub phone: Option<String>,
-    #[validate(max_length(255).message("Use até :max caracteres."))]
+    #[validate(max_length(255).message("Use até :max caracteres."), NotThePlaceholder)]
     pub subject: Option<String>,
-    #[validate(max_length(5000).message("Use até :max caracteres."))]
+    #[validate(max_length(5000).message("Use até :max caracteres."), NotThePlaceholder)]
     pub description: Option<String>,
     #[validate(one_of(["telefone", "presencial"]).message("Selecione telefone ou presencial."))]
     pub channel: Option<String>,

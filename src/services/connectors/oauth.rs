@@ -2,7 +2,7 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, FromRow};
 use laravel::time::Timestamp;
 use sha2::{Digest, Sha256};
@@ -13,6 +13,8 @@ use crate::models::connector::{
     PROVIDER_MICROSOFT_365, STATUS_CONNECTED, STATUS_RECONNECT_REQUIRED,
 };
 
+use crate::support::lenient_encrypted::LenientEncrypted;
+
 use super::microsoft::{OAuthTokenResponse, authorize_url, exchange_code, fetch_user_label, refresh_access_token};
 use super::{ConnectorError, ConnectorTransport};
 
@@ -21,7 +23,8 @@ const REFRESH_MARGIN_SECS: i64 = 60;
 
 #[derive(FromRow)]
 struct ConsumedOAuthState {
-    code_verifier_encrypted: Encrypted<String>,
+    id: i64,
+    code_verifier_encrypted: LenientEncrypted<String>,
 }
 
 pub fn generate_pkce_pair() -> (String, String) {
@@ -170,13 +173,20 @@ async fn consume_oauth_state(
            AND session_id_hash = {session_id_hash}
            AND used_at IS NULL
            AND expires_at > {now_ts}
-         RETURNING code_verifier_encrypted"
+         RETURNING id, code_verifier_encrypted"
     )
     .select_one_as::<ConsumedOAuthState>()
     .await
     .map_err(|_| ConnectorError::InvalidState)?
     .ok_or(ConnectorError::InvalidState)?;
-    Ok(consumed.code_verifier_encrypted.as_str().to_string())
+    // The person only starts the connection again.
+    match consumed
+        .code_verifier_encrypted
+        .read("connector_oauth_states", consumed.id)
+    {
+        Ok(Some(verifier)) => Ok(verifier.clone()),
+        _ => Err(ConnectorError::InvalidState),
+    }
 }
 
 pub async fn get_valid_access_token(
@@ -223,10 +233,10 @@ async fn resolve_access_token(
     let connection = load_connected(firm_id, user_id).await?;
     let now_ts = laravel::now().timestamp();
     if !force_refresh && connection.expires_at > now_ts + std::time::Duration::from_secs(REFRESH_MARGIN_SECS as u64) {
-        return Ok(connection.access_token_encrypted.as_str().to_string());
+        return readable_token(&connection.access_token_encrypted, connection.id);
     }
 
-    let refresh = connection.refresh_token_encrypted.as_str().to_string();
+    let refresh = readable_token(&connection.refresh_token_encrypted, connection.id)?;
     match refresh_access_token(transport, config, &refresh).await {
         Ok(tokens) => store_refreshed_tokens(&connection, tokens, refresh, now_ts).await,
         Err(ConnectorError::ReconnectRequired) => {
@@ -241,6 +251,14 @@ async fn resolve_access_token(
             Err(ConnectorError::ReconnectRequired)
         }
         Err(other) => Err(other),
+    }
+}
+
+/// A token that no key opens is no token: the person has to connect again.
+fn readable_token(token: &LenientEncrypted<String>, id: i64) -> Result<String, ConnectorError> {
+    match token.read("connector_connections", id) {
+        Ok(Some(token)) => Ok(token.clone()),
+        _ => Err(ConnectorError::ReconnectRequired),
     }
 }
 

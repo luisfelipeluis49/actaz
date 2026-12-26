@@ -1,6 +1,7 @@
 //! Publications of sealed cases (#28 with #27, ADR 0014): their text, payload and CNJ number are encrypted at rest
 //! while the linked case is sealed, and only people who may see the case may read them.
 
+use crate::common::encrypted::lose;
 use app::models::{FirmUser, LegalCase, Profile, Publication, PublicationRevision, User};
 use app::services::publications::FakePublicationSource;
 use app::services::publications::import::{ImportPlan, import_for_firm};
@@ -136,7 +137,7 @@ async fn an_imported_publication_of_a_sealed_case_is_encrypted_at_rest(app: Appl
         "matched through the blind index"
     );
     assert_encrypted(&raw_row(publication.id).await?);
-    let content = publication.content();
+    let content = publication.content().expect("readable");
     assert!(content.raw_text.contains(TEXT_FRAGMENT));
     assert_eq!(content.case_number.as_deref(), Some(CASE_NUMBER));
     assert!(content.source_url.is_some() && content.source_hash.is_some());
@@ -178,7 +179,7 @@ async fn assert_later_change_stays_encrypted(firm_id: i64) -> laravel::Result<()
     assert_eq!(revision.raw_payload, serde_json::json!({}));
     assert!(revision.sealed_payload.is_some());
     assert!(
-        revision.payload()["texto"]
+        revision.payload().expect("readable")["texto"]
             .as_str()
             .is_some_and(|t| t.contains(TEXT_FRAGMENT))
     );
@@ -228,7 +229,7 @@ async fn linking_a_publication_to_a_sealed_case_encrypts_it(app: Application) ->
     assert!(row.case_number.is_none());
     assert!(row.sealed_content.as_deref().is_some_and(|c| !c.contains("sigilosa")));
     let publication = stored_by_id(publication.id).await?;
-    assert!(publication.content().raw_text.contains("sigilosa"));
+    assert!(publication.content().expect("readable").raw_text.contains("sigilosa"));
 
     Ok(())
 }
@@ -239,4 +240,28 @@ async fn stored_by_id(id: i64) -> laravel::Result<Publication> {
         .first()
         .await?
         .expect("publication"))
+}
+
+/// The source sends the same publication every day, so a text that no key opens comes back by itself (#519). A changed
+/// one keeps the lost content as a revision, because it may still be recovered.
+#[laravel::test]
+async fn the_next_import_writes_a_lost_text_again(app: Application) -> laravel::Result<()> {
+    let w = world(true).await?;
+    import_for_firm(&FakePublicationSource::new(items()), w.firm_id, &plan()).await?;
+    let id = stored(w.firm_id).await?.id;
+    let lost = lose("publications", "sealed_content", id).await?;
+
+    let page = app
+        .get(format!("/erp/juridico/publicacoes/{id}"))
+        .acting_as(&w.admin)
+        .await;
+    page.assert_ok();
+    import_for_firm(&FakePublicationSource::new(items()), w.firm_id, &plan()).await?;
+
+    let publication = stored(w.firm_id).await?;
+    let content = publication.content().expect("readable again");
+    assert!(content.raw_text.contains(TEXT_FRAGMENT));
+    assert_encrypted(&raw_row(id).await?);
+    assert_ne!(raw_row(id).await?.sealed_content, Some(lost));
+    Ok(())
 }

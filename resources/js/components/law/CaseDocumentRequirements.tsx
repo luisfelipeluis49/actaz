@@ -36,6 +36,7 @@ export interface ValidationResultView {
 export interface DocumentRequirementView {
     id: number;
     label: string;
+    label_unreadable?: boolean;
     expected_kind: string;
     expected_kind_label: string;
     max_age_days: number | null;

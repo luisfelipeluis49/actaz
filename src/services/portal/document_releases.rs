@@ -6,9 +6,10 @@
 
 use crate::models::{LEVEL_NORMAL, LegalCase, record_activity};
 use crate::services::crm_funnel::hold_firm;
+use crate::support::lenient_encrypted::{LenientEncrypted, shown};
 use crate::support::pseudonym::readable_name;
 use crate::support::validation::field_error;
-use laravel::crypt::{self, Encrypted};
+use laravel::crypt;
 use laravel::db::{self, Transaction};
 use laravel::time::Timestamp;
 use serde_json::json;
@@ -24,10 +25,25 @@ pub struct ReleasedDocument {
     pub vault_document_id: i64,
     pub version_number: i32,
     /// The name staff gave it for the client. The title in the Vault may say more than the client should read.
-    pub name: Encrypted<String>,
+    pub name: LenientEncrypted<String>,
     pub mime_type: String,
     pub released_at: Timestamp,
     pub announced_by_mail_id: Option<i64>,
+}
+
+impl ReleasedDocument {
+    /// The name for the client's page. The file still opens when no key opens its name (#519).
+    pub fn name_for_client(&self) -> String {
+        self.name
+            .for_client("portal_document_releases", self.id)
+            .unwrap_or_default()
+    }
+
+    /// The name for the file, `None` when it cannot be read.
+    pub fn file_name(&self) -> Option<&str> {
+        let name = self.name.read("portal_document_releases", self.id).ok().flatten();
+        name.map(String::as_str)
+    }
 }
 
 /// Every document this contact may open now, newest first. `legal_case_id` and `public_id` narrow it down.
@@ -124,7 +140,7 @@ pub struct CaseRelease {
 struct CaseReleaseRow {
     id: i64,
     vault_document_id: i64,
-    name: Encrypted<String>,
+    name: LenientEncrypted<String>,
     released_at: Timestamp,
     released_by: Option<String>,
     first_downloaded_at: Option<Timestamp>,
@@ -149,7 +165,7 @@ pub async fn releases_of_case(firm_id: i64, legal_case_id: i64) -> laravel::Resu
         .map(|row| CaseRelease {
             id: row.id,
             vault_document_id: row.vault_document_id,
-            name: row.name.into_inner(),
+            name: shown(&row.name, "portal_document_releases", row.id),
             released_at: row.released_at,
             released_by: row.released_by.as_deref().map(readable_name),
             first_downloaded_at: row.first_downloaded_at,

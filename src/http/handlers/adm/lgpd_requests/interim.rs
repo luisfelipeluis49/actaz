@@ -7,13 +7,14 @@ use super::{ADM_LGPD_PATH, load_request};
 use crate::http::middleware::resolve_firm::FirmContext;
 use crate::models::{DataSubjectRequestPolicy, User};
 use crate::services::lgpd_requests;
+use crate::support::lenient_encrypted::NotThePlaceholder;
 
 #[laravel::input]
 #[validate(authenticated)]
 pub struct InterimResponseInput {
     #[validate(required)]
     pub expected_revision: i64,
-    #[validate(required.message("Escreva a resposta provisória."), max_length(5000))]
+    #[validate(required.message("Escreva a resposta provisória."), max_length(5000), NotThePlaceholder)]
     pub interim_text: String,
 }
 

@@ -19,12 +19,12 @@ mod provider;
 mod send;
 mod views;
 
-use laravel::crypt::Encrypted;
 use laravel::db::FromRow;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::models::signature::MAX_SIGNERS;
+use crate::support::lenient_encrypted::{LenientEncrypted, is_placeholder};
 
 pub use fake::{FakeSigner, NoNetworkSigner, SentRecord};
 pub use zapsign::ZapSignSigner;
@@ -98,17 +98,19 @@ struct DocumentLock {
 
 #[derive(FromRow)]
 struct SignerRow {
+    id: i64,
     position: i32,
-    name_encrypted: Encrypted<String>,
-    email_encrypted: Encrypted<String>,
+    name_encrypted: LenientEncrypted<String>,
+    email_encrypted: LenientEncrypted<String>,
     status: String,
     signed_at: Option<String>,
 }
 
 #[derive(FromRow)]
 struct SignerSecrets {
-    name_encrypted: Encrypted<String>,
-    email_encrypted: Encrypted<String>,
+    id: i64,
+    name_encrypted: LenientEncrypted<String>,
+    email_encrypted: LenientEncrypted<String>,
 }
 
 #[derive(FromRow)]
@@ -180,6 +182,12 @@ fn validate_signers(signers: &[NewSigner<'_>]) -> laravel::Result<()> {
             return Err(invalid(
                 "signers",
                 "Informe o nome de cada signatário (até 120 caracteres).",
+            ));
+        }
+        if is_placeholder(name) {
+            return Err(invalid(
+                "signers",
+                "O nome de um signatário é o aviso de um texto ilegível. Digite o nome da pessoa.",
             ));
         }
         if !valid_email(signer.email.trim()) {

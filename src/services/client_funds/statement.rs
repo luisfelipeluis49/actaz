@@ -35,15 +35,7 @@ pub async fn create_statement_with_case_fee_agreement_and_titles(
     fee_title_ids: &[i64],
     confirm_free_standing_fee_retention: bool,
 ) -> laravel::Result<i64> {
-    let has_clause = case_fees::retention_clause(firm_id, agreement_id)
-        .await?
-        .is_some_and(|clause| !clause.trim().is_empty());
-    if !has_clause {
-        return Err(field_error(
-            "case_fee_agreement_id",
-            "O acordo não contém uma cláusula de retenção válida.",
-        ));
-    }
+    case_fees::ensure_retention_clause(firm_id, agreement_id).await?;
     create_statement_with_basis(
         firm_id,
         input,
